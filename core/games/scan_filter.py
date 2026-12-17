@@ -117,10 +117,22 @@ def iter_rom_files(
             and not d.startswith(".")
             and not any(fnmatch.fnmatch((rel_dir + d).lower(), g.rstrip("/")) for g in user_globs)
         ]
+        # preserve add-on packages next to an extracted game
+        extras = []
         # keep a single launch marker for extracted discs
         names = {n.lower(): n for n in filenames}
         if "ps3_disc.sfb" in names or "default.xex" in names:
-            dirnames.clear()
+            dirnames[:] = [d for d in dirnames if d.lower() in {"updates", "dlc", "addons"}]
+            for file in filenames:
+                if file.lower().endswith(".pkg"):
+                    extras.append(file)
+                elif "default.xex" in names:
+                    try:
+                        with (Path(dirpath) / file).open("rb") as fh:
+                            if fh.read(4) in (b"CON ", b"LIVE", b"PIRS"):
+                                extras.append(file)
+                    except OSError:
+                        continue
             filenames = [names.get("ps3_disc.sfb") or names["default.xex"]]
         elif Path(dirpath).name.lower() == "ps3_game" and "param.sfo" in names:
             dirnames.clear()
@@ -128,7 +140,7 @@ def iter_rom_files(
         elif Path(dirpath).name.lower() == "usrdir" and "eboot.bin" in names:
             dirnames.clear()
             filenames = [names["eboot.bin"]]
-        for name in filenames:
+        for name in filenames + extras:
             if not is_rom_candidate_name(name, user_exts):
                 continue
             rel = (rel_dir + name).lower()

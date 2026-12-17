@@ -612,6 +612,15 @@ class GamesSessionManager:
         else:
             req_ra = 0
 
+        if system_code in {"ps3", "xbox360"}:
+            from core.games.addons import base_scanned, install
+
+            try:
+                base_scanned(self.db, system_code, game_id, Path(launch_path))
+                install(self.db, self.saves.saves_dir, game_id, self.cores, self.settings, system_dir=staging_dir)
+            except Exception:
+                logger.exception("add-ons unavailable for game %s, continuing launch", game_id)
+
         sram_dir = self.saves.saves_dir / "sram" / f"profile_{int(host_profile_id)}"
         sram_dir.mkdir(parents=True, exist_ok=True)
         sram_file = (sram_dir / f"game_{int(game_id)}.srm").resolve()

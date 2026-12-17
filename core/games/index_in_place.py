@@ -359,6 +359,16 @@ def _index_system(db, state, row, n, of, listed, system_id, stop, save) -> None:
         else:
             try:
                 results, fresh_row, _reused = identify_path(db, system_id, code, path, hit)
+                if code in ("ps3", "xbox360", "xbox"):
+                    from core.games.addons import base_scanned, register
+
+                    for result in results:
+                        if result.status == "addon":
+                            register(db, path, code)
+                            row["addons"] = row.get("addons", 0) + 1
+                        elif result.status == STATUS_VERIFIED:
+                            base_scanned(db, code, result.game_id, path)
+                    results = [r for r in results if r.status != "addon"]
             except Exception as err:  # noqa: BLE001
                 logger.warning("indexing %s failed: %s", path, err)
                 results, fresh_row = [], None

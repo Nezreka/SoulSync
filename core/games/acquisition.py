@@ -951,6 +951,11 @@ class GamesAcquisition:
         system_code = canonical_system_code(dl["system_code"])
         game_id = int(dl["game_id"])
 
+        if dl.get("upgrade_reason") == "addon":
+            from core.games.addons import file_download
+
+            return file_download(self.db, dl, src, library_root)
+
         # Auto-sync the system's DAT catalog if it has not been ingested yet.
         if self._ensure_dat_fn is not None:
             sid_check = self.db.system_id_for_code(system_code)

@@ -67,6 +67,9 @@ def _public_owned_file(owned_file: dict | None) -> dict | None:
 
 
 def register_routes(bp):
+    from .addons import register_addons
+
+    register_addons(bp)
     @bp.route("/library", methods=["GET"])
     @signed_in
     def games_library():

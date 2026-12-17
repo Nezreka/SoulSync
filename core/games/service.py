@@ -685,8 +685,9 @@ class GamesLibrary:
         system: str = "snes",
         sources: list[str] | None = None,
         game_id: int | None = None,
+        addons: bool = False,
     ) -> dict:
-        """Direct file/release search across Prowlarr (Torrent/Usenet) and Soulseek.
+        """Direct file/release search for games or add-ons. across Prowlarr (Torrent/Usenet) and Soulseek.
 
         For a catalog game the game's own system is searched, whatever the page
         sent: a card linked by name could carry another platform's system (a
@@ -697,6 +698,10 @@ class GamesLibrary:
         if game is not None:
             system = str(game["system"])
 
+        if addons:
+            if not game or system not in ("ps3", "xbox360") or not game.get("title_id"):
+                raise ValueError("Scan a base game with a title ID first.")
+            query = game["name"]
         configured_order = self.settings.acquisition_sources or ["torrent", "usenet", "soulseek"]
         if sources:
             allowed = {s.strip().lower() for s in sources if s}
@@ -710,6 +715,7 @@ class GamesLibrary:
 
         res = search_all_sources(
             game_name=query,
+            addon_title=game["title_id"] if addons else None,
             system_code=system,
             region_preferences=self.settings.region_preference_list,
             disc_format_preference=self.settings.disc_format_preference,
@@ -724,7 +730,8 @@ class GamesLibrary:
         public = []
         for c in candidates[:80]:
             # the system it was judged for rides with it, checked again at grab
-            self._file_candidate_cache[c.ref_key] = {**c.to_dict(), "_searched_system": system}
+            self._file_candidate_cache[c.ref_key] = {**c.to_dict(), "_searched_system": system,
+                                                       "_addon_game": game_id if addons else None}
             public.append({
                 "source": c.source,
                 "release_title": c.release_title,
@@ -769,6 +776,8 @@ class GamesLibrary:
         raw = self._file_candidate_cache.get(ref_key)
         if not raw:
             raise ValueError("release candidate expired — run Search Files again")
+        if raw.get("_addon_game") is not None and raw["_addon_game"] != game_id:
+            raise ValueError("Add-on belongs to a different game.")
         cand = GameSearchCandidate.from_dict(raw)
         if not cand.accepted:
             raise ValueError(cand.reject_reason or "release was rejected by quality rules")
@@ -868,7 +877,7 @@ class GamesLibrary:
                     meta_fields["genres"] = json.dumps(raw_genres)
                 if meta_fields:
                     self.db.upsert_metadata(resolved_game_id, meta_fields)
-            wish = self.db.get_wishlist_for_game(resolved_game_id)
+            wish = None if raw.get("_addon_game") else self.db.get_wishlist_for_game(resolved_game_id)
             download_row = self.db.create_download({
                 "wishlist_id": wish["id"] if wish else None,
                 "game_id": resolved_game_id,
@@ -884,6 +893,7 @@ class GamesLibrary:
                 "filename": cand.filename,
                 "size_bytes": cand.size_bytes,
                 "is_set_pack": 1 if cand.is_set_pack else 0,
+                "upgrade_reason": "addon" if raw.get("_addon_game") else None,
                 "status": "downloading",
                 "tried_refs_json": json.dumps([cand.ref_key]),
                 "ref_key": cand.ref_key,
@@ -2099,11 +2109,15 @@ class GamesLibrary:
             int(wish["game_id"]) if wish else first,
             upgrade_policy=(wish or {}).get("upgrade_policy", "verified_and_chd"),
         )
+        from core.games.addons import listing
+
+        addons = listing(self.db, self.saves.saves_dir, first)
         art = _first_of(self.db.list_art) or []
         return {
             **game,
             **own,
             "name": (game.get("disc_set") or game["name"]) if is_set else game["name"],
+            "addons": {k: addons[k] for k in ("update_version", "dlc_count")},
             "discs": disc_rows,
             "wishlisted": wish is not None,
             "wishlist_id": wish["id"] if wish else None,
@@ -2466,6 +2480,7 @@ class GamesLibrary:
         counts = {
             "total": len(results),
             "verified": 0,
+            "addon": 0,
             "already_owned": 0,
             "bad_dump": 0,
             "hack": 0,

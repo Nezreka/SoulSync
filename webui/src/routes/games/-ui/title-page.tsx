@@ -55,6 +55,7 @@ import {
   wishlistGameTitle,
 } from '../-games.api';
 import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.format';
+import { GameAddons } from './addons';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
@@ -942,6 +943,14 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
         </section>
 
         {/* ── Play Requirements Banner (missing Core / BIOS) ────────── */}
+        {catalogId ? (
+          <GameAddons
+            key={catalogId}
+            gameId={catalogId}
+            system={data.system || system}
+            title={data.name}
+          />
+        ) : null}
         {needsCore || needsBios ? (
           <section className={styles.reqBanner} aria-label="Setup needed to play">
             {needsCore && recommendedCore ? (

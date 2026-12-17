@@ -19,6 +19,14 @@ Otherwise they're consoles like any other: **Browse by console** on Search and t
 
 **Settings → Emulation & BIOS** lists RPCS3, xemu and Xenia Edge with Download, Update and Remove like every core, and their size once installed. When this server's game host has no Vulkan, Xenia Edge's card says it can't start yet and the RPCS3 and xemu cards say they'll draw through OpenGL; the Game host card says it too. The BIOS cards list \`PS3UPDAT.PUP\` and the Xbox files with what each one is. They're checked by name, size and header, so they show no MD5.
 
+## Updates and DLC
+
+Scan the base game first or import the packages now and scan the game later. Match the exact console title ID, including the region. Keep the PS3 license named after the package content ID beside the PKG or in licenses or exdata. Xbox 360 accepts title updates and DLC in STFS containers. Save files and profiles are excluded.
+
+On the game page, open Updates & DLC. Administrators can search configured download sources, install a package or remove it from shared storage. Original library files stay in place. Save and exit before changing packages. The next launch connects the profile to shared game data and keeps its saves separate. If installation fails, check the package message on the game page.
+
+Original Xbox expansions distributed on disc are separate games. Installing Xbox Live content inside the original Xbox virtual disk is left for a future release.
+
 ## The short version
 
 SoulSync's **Games** side works like music and video. A **catalog** (the No-Intro and Redump DATs) says which games exist and exactly what a good copy looks like. **Search**, the **Wishlist** and the **Watchlist** find what you're missing through Prowlarr (torrent and Usenet) and Soulseek. Every download is **checked against the catalog** before it is filed, so only real, intact copies reach your library. **Play** runs the game on your server and streams it, with your controller, to any player.
