@@ -76,7 +76,10 @@ def file_dead_findings(create_finding, subjects, check_stop=None, *, db=None,
     from core.library2.maintenance_subjects import subject_details
 
     created = skipped = 0
-    with (closing(db._get_connection()) if db is not None else nullcontext()) as conn:
+    # the where-it-looked detail is extra: a db that can't open a connection
+    # (a stand-in) still gets its findings, just without it
+    connect = getattr(db, "_get_connection", None)
+    with (closing(connect()) if callable(connect) else nullcontext()) as conn:
         for subject in subjects:
             if check_stop and check_stop():
                 break
