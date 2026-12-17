@@ -434,8 +434,8 @@ def test_a_paired_roku_loads_the_pack(server, token, remote):
     res.close()
     index = _get("/static/screensaver/roku/city.json", token, remote)
     assert index.status_code == 200 and index.get_json()["version"] == V1
-    # the index changes with the pack: never kept stale
-    assert "max-age=0" in index.headers.get("Cache-Control", "") or "no-cache" in index.headers.get("Cache-Control", "")
+    # the index changes with the pack: always revalidated
+    assert index.headers.get("Cache-Control") == "no-cache"
     index.close()
 
 
@@ -479,3 +479,62 @@ def test_the_pack_is_open_behind_the_launch_pin_and_login():
 def test_the_rest_stays_closed_to_a_roku(token):
     assert _get("/static/style.css", token).status_code == 403
     assert _get("/api/profiles", token, remote=True).status_code == 403
+
+
+# ── ?v=: art of one pack never lands in another pack's index ──────────────
+
+TILE = "/static/screensaver/roku/fhd/tiles/world-night-00.png"
+
+
+def test_art_asked_for_this_packs_version_is_served(server, token):
+    _write_pack(server["bundled"], V1)
+    res = _get(f"{TILE}?v={V1}", token)
+    assert res.status_code == 200 and res.data == _files(V1)["fhd/tiles/world-night-00.png"]
+    res.close()
+
+
+@pytest.mark.parametrize("rel", ["fhd/tiles/world-night-00.png", "hd/tiles/world-night-00.png", "audio/city-pad.wav"])
+def test_art_asked_for_another_packs_version_is_refused_with_the_current_one(server, token, rel):
+    # the app kept the old city.json while the server's pack changed: drawing
+    # this pack's tile in the old index's box is the bug (stretched, 78 px off)
+    _write_pack(server["bundled"], V1)
+    res = _get(f"/static/screensaver/roku/{rel}?v={V2}", token)
+    assert res.status_code == 409
+    assert res.get_json() == {"status": "stale", "version": V1}
+    assert res.headers["Cache-Control"] == "no-store"
+
+
+def test_a_pack_being_replaced_answers_with_the_version_it_serves(server, token, monkeypatch):
+    # the download of V1 is held back: the old V2 pack keeps being served,
+    # so V2 art is still right and V1 art isn't here yet
+    _write_pack(server["data"], V2)
+    gate = threading.Event()
+    monkeypatch.setattr(rp, "_http_get", Release(_release(V1), gate))
+    res = _get(f"{TILE}?v={V2}", token)
+    assert res.status_code == 200 and res.data == _files(V2)["fhd/tiles/world-night-00.png"]
+    res.close()
+    res = _get(f"{TILE}?v={V1}", token)
+    assert res.status_code == 409 and res.get_json()["version"] == V2
+    # and once the new pack is in, the old version is the stale one
+    gate.set()
+    _wait_idle()
+    res = _get(f"{TILE}?v={V2}", token)
+    assert res.status_code == 409 and res.get_json()["version"] == V1
+    res = _get(f"{TILE}?v={V1}", token)
+    assert res.status_code == 200 and res.data == _files(V1)["fhd/tiles/world-night-00.png"]
+    res.close()
+
+
+def test_art_asked_without_a_version_is_served_as_before(server, token):
+    # older apps send no v
+    _write_pack(server["bundled"], V1)
+    res = _get(TILE, token)
+    assert res.status_code == 200 and res.data == _files(V1)["fhd/tiles/world-night-00.png"]
+    res.close()
+
+
+def test_the_index_is_never_refused_for_a_version(server, token):
+    _write_pack(server["bundled"], V1)
+    res = _get(f"/static/screensaver/roku/city.json?v={V2}", token)
+    assert res.status_code == 200 and res.get_json()["version"] == V1
+    res.close()

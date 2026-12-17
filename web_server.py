@@ -4333,10 +4333,26 @@ def screensaver_roku_pack(rel):
         response.headers['Retry-After'] = '30'
         response.headers['Cache-Control'] = 'no-store'
         return response
-    # the index and the manifest change with the pack; the art under them is
-    # named once per pack and can be kept a while
+    # an app asks for art with ?v=<the pack version its city.json said>. art
+    # of another pack would land in the old index's boxes (a tile drawn
+    # stretched and off by up to 78 px on the shield), so a stale v gets 409
+    # and the version being served: the app reads city.json again first.
+    # without v (older apps) the file is served as before
+    # (the index and the manifest are always the current pack's: never refused)
     fresh = rel in ('city.json', roku_pack.MANIFEST)
+    asked = request.args.get('v')
+    if asked and not fresh:
+        serving = (roku_pack.read_manifest(folder) or {}).get('version')
+        if serving and asked != serving:
+            response = jsonify({'status': 'stale', 'version': serving})
+            response.status_code = 409
+            response.headers['Cache-Control'] = 'no-store'
+            return response
+    # the index and the manifest change with the pack: always revalidated.
+    # the art under them is named once per pack and can be kept a while
     response = send_from_directory(folder, rel, max_age=0 if fresh else 3600)
+    if fresh:
+        response.headers['Cache-Control'] = 'no-cache'
     response.headers['X-Soul-City-Pack'] = state['status']
     return response
 
