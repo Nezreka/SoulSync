@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import base64
 import threading
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import requests as http_requests
 
@@ -285,6 +285,12 @@ class TransmissionAdapter:
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
         return board_of(self).get(torrent_id)
+
+    async def get_status_checked(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        return await run_control(self._get_status_checked_sync, torrent_id)
+
+    def _get_status_checked_sync(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        return board_of(self).query(torrent_id)
 
     def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
         """One torrent-get for every watched hash (the board's fetch); None

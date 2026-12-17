@@ -121,6 +121,9 @@ def _status(ref: str, client_id: Optional[str] = None):
     if adapter is None:
         return None, False
     try:
+        checked = getattr(adapter, "get_status_checked", None)
+        if callable(checked):
+            return run_async(checked(ref))
         return run_async(adapter.get_status(ref)), True
     except Exception:   # noqa: BLE001 - client hiccup: keep managing, retry next sweep
         logger.debug("seeding: status poll failed for %s, retrying next sweep",
