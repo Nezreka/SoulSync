@@ -38,7 +38,8 @@ def naming_fields(row: dict) -> dict:
             "imdbid": row.get("imdb_id"), "tvdbid": row.get("tvdb_id"),
             "audio_languages": row.get("audio_languages"),
             "subtitle_languages": row.get("subtitle_languages"),
-            "absolute": row.get("absolute_number")}
+            "absolute": row.get("absolute_number"),
+            "edition": row.get("edition")}
 
 
 def same_path(a: str, b: str) -> bool:
@@ -64,6 +65,9 @@ def name_check(row: dict, real: str, roots: List[str], settings: dict) -> Dict[s
     if organization.languages_unknown(row.get("scope"), fields, settings):
         return {"path": None, "why": "languages", "missing": []}
     fields["quality"] = file_quality(fields.get("quality"), real)
+    if row.get("scope") == "movie" and not fields.get("edition"):
+        from core.video.disk_source import edition_of
+        fields["edition"] = edition_of(os.path.basename(real), fields.get("title") or "")
     ext = os.path.splitext(real)[1]
     want = organization.render_path(row.get("scope"), root, fields, settings, ext)["path"]
     missing = organization.missing_ids(row.get("scope"), fields, settings)

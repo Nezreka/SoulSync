@@ -13,12 +13,13 @@ these adapters.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 import threading
 import hashlib
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from utils.logging_config import get_logger
 
@@ -605,6 +606,19 @@ def _format_from_name(path: str) -> dict:
     if re.search(r"\batmos\b", s):
         out["atmos"] = True
     return out
+
+
+def _file_edition(path: Any, title: Any = "", server_edition: Any = None) -> Optional[str]:
+    """Extract edition from filename ({edition-...} / release tokens),
+    falling back to server-reported editionTitle when present."""
+    from core.video.disk_source import edition_of
+    name = os.path.basename(str(path or "").replace("\\", "/"))
+    edition = edition_of(name, title if isinstance(title, str) else "")
+    if edition:
+        return edition
+    if isinstance(server_edition, str) and server_edition.strip():
+        return server_edition.strip()
+    return None
 
 
 def _union_episode_delta_shows(section, since, shows):
@@ -1348,6 +1362,10 @@ class PlexVideoSource:
                     "runtime_seconds": runtime,
                 }
                 entry.update(_format_from_name(parts[0].file))
+                edition = _file_edition(parts[0].file, getattr(obj, "title", ""),
+                                        getattr(obj, "editionTitle", None))
+                if edition:
+                    entry["edition"] = edition
                 out.append(entry)
             except Exception:   # noqa: BLE001 - one unreadable version never hides the rest
                 continue
@@ -2060,7 +2078,10 @@ class JellyfinVideoSource:
         sources = item.get("MediaSources") or []
         if not sources:
             path = item.get("Path")
-            return [{"relative_path": path}] if path else []
+            if not path:
+                return []
+            edition = _file_edition(path, item.get("Name"))
+            return [{"relative_path": path, **({"edition": edition} if edition else {})}]
         out = []
         for src in sources:
             streams = src.get("MediaStreams") or []
@@ -2091,6 +2112,9 @@ class JellyfinVideoSource:
                 entry["dynamic_range"] = "HDR"
             if "atmos" in ((aud.get("DisplayTitle") or "") + " " + (aud.get("Profile") or "")).lower():
                 entry["atmos"] = True
+            edition = _file_edition(fpath, item.get("Name"))
+            if edition:
+                entry["edition"] = edition
             out.append(entry)
         return out
 

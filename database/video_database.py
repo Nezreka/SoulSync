@@ -10564,7 +10564,7 @@ class VideoDatabase:
             rows = conn.execute(
                 "SELECT m.id AS movie_id, m.tmdb_id, m.imdb_id, m.title, m.year, m.runtime_minutes, "
                 "f.id AS file_id, f.relative_path, f.size_bytes, f.resolution, f.quality, "
-                "f.video_codec, f.audio_languages, f.subtitle_languages, f.audio_codec, f.release_source, f.runtime_seconds "
+                "f.video_codec, f.audio_languages, f.subtitle_languages, f.audio_codec, f.release_source, f.runtime_seconds, f.edition "
                 "FROM movies m JOIN media_files f ON f.movie_id = m.id "
                 "WHERE m.has_file=1 AND m.hands_off=0 "
                 "ORDER BY m.title COLLATE NOCASE, f.size_bytes DESC").fetchall()
@@ -11306,7 +11306,7 @@ class VideoDatabase:
                 "m.title, m.year, m.tmdb_id, m.imdb_id, NULL AS tvdb_id, "
                 "NULL AS season, NULL AS episode, "
                 "NULL AS episode_title, NULL AS series, NULL AS absolute_number, NULL AS series_type, "
-                "f.relative_path, f.size_bytes, f.quality, f.resolution, f.video_codec, f.audio_languages, f.subtitle_languages "
+                "f.relative_path, f.size_bytes, f.quality, f.resolution, f.video_codec, f.audio_languages, f.subtitle_languages, f.edition "
                 "FROM movies m JOIN media_files f ON f.movie_id = m.id "
                 "WHERE m.has_file = 1 AND m.hands_off = 0")]
             with_sql, naming_cols, naming_joins = _episode_naming_sql(conn)
@@ -11321,7 +11321,7 @@ class VideoDatabase:
                 "e.season_number AS season, e.episode_number AS episode, "
                 "e.title AS episode_title, s.title AS series, "
                 + naming_cols + ", "
-                "f.relative_path, f.size_bytes, f.quality, f.resolution, f.video_codec, f.audio_languages, f.subtitle_languages "
+                "f.relative_path, f.size_bytes, f.quality, f.resolution, f.video_codec, f.audio_languages, f.subtitle_languages, f.edition "
                 "FROM episodes e JOIN shows s ON e.show_id = s.id "
                 "JOIN media_files f ON f.episode_id = e.id" + naming_joins + " "
                 "WHERE e.has_file = 1 AND s.hands_off = 0")]
@@ -11332,7 +11332,7 @@ class VideoDatabase:
     _TITLE_FILE_COLS = (
         "f.id AS file_id, f.relative_path, f.size_bytes, f.quality, f.resolution, "
         "f.video_codec, f.audio_languages, f.subtitle_languages, f.audio_codec, f.audio_channels, f.dynamic_range, f.atmos, "
-        "f.release_source, f.runtime_seconds, f.added_at, f.aspect")
+        "f.release_source, f.runtime_seconds, f.added_at, f.aspect, f.edition")
 
     def library_title_files(self, kind: str, item_id) -> list:
         """every stored file of one movie, or of every episode of one show, one

@@ -58,7 +58,8 @@ def _movie_fields(row: Dict[str, Any]) -> Dict[str, Any]:
             "source": row.get("release_source"), "codec": row.get("video_codec"),
             "audio_languages": row.get("audio_languages"),
             "subtitle_languages": row.get("subtitle_languages"),
-            "tmdbid": row.get("tmdb_id"), "imdbid": row.get("imdb_id")}
+            "tmdbid": row.get("tmdb_id"), "imdbid": row.get("imdb_id"),
+            "edition": row.get("edition")}
 
 
 def _episode_fields(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -184,6 +185,9 @@ def preview(progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, 
             base = os.path.dirname(local)
         ext = os.path.splitext(local)[1]
         fields = dict(fields, quality=file_quality(fields.get("quality"), local))
+        if kind == "movie" and not fields.get("edition"):
+            from core.video.disk_source import edition_of
+            fields = dict(fields, edition=edition_of(os.path.basename(local), fields.get("title") or ""))
         proposed = organization.render_path(kind, base, fields, named, ext)["path"]
         if os.path.normpath(proposed) != os.path.normpath(local):
             if organization.missing_ids(kind, fields, named):

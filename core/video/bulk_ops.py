@@ -299,6 +299,9 @@ def move_plan(db, kind: str, item_id: int, library_id: int, folder=None) -> dict
                             "reason": "not read yet, so its name isn't known"})
             continue
         fields["quality"] = file_ops.file_quality(fields.get("quality"), real)
+        if row.get("scope") == "movie" and not fields.get("edition"):
+            from core.video.disk_source import edition_of
+            fields["edition"] = edition_of(os.path.basename(real), fields.get("title") or "")
         want = organization.render_path(row.get("scope"), root, fields, named,
                                         os.path.splitext(real)[1])["path"]
         if file_ops.same_path(real, want):
