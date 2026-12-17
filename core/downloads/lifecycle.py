@@ -1086,6 +1086,14 @@ def _run_batch_completion_side_effects(batch_id: str, batch: dict, deps: Lifecyc
         # already in its folder, or navidrome shows two albums
         _adopt_loose_tracks(_cons_files, cons_tag, batch.get('album_context'))
 
+    # a track whose own musicbrainz lookup failed (a 503) has no release id
+    # while the rest of its album has one, and the pass above asks musicbrainz
+    # again, so it fails just when it is needed (jojo5568). the answer is in
+    # the album's other files: no network
+    if _cons_files:
+        from core.album_consistency import fill_album_release_ids
+        fill_album_release_ids([fi.get('path') for fi in _cons_files], cons_tag)
+
     # LIDARR HANDOFF (lidarr_download.import_through_lidarr): Lidarr imports
     # the batch into the library. Last, because it identifies each file by the
     # album tags the consistency pass above has just made agree.
