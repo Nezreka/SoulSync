@@ -38,6 +38,7 @@ import {
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 import { GameHudLines } from '@/routes/games/-ui/game-hud';
 import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
+import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
 
 import { profilesQuery } from '../-player.api';
@@ -214,6 +215,11 @@ function PlayerGamePlayPage() {
       void qc.invalidateQueries({ queryKey: ['player', 'games'] });
       void navigate({ to: '/player/games' });
     },
+  });
+
+  useEndedElsewhere(sess?.state, endMut.isPending || endMut.isSuccess, () => {
+    void qc.invalidateQueries({ queryKey: ['player', 'games'] });
+    void navigate({ to: '/player/games' });
   });
 
   // the states this profile saved for this game: a slot's newest is what Load loads

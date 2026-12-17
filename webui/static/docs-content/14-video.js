@@ -1705,11 +1705,13 @@ From the Enrichment view you can:
         {
             id: 'vtool-activity',
             title: 'Server Activity',
-            lede: 'What is playing on Plex and Jellyfin, how it plays and why, with your own play history and stats.',
+            lede: 'What is playing on Plex, Jellyfin, the player and in games, how it plays and why, with your own play history and stats.',
             body: `
 The **activity button** at the bottom right opens Server Activity from any page. It is one drawer with three tabs. Only admins see it: the button, the drawer and its endpoints are hidden from other profiles.
 
 **Now playing** shows the server at a glance (streams, bandwidth against your upload, transcoders and CPU, and a 10 minute bandwidth line), then one card per stream. A card says who is playing what, on which device and from where, and how it plays: **Direct Play**, **Direct Stream** or **Transcode**. Open a card to see the file next to what is being sent, the reason it is converted in plain words (marked when SoulSync worked it out because Plex gives none), and the transcoder, connection, player and session. Music shows the audio quality, and audiobooks show the chapter and the whole book. From an open card you can **stop the stream with a message** on Plex (needs Plex Pass) and Jellyfin, **send a message** on Jellyfin, and open the title in SoulSync.
+
+**Game streams** show here too: the game and its system (GTA San Andreas · PS2), its box art, who is playing and on which device, how long, and whether it is playing, paused or **waiting for viewer** (the game is up and its player hasn't connected yet). Where a video says how it plays, a game shows the game host's own numbers: the frame rate it emulates at against the game's own, the frame rate it sends, the encoder and the GPU. **Stop game** runs the game's own Exit: SoulSync saves the game first (Instant Resume and the memory card), then ends it, and the web player says **Session ended.** A game can't show a message, so the stop sheet has none. Game streams don't go in History or Stats.
 
 **History** and **Stats** widen the drawer. History is SoulSync's own play log: how long, how well and from where, with back to back episodes and album tracks folded into one row that opens to a timeline. Filter by kind, person, playback, server, dates or search. Plex's own history fills in the time before SoulSync started recording. **Stats** sums up 7 days, 30 days, 90 days or a year: hours per day, how plays played and why they were converted, when people play, players, places, people and the most played films, shows, artists and books.
 

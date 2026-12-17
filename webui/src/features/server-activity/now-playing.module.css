@@ -291,7 +291,8 @@
   background: var(--elev-a50);
 }
 
-.state[data-state='buffering'] i {
+.state[data-state='buffering'] i,
+.state[data-state='waiting'] i {
   background: var(--gold);
   animation: breathe 1.2s var(--ease-standard) infinite;
 }
@@ -810,7 +811,8 @@
   .view,
   .card,
   .sheet,
-  .state[data-state='buffering'] i {
+  .state[data-state='buffering'] i,
+  .state[data-state='waiting'] i {
     animation: none;
   }
 

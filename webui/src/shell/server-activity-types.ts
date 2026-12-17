@@ -14,9 +14,11 @@ export type MediaKind =
   | 'podcast'
   | 'clip'
   | 'live'
+  | 'game'
   | 'other';
 export type PlayMethod = 'direct_play' | 'direct_stream' | 'transcode';
-export type PlayState = 'playing' | 'paused' | 'buffering';
+/** waiting: a game stream whose host waits for its player to connect */
+export type PlayState = 'playing' | 'paused' | 'buffering' | 'waiting';
 
 // ── live ──────────────────────────────────────────────────────────────────
 
@@ -167,7 +169,39 @@ export type SessionLink =
       track_id: number;
       source: 'library';
     }
-  | { kind: 'audiobook'; id: string; source: 'library' };
+  | { kind: 'audiobook'; id: string; source: 'library' }
+  | { kind: 'game'; id: number; system: string; source: 'library' };
+
+/** the game host's own live numbers (core/server_activity/games.py) */
+export interface GameStats {
+  emu_fps: number | null; // what the core emulates now
+  target_fps: number | null; // the game's own rate
+  sent_fps: number | null; // what the encoder sends
+  encoder: string | null; // "NVENC", "x264 (CPU)"
+  gpu: string | null; // "NVIDIA GeForce RTX 3080", "Software"
+  bitrate_kbps: number | null;
+  frame_ms: number | null;
+  frame_budget_ms: number | null;
+  frames_skipped: number | null;
+}
+
+/** a live game stream: soulsync's games side, played on the server */
+export interface GameStream {
+  id: number;
+  system: string; // "PS2"
+  system_code: string; // "ps2"
+  system_name: string | null; // "Sony PlayStation 2"
+  core: string | null;
+  disc: string | null; // "Disc 1 of 2"
+  players: number;
+  watchers: number;
+  /** a real game host (false: the simulator, no numbers) */
+  native: boolean;
+  /** emulating under 90% of the game's rate while it plays */
+  slow: boolean;
+  stats: GameStats;
+  line: string | null; // "59.9 of 60 fps · sending 59.9 · NVENC · RTX 3080"
+}
 
 export interface Session {
   id: string; // "plex:27" | "jellyfin:<id>" | "soulsync:<profile>:<screen>"
@@ -175,7 +209,7 @@ export interface Session {
   server_name: string;
   session_key: string; // what stop/message take
   kind: MediaKind;
-  activity: 'watching' | 'listening';
+  activity: 'watching' | 'listening' | 'gaming';
   state: PlayState;
   title: string;
   subtitle: string;
@@ -200,6 +234,8 @@ export interface Session {
     progress: BookProgress | null;
     asin?: string | null;
   } | null;
+  /** a game stream's game and the host's numbers */
+  game?: GameStream | null;
   /** the guide channel a soulsync screen is tuned to */
   channel?: { id: string; name: string; number: number | null } | null;
   thumb: string; // pass to /api/server-activity/image?path= (soulsync's: its own url)
@@ -259,8 +295,10 @@ export interface Pulse {
   streams: number;
   watching: number;
   listening: number;
+  gaming?: number;
   playing: number;
   paused: number;
+  waiting?: number;
   direct_play: number;
   direct_stream: number;
   transcodes: number;
