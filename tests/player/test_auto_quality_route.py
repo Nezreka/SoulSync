@@ -112,7 +112,7 @@ def route(monkeypatch, tmp_path):
     monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
     monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", "CPU", [], ""))
     monkeypatch.setattr(T, "has_filter", lambda ff, name: True)
-    monkeypatch.setattr(T, "stream", lambda job, owner=None: iter([b"mp4"]))
+    monkeypatch.setattr(T, "stream", lambda job, owner=None, preview=False: iter([b"mp4"]))
     app = Flask(__name__)
     app.register_blueprint(PS.create_blueprint())
     return app.test_client(), state

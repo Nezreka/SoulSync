@@ -309,7 +309,7 @@ On the Android TV app and on Roku, rest on a movie, show, episode or downloaded 
 
 The clip stops the moment you move, open the menu, open something else or leave the app, and fades back to the picture. A clip that played to its end doesn't play again until you move away and back.
 
-Clips play the file as it is. One that would need converting is skipped (the picture stays), so a preview never starts a conversion on the server. On Roku that means fewer clips until you have played something once, which tells the server what the Roku can play. Previews don't show in Server Activity.
+Clips play the file as it is. One that would need converting is skipped (the picture stays), with one exception: a title in **Continue Watching** that the TV can't play as it is (a 4K AV1 YouTube download on a Shield or a Roku, say) gets just its clip converted, at 720p. That conversion stops when you move on, gives way the moment someone presses Play anywhere and the converter is full, and doesn't start at all while a game is streaming or every converter slot is in use. Play still starts the real stream at your usual quality. Everywhere else on home, a clip that needs converting keeps its picture. On Roku that means fewer clips until you have played something once, which tells the server what the Roku can play. Previews don't show in Server Activity.
 
 **Player settings, Home previews** turns them off. The Android TV app plays them on Wi-Fi and wired connections only, unless you pick **Always**; on Roku it's on or off. The phone app doesn't have them yet.
 `

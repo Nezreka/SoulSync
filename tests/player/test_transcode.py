@@ -225,12 +225,12 @@ def test_playable_offers_the_converted_stream_only_when_needed(client):
 
 def test_transcode_streams_and_says_when_it_is_full(client, monkeypatch):
     seen = []
-    monkeypatch.setattr(T, "stream", lambda job, owner=None: seen.append(job.cmd) or iter([b"mp4"]))
+    monkeypatch.setattr(T, "stream", lambda job, owner=None, preview=False: seen.append(job.cmd) or iter([b"mp4"]))
     res = client.get("/api/player/transcode/movie/ac3?t=90&q=original")
     assert res.status_code == 200 and res.data == b"mp4" and res.mimetype == "video/mp4"
     assert seen[0][seen[0].index("-ss") + 1] == "90.000"
 
-    def busy(cmd, owner=None):
+    def busy(cmd, owner=None, preview=False):
         raise T.Busy()
 
     monkeypatch.setattr(T, "stream", busy)
@@ -338,7 +338,7 @@ def test_a_stopped_screen_item_is_not_served_for_a_while(client, monkeypatch):
     again for it is refused, with the admin's words; other films still play"""
     from core.player import presence
     monkeypatch.setattr("core.profile_context.get_current_profile_id", lambda: 1)
-    monkeypatch.setattr(T, "stream", lambda cmd, owner=None: iter([b"mp4"]))
+    monkeypatch.setattr(T, "stream", lambda cmd, owner=None, preview=False: iter([b"mp4"]))
     presence._sessions.clear()
     presence._stops.clear()
     presence.beat(1, {"session": "tv", "item_type": "movie", "item_id": "ac3", "position": 1, "duration": 100,
