@@ -677,3 +677,9 @@ def test_repair_job_flags_broken_library_files_and_downloads_them_again(db, tmp_
     assert bad.exists()                                        # never deleted up front
     good_finding = {"details": {"media_id": "good1", "dest_path": str(good)}}
     assert not YoutubeBrokenFilesJob().fix(ctx, good_finding)["success"]
+
+
+def test_a_nearly_full_system_drive_is_not_used_for_the_build(tmp_path):
+    """8 GB free clears the 5 GB scratch floor but not a 4K video: build on the share"""
+    d, local = ytd.local_work_dir(5, "/nas/youtube", scratch=str(tmp_path), free_gb=lambda p: 8.0)
+    assert (d, local) == ("/nas/youtube", False)

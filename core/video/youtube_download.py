@@ -1001,6 +1001,10 @@ def recover_and_pump(db_provider: Callable, cap: int = _MAX_CONCURRENT) -> tuple
 
 # ── local work folder ─────────────────────────────────────────────────────────
 _WORK_SUBDIR = "soulsync-youtube"
+# a 4K video can run past 10 GB and the temp drive is often the system drive:
+# below this, build on the share instead of filling it (Dec 17 it ran C: down
+# to under 1 GB with the disk guard's 5 GB scratch floor)
+WORK_MIN_GB = 20.0
 
 
 def local_work_dir(dl_id: Any, fallback: Optional[str], *, scratch: Optional[str] = None,
@@ -1013,11 +1017,12 @@ def local_work_dir(dl_id: Any, fallback: Optional[str], *, scratch: Optional[str
     on the server's own temp drive and only the finished file and its sidecars
     are moved to the library. The temp drive is the scratch volume the disk
     guard already checks; when it is short of ``SCRATCH_MIN_GB`` (or the folder
-    can't be made) the old folder ``fallback`` is used. Returns ``(dir, is_local)``."""
+    can't be made) the old folder ``fallback`` is used. YouTube asks for
+    ``WORK_MIN_GB`` at least: a video can be far bigger than the scratch floor. Returns ``(dir, is_local)``."""
     from core.video import disk_guard
     root = scratch or disk_guard.scratch_dir()
     free = (free_gb or disk_guard.free_gb)(root)
-    if free is not None and free < disk_guard.SCRATCH_MIN_GB:
+    if free is not None and free < max(disk_guard.SCRATCH_MIN_GB, WORK_MIN_GB):
         logger.warning("youtube download %s: only %.1f GB free on %s, building it in %s instead",
                        dl_id, free, root, fallback or "the library")
         return fallback, False
