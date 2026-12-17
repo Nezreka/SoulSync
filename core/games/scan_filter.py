@@ -107,6 +107,7 @@ def iter_rom_files(
             where = os.path.relpath(err.filename, root) if err.filename else "."
             errors.append(f"{where.replace(os.sep, '/')}: {err.strerror or err}")
 
+    extracted: dict[Path, str] = {}
     for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
         rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
         rel_dir = "" if rel_dir == "." else rel_dir + "/"
@@ -117,17 +118,22 @@ def iter_rom_files(
             and not d.startswith(".")
             and not any(fnmatch.fnmatch((rel_dir + d).lower(), g.rstrip("/")) for g in user_globs)
         ]
-        # keep a single launch marker for extracted discs
-        names = {n.lower(): n for n in filenames}
-        if "ps3_disc.sfb" in names or "default.xex" in names:
-            dirnames.clear()
-            filenames = [names.get("ps3_disc.sfb") or names["default.xex"]]
-        elif Path(dirpath).name.lower() == "ps3_game" and "param.sfo" in names:
-            dirnames.clear()
-            filenames = [names["param.sfo"]]
-        elif Path(dirpath).name.lower() == "usrdir" and "eboot.bin" in names:
-            dirnames.clear()
-            filenames = [names["eboot.bin"]]
+        # descend extracted games for add-ons only, regardless of folder name
+        folder = Path(dirpath)
+        mode = extracted.pop(folder, None)
+        marker = None
+        if not mode:
+            names = {n.lower(): n for n in filenames}
+            if "ps3_disc.sfb" in names:
+                mode, marker = "ps3", names["ps3_disc.sfb"]
+            elif "default.xex" in names:
+                mode, marker = "xbox360", names["default.xex"]
+            elif folder.name.lower() == "ps3_game" and "param.sfo" in names:
+                mode, marker = "ps3", names["param.sfo"]
+            elif folder.name.lower() == "usrdir" and "eboot.bin" in names:
+                mode, marker = "ps3", names["eboot.bin"]
+        if mode:
+            extracted.update({folder / d: mode for d in dirnames})
         for name in filenames:
             if not is_rom_candidate_name(name, user_exts):
                 continue
@@ -136,8 +142,16 @@ def iter_rom_files(
                 continue
             path = Path(dirpath) / name
             try:
-                if path.is_file():
-                    found.append(path)
+                if not path.is_file():
+                    continue
+                if mode and name != marker:
+                    if mode == "ps3" and not name.lower().endswith(".pkg"):
+                        continue
+                    if mode == "xbox360":
+                        with path.open("rb") as fh:
+                            if fh.read(4) not in (b"CON ", b"LIVE", b"PIRS"):
+                                continue
+                found.append(path)
             except OSError as err:  # a stale handle or an I/O error on one file
                 if errors is not None:
                     errors.append(f"{(rel_dir + name)}: {err.strerror or err}")

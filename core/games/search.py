@@ -169,6 +169,7 @@ class GameSearchCandidate:
     score: float = 0.0
     accepted: bool = True
     reject_reason: str | None = None
+    ps3_category: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -176,6 +177,7 @@ class GameSearchCandidate:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> GameSearchCandidate:
         return cls(
+            ps3_category=bool(raw.get("ps3_category")),
             source=str(raw.get("source") or "torrent"),
             release_title=str(raw.get("release_title") or ""),
             ref_key=str(raw.get("ref_key") or ""),
@@ -618,6 +620,7 @@ def evaluate_and_rank_candidates(
     upgrade_reason: str | None = None,
     tried_refs: set[str] | None = None,
     source_priority: list[str] | None = None,
+    addon_title: str | None = None,
 ) -> list[GameSearchCandidate]:
     """Filter and rank candidates across Prowlarr and Soulseek.
 
@@ -664,7 +667,9 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
-        if is_unsafe_filename(cand.filename) or is_unsafe_filename(cand.release_title):
+        allow_pkg = system_code == "ps3" and cand.ps3_category
+        if any(is_unsafe_filename(name) and not (allow_pkg and _ext_of(name) == ".pkg")
+               for name in (cand.filename, cand.release_title)):
             cand.accepted = False
             cand.reject_reason = "unsafe executable file extension"
             deduped.append(cand)
@@ -707,7 +712,18 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
-        if disc and not cand.is_set_pack:
+        match_title = cand.release_title
+        if addon_title:
+            text = f"{cand.release_title} {cand.filename or ''}"
+            if (not re.search(rf"(?i)(?<![a-z0-9]){re.escape(addon_title)}(?![a-z0-9])", text) or
+                    not re.search(r"(?i)\b(?:dlc|update|patch|tu\d*)\b", text.replace("_", " "))):
+                cand.accepted = False
+                cand.reject_reason = "missing add-on tag or title ID"
+                deduped.append(cand)
+                continue
+            match_title = re.sub(re.escape(addon_title), " ", match_title, flags=re.I)
+            match_title = re.sub(r"(?i)\b(?:v?\d+\.\d+(?:\.\d+)*|tu\d+|dlc|update|patch)\b", " ", match_title)
+        if disc and not cand.is_set_pack and not addon_title:
             why = _not_a_disc_image(cand, system_code)
             if why:
                 cand.accepted = False
@@ -729,7 +745,7 @@ def evaluate_and_rank_candidates(
                 deduped.append(cand)
                 continue
         else:
-            if not _title_matches_game(cand.release_title, game_name, system_code):
+            if not _title_matches_game(match_title, game_name, system_code):
                 cand.accepted = False
                 cand.reject_reason = "release title does not match wanted game"
                 deduped.append(cand)
@@ -951,6 +967,7 @@ def search_prowlarr(
                     source=protocol,
                     release_title=title,
                     ref_key=f"{protocol}:{guid}",
+                    ps3_category=1080 in (getattr(res, "categories", None) or []),
                     size_bytes=int(getattr(res, "size", 0) or 0),
                     download_url=dl_url or magnet,
                     magnet_url=magnet,
@@ -1201,6 +1218,7 @@ def search_all_sources(
     sources: list[str] | None = None,
     tried_refs: set[str] | None = None,
     interactive: bool = False,
+    addon_title: str | None = None,
     prowlarr_searcher: Callable[..., tuple[list[GameSearchCandidate], list[str]]] | None = None,
     soulseek_searcher: Callable[..., tuple[list[GameSearchCandidate], list[str]]] | None = None,
 ) -> dict[str, Any]:
@@ -1214,6 +1232,10 @@ def search_all_sources(
         region_preferences=region_preferences,
         prefer_chd=prefer_chd,
     )
+
+    if addon_title:
+        queries = [{"query": f"{search_words(clean_game_title(game_name))} {addon_title} {tag}", "is_set_query": False}
+                   for tag in ("update", "DLC")]
 
     raw_candidates: list[GameSearchCandidate] = []
     errors: list[str] = []
@@ -1247,6 +1269,7 @@ def search_all_sources(
         upgrade_reason=upgrade_reason,
         tried_refs=tried_refs,
         source_priority=active_sources,
+        addon_title=addon_title,
     )
     accepted = [c for c in ranked if c.accepted]
     rejected = [c for c in ranked if not c.accepted]

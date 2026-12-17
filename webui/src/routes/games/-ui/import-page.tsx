@@ -136,11 +136,13 @@ function FolderIcon() {
   );
 }
 
-function scanStatusBadge(status: GamesImportScanItem['status']): {
+export function scanStatusBadge(status: GamesImportScanItem['status']): {
   label: string;
   tone: 'success' | 'warning' | 'danger' | 'neutral';
 } {
   switch (status) {
+    case 'addon':
+      return { label: 'Add-on', tone: 'success' };
     case 'verified':
       return { label: 'Verified match', tone: 'success' };
     case 'already_owned':
@@ -229,7 +231,7 @@ export function GamesImportPage() {
       setFilter('all');
       if (!vars?.silent) {
         window.showToast?.(
-          `Scanned ${preview.counts.total} file(s): ${preview.counts.verified} ready to file.`,
+          `Scanned ${preview.counts.total} file(s): ${preview.counts.verified + (preview.counts.addon ?? 0)} ready to file.`,
           'info',
         );
       }
@@ -252,7 +254,7 @@ export function GamesImportPage() {
       setFilter('all');
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.(
-        `Imported ${report.counts.imported} verified ROM(s).`,
+        `Imported ${report.counts.imported} game file(s).`,
         report.counts.imported > 0 ? 'success' : 'info',
       );
     },
@@ -310,10 +312,13 @@ export function GamesImportPage() {
   const filteredScanItems = useMemo(() => {
     const items = scanPreview?.items ?? [];
     if (filter === 'all') return items;
-    if (filter === 'verified') return items.filter((i) => i.status === 'verified');
+    if (filter === 'verified')
+      return items.filter((i) => i.status === 'verified' || i.status === 'addon');
     if (filter === 'already_owned') return items.filter((i) => i.status === 'already_owned');
     if (filter === 'skipped') {
-      return items.filter((i) => i.status !== 'verified' && i.status !== 'already_owned');
+      return items.filter(
+        (i) => i.status !== 'verified' && i.status !== 'addon' && i.status !== 'already_owned',
+      );
     }
     return [];
   }, [scanPreview, filter]);
@@ -692,8 +697,14 @@ export function GamesImportPage() {
               <section className={styles.stack}>
                 <div className={styles.statsRow}>
                   <div className={styles.statCard}>
-                    <span className={styles.statValue}>{scanPreview.counts.verified}</span>
-                    <span className={styles.statLabel}>Verified ready to file</span>
+                    <span className={styles.statValue}>
+                      {scanPreview.counts.verified + (scanPreview.counts.addon ?? 0)}
+                    </span>
+                    <span className={styles.statLabel}>
+                      {scanPreview.counts.addon
+                        ? 'Games and add-ons ready'
+                        : 'Verified ready to file'}
+                    </span>
                   </div>
                   <div className={styles.statCard}>
                     <span className={styles.statValue}>{scanPreview.counts.already_owned}</span>
@@ -705,7 +716,7 @@ export function GamesImportPage() {
                   </div>
                   <div className={styles.statCard}>
                     <span className={styles.statValue}>{scanPreview.counts.total}</span>
-                    <span className={styles.statLabel}>Total ROM entries scanned</span>
+                    <span className={styles.statLabel}>Total entries scanned</span>
                   </div>
                 </div>
 
@@ -714,7 +725,11 @@ export function GamesImportPage() {
                     {(
                       [
                         ['all', 'All', scanPreview.counts.total],
-                        ['verified', 'Verified', scanPreview.counts.verified],
+                        [
+                          'verified',
+                          scanPreview.counts.addon ? 'Ready to file' : 'Verified',
+                          scanPreview.counts.verified + (scanPreview.counts.addon ?? 0),
+                        ],
                         ['already_owned', 'Already owned', scanPreview.counts.already_owned],
                         ['skipped', 'Held back', skippedScanCount],
                       ] as Array<[InboxFilter, string, number]>
@@ -731,14 +746,18 @@ export function GamesImportPage() {
                       </button>
                     ))}
                   </div>
-                  {scanPreview.counts.verified > 0 ? (
+                  {scanPreview.counts.verified + (scanPreview.counts.addon ?? 0) > 0 ? (
                     <Button
                       variant="primary"
                       disabled={importMut.isPending || !libraryReady}
                       onClick={() => importMut.mutate()}
                     >
-                      File {scanPreview.counts.verified} verified ROM
-                      {scanPreview.counts.verified === 1 ? '' : 's'}
+                      {scanPreview.counts.addon
+                        ? 'Import games and add-ons'
+                        : 'File ' +
+                          scanPreview.counts.verified +
+                          ' verified ROM' +
+                          (scanPreview.counts.verified === 1 ? '' : 's')}
                     </Button>
                   ) : null}
                 </div>
@@ -802,7 +821,7 @@ export function GamesImportPage() {
             {importReport ? (
               <section className={styles.stack}>
                 <Notice tone={importReport.counts.failed > 0 ? 'warning' : 'success'}>
-                  Imported <strong>{importReport.counts.imported}</strong> verified ROM(s) ·{' '}
+                  Imported <strong>{importReport.counts.imported}</strong> game file(s) ·{' '}
                   <strong>{importReport.counts.already_present}</strong> already owned ·{' '}
                   <strong>{importReport.counts.skipped}</strong> skipped (unverified)
                   {importReport.counts.failed > 0 ? (

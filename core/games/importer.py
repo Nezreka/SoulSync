@@ -207,7 +207,18 @@ def import_folder(
     library_root.mkdir(parents=True, exist_ok=True)
     report = ImportReport()
     seen_chds: set[tuple[int | None, Path]] = set()
+    from core.games.addons import base_scanned, register
+
     for result in scan_folder(db, source_folder, system, exclusions=exclusions):
+        if result.status == "addon":
+            try:
+                dest = register(db, result.path, system, library_root)
+                report.imported.append((result.path, dest))
+            except (ValueError, OSError) as exc:
+                report.failed.append((result, str(exc)))
+            continue
+        if result.status == STATUS_VERIFIED:
+            base_scanned(db, system, result.game_id, result.path)
         if result.status != STATUS_VERIFIED:
             report.skipped.append(result)
             continue

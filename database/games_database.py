@@ -72,7 +72,7 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      skipped_by_user (a "Try another release" skip, not a stall), and
 #      game_wishlist.stall_floor_id (the attempt cap counts a wish's stalled
 #      releases since it last waited for a new one).
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -258,6 +258,22 @@ class GamesDatabase:
             row["name"]
             for row in conn.execute("PRAGMA table_info(games)").fetchall()
         }
+        if "title_id" not in game_cols:
+            conn.execute("ALTER TABLE games ADD COLUMN title_id TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_games_title_id ON games(system_id,title_id)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS game_addons (
+                id INTEGER PRIMARY KEY,
+                game_id INTEGER REFERENCES games(id) ON DELETE SET NULL,
+                system_code TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('update','dlc')),
+                title_id TEXT NOT NULL, content_id TEXT NOT NULL, version TEXT NOT NULL,
+                name TEXT NOT NULL, size INTEGER NOT NULL, path TEXT NOT NULL,
+                license_path TEXT, enabled INTEGER NOT NULL DEFAULT 1, error TEXT,
+                UNIQUE(system_code,content_id,version)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_game_addons_game ON game_addons(game_id)")
         if "disc_set" not in game_cols:
             conn.execute("ALTER TABLE games ADD COLUMN disc_set TEXT")
         if "disc_number" not in game_cols:
@@ -545,7 +561,7 @@ class GamesDatabase:
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision, "
-                "g.disc_set, g.disc_number "
+                "g.disc_set, g.disc_number, g.title_id "
                 "FROM games g JOIN game_systems s ON s.id = g.system_id WHERE g.id = ?",
                 (game_id,),
             ).fetchone()

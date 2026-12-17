@@ -31,6 +31,7 @@ import {
   parseGenres,
   playersLabel,
 } from '../-games.format';
+import { GameAddons } from './addons';
 import styles from './games.module.css';
 
 export function GameDetailPage({ gameId }: { gameId: number }) {
@@ -296,6 +297,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
           </div>
         </div>
 
+        <GameAddons key={gameId} gameId={gameId} system={data.system} title={data.name} />
         {shots.length ? (
           <>
             <h2 className={styles.sectionTitle}>Screenshots</h2>

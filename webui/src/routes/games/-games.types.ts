@@ -795,6 +795,7 @@ export interface GamesImportScanItem {
   filename: string;
   entry: string;
   status:
+    | 'addon'
     | 'verified'
     | 'already_owned'
     | 'bad_dump'
@@ -822,6 +823,7 @@ export interface GamesImportScanPreview {
     total: number;
     verified: number;
     already_owned: number;
+    addon?: number;
     bad_dump: number;
     hack: number;
     translation: number;

@@ -207,6 +207,21 @@ def identify_path(
     whether its stored hashes were reused). ``cached`` is the file's
     scan-cache entry (size, mtime_ns, payload), used only while the file's
     size and modified time are unchanged (#2735)"""
+    if system in ("ps3", "xbox360"):
+        from core.games.addon_headers import package
+        from core.games.addons import matching_game
+
+        try:
+            addon = package(path, system)
+        except (ValueError, OSError) as exc:
+            logger.warning("skipping package %s: %s", path, exc)
+            return [ScanResult(path, path.name, STATUS_UNKNOWN, "Invalid or unsupported package")], None, False
+        if addon:
+            game = matching_game(db, addon)
+            name = game["name"] if game else addon["title_id"]
+            label = "Update" if addon["kind"] == "update" else "DLC"
+            return [ScanResult(path, path.name, "addon", f"{label} for {name}", game_name=name,
+                               game_id=game["id"] if game else None)], None, False
     try:
         st = path.stat()
     except OSError:
