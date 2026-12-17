@@ -80,6 +80,14 @@ class SystemBiosSpec:
 
 # Expected BIOS filenames and verified MD5 hashes (documentation ONLY — never content).
 SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
+    "ps3": SystemBiosSpec("ps3", "ps3", (
+        BiosFileSpec("PS3UPDAT.PUP", "PS3 system software (header and size checked)", ""),
+    ), core_dir="rpcs3"),
+    "xbox": SystemBiosSpec("xbox", "xbox", (
+        BiosFileSpec("mcpx_1.0.bin", "MCPX boot ROM (512 bytes)", ""),
+        BiosFileSpec("Complex_4627v1.03.bin", "Xbox flash ROM (256 KiB or 1 MiB)", ""),
+        BiosFileSpec("xbox_hdd.qcow2", "Optional initial hard disk image", "", required=False),
+    ), core_dir="xemu"),
     "psx": SystemBiosSpec(
         system_code="psx",
         subfolder="PSX",
@@ -328,9 +336,35 @@ def _detect_authentic_sony_bios_file(path: Path) -> tuple[str, str, str] | None:
         return None
 
 
+def _firmware_slot(name: str, size: int, head: bytes) -> tuple[str, str] | None:
+    name = Path(name).name.lower()
+    if name == "ps3updat.pup" and 100 * 1024**2 <= size <= 512 * 1024**2 and head.startswith(b"SCEUF\0\0\0"):
+        return "ps3", "PS3UPDAT.PUP"
+    if name == "mcpx_1.0.bin" and size == 512:
+        return "xbox", "mcpx_1.0.bin"
+    if name == "complex_4627v1.03.bin" and size in (262144, 1048576):
+        return "xbox", "Complex_4627v1.03.bin"
+    if name == "xbox_hdd.qcow2" and size >= 104 and head.startswith(b"QFI\xfb"):
+        return "xbox", "xbox_hdd.qcow2"
+    return None
+
+
+def _file_limit(name: str) -> int:
+    if name.lower() == "ps3updat.pup":
+        return 512 * 1024**2
+    if name.lower() == "xbox_hdd.qcow2":
+        return 64 * 1024**3
+    return _MAX_BIOS_FILE_BYTES
+
+
 def classify_bios_bytes(filename: str, data: bytes) -> dict[str, Any] | None:
     """Identify a user-supplied BIOS file purely by MD5 hash or authentic PS1/PS2 ROM signature."""
     md5 = _md5_bytes(data)
+    slot = _firmware_slot(filename, len(data), data[:8])
+    if slot:
+        system, canonical = slot
+        return {"system": system, "canonical_filename": canonical, "subfolder": system,
+                "md5": md5, "matched_by": "file_format", "note": "File format checked, hash not authenticated"}
     hit = _MD5_INDEX.get(md5)
     if hit is not None:
         sys_code, canonical = hit
@@ -376,6 +410,7 @@ class _ScannedEntry:
     zip_member: str | None = None
     sony_match: tuple[str, str, str] | None = None
     ds_firmware: bool = False
+    slot: tuple[str, str] | None = None
 
 
 # a DS firmware dump: 256 KB (DS, DS Lite), 128 KB (DSi in DS mode) or 512 KB
@@ -435,7 +470,7 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
             except OSError:
                 continue
             size = st.st_size
-            if size <= 0 or size > _MAX_BIOS_FILE_BYTES:
+            if size <= 0 or size > _file_limit(child.name):
                 continue
             # an unchanged file isn't read again (#2745)
             key = (str(bios_root), str(child), size, st.st_mtime_ns)
@@ -467,6 +502,7 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                                 path=None,
                                 zip_path=child,
                                 zip_member=info.filename,
+                                slot=_firmware_slot(info.filename, len(data), data[:8]),
                                 sony_match=_detect_authentic_sony_bios_bytes(data),
                                 ds_firmware=_is_ds_firmware_bytes(data[:16], len(data)),
                             )
@@ -483,9 +519,12 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                 )
             return
 
+        with child.open("rb") as fh:
+            slot = _firmware_slot(child.name, size, fh.read(8))
         entries.append(
             _ScannedEntry(
                 rel_path=rel,
+                slot=slot,
                 filename=child.name,
                 size=size,
                 md5=_file_md5(child),
@@ -542,6 +581,11 @@ def _evaluate_system_from_entries(
         md5_hits.sort(key=lambda e: (e.path is None, not e.rel_path.lower().startswith(f"{spec.subfolder.lower()}/"), e.rel_path))
         chosen: _ScannedEntry | None = md5_hits[0] if md5_hits else None
         matched_by: str | None = "md5" if chosen else None
+
+        if code in ("ps3", "xbox"):
+            chosen = next((e for e in entries if e.slot == (code, f.filename)), None)
+            if chosen:
+                matched_by = "file_format"
 
         # 2) Authentic Sony PS1/PS2 ROM signature match for required primary slot
         if chosen is None and f.required and code in ("psx", "ps2"):
@@ -806,7 +850,7 @@ def upload_user_bios_files(
         if not data:
             rejected.append({"filename": name, "reason": "Empty file", "md5": None})
             return
-        if len(data) > _MAX_BIOS_FILE_BYTES:
+        if len(data) > (_file_limit(name) if name.lower() == "ps3updat.pup" else _MAX_BIOS_FILE_BYTES):
             rejected.append({"filename": name, "reason": "File exceeds 32 MB limit", "md5": None})
             return
         hit = classify_bios_bytes(name, data)
@@ -871,6 +915,8 @@ def organize_bios_folder(settings: GamesSettings) -> dict[str, Any]:
         hit_sys = _MD5_INDEX.get(e.md5)
         if hit_sys is not None:
             sys_code, canonical = hit_sys
+        elif e.slot is not None:
+            sys_code, canonical = e.slot
         elif e.sony_match is not None:
             sys_code, canonical, _ = e.sony_match
         else:
@@ -961,6 +1007,8 @@ def stage_verified_bios(
         if entry is None:
             continue
         target = dest_dir / f["filename"]
+        if target.name == "xbox_hdd.qcow2" and target.exists():
+            continue
         if entry.path is not None:
             shutil.copy2(entry.path, target)
         elif entry.zip_path is not None and entry.zip_member is not None:

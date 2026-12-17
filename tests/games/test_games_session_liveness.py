@@ -189,3 +189,32 @@ def test_after_end_a_start_is_a_new_session(two_games):
     library.sessions.end_session(first)
     second = library.sessions.start_session(alpha)["session"]["id"]
     assert second != first
+
+
+def test_console_disk_has_one_writer_and_empty_state_exits(two_games, monkeypatch):
+    from core.games import cores, emu_host
+
+    library, alpha, beta = two_games
+    library.settings.update({"max_concurrent_sessions": 2})
+    manager = library.sessions
+    old_get = library.db.get_game
+    monkeypatch.setattr(library.db, "get_game", lambda game: {**old_get(game), "system": "xbox360"})
+    monkeypatch.setattr(manager.cores, "resolve_core_for_game", lambda *_: {
+        "spec": cores.get_core_spec("xenia_edge"), "version_hash": "test", "installed_path": "fake",
+        "serialization_verified": False, "override": None,
+    })
+    monkeypatch.setattr(manager, "_allow_native_host", True)
+    monkeypatch.setattr(emu_host, "host_has_vulkan", lambda: False)
+    with pytest.raises(ValueError, match="Vulkan"):
+        manager.start_session(alpha)
+    monkeypatch.setattr(manager, "_allow_native_host", False)
+    started = manager.start_session(alpha)
+    assert "in-game" in started["toast"]
+    sid = started["session"]["id"]
+    with pytest.raises(ConcurrencyLimitError, match="other game"):
+        manager.start_session(beta)
+    host = manager.get_host(sid)
+    monkeypatch.setattr(host, "capture_state_bytes", lambda: b"")
+    result = manager.pause_or_park(sid, park=True)
+    assert result["state"] == "ended" and "without a resume" in result["toast"]
+    assert manager.start_session(beta)["session"]["state"] == "playing"

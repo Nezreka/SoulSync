@@ -389,6 +389,8 @@ def register_routes(bp):
             return denied
         host = lib.sessions.get_host(session_id)
         payload = host.capture_state_bytes() if host else b"state"
+        if not payload:
+            return jsonify({"error": "No save state available. Save in game before exiting."}), 409
         saved = lib.saves.save_state(
             profile_id=int(sess["host_profile_id"]),
             game_id=int(sess["game_id"]),

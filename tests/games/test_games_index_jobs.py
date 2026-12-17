@@ -65,7 +65,7 @@ def _collection(root: Path, extra: int = 0) -> Path:
     (snes / "images" / "Alpha.png").write_bytes(b"x")
     (root / "roms" / "megadrive").mkdir()
     (root / "roms" / "megadrive" / "gamelist.xml").write_text("<gameList/>")
-    (root / "roms" / "xbox").mkdir()
+    (root / "roms" / "xbox-one").mkdir()
     (root / "roms" / "mystuff").mkdir()
     (root / "roms" / "mystuff" / "a.sfc").write_bytes(b"\2" * 512)
     (root / "roms" / "@eaDir").mkdir()
@@ -119,7 +119,7 @@ def test_detection_counts_games_and_sets_metadata_and_empty_folders_apart(
     assert snes["meta_files"] == 1  # the picture; the NAS / mac metadata isn't counted at all
     assert found["megadrive"]["content"] == "metadata" and found["megadrive"]["files"] == 0
     assert found["gba"]["content"] == "metadata" and found["gba"]["meta_files"] == 2
-    assert found["xbox"]["content"] == "empty" and found["xbox"]["state"] == "unsupported"
+    assert found["xbox-one"]["content"] == "empty" and found["xbox-one"]["state"] == "unsupported"
     assert found["mystuff"]["content"] == "games" and found["mystuff"]["state"] == "unknown"
 
 
@@ -157,7 +157,7 @@ def test_an_index_job_is_durable_reports_per_console_and_never_writes(tmp_path: 
     [genesis] = [r for r in job["report"]["systems"] if r["system"] == "genesis"]
     assert genesis["state"] == "done" and genesis["files_total"] == 0  # no catalog fetched for it
     reasons = {f["folder"]: f["reason"] for f in job["report"]["skipped_folders"]}
-    assert reasons["xbox"] == "console not supported" and "recognised" in reasons["mystuff"]
+    assert reasons["xbox-one"] == "console not supported" and "recognised" in reasons["mystuff"]
     assert job["summary"]["unsupported_folders"] == 1 and job["summary"]["new"] == 2
     assert job["progress"]["files_done"] == job["progress"]["files_total"] == 4
     # every page finds it again: the list, by collection, and the collection itself
@@ -386,9 +386,9 @@ def test_collections_keep_their_own_choices_and_flag_changes(tmp_path: Path, lib
     assert state["snes"]["options"] == ["snes"]  # a skipped folder still knows what it could be
     (a_root / "roms" / "gba").mkdir()
     (a_root / "roms" / "gba" / "x.gba").write_bytes(b"1")
-    (a_root / "roms" / "xbox").rmdir()
+    (a_root / "roms" / "xbox-one").rmdir()
     second = {f["folder"]: f for f in detect(lib, lib.db.jobs.get_collection(a["id"]))["folders"]}
-    assert second["gba"]["change"] == "new" and second["xbox"]["change"] == "missing"
+    assert second["gba"]["change"] == "new" and second["xbox-one"]["change"] == "missing"
     # a mount that's away keeps every choice and the folders it had
     a_root.rename(tmp_path / "away")
     away = detect(lib, lib.db.jobs.get_collection(a["id"]))
@@ -400,11 +400,11 @@ def test_collections_keep_their_own_choices_and_flag_changes(tmp_path: Path, lib
 
 # ── catalogs (#2767 #2772) ──────────────────────────────────────────────
 def test_catalog_readiness_is_per_console_once_and_flags_old_ones(lib) -> None:
-    listed = catalog_readiness(lib, ["snes", "snes", "megadrive", "genesis", "xbox"])
-    assert [r["system"] for r in listed] == ["snes", "genesis", "xbox"]  # megadrive is genesis: once
+    listed = catalog_readiness(lib, ["snes", "snes", "megadrive", "genesis", "xbox-one"])
+    assert [r["system"] for r in listed] == ["snes", "genesis", "xbox-one"]  # megadrive is genesis: once
     rows = {r["system"]: r for r in listed}
     assert rows["snes"]["state"] == "ready" and rows["snes"]["titles"] == 3
-    assert rows["genesis"]["state"] == "missing" and rows["xbox"]["state"] == "unsupported"
+    assert rows["genesis"]["state"] == "missing" and rows["xbox-one"]["state"] == "unsupported"
     sid = lib.db.system_id_for_code("snes")
     with lib.db.connect() as conn:
         conn.execute("UPDATE game_systems SET dat_synced_at = ? WHERE id = ?", (time.time() - 400 * 86400, sid))

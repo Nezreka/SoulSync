@@ -515,6 +515,7 @@ NO_CORE_REASON = "The emulator core for this system isn't downloaded. Get it in 
 
 _SYSTEM_WORDS = {
     "ps2": "PlayStation 2", "n64": "Nintendo 64", "dc": "Dreamcast",
+    "ps3": "PS3", "xbox": "Xbox", "xbox360": "Xbox 360",
     "gc": "GameCube", "psp": "PSP",
 }
 
@@ -594,14 +595,33 @@ def _core_renders_3d(core_id: str) -> bool:
     return bool(spec and spec.renders_3d)
 
 
-def _host_has_3d(first_line: str) -> bool:
+def _host_renderers(first_line: str) -> list[str]:
     """a host with 3D rendering says so in its answer ({"caps": {"hw_render": [...]}})"""
     try:
         got = json.loads(first_line) if first_line else None
     except ValueError:
-        return False
+        return []
     caps = got.get("caps") if isinstance(got, dict) else None
-    return bool(isinstance(caps, dict) and caps.get("hw_render"))
+    renderers = caps.get("hw_render") if isinstance(caps, dict) else None
+    return renderers if isinstance(renderers, list) else []
+
+
+def host_has_vulkan() -> bool:
+    binary = resolve_emu_host_binary()
+    if not binary:
+        return False
+    try:
+        probe = subprocess.run(
+            [str(binary.resolve()), "--caps"], stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, errors="replace", timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0 and "vulkan" in _host_renderers(probe.stdout)
+
+
+def _host_has_3d(first_line: str) -> bool:
+    return bool(_host_renderers(first_line))
 
 
 def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "") -> str:
@@ -732,7 +752,8 @@ def spawn_emu_host(
                     name=f"emu-host-stderr-{session_id[:8]}", daemon=True,
                 )
                 drain.start()
-                ready, first, timed_out = _await_ready(proc, HOST_READY_TIMEOUT_S)
+                timeout = max(180, HOST_READY_TIMEOUT_S) if core_id == "rpcs3" else HOST_READY_TIMEOUT_S
+                ready, first, timed_out = _await_ready(proc, timeout)
                 if not ready:
                     if not timed_out:
                         # it answered (its own error line) or its output ended: it's on its way out
@@ -745,7 +766,9 @@ def spawn_emu_host(
                         reason = _host_exit_reason(proc, tail, first)
                         # a 3D core refuses the game on a host that has no 3D
                         # to give it: say that, not the core's bare refusal
-                        if _LOAD_REFUSED in reason and _core_renders_3d(core_id) and not _host_has_3d(first):
+                        if core_id == "xenia_edge" and "vulkan" not in _host_renderers(first):
+                            reason = "Xbox 360 requires a Vulkan-enabled game host and Vulkan 1.1 GPU driver."
+                        elif _LOAD_REFUSED in reason and _core_renders_3d(core_id) and not _host_has_3d(first):
                             reason = needs_3d_reason(system_code)
                     else:
                         proc.kill()
@@ -754,7 +777,7 @@ def spawn_emu_host(
                         except subprocess.TimeoutExpired:
                             pass
                         reason = (
-                            f"The game host didn't start within {int(HOST_READY_TIMEOUT_S)} s."
+                            f"The game host didn't start within {int(timeout)} s."
                             + (f" Last: {tail[-1]}" if tail else "")
                         )
                     logger.warning("emu-host for %s failed to start: %s", session_id[:8], reason)

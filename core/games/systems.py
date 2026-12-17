@@ -1,4 +1,4 @@
-"""Games system registry — PS2 and prior (Original Xbox excluded).
+"""Games system registry — cartridge and disc consoles.
 
 Defines every supported retro system's acquisition traits so the pipeline
 treats cartridge and disc systems differently by construction
@@ -10,7 +10,6 @@ treats cartridge and disc systems differently by construction
 - **Disc systems** (Redump DATs: PS1, PS2, GameCube, Dreamcast, Saturn,
   Sega CD, PSP): Redump full sets run to hundreds of GB to TBs, so
   single-title search is the primary path and set extraction is disabled.
-- **Original Xbox**: explicitly excluded in this scope (Rule #5).
 """
 
 from __future__ import annotations
@@ -31,8 +30,7 @@ PREFERRED_DISC_EXTS = frozenset({".chd", ".rvz"})
 # Archive containers that may carry cartridge or single-title ROMs.
 ARCHIVE_EXTS = frozenset({".zip", ".7z", ".rar"})
 
-# Explicitly excluded systems (docs/design-games.md §1, §13).
-EXCLUDED_SYSTEM_CODES = frozenset({"xbox", "original-xbox", "microsoft-xbox"})
+EXCLUDED_SYSTEM_CODES = frozenset({"xbox-one", "xbox-series"})
 
 
 @dataclass(frozen=True)
@@ -192,6 +190,21 @@ SYSTEM_SPECS: tuple[GameSystemSpec, ...] = (
         extensions=(".chd", ".bin", ".cue", ".iso", ".pbp", ".img", ".ccd", ".ecm", ".mdf", ".mds"),
         aliases=("PS1", "PSX", "PlayStation", "Sony PlayStation"),
         newznab_categories=(1000, 1080, 1090, 4050),
+    ),
+    GameSystemSpec(
+        code="ps3", name="Sony PlayStation 3", media_kind=MEDIA_DISC, dat_source=DAT_REDUMP,
+        dat_headers=("Sony - PlayStation 3",), extensions=(".iso", ".pkg", ".sfb", ".sfo", ".bin", ".self", ".elf"),
+        aliases=("PS3", "PlayStation 3", "Sony PlayStation 3"),
+    ),
+    GameSystemSpec(
+        code="xbox", name="Microsoft Xbox", media_kind=MEDIA_DISC, dat_source=DAT_REDUMP,
+        dat_headers=("Microsoft - Xbox",), extensions=(".iso", ".xiso", ".chd", ".bin"),
+        aliases=("Xbox", "Original Xbox", "Microsoft Xbox", "original-xbox", "microsoft-xbox"),
+    ),
+    GameSystemSpec(
+        code="xbox360", name="Microsoft Xbox 360", media_kind=MEDIA_DISC, dat_source=DAT_REDUMP,
+        dat_headers=("Microsoft - Xbox 360",), extensions=(".iso", ".xex", ".zar", ".xcp"),
+        aliases=("Xbox 360", "Xbox360", "Microsoft Xbox 360", "X360"),
     ),
     GameSystemSpec(
         code="ps2",
