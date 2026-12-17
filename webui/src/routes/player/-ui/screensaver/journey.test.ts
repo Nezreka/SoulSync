@@ -25,8 +25,8 @@ import {
   trafficGroup,
   trailerLength,
   routeVehicle,
-  roomLife,
-  hotelRoomLife,
+  facadeRoomLife,
+  windowTrack,
   lampPower,
   breeze,
   solarHour,
@@ -114,7 +114,7 @@ it('clears the viaduct before dispatching the next express', () => {
 
 it('leaves rooms steady between switches and limits dips to isolated lamps', () => {
   for (let key = 0; key < 30; key++) {
-    const phases = Array.from({ length: 120 }, (_, t) => roomLife(t, key).light);
+    const phases = Array.from({ length: 140 }, (_, t) => facadeRoomLife(t, key, 0, 10).light);
     expect(phases).toContain(1);
     expect(phases).toContain(0);
     expect(phases.filter((v) => v > 0 && v < 1).length).toBeLessThan(7);
@@ -569,10 +569,10 @@ it('turns the harbor gulls as soon as the camera overtakes them', () => {
   }
 });
 
-it('staggers the ten hotel lights through a full web cycle and the TV loop seam', () => {
+it('staggers ten room lights through a full web cycle and the TV loop seam', () => {
   for (const key of [0, 2383, 41134]) {
     const lights = (t: number, frame?: number) =>
-      Array.from({ length: 10 }, (_, i) => hotelRoomLife(t, key, i, frame).light);
+      Array.from({ length: 10 }, (_, i) => facadeRoomLife(t, key, i, 10, frame).light);
     let previous = lights(0);
     const changes = previous.map(() => 0);
     for (let tick = 1; tick <= 1400; tick++) {
@@ -588,6 +588,47 @@ it('staggers the ten hotel lights through a full web cycle and the TV loop seam'
       const a = lights(0, frame);
       const b = lights(0, (frame + 1) % 8);
       expect(a.filter((v, i) => v !== b[i])).toHaveLength(1);
+    }
+  }
+});
+
+it('never switches a bank of windows on a TV frame, including the rewind', () => {
+  for (let count = 1; count <= 96; count++) {
+    const lights = (frame: number) =>
+      Array.from({ length: count }, (_, i) => facadeRoomLife(0, 73, i, count, frame).light);
+    for (let n = 0; n < 8; n++) {
+      const next = lights((n + 1) % 8);
+      expect(lights(n).filter((v, i) => v !== next[i]).length).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
+it('separates neighboring facades on the same street, including the TV loop seam', () => {
+  for (const street of [
+    ['palace', 'shops'],
+    ['palace', 'corner'],
+    ['homes', 'estate', 'porches'],
+    ['barn', 'estate', 'orchard'],
+  ]) {
+    const lights = (t: number, frame?: number) =>
+      street.flatMap((name, j) => {
+        const track = windowTrack(name, street[0] === 'barn' ? j : j * 1440);
+        return Array.from(
+          { length: 10 },
+          (_, i) => facadeRoomLife(t, 75 + j, i, 10, frame, track).light,
+        );
+      });
+    let prev = lights(0, 7);
+    for (let n = 0; n < 8; n++) {
+      const next = lights(0, n);
+      expect(next.filter((v, i) => v !== prev[i])).toHaveLength(1);
+      prev = next;
+    }
+    prev = lights(0);
+    for (let n = 1; n <= 1400; n++) {
+      const next = lights(n / 10);
+      expect(next.filter((v, i) => v !== prev[i]).length).toBeLessThanOrEqual(1);
+      prev = next;
     }
   }
 });
