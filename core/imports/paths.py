@@ -1033,6 +1033,44 @@ def _apply_artist_facts(template: str, album_artist: str, track_artist: str, con
     return result
 
 
+def medium_count(media: Any) -> Optional[int]:
+    """the release's media: real entries of its per-disc list (None is a skipped disc)."""
+    if not isinstance(media, (list, tuple)):
+        return None
+    return sum(1 for m in media if m is not None) or None
+
+
+def is_multi_disc(media: Any, total_discs: Any, disc_number: Any) -> bool:
+    """lidarr's rule: the medium count decides; without one, #981 (2+ discs, or disc 2+)."""
+    count = medium_count(media)
+    if count is not None:
+        return count > 1
+    return _coerce_int(total_discs, 1) > 1 or _coerce_int(disc_number, 1) > 1
+
+
+def media_value(media: Any, media_tag: Any, total_discs: Any, disc_number: Any) -> str:
+    """$media, uncleaned: empty on one disc, else the disc's format, the MEDIA tag or "Unknown"."""
+    if not is_multi_disc(media, total_discs, disc_number):
+        return ""
+    disc = _coerce_int(disc_number, 1)
+    if isinstance(media, (list, tuple)) and disc <= len(media):
+        value = str(media[disc - 1] or "").strip()
+        if value:
+            return value
+    return str(media_tag or "").strip() or "Unknown"
+
+
+def _media_list(value: Any) -> list:
+    """per-disc formats as str (None for a skipped disc), [] when there are none."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    # an album context can be a source's raw payload, where "media" is a list of
+    # medium dicts (musicbrainz) and not formats: ignore it, don't count it as discs
+    if any(isinstance(m, (dict, list, tuple)) for m in value):
+        return []
+    return [None if m is None else str(m or "").strip() for m in value]
+
+
 # while the template's own text is tidied, each value is held as one private-use
 # character, so the tidy can't reach into it ("-27" keeps its dash)
 _HELD_BASE = 0xF0000
@@ -1119,9 +1157,15 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
     # Empty output collapses gracefully via the trailing dash cleanup
     # regex below, so single-disc albums don't end up with "CD01" literal
     # in every name.
-    _total_discs = _coerce_int(clean_context.get("total_discs", 1), 1)
+    _medium_count = medium_count(context.get("media"))
+    _total_discs = (_medium_count if _medium_count is not None
+                    else _coerce_int(clean_context.get("total_discs", 1), 1))
     _disc_number = _coerce_int(clean_context.get("disc_number", 1), 1)
+    _multi_disc = is_multi_disc(context.get("media"), _total_discs, _disc_number)
     cdnum_value = f"CD{_disc_number:02d}" if _total_discs > 1 else ""
+    _media_raw = media_value(context.get("media"), context.get("media_tag"),
+                             _total_discs, _disc_number)
+    media_value_clean = clean_value(_media_raw) if _media_raw else ""
     _track_number = clean_context.get("track_number", 1)
     track_value = (
         "00" if type(_track_number) is int and _track_number == 0
@@ -1173,8 +1217,8 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
         "cdnum": cdnum_value,
         # #981: ${disc}/${discnum} vanish on single-disc albums, matching ${cdnum}
         # (a track on disc 2+ still shows even if total_discs wasn't populated).
-        "disc": (str(_disc_number) if (_total_discs > 1 or _disc_number > 1) else ""),
-        "discnum": (str(_disc_number) if (_total_discs > 1 or _disc_number > 1) else ""),
+        "disc": (str(_disc_number) if _multi_disc else ""),
+        "discnum": (str(_disc_number) if _multi_disc else ""),
         "discalways": f"{_disc_number:02d}",
         "discnumalways": str(_disc_number),
         "year": str(clean_context.get("year", "")),
@@ -1188,6 +1232,8 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
         # when the source didn't provide one; the folder cleanup below
         # drops the empty segment like any other unset variable.
         "label": clean_context.get("label", ""),
+        # the disc's medium format; vanishes on a single-disc album like $disc
+        "media": media_value_clean,
     }
     for var_name, val in bracket_map.items():
         result = held.fill(result, "${" + var_name + "}", val)
@@ -1202,6 +1248,8 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
 
     result = held.fill(result, "$disambiguation", clean_context.get("disambiguation", ""))
     result = held.fill(result, "$label", clean_context.get("label", ""))
+    # no other variable starts with $media or is a prefix of it
+    result = held.fill(result, "$media", media_value_clean)
     # $albumartisttheletter, $albumartistthe and $albumartistletter must
     # replace before $albumartist (longest-prefix-first)
     if uses_the:
@@ -1352,6 +1400,13 @@ def template_uses_disc_variable(template: str) -> bool:
                for token in ("$disc", "$cdnum", "${disc", "${cdnum"))
 
 
+def template_uses_disc_family(template: str) -> bool:
+    """the disc variables or ``$media``: all vanish on one disc, with a dangling label.
+    ``$media`` alone doesn't place the disc, so it keeps the automatic disc folder."""
+    return template_uses_disc_variable(template) or any(
+        token in (template or "") for token in ("$media", "${media"))
+
+
 def auto_disc_folder(template: str, total_discs: int, disc_number: int, disc_label: str) -> str:
     """the "Disc 2" folder added under a multi-disc album, or "" when the album
     has one disc, automatic disc folders are off, or the template places the disc itself."""
@@ -1364,12 +1419,13 @@ def template_keeps_discs_in_one_folder(template: str) -> bool:
     """Do all discs of an album share one folder under ``template``?
 
     True when the disc is placed in the file name and in no folder segment, so
-    neither a "$disc" folder nor the auto "Disc N" folder splits the album.
+    neither a "$disc" folder nor the auto "Disc N" folder splits the album. A
+    ``$media`` folder splits discs of different formats.
     Asked of the RAW template, like ``template_uses_disc_variable``.
     """
     parts = (template or "").replace("\\", "/").split("/")
     return (template_uses_disc_variable(parts[-1])
-            and not any(template_uses_disc_variable(p) for p in parts[:-1]))
+            and not any(template_uses_disc_family(p) for p in parts[:-1]))
 
 
 def looks_like_disc_folder(folder: str, disc_label: str = "Disc") -> bool:
@@ -1475,9 +1531,10 @@ def _split_rendered_path(full_path: str, context: dict, held: _HeldValues,
     # #981: $disc/$discnum are empty on single-disc albums, same as $cdnum — a
     # single-disc album shouldn't stamp "01-" on every filename. Multi-disc is
     # either 2+ total discs OR a track that's itself on disc 2+ (so a known disc-3
-    # track still shows even if total_discs wasn't populated). The leading-dash
-    # cleanup below drops the orphaned separator (e.g. "$disc-$track" -> "$track").
-    _multi_disc = _coerce_int(context.get("total_discs", 1), 1) > 1 or disc_number > 1
+    # track still shows even if total_discs wasn't populated); a per-disc media
+    # list's medium count overrides both. The leading-dash cleanup below drops
+    # the orphaned separator (e.g. "$disc-$track" -> "$track").
+    _multi_disc = is_multi_disc(context.get("media"), context.get("total_discs", 1), disc_number)
     disc_value = f"{disc_number:02d}" if _multi_disc else ""
     disc_value_raw = str(disc_number) if _multi_disc else ""
 
@@ -1512,7 +1569,7 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
         # #1536: same for the recording's disambiguation on the filename.
         template = with_track_disambiguation(
             template, context.get("track_disambiguation", ""), context.get("title", ""))
-    _template_has_disc = template_uses_disc_variable(template)
+    _template_has_disc = template_uses_disc_family(template)
     template = _folder_quality_template(template)
     # the naming modes, read once for the values, the folders and the name
     modes = _naming_modes()
@@ -1617,7 +1674,7 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
         # #1536: same for the recording's disambiguation on the filename.
         template = with_track_disambiguation(
             template, context.get("track_disambiguation", ""), context.get("title", ""))
-    _template_has_disc = template_uses_disc_variable(template)
+    _template_has_disc = template_uses_disc_family(template)
     template = _folder_quality_template(template)
     # the naming modes, read once for the values, the folders and the name
     modes = _naming_modes()
@@ -2130,6 +2187,9 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             # Record label for $label (MusicBrainz label-info; empty when
             # the source didn't provide one).
             "label": str((album_context or {}).get("label") or "").strip(),
+            # $media: per-disc formats, and the file's MEDIA tag as fallback
+            "media": _media_list((album_context or {}).get("media")),
+            "media_tag": str((album_context or {}).get("media_tag") or "").strip(),
             # #1860: $explicit / $contentrating
             "explicit": (track_info or {}).get("explicit"),
             "album_explicit": resolve_album_explicit(album_context, track_info),
@@ -2153,8 +2213,12 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             album_context.get("total_discs_declared")) if album_context else False
         total_discs = _coerce_int(
             album_context.get("total_discs") if album_context else None, 1)
+        # the medium count decides, as in lidarr: one medium numbered 3 is one disc
+        _medium_count = medium_count(template_context["media"])
 
-        if total_discs <= 1 and album_context and album_context.get("id"):
+        if _medium_count is not None:
+            total_discs = _medium_count
+        elif total_discs <= 1 and album_context and album_context.get("id"):
             if disc_number > 1:
                 # A track that is itself on disc 2+ proves the release is
                 # multi-disc whatever the caller said.
@@ -2223,7 +2287,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         # compute "destination == current location" and no-op (the template-change
         # complaint from TheHomeGuy).
         reuse_folder = None
-        _multi_disc_album = total_discs > 1 or disc_number > 1
+        _multi_disc_album = is_multi_disc(template_context["media"], total_discs, disc_number)
         # only when the disc really renders: $cdnum/$disc are empty for an
         # album that resolved to one disc, so a stray disc 2 keeps the skip.
         _discs_share_one_folder = (
@@ -2364,10 +2428,14 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
     # 4-track maxi single). on a customized single template every one of them
     # was numbered 01. a lone track with no release behind it is still 1
     _single_track_number = _single_disc_number = _single_total_discs = 1
+    _single_media: list = []
     if _single_template_override:
         _single_track_number = _coerce_int(album_info.get("track_number", 1), 1)
         _single_disc_number = _coerce_int(album_info.get("disc_number", 1), 1)
-        _single_total_discs = max(
+        # the release's medium count decides when its per-disc list is known
+        _single_media = _media_list((_album_ctx or {}).get("media"))
+        _single_count = medium_count(_single_media)
+        _single_total_discs = _single_count if _single_count is not None else max(
             _single_disc_number,
             _coerce_int((_album_ctx or {}).get("total_discs"), 1))
 
@@ -2379,6 +2447,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         "track_number": _single_track_number,
         "disc_number": _single_disc_number,
         "total_discs": _single_total_discs,
+        "media": _single_media,
         "year": year,
         "quality": context.get("_audio_quality", ""),
         "albumtype": album_type_display,

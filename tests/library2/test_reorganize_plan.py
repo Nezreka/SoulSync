@@ -795,3 +795,45 @@ def test_files_are_not_opened_when_no_template_uses_quality(imported_conn, monke
         imported_conn, monkeypatch, tmp_path, "$albumartist/$album/$track - $title")
     assert asked == []
     assert os.path.basename(plan["tracks"][0]["new_path_abs"]) == "01 - Hard As a Rock.flac"
+
+
+# ── disc folders of an album whose tracks no edition places ─────────────────
+
+@pytest.mark.parametrize(("template", "media", "expected"), [
+    # an unplaced track's disc was blanked: the album planned as one disc, disc 1 moved out
+    ("$albumartist/$album/$track - $title", [],
+     ["Drake/Views/Disc 1/01 - Side A.flac", "Drake/Views/Disc 2/01 - Side B.flac"]),
+    ("$albumartist/$album/$media $disc/$track - $title", ["CD", "Vinyl"],
+     ["Drake/Views/CD 01/01 - Side A.flac", "Drake/Views/Vinyl 02/01 - Side B.flac"]),
+    # a per-disc entry renders at its own disc, not its place in the list
+    ("$albumartist/$album/$media $disc/$track - $title",
+     [{"format": "Vinyl", "disc": 2}, {"format": "CD", "disc": 1}],
+     ["Drake/Views/CD 01/01 - Side A.flac", "Drake/Views/Vinyl 02/01 - Side B.flac"]),
+], ids=["disc_folders", "media_and_disc", "media_stored_per_disc"])
+def test_unbound_tracks_keep_their_disc_folders(
+        imported_conn, monkeypatch, tmp_path, template, media, expected):
+    from core.imports import paths
+
+    _, album_id, _ = _seed(imported_conn, tracks=(("Side A", 1, 1), ("Side B", 1, 2)))
+    imported_conn.execute(
+        "INSERT INTO lib2_release_editions(release_group_id, is_default, media) VALUES(?,1,?)",
+        (album_id, json.dumps(media)))
+    monkeypatch.setattr(paths, "_get_config_manager", lambda: _Cfg({
+        "file_organization.templates": {"album_path": template},
+        "file_organization.enabled": True,
+        "soulseek.transfer_path": str(tmp_path),
+    }))
+    plan = _plan(imported_conn, album_id, paths.build_final_path_for_track, transfer_dir=str(tmp_path))
+
+    assert [os.path.relpath(t["new_path_abs"], str(tmp_path)).replace(os.sep, "/")
+            for t in plan["tracks"]] == expected
+
+
+def test_media_by_disc_fills_gaps_and_falls_back_to_list_order():
+    by_disc = reorganize_plan._media_by_disc
+
+    assert by_disc([{"format": "CD", "disc": 3}, {"format": "Vinyl", "disc": 1}]) == ["Vinyl", None, "CD"]
+    assert by_disc([{"format": "CD"}, {"format": "Vinyl", "disc": "x"}]) == ["CD", "Vinyl"]
+    assert by_disc([{"format": "", "disc": 1}, {"format": "Vinyl", "disc": 2}]) == ["", "Vinyl"]
+    assert by_disc(["CD", "Digital Media"]) == ["CD", "Digital Media"]
+    assert by_disc([]) == [] and by_disc(None) == []

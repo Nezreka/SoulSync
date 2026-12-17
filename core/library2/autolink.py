@@ -594,6 +594,28 @@ def _adopt_release_mbid(conn, album_id: int, release_mbid: str) -> None:
     _adopt_external_id(conn, "lib2_albums", int(album_id), "musicbrainz", release_mbid)
 
 
+def _record_release_media(conn, album_id: Any, context: Dict[str, Any]) -> None:
+    """the tagged release's per-disc formats, on the album's default edition when that
+    edition names the same release or none (tagging doesn't follow the album's pin)."""
+    formats = context.get("_release_media") if isinstance(context, dict) else None
+    if not album_id or not isinstance(formats, list) or not formats:
+        return
+    try:
+        from core.library2.edition_retag import edition_media
+        from core.library2.editions import default_edition_id
+        edition_id = default_edition_id(conn, int(album_id))
+        if edition_id is None:
+            return
+        stored = json.dumps(edition_media(formats))
+        tagged = str((context.get("_embedded_id_tags") or {}).get("MUSICBRAINZ_RELEASE_ID") or "").strip()
+        conn.execute(
+            "UPDATE lib2_release_editions SET media=?, updated_at=CURRENT_TIMESTAMP"
+            " WHERE id=? AND media IS NOT ? AND COALESCE(musicbrainz_id, '') IN ('', ?)",
+            (stored, edition_id, stored, tagged))
+    except Exception as exc:  # noqa: BLE001 - bookkeeping must not fail an import
+        logger.debug("release media not recorded for album %s: %s", album_id, exc)
+
+
 def _fill_track_length(conn, track_id: int, file_path: str) -> None:
     """Give a track with no length its file's (milliseconds). Never replaces one."""
     try:
@@ -1276,6 +1298,7 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
                 # how this download filed the release, for a later reorganize
                 from core.library2.reorganize_plan import record_filed_release
                 record_filed_release(conn, album_id, context)
+                _record_release_media(conn, album_id, context)
             elif fallback.get("isrc"):
                 # identified from its own tags (the standalone full refresh,
                 # a simple download): its isrc comes along (#1921)

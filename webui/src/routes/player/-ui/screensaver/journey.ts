@@ -11,6 +11,7 @@ import {
   herd,
   lookout,
   neighbors,
+  sidewalkMotion,
   streak,
   watermill,
 } from './city-life';
@@ -1026,7 +1027,9 @@ export class Journey {
     c.lineCap = 'round';
     c.lineJoin = 'round';
     const walk = (this.time * speed) / (size * 6.6) + i;
-    const step = 7.2 * Math.sin(walk);
+    // During stance the planted foot moves back exactly as fast as the body
+    // advances. The opposite foot lifts on its forward stroke.
+    const step = 6.6 * Math.asin(Math.sin(walk));
     const hip = -18 - 1.6 * Math.cos(walk) ** 2;
     x = 0;
     y = hip + 18;
@@ -2444,15 +2447,19 @@ export class Journey {
     c.scale(side, 1);
     const long = (side === 1) === beacon;
     for (const far of [true, false]) {
-      const width = far ? (long ? 1950 : 1620) : long ? 1240 : 1030;
+      const span = far ? (long ? 1950 : 1620) : long ? 1240 : 1030;
       // Let the tips pass at different depths while the hidden roots
       // stay beneath the headland. Reflections share the same transform.
       const distance = (w / 2 - origin) * side - (far ? 900 : 420);
-      const left = far
+      const start = far
         ? -545 + 300 * Math.tanh(distance / 640)
         : -620 + 142 * Math.tanh(distance / 720);
+      // Keep the inland edge behind the cabin hill even at maximum parallax.
+      // Preserve the offshore tip and its travel so the channel stays open.
+      const left = Math.max(start, far ? -440 : -495);
+      const width = span + start - left;
       const y = far ? 648 : 706;
-      const height = width * (far ? 0.139 : 0.204);
+      const height = span * (far ? 0.139 : 0.204);
       c.globalAlpha = 1;
       c.drawImage(img, 0, 100, 2172, 438, left, y - height, width, height);
       this.illuminated('shore', img, [0, 100, 2172, 438], left, y - height, width, height, side);
@@ -3637,15 +3644,15 @@ export class Journey {
         if (this.weather === 'rain')
           this.wetReflection(x + 175, ['#ff639c', '#74ccff', '#ffb451'][mod(k, 3)]);
         const extent = mod(k, 18) === 3 ? 112 : 210;
-        const pace = 21 + hash(k + this.seed) * 13;
-        const walk = mod(this.time * pace + k * 75, 2 * extent);
-        const offset = walk < extent ? walk : 2 * extent - walk;
+        const pace = plan.speed + 8 + hash(k + this.seed) * 10;
+        const { offset, facing } = sidewalkMotion(this.time, k * 75, extent, pace);
         this.c.save();
         this.c.translate(x + 39 + offset, 0);
-        if (walk >= extent) this.c.scale(-1, 1);
+        this.c.scale(facing, 1);
         this.person(0, 962, k + this.seed, pace);
-        if (mod(k, 3) !== 1) this.person(-27, 965, k + this.seed + 97, pace);
-        if (d === 'downtown' && mod(k, 2) === 0) this.person(45, 959, k + this.seed + 173, pace);
+        if (mod(k, 3) !== 1) this.person(-27 * facing, 965, k + this.seed + 97, pace);
+        if (d === 'downtown' && mod(k, 2) === 0)
+          this.person(45 * facing, 959, k + this.seed + 173, pace);
         this.c.restore();
         const prop = ['sp-hotdog', 'sp-hydrant', 'sp-mailbox', 'sp-newsstand'][mod(k, 4)];
         if (d === 'downtown' && k % 3 === 0)

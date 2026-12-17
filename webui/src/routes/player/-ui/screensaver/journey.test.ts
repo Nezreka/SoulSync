@@ -3,7 +3,15 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { encounter, festivalTime, greenway, herd, streetCast } from './city-life';
+import {
+  encounter,
+  festivalTime,
+  greenway,
+  gullFacing,
+  herd,
+  sidewalkMotion,
+  streetCast,
+} from './city-life';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
@@ -537,5 +545,25 @@ it('keeps both clues apart and uses every curio before repeating', () => {
       seen.add(b.id);
     }
     expect(seen.size).toBe(plan.find.city.length);
+  }
+});
+
+it('faces pedestrians along their screen travel on both legs of a sidewalk', () => {
+  for (const extent of [112, 210, 415]) {
+    for (const pace of [plan.speed + 8, plan.speed + 18]) {
+      for (const phase of [extent / 2, extent * 1.5]) {
+        const a = sidewalkMotion(0, phase, extent, pace);
+        const b = sidewalkMotion(0.1, phase, extent, pace);
+        expect(Math.sign(b.offset - a.offset - plan.speed * 0.1)).toBe(a.facing);
+      }
+    }
+  }
+});
+
+it('turns the harbor gulls as soon as the camera overtakes them', () => {
+  for (let n = 0; n < 64; n++) {
+    const angle = (n * Math.PI) / 32;
+    const x = (t: number) => 490 * Math.sin(angle + t * 0.14) - t * plan.speed;
+    expect(gullFacing(angle)).toBe(Math.sign(x(0.01) - x(-0.01)));
   }
 });

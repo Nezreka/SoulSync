@@ -245,13 +245,17 @@ function Variables() {
 
 const ALBUM_MORE = (
   <>
-    <code>$disc</code> (01), <code>$discnum</code> (1) and <code>$cdnum</code> (CD01) only appear on
-    a multi-disc album, so a single-disc album isn&apos;t stamped 01- on every file;{' '}
-    <code>$discalways</code> and <code>$discnumalways</code> appear on every album. They work in a
-    folder as well as the file name: <code>$albumartist/$album/Disc $discnum/$track - $title</code>{' '}
-    gives a disc folder only where there is more than one disc, and replaces the automatic disc
-    folder from Multi-disc folder label. <code>$quality</code> works in a folder too, where it is
-    the album&apos;s quality so one album stays in one folder. <code>$disambiguation</code> is the
+    <code>$disc</code> (01), <code>$discnum</code> (1), <code>$cdnum</code> (CD01) and{' '}
+    <code>$media</code> (the disc&apos;s format from MusicBrainz, like CD, Digital Media or 12&quot;
+    Vinyl, else Unknown) only appear on a multi-disc album, so a single-disc album isn&apos;t
+    stamped 01- on every file; with <code>$media</code> in the template, the release&apos;s number
+    of discs decides when it is known. <code>$discalways</code> and <code>$discnumalways</code>{' '}
+    appear on every album. They work in a folder as well as the file name:{' '}
+    <code>$albumartist/$album/Disc $discnum/$track - $title</code> gives a disc folder only where
+    there is more than one disc, and replaces the automatic disc folder from Multi-disc folder
+    label. Lidarr&apos;s multi-disc folder <code>{'{Medium Format} {medium:00}'}</code> is{' '}
+    <code>$media $disc</code> (CD 01). <code>$quality</code> works in a folder too, where it is the
+    album&apos;s quality so one album stays in one folder. <code>$disambiguation</code> is the
     release&apos;s edition note (like &ldquo;baby punk version&rdquo;) and{' '}
     <code>$track_disambiguation</code> the recording&apos;s version note (like
     &ldquo;acoustic&rdquo;); each is added on its own when the template leaves it out, unless
@@ -552,7 +556,8 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
           more={
             <>
               Ignored when your template places the disc itself with <code>$disc</code>,{' '}
-              <code>$discnum</code> or <code>$cdnum</code>: the template wins.
+              <code>$discnum</code> or <code>$cdnum</code>: the template wins. <code>$media</code>{' '}
+              alone doesn&apos;t count, since two CDs share one format.
             </>
           }
         >
