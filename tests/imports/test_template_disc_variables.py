@@ -275,6 +275,9 @@ def _album_path(tmp_path, media=None, disc_number=3):
     (AUTO_DISC, False, ONE_MEDIUM_NUMBERED_3, 3, ["Artist", "Artist - (2012) Album", "05 - Missing.flac"]),
     (AUTO_DISC, False, None, 3, ["Artist", "Artist - (2012) Album", "Disc 3", "05 - Missing.flac"]),
     (AUTO_DISC, False, [], 3, ["Artist", "Artist - (2012) Album", "Disc 3", "05 - Missing.flac"]),
+    # a source's raw release in the album context: its medium dicts aren't formats, so no count
+    (AUTO_DISC, False, [{"position": 3, "format": "CD", "tracks": []}], 3,
+     ["Artist", "Artist - (2012) Album", "Disc 3", "05 - Missing.flac"]),
     (AUTO_DISC, False, TWO_MEDIA, 1, ["Artist", "Artist - (2012) Album", "Disc 1", "05 - Missing.flac"]),
     # the album's existing folder is reused, but not for a multi-disc track
     (AUTO_DISC, True, ONE_MEDIUM_NUMBERED_3, 3, ["Artist", "Artist - (1995) Album", "05 - Missing.flac"]),

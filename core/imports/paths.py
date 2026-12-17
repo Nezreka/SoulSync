@@ -1064,6 +1064,10 @@ def _media_list(value: Any) -> list:
     """per-disc formats as str (None for a skipped disc), [] when there are none."""
     if not isinstance(value, (list, tuple)):
         return []
+    # an album context can be a source's raw payload, where "media" is a list of
+    # medium dicts (musicbrainz) and not formats: ignore it, don't count it as discs
+    if any(isinstance(m, (dict, list, tuple)) for m in value):
+        return []
     return [None if m is None else str(m or "").strip() for m in value]
 
 
