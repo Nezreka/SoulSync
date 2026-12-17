@@ -416,8 +416,11 @@ def test_requeue_orphaned_youtube_recovers_only_dead_downloads():
                  "import_phase": "merging"},
             ]
 
-        def update_video_download(self, dl_id, **kw):
-            updates.append((dl_id, kw))
+        def requeue_stale_youtube_download(self, dl_id, lease_seconds):
+            # the stale check itself is the DB's (tests/video/test_youtube_download_collisions.py)
+            assert lease_seconds == ytd._LEASE_S
+            updates.append((dl_id, "requeued"))
+            return True
 
     ytd._active_worker_ids.clear()
     ytd._active_worker_ids.add(2)                      # id 2 has a live worker
@@ -426,8 +429,7 @@ def test_requeue_orphaned_youtube_recovers_only_dead_downloads():
     finally:
         ytd._active_worker_ids.clear()
     assert n == 2                                       # the 'downloading' orphan + the 'importing' one
-    patch = {"status": "queued", "progress": 0, "import_phase": None, "import_progress": 0}
-    assert updates == [(1, patch), (5, patch)]          # phase cleared on both
+    assert updates == [(1, "requeued"), (5, "requeued")]
 
 
 def test_recover_and_pump_requeues_orphans_then_fills_free_slots():
@@ -443,8 +445,15 @@ def test_recover_and_pump_requeues_orphans_then_fills_free_slots():
         def get_active_video_downloads(self):
             return [{"id": 9, "source": "youtube", "status": "importing", "import_phase": "merging"}]
 
-        def update_video_download(self, dl_id, **kw):
-            updates.append((dl_id, kw))
+        def requeue_stale_youtube_download(self, dl_id, lease_seconds):
+            updates.append(dl_id)
+            return True
+
+        def collapse_duplicate_youtube_rows(self):
+            return 0
+
+        def youtube_rows_to_retry_after_fix(self):
+            return []
 
         def count_active_youtube_downloads(self):
             return self.active
@@ -478,8 +487,11 @@ def test_recover_and_pump_no_free_slots_starts_nothing():
         def get_active_video_downloads(self):
             return []                                   # nothing to re-adopt
 
-        def update_video_download(self, dl_id, **kw):
-            pass
+        def collapse_duplicate_youtube_rows(self):
+            return 0
+
+        def youtube_rows_to_retry_after_fix(self):
+            return []
 
         def count_active_youtube_downloads(self):
             return 3                                    # full
@@ -679,7 +691,8 @@ def test_channel_art_lands_BEFORE_the_video_moves_in(tmp_path, monkeypatch):
         sidecars=lambda *a, **k: None,
         channel_assets=lambda fin, flds, stg: eca(
             fin, flds, stg, lambda cid: {"avatar_url": "http://a/av.jpg"}),
-        now=lambda: "t")
+        now=lambda: "t",
+        verify=lambda *a, **k: None)   # a one-byte stand-in, not a real mp4
     assert res["status"] == "completed"
     assert seen["poster_at_move"] is True
     assert seen["season_at_move"] is True

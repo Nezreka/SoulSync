@@ -377,9 +377,11 @@ def _default_enqueue_alternate(video: Dict[str, Any], best: Dict[str, Any],
     ensure_started(get_video_db)
     return {"ok": True, "error": None}
 
-def _default_enqueue(video: Dict[str, Any], root: str) -> Any:
-    """Create a QUEUED download row (no thread spawned here — the pump starts it). Returns
-    the row id."""
+def _default_enqueue(video: Dict[str, Any], root: str,
+                     extra_ctx: Optional[Dict[str, Any]] = None) -> Any:
+    """Queue the video (no thread spawned here — the pump starts it). Returns the row id.
+    One row per video: a live row is returned as is and a failed one is taken back to
+    'queued' (``enqueue_youtube_download``), instead of a new row per retry."""
     import json
     from api.video import get_video_db
     from core.video import disk_guard, organization
@@ -392,7 +394,9 @@ def _default_enqueue(video: Dict[str, Any], root: str) -> Any:
         return None
     ctx = enqueue_ctx(video, db.get_youtube_source_settings(video.get("channel_id")))
     ctx["server_source"] = resolve_video_server()
-    return db.add_video_download({
+    if extra_ctx:
+        ctx.update(extra_ctx)   # e.g. the broken-files job's replace_path
+    return db.enqueue_youtube_download({
         "kind": "youtube", "source": "youtube", "media_source": "youtube",
         "title": video.get("video_title") or video.get("channel_title"),
         "media_id": video.get("video_id"), "target_dir": root, "status": "queued",

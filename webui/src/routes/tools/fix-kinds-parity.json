@@ -899,6 +899,17 @@
     },
     {
       "side": "video",
+      "type": "youtube_broken_file",
+      "fixable": true,
+      "destructive": false,
+      "acquires": true,
+      "moves_files": false,
+      "writes_tags": false,
+      "needs_decision": false,
+      "safe": false
+    },
+    {
+      "side": "video",
       "type": "youtube_ghost",
       "fixable": true,
       "destructive": false,

@@ -699,6 +699,7 @@ ACTIONS: list[dict] = [
                       {"value": "duplicate_movies", "label": "Duplicates"},
                       {"value": "wishlist_audit", "label": "Wishlist Audit"},
                       {"value": "youtube_ghosts", "label": "YouTube Ghost Files"},
+                      {"value": "youtube_broken_files", "label": "YouTube Broken Files"},
                       {"value": "watched_cleanup", "label": "Watched Cleanup"},
                       {"value": "shelf_life", "label": "Shelf Life"},
                       {"value": "naming_conformance", "label": "Naming Conformance"},

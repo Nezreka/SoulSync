@@ -17,6 +17,7 @@ _JOB_MODULES = [
     "duplicate_movies",
     "wishlist_audit",
     "youtube_ghosts",
+    "youtube_broken_files",
     "watched_cleanup",
     "shelf_life",
     "leaving_soon_job",

@@ -80,6 +80,12 @@ VIDEO_FINDING_TYPE_META = {
         "confirm": "They're marked deleted and won't be downloaded again. Files are "
                    "never touched.",
     },
+    "youtube_broken_file": {
+        "label": "YouTube Broken Files", "verb": "Download Again", "acquires": True,
+        "blurb": "Downloaded YouTube videos whose file is damaged and won't play.",
+        "confirm": "Each one downloads again. The damaged file stays until the new one "
+                   "has downloaded and checked out, then it is replaced.",
+    },
     "youtube_mass_missing": {
         "label": "Most YouTube Files Missing", "verb": "Flag Individually",
         "blurb": "Most of the YouTube ledger vanished at once. A drive is often down.",
@@ -146,6 +152,7 @@ VIDEO_JOB_CATEGORIES = {
     "leaving_soon": "Files & storage",
     "orphaned_downloads": "Files & storage",
     "youtube_ghosts": "Files & storage",
+    "youtube_broken_files": "Files & storage",
     "quality_upgrade": "Quality",
     "missing_subtitles": "Quality",
     "missing_episodes": "Collection gaps",

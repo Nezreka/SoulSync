@@ -105,10 +105,16 @@ def _youtube_health_check(db, settings: dict) -> dict:
         bits.append("disk: probe failed")
 
     try:
-        from core.youtube_errors import failure_summary
+        from core.youtube_errors import POSTPROCESS, classify, failure_summary
         errors = db.youtube_recent_failure_errors(days=3) or []
         if errors:
-            summary = failure_summary(errors)
+            # only blame ffmpeg when ffmpeg is actually missing or broken: a
+            # failed merge with a working ffmpeg was two downloads colliding
+            ffmpeg_ok = None
+            if any(classify(e) == POSTPROCESS for e in errors):
+                from core.ffmpeg_probe import ffmpeg_works
+                ffmpeg_ok = ffmpeg_works()
+            summary = failure_summary(errors, ffmpeg_ok=ffmpeg_ok)
             top = str(summary["dominant"]).replace("_", " ")
             # A download that SUCCEEDED after the last failure settles the question:
             # whatever it was, it is over. Reporting it as a live fault is how a

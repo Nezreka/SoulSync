@@ -3970,23 +3970,226 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    # A YouTube row is LIVE while it waits or runs; everything else is final.
+    _YT_LIVE = ("queued", "downloading", "importing", "searching")
+    # Final rows a new grab of the same video takes over instead of adding one
+    # more. 'completed' is never reused: it is the record of a landed file.
+    _YT_REUSABLE = ("failed", "import_failed", "cancelled")
+
     def claim_next_youtube_queued(self) -> dict | None:
         """Atomically take the oldest QUEUED YouTube download and flip it to
-        'downloading', returning the row (or None if none are queued). The
-        ``WHERE status='queued'`` guard makes the claim race-safe — two workers finishing
-        at once can't grab the same row."""
+        'downloading', returning the row (or None if none can be claimed).
+
+        Race-safe across threads AND processes: the flip is one conditional
+        UPDATE, so of two claimers only one gets rowcount 1. A queued row whose
+        video already has a download running (any process) is skipped by the
+        same statement, so two rows for one video never run at once: they wrote
+        the same file names and failed each other with WinError 32 and
+        "Conversion failed!" on Boulder's server (two SoulSync processes on one
+        database, Dec 17)."""
+        busy = ("NOT EXISTS (SELECT 1 FROM video_downloads a WHERE a.source='youtube' "
+                "AND a.media_id = q.media_id AND a.status IN ('downloading', 'importing') "
+                "AND a.id <> q.id)")
         conn = self._get_connection()
         try:
-            row = conn.execute(
-                "SELECT * FROM video_downloads WHERE source='youtube' AND status='queued' "
-                "ORDER BY id LIMIT 1").fetchone()
-            if not row:
-                return None
+            for _ in range(5):          # a lost race just means: look again
+                row = conn.execute(
+                    "SELECT q.id FROM video_downloads q WHERE q.source='youtube' "
+                    "AND q.status='queued' AND " + busy + " ORDER BY q.id LIMIT 1").fetchone()
+                if not row:
+                    return None
+                cur = conn.execute(
+                    "UPDATE video_downloads SET status='downloading', updated_at=datetime('now') "
+                    "WHERE id=? AND status='queued' AND id IN (SELECT q.id FROM video_downloads q "
+                    "WHERE q.id=? AND " + busy + ")", (row["id"], row["id"]))
+                conn.commit()
+                if cur.rowcount:
+                    got = conn.execute("SELECT * FROM video_downloads WHERE id=?",
+                                       (row["id"],)).fetchone()
+                    return dict(got) if got else None
+            return None
+        finally:
+            conn.close()
+
+    def touch_youtube_download(self, dl_id) -> bool:
+        """The running worker's heartbeat: bump ``updated_at`` while the row is in
+        flight. The orphan reaper only takes back rows whose heartbeat went
+        quiet, which is what makes it safe with more than one process."""
+        conn = self._get_connection()
+        try:
             cur = conn.execute(
-                "UPDATE video_downloads SET status='downloading', updated_at=datetime('now') "
-                "WHERE id=? AND status='queued'", (row["id"],))
+                "UPDATE video_downloads SET updated_at=datetime('now') WHERE id=? "
+                "AND status IN ('downloading', 'importing')", (int(dl_id),))
             conn.commit()
-            return dict(row) if cur.rowcount else None   # rowcount 0 = lost the race
+            return bool(cur.rowcount)
+        finally:
+            conn.close()
+
+    def requeue_stale_youtube_download(self, dl_id, lease_seconds: int) -> bool:
+        """Put an in-flight YouTube row back to 'queued' ONLY if nothing has
+        touched it for ``lease_seconds``. One statement, so a heartbeat that
+        lands first wins and the row is left to its worker."""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE video_downloads SET status='queued', progress=0, import_phase=NULL, "
+                "import_progress=0, updated_at=datetime('now') "
+                "WHERE id=? AND source='youtube' AND status IN ('downloading', 'importing') "
+                "AND (updated_at IS NULL OR updated_at < datetime('now', ?))",
+                (int(dl_id), "-%d seconds" % max(1, int(lease_seconds))))
+            conn.commit()
+            return bool(cur.rowcount)
+        finally:
+            conn.close()
+
+    def enqueue_youtube_download(self, rec: dict) -> int:
+        """Queue a native YouTube download, ONE row per video.
+
+        * the video already has a live row (queued or running): return that id,
+          change nothing;
+        * it has a final failed/cancelled row: take the newest one back to
+          'queued' with this grab's fields, ``attempts`` + 1;
+        * otherwise insert a new row.
+
+        Each retry used to insert another row (one video had 10 failed rows),
+        and two live rows for one video ran side by side. The history table
+        keeps every attempt's outcome either way, so the strike count is
+        unchanged. Runs under BEGIN IMMEDIATE, so two enqueuers can't both
+        decide to insert."""
+        rec = dict(rec or {})
+        rec["status"] = "queued"
+        mid = str(rec.get("media_id") or "").strip()
+        if not mid or (rec.get("source") or "youtube") != "youtube":
+            return self.add_video_download(rec)
+        cols = [f for f in self._DL_FIELDS if f in rec]
+        live = ", ".join("'%s'" % x for x in self._YT_LIVE)
+        reusable = ", ".join("'%s'" % x for x in self._YT_REUSABLE)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT id FROM video_downloads WHERE source='youtube' AND media_id=? "
+                "AND status IN (" + live + ") ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
+            if row:
+                conn.commit()
+                return int(row["id"])
+            row = conn.execute(
+                "SELECT id FROM video_downloads WHERE source='youtube' AND media_id=? "
+                "AND status IN (" + reusable + ") ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
+            if row:
+                ucols = [c for c in cols if c != "attempts"]
+                sets = [c + " = ?" for c in ucols]
+                sets += ["attempts = COALESCE(attempts, 0) + 1", "error = NULL", "progress = 0",
+                         "completed_at = NULL", "dest_path = NULL", "import_phase = NULL",
+                         "import_progress = 0", "created_at = datetime('now')",
+                         "updated_at = datetime('now')"]
+                conn.execute("UPDATE video_downloads SET " + ", ".join(sets) + " WHERE id = ?",
+                             tuple(rec[c] for c in ucols) + (int(row["id"]),))
+                conn.commit()
+                return int(row["id"])
+            cur = conn.execute(
+                "INSERT INTO video_downloads (" + ", ".join(cols) + ") VALUES (" +
+                ", ".join("?" for _ in cols) + ")", tuple(rec[c] for c in cols))
+            conn.commit()
+            return int(cur.lastrowid)
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def collapse_duplicate_youtube_rows(self) -> int:
+        """Fold the duplicate rows the old enqueue left behind: per video, keep
+        one live-or-final row (a running one first, else the newest) and delete
+        the other queued/failed/cancelled ones. Running rows and 'completed'
+        rows are never touched (history lives in video_download_history and is
+        not read here). Idempotent. Returns how many rows went."""
+        spare = ", ".join("'%s'" % x for x in ("queued",) + self._YT_REUSABLE)
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            # a video with a running download needs no queued or failed spare
+            n = conn.execute(
+                "DELETE FROM video_downloads WHERE source='youtube' AND media_id IS NOT NULL "
+                "AND status IN (" + spare + ") AND EXISTS (SELECT 1 FROM video_downloads a "
+                "WHERE a.source='youtube' AND a.media_id = video_downloads.media_id "
+                "AND a.status IN ('downloading', 'importing'))").rowcount
+            # otherwise the newest spare stands for the video
+            n += conn.execute(
+                "DELETE FROM video_downloads WHERE source='youtube' AND media_id IS NOT NULL "
+                "AND status IN (" + spare + ") AND id < (SELECT MAX(k.id) FROM video_downloads k "
+                "WHERE k.source='youtube' AND k.media_id = video_downloads.media_id "
+                "AND k.status IN (" + spare + "))").rowcount
+            conn.commit()
+            return int(n or 0)
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def youtube_rows_to_retry_after_fix(self, days: int = 7) -> list:
+        """Failed native YouTube rows from the last ``days`` that are the newest
+        row for their video, whose video never landed, and that have not had the
+        one post-fix retry yet (``search_ctx.collision_retry``). The caller
+        decides from the error text which ones the collision bug caused."""
+        conn = self._get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM video_downloads d WHERE d.source='youtube' AND d.status='failed' "
+                "AND d.media_id IS NOT NULL "
+                "AND COALESCE(d.completed_at, d.updated_at) >= datetime('now', ?) "
+                "AND d.id = (SELECT MAX(k.id) FROM video_downloads k WHERE k.source='youtube' "
+                "AND k.media_id = d.media_id) "
+                "AND NOT EXISTS (SELECT 1 FROM video_download_history h WHERE h.source='youtube' "
+                "AND h.outcome='completed' AND h.media_id = d.media_id) "
+                "ORDER BY d.id", ("-%d days" % max(1, int(days)),)).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                try:
+                    ctx = json.loads(d.get("search_ctx") or "{}")
+                except (ValueError, TypeError):
+                    ctx = {}
+                if isinstance(ctx, dict) and ctx.get("collision_retry"):
+                    continue
+                out.append(d)
+            return out
+        finally:
+            conn.close()
+
+    def requeue_youtube_after_fix(self, dl_id) -> bool:
+        """The one automatic retry: failed → queued, stamped in search_ctx so it
+        never happens twice for the same row. Conditional on the row still
+        being failed, so two processes can't both take it."""
+        conn = self._get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT status, search_ctx FROM video_downloads WHERE id=?",
+                               (int(dl_id),)).fetchone()
+            if not row or row["status"] != "failed":
+                conn.commit()
+                return False
+            try:
+                ctx = json.loads(row["search_ctx"] or "{}")
+            except (ValueError, TypeError):
+                ctx = {}
+            ctx = ctx if isinstance(ctx, dict) else {}
+            if ctx.get("collision_retry"):
+                conn.commit()
+                return False
+            ctx["collision_retry"] = 1
+            cur = conn.execute(
+                "UPDATE video_downloads SET status='queued', error=NULL, progress=0, "
+                "completed_at=NULL, dest_path=NULL, import_phase=NULL, import_progress=0, "
+                "attempts=COALESCE(attempts, 0) + 1, search_ctx=?, created_at=datetime('now'), "
+                "updated_at=datetime('now') WHERE id=? AND status='failed'",
+                (json.dumps(ctx), int(dl_id)))
+            conn.commit()
+            return bool(cur.rowcount)
+        except BaseException:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
