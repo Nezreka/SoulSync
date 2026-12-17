@@ -493,11 +493,17 @@ def delete_named(db, profile_id: Any) -> bool:
 def load_for_item(db, item: Any) -> dict:
     """The profile for a drain/RSS/manual-search item dict — honors the
     ``quality_profile_id`` the wishlist queries annotate (COALESCEd from the
-    wishlist row and the library row), else Default."""
+    wishlist row and the library row), else its library's default, else its
+    kind's default (new movies use / new shows use), else Default.
+
+    the wishlist rows carry no ``kind``, so it's read from the row's shape the
+    way :func:`library_profile_for_item` does (``show_tmdb_id`` -> a show).
+    without that the kind's default never reached the drain, rss or search
+    now, though the cutoff check on landing used it."""
     pid = kind = None
     if isinstance(item, dict):
         pid = item.get("quality_profile_id")
-        kind = item.get("kind")
+        kind = item.get("kind") or ("movie" if item.get("show_tmdb_id") is None else "show")
         if not pid:
             # no profile of its own: its video library's default (#2029)
             pid = library_profile_for_item(db, item)

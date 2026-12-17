@@ -305,8 +305,9 @@ def _default_cutoff_rank() -> int:
 def per_item_cutoff(items: List[Dict[str, Any]], media_type: str) -> Optional[Callable[[Dict[str, Any]], int]]:
     """How the owned rows of one pass are judged: each by its own profile's
     cutoff (the profile it is searched under) when any row has a profile of
-    its own or any library of the kind has a default profile, else None, the
-    one global read. the drain, search now and rss sync all ask this.
+    its own, any library of the kind has a default profile or the kind has a
+    default (new movies use / new shows use), else None, the one global read.
+    the drain, search now and rss sync all ask this.
 
     it used to open only when some row in the pass had a profile, so an
     owned title whose library has a default profile was judged by Default's
@@ -316,8 +317,10 @@ def per_item_cutoff(items: List[Dict[str, Any]], media_type: str) -> Optional[Ca
     try:
         from api.video import get_video_db
         from core.video.libraries import list_libraries
+        from core.video.quality_profile import kind_default_id
+        db = get_video_db()
         kind = "movie" if media_type == "movie" else "show"
-        if any(lib["quality_profile_id"] for lib in list_libraries(get_video_db(), kind)):
+        if kind_default_id(db, kind) or any(lib["quality_profile_id"] for lib in list_libraries(db, kind)):
             return _cutoff_rank_for_item
     except Exception:   # noqa: BLE001 - libraries unreadable: the global read, as before
         logger.debug("library profiles unreadable for the cutoff", exc_info=True)
