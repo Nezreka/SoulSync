@@ -1,25 +1,19 @@
-**SoulSync 3.7.3 is out** :musical_note:
+**SoulSync 3.7.4 is out** :musical_note:
 
-**Tagging v2.** The full Picard field set, lyrics and the best cover in every format, per-field locks, a preview before any write and one-click undo, plus Tag Health and Make it perfect.
+**Games.** A third side: a games library with No-Intro and Redump verified ROMs, search, downloads, wishlist and requests. Games stream from your server through libretro cores to a browser or TV with a controller, co-op, handoff, Instant Resume and spectating, PS2 and GameCube included. Game mode pauses background work while someone plays, and live games show in Server Activity.
 
-**The music player.** Karaoke lyrics with translation, AutoMix with gapless albums and DJ mode, a quality chip, a 10-band EQ with AutoEQ presets, album rails and song radio on the web.
+**Soul City.** A screensaver for the player and TV apps with city, sea and voyage scenes. The city follows the seasons, and holidays run for two weeks around the day.
 
-**Paste a music link.** Spotify, Tidal, Qobuz, YouTube, Bandcamp and more, in any search box: play, wish or download it.
+**The player.** Hero previews on the TV home (your resume point, Previously or the trailer), watched and unwatched at every level with the resume point reset, quality badges, and a smarter converter with HEVC up to 4K and HDR kept.
 
-**Year in Listening.** A new beat-synced story with music videos, trading cards and a keepsake card studio.
+**Live TV.** The guide is built on the server for every app, with logos, marks, filters, group access, a favorite channels row and stream stats.
 
-**Music apps.** Artists and albums you don't own, an album's missing tracks, more Discover lists as playlists, and edits made in your apps kept on your playlists.
+**Lighter and clearer.** A side you don't use doesn't load at all (#2783), one Activity view for every running job (#2769), chat rebuilt in React, and translations with language packs. Thanks @fenihx (#2386).
 
-**Video.** A movie in two libraries, Leaving Soon, download cleanup, Play buttons, .strm folders, an audio language fallback and wishlist search.
+**Library.** A personal library per profile (#2652), play the best copy you own (#2679), Server Comparison, fix automatically per finding type (#2789), misfiled song repair (thanks @waddlesmcsqueezy) and a fix for albums Navidrome split.
 
-**Downloads.** Search grabs from torrents and usenet now import, files finish in hidden staging, and one status read per torrent client.
+**Video and audiobooks.** Per-library views, scans and renames, whole packs matched at once, and ReadMeABook follow-ups.
 
-**Library and more.** Keep only the songs you like, ReadMeABook audiobook requests filled by SoulSync, Plex Home users picked at sign in, genre-sorted libraries, suggested songs in your playlists, ReplayGain on a night schedule, kids profiles kept off explicit music and shared household weather.
-
-**Backups.** A backup folder of your own, how many to keep, a full export that finishes on a busy library, and SQLite 3.54.1 in Docker.
-
-**Big libraries.** Repair jobs, Navidrome updates and the wishlist keep up on a million files, and a stuck database write can't hang the server.
-
-**Fixes.** #2454 to #2631. Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate, @SHANNWD, @Gamttae and @rogerr90 for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies, @QT3496, @katdotmov and everyone who reported.
+**Fixes.** #2632 to #2806. Thanks @rogerr90, @nick2000713, @DCFrost, @FlorisWarmenhoven, @kytmanov and @KumarPriyam123 for PRs, and everyone who reported.
 
 Full notes on GitHub.
