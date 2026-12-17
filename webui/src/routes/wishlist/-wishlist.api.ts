@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { HTTPError, TimeoutError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
@@ -93,6 +93,52 @@ export function wishlistTracksQueryOptions(profileId: number, category: 'albums'
           timeout: WISHLIST_READ_TIMEOUT_MS,
         }),
       ),
+    retry: retryWishlistRead,
+  });
+}
+
+/** rows per page of the music list (#2649): ~1 MB compact, the first page
+ *  draws while the rest come in behind it */
+export const WISHLIST_TRACKS_PAGE = 2000;
+
+/** the offset of the page after this one, or undefined when it was the last */
+export function nextWishlistTracksOffset(
+  page: WishlistTracksResponse,
+  offset: number,
+  pageSize: number = WISHLIST_TRACKS_PAGE,
+): number | undefined {
+  const got = page.tracks?.length ?? 0;
+  const loaded = offset + got;
+  if (got < pageSize) return undefined;
+  if (typeof page.total === 'number' && loaded >= page.total) return undefined;
+  return loaded;
+}
+
+/**
+ * one category's tracks a page at a time (#2649). the whole category in one
+ * read was 18k rows the page waited on before drawing anything; now the
+ * first page draws and the page asks for the next once the last answered,
+ * one read per category at a time
+ */
+export function wishlistTrackPagesQueryOptions(profileId: number, category: 'albums' | 'singles') {
+  return infiniteQueryOptions({
+    queryKey: [...WISHLIST_QUERY_KEY, 'tracks', profileId, category, 'pages'] as const,
+    queryFn: ({ pageParam }) =>
+      readJson<WishlistTracksResponse>(
+        apiClient.get('wishlist/tracks', {
+          searchParams: {
+            category,
+            view: 'compact',
+            images: '0',
+            offset: pageParam,
+            limit: WISHLIST_TRACKS_PAGE,
+          },
+          timeout: WISHLIST_READ_TIMEOUT_MS,
+        }),
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) =>
+      nextWishlistTracksOffset(lastPage, lastOffset),
     retry: retryWishlistRead,
   });
 }

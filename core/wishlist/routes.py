@@ -258,6 +258,11 @@ _stats_lock = threading.Lock()
 _stats_cache: Dict[tuple, tuple] = {}     # (db, profile) -> (at, fingerprint, tracks)
 _stats_inflight: Dict[tuple, threading.Event] = {}
 
+# a column's length without reading it (#2649): octet_length takes the size
+# from the record header (sqlite 3.43+), where length() reads every row's
+# json, hundreds of MB on a big wishlist, on every request
+_BYTES = "octet_length" if sqlite3.sqlite_version_info >= (3, 43, 0) else "length"
+
 
 def _rows_fingerprint(service, profile_id: int) -> Optional[tuple]:
     """what the profile's wishlist rows look like (count, newest id, retry
@@ -271,7 +276,8 @@ def _rows_fingerprint(service, profile_id: int) -> Optional[tuple]:
             try:
                 row = conn.execute(
                     "SELECT COUNT(*), COALESCE(MAX(id), 0), TOTAL(retry_count), MAX(last_attempted), "
-                    "TOTAL(length(spotify_data)), TOTAL(length(failure_reason)), TOTAL(length(source_info)) "
+                    f"TOTAL({_BYTES}(spotify_data)), TOTAL({_BYTES}(failure_reason)), "
+                    f"TOTAL({_BYTES}(source_info)) "
                     "FROM wishlist_tracks WHERE profile_id = ?", (profile_id,)).fetchone()
             except sqlite3.OperationalError:  # a table without those columns
                 row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM wishlist_tracks "
@@ -366,13 +372,41 @@ def _counted_tracks(profile_id: int) -> list:
     return _shared_read("count", profile_id, read)
 
 
-def _display_tracks(profile_id: int) -> list:
+def _display_tracks(profile_id: int, *, full: bool = False) -> list:
+    """the page's rows: slim (no market lists, no album tracklist), or as
+    stored with ``full`` (view=full, for a caller that wants them, #2649)"""
     def read(service):
+        if full:
+            return service.get_wishlist_tracks_for_download(profile_id=profile_id)
         try:
             return service.get_wishlist_tracks_for_download(profile_id=profile_id, slim=True)
         except TypeError:  # a service without the slim read
             return service.get_wishlist_tracks_for_download(profile_id=profile_id)
-    return _shared_read("display", profile_id, read)
+    return _shared_read("display-full" if full else "display", profile_id, read)
+
+
+def _compact_display(profile_id: int, db: Any) -> Dict[str, Any]:
+    """the page's rows, built once and shared (#2649): every row sanitized,
+    its art made renderable, compacted, filed under albums or singles. the
+    page reads a category a page at a time, and each page used to unpickle,
+    sanitize and classify the whole wishlist again (seconds per page on 20k
+    rows); now a page is a slice of this, until the rows change"""
+    from core.wishlist.classification import classify_wishlist_track
+    from core.wishlist.selection import compact_wishlist_track
+
+    def read(_service):
+        raw = _display_tracks(profile_id)
+        prepared = prepare_wishlist_tracks_for_display(raw)
+        tracks = prepared["tracks"]
+        _enrich_wishlist_images(tracks, db, artists=False)
+        out: Dict[str, Any] = {"all": [], "albums": [], "singles": [],
+                               "stored_rows": len(raw), "duplicates_found": prepared["duplicates_found"]}
+        for track in tracks:
+            row = compact_wishlist_track(track)
+            out["all"].append(row)
+            out[classify_wishlist_track(track)].append(row)
+        return out
+    return _shared_read("compact", profile_id, read)
 
 
 def _category_counts(profile_id: int) -> Dict[str, int]:
@@ -835,6 +869,7 @@ def get_wishlist_tracks(
     artist: str | None = None,
     compact: bool = False,
     images: bool = True,
+    full: bool = False,
 ) -> tuple[Dict[str, Any], int]:
     """Return wishlist tracks for the modal UI.
 
@@ -850,8 +885,11 @@ def get_wishlist_tracks(
     """
     try:
         db = runtime.get_music_database()
+        if compact and not images:
+            return _compact_page(runtime, db, category=category, limit=limit, offset=offset,
+                                 q=q, failing=failing, artist=artist)
 
-        raw_tracks = _display_tracks(int(runtime.profile_id or 1))
+        raw_tracks = _display_tracks(int(runtime.profile_id or 1), full=full)
         prepared = prepare_wishlist_tracks_for_display(
             raw_tracks, category=category, limit=limit, offset=offset, q=q, failing=failing,
             artist=artist)
@@ -905,6 +943,37 @@ def get_wishlist_tracks(
     except Exception as exc:
         runtime.logger.error("Error getting wishlist tracks: %s", exc)
         return {"error": str(exc)}, 500
+
+
+def _compact_page(runtime: WishlistRouteRuntime, db: Any, *, category: str | None, limit: int | None,
+                  offset: int, q: str | None, failing: bool, artist: str | None) -> tuple[Dict[str, Any], int]:
+    """view=compact&images=0, the page's read (#2690): the same answer as the
+    full path compacted, sliced out of the shared compact rows (#2649)"""
+    from core.wishlist.selection import filter_wishlist_tracks
+
+    built = _compact_display(int(runtime.profile_id or 1), db)
+    rows = built.get(category, []) if category else built["all"]
+    if q or failing or artist:
+        rows = filter_wishlist_tracks(rows, q=q, failing=failing, artist=artist)
+    total = len(rows)
+    start = max(0, int(offset or 0))
+    tracks = rows[start:] if limit is None else rows[start:start + limit]
+    stored_rows = built["stored_rows"]
+    payload: Dict[str, Any] = {
+        "tracks": tracks,
+        "total": total,
+        "artist_images": {},
+        "artist_images_fallback": {},
+        "stored_rows": stored_rows,
+        "hidden_rows": (stored_rows - len(tracks)
+                        if not (category or limit or offset or q or failing or artist) else 0),
+        "duplicates_found": built["duplicates_found"],
+        "offset": start,
+        "returned": len(tracks),
+    }
+    if category:
+        payload["category"] = category
+    return payload, 200
 
 
 @_forgets_reads

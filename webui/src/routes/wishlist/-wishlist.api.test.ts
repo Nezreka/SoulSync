@@ -95,3 +95,16 @@ describe('the heavy wishlist reads (#2689)', () => {
     expect(WISHLIST_READ_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
   });
 });
+
+describe('the music list pages (#2649)', () => {
+  it('asks for the next page only while a full page came back and more are counted', async () => {
+    const { nextWishlistTracksOffset } = await import('./-wishlist.api');
+    const rows = (n: number) => Array.from({ length: n }, () => ({}));
+    expect(nextWishlistTracksOffset({ tracks: rows(10), total: 25 }, 0, 10)).toBe(10);
+    expect(nextWishlistTracksOffset({ tracks: rows(10), total: 20 }, 10, 10)).toBeUndefined();
+    expect(nextWishlistTracksOffset({ tracks: rows(5), total: 25 }, 20, 10)).toBeUndefined();
+    // a server that doesn't count: a short page is the last
+    expect(nextWishlistTracksOffset({ tracks: rows(10) }, 0, 10)).toBe(10);
+    expect(nextWishlistTracksOffset({ tracks: [] }, 10, 10)).toBeUndefined();
+  });
+});

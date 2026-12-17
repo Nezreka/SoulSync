@@ -378,6 +378,9 @@ def get_wishlist_tracks():
             artist=(request.args.get('artist') or '').strip() or None,
             compact=request.args.get('view') == 'compact',
             images=request.args.get('images') != '0',
+            # #2649: the rows leave out the market lists and the album's
+            # whole tracklist; view=full sends them as stored
+            full=request.args.get('view') == 'full',
         )
         return jsonify(payload), status_code
     except Exception as e:

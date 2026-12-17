@@ -1,4 +1,10 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -14,6 +20,7 @@ import type {
   WishlistAlbumGroup,
   WishlistArtistGroup,
   WishlistBulkAction,
+  WishlistTracksResponse,
 } from '../-wishlist.types';
 
 import { isVideoMedia } from '../-video.types';
@@ -30,7 +37,7 @@ import {
   wishlistCycleQueryOptions,
   wishlistRetryProfileQueryOptions,
   wishlistStatsQueryOptions,
-  wishlistTracksQueryOptions,
+  wishlistTrackPagesQueryOptions,
 } from '../-wishlist.api';
 import {
   buildArtistImageFallbackMap,
@@ -169,8 +176,9 @@ function MusicWishlistPage() {
   const lidarrWholeAlbum = lidarrOptionQuery.data?.available
     ? (wholeAlbumChoice ?? lidarrOptionQuery.data.default)
     : undefined;
-  const albumsQuery = useQuery(wishlistTracksQueryOptions(profileId, 'albums'));
-  const singlesQuery = useQuery(wishlistTracksQueryOptions(profileId, 'singles'));
+  // a page at a time, the next asked once the last answered (#2649)
+  const albumsQuery = useTrackPages(profileId, 'albums');
+  const singlesQuery = useTrackPages(profileId, 'singles');
   const photosQuery = useQuery(wishlistArtistPhotosQueryOptions(profileId));
 
   // The server counts every wanted track. Tracks by artists filed as audiobooks
@@ -230,13 +238,20 @@ function MusicWishlistPage() {
   const total = stats
     ? Math.max(0, (stats.total ?? 0) - routedAlbumTracks - routedSingleTracks)
     : listedAlbumTracks + listedSingleTracks;
+  // empty only once every page is in: a first page of nothing with more to
+  // come is still loading
+  const tracksComplete = tracksReady && !albumsQuery.hasMore && !singlesQuery.hasMore;
   const listState: 'loading' | 'failed' | 'empty' | 'ready' = tracksFailed
     ? 'failed'
     : !tracksReady
       ? 'loading'
       : listedAlbumTracks + listedSingleTracks === 0
-        ? 'empty'
+        ? tracksComplete
+          ? 'empty'
+          : 'loading'
         : 'ready';
+  const tracksExpected = (albumsQuery.expected ?? 0) + (singlesQuery.expected ?? 0);
+  const tracksLoaded = albumsQuery.loaded + singlesQuery.loaded;
   const retryList = () => {
     void albumsQuery.refetch();
     void singlesQuery.refetch();
@@ -339,13 +354,21 @@ function MusicWishlistPage() {
   );
   const failingTotal = failingIds.length;
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+  // a read already going is joined, never cancelled and asked again (#2649):
+  // with a run landing a track every few seconds, each refresh aborted the
+  // list read the server was still working on and started another, so a big
+  // wishlist stacked copies of the same minute-long read and never drew
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY }, { cancelRefetch: false });
 
   // a file linked from a row's "use a file I have" takes the row off
   useEffect(
     () =>
       onUseFileLinked(() => {
-        void queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+        void queryClient.invalidateQueries(
+          { queryKey: WISHLIST_QUERY_KEY },
+          { cancelRefetch: false },
+        );
       }),
     [queryClient],
   );
@@ -789,6 +812,26 @@ function MusicWishlistPage() {
               </div>
             )}
 
+            {listState === 'ready' && (albumsQuery.hasMore || singlesQuery.hasMore) ? (
+              albumsQuery.isError || singlesQuery.isError ? (
+                <div className="wlp-triage" role="alert">
+                  <span className="wlp-triage-text">
+                    <strong>Some of your wishlist didn’t load.</strong> Showing {tracksLoaded} of{' '}
+                    {tracksExpected} tracks.
+                  </span>
+                  <div className="wlp-triage-actions">
+                    <button type="button" className="wlp-btn wlp-btn--sm" onClick={retryList}>
+                      Try again
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="pgf-status" role="status" aria-live="polite">
+                  Loading {tracksLoaded} of {tracksExpected} tracks…
+                </p>
+              )
+            ) : null}
+
             {listState === 'loading' ? (
               <div className="wlp-empty" role="status" aria-live="polite">
                 <h3>Loading your wishlist…</h3>
@@ -1126,4 +1169,32 @@ function MusicWishlistPage() {
       {exporting ? <WishlistExportDialog side="music" onClose={() => setExporting(false)} /> : null}
     </div>
   );
+}
+
+/**
+ * one category's tracks, a page at a time (#2649): the pages so far as one
+ * answer, and the next page asked once the last one answered, never two at
+ * once. a page that fails stops the paging; the page offers Try again
+ */
+function useTrackPages(profileId: number, category: 'albums' | 'singles') {
+  const query = useInfiniteQuery(wishlistTrackPagesQueryOptions(profileId, category));
+  const { data, hasNextPage, isFetching, isError, fetchNextPage } = query;
+  useEffect(() => {
+    if (hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, isError, fetchNextPage]);
+  const merged = useMemo<WishlistTracksResponse | undefined>(() => {
+    if (!data) return undefined;
+    const [first] = data.pages;
+    return { ...first, tracks: data.pages.flatMap((page) => page.tracks ?? []) };
+  }, [data]);
+  const loaded = merged?.tracks?.length ?? 0;
+  return {
+    data: merged,
+    isError,
+    hasMore: Boolean(hasNextPage),
+    // the server's count of the category, while pages are still coming
+    expected: typeof merged?.total === 'number' ? merged.total : undefined,
+    loaded,
+    refetch: () => query.refetch({ cancelRefetch: false }),
+  };
 }
