@@ -14,6 +14,11 @@ module's call, so every app shows the same thing:
 * no trailer: nothing (the art stays). never a guessed clip from the film:
   a random moment of something unwatched is a spoiler.
 
+a downloaded youtube video has no trailer: part way in it plays the 30 s
+before the resume point like a film, otherwise its own first 30 s ("start";
+a video's opening spoils nothing). Play starts from the start. one that
+isn't downloaded plays from youtube's embed, so it has no clip (the art).
+
 the place is the newer of the player's own and the media server's, by the
 rules the continue rail and home's bars use (watched_overlay._place). the
 guest records nothing, so it gets trailers only.
@@ -31,6 +36,7 @@ CREDITS_MIN_SECONDS = 60.0
 RESUME = "resume"
 PREVIOUSLY = "previously"
 TRAILER = "trailer"
+START = "start"
 NONE = "none"
 
 
@@ -80,6 +86,29 @@ def plan(target: Optional[Tuple[str, str]], resume_s: float = 0.0,
         return out
     if trailer_key:
         out.update(mode=TRAILER, trailer={"key": trailer_key, "url": f"/api/player/trailer/{trailer_key}/stream"})
+    return out
+
+
+def youtube_plan(video_id: str, resume_s: float = 0.0, duration_s: Optional[float] = None,
+                 downloaded: bool = True) -> Dict[str, Any]:
+    """the preview for a youtube video. pure. part way in (30 s or more):
+    the 30 s before the place, Play carries on from it. otherwise its first
+    30 s (all of it when it's shorter), Play starts from the top. not
+    downloaded: no clip"""
+    out: Dict[str, Any] = {"mode": NONE, "label": None, "clip": None, "trailer": None, "play": None}
+    if not downloaded:
+        return out
+    vid = str(video_id)
+    out["play"] = {"item_type": "youtube", "item_id": vid, "start": 0.0}
+    if resume_s >= RESUME_MIN_SECONDS:
+        start, end = resume_clip(resume_s)
+        out.update(mode=RESUME, clip={"item_type": "youtube", "item_id": vid, "start": start, "end": end})
+        out["play"]["start"] = end
+        return out
+    end = CLIP_SECONDS
+    if duration_s and float(duration_s) > 0:
+        end = min(CLIP_SECONDS, float(duration_s))
+    out.update(mode=START, clip={"item_type": "youtube", "item_id": vid, "start": 0.0, "end": round(end, 3)})
     return out
 
 
@@ -233,6 +262,48 @@ def build(video_db: Any, player_db: Any, *, kind: str, item_id: int, profile_id:
     return plan(target, resume_s, None, trailer_for(trailer_kind, trailer_id))
 
 
+def youtube_file(video_db: Any, video_id: str) -> Tuple[bool, Optional[float]]:
+    """(downloaded, its listed length) for a youtube video: the download
+    ledger's completed, unpruned row, as the player's youtube source reads it"""
+    conn = video_db._get_connection()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM video_download_history "
+            "WHERE source = 'youtube' AND outcome = 'completed' AND pruned_at IS NULL "
+            "AND media_id = ? AND dest_path IS NOT NULL LIMIT 1", (str(video_id),)).fetchone()
+        if not row:
+            return False, None
+        try:
+            d = conn.execute("SELECT duration FROM youtube_channel_videos WHERE youtube_id = ? LIMIT 1",
+                             (str(video_id),)).fetchone()
+        except Exception:  # noqa: BLE001 - no catalog row is an unknown length
+            d = None
+    finally:
+        conn.close()
+    # the catalog keeps the badge text ("12:34")
+    from core.player.youtube import parse_duration
+    secs = parse_duration(d[0]) if d else None
+    return True, (float(secs) if secs else None)
+
+
+def build_youtube(video_db: Any, player_db: Any, *, video_id: str, profile_id: Optional[int],
+                  guest: bool = False) -> Dict[str, Any]:
+    """the plan for a youtube video. its place is the player's own (no media
+    server tracks youtube); a finished video starts over. the guest records
+    nothing, so it gets the opening"""
+    downloaded, length = youtube_file(video_db, video_id)
+    if not downloaded:
+        return youtube_plan(video_id, downloaded=False)
+    resume_s = 0.0
+    if not guest:
+        mine = _mine(player_db, profile_id, "youtube", video_id)
+        if mine and not mine[2]:
+            resume_s = mine[0]
+        if length is None and mine and mine[1]:
+            length = float(mine[1])
+    return youtube_plan(video_id, resume_s, length)
+
+
 def public_plan(p: Dict[str, Any], signed_trailer: Optional[str] = None) -> Dict[str, Any]:
     """the plan as the route answers it: the trailer's signed twin (for a
     player that can't send headers, roku) beside its plain address"""
@@ -243,6 +314,7 @@ def public_plan(p: Dict[str, Any], signed_trailer: Optional[str] = None) -> Dict
 
 
 __all__: List[str] = [
-    "CLIP_SECONDS", "RESUME_MIN_SECONDS", "RESUME", "PREVIOUSLY", "TRAILER", "NONE",
-    "resume_clip", "tail_clip", "plan", "place_seconds", "previous_clip", "build", "public_plan",
+    "CLIP_SECONDS", "RESUME_MIN_SECONDS", "RESUME", "PREVIOUSLY", "TRAILER", "START", "NONE",
+    "resume_clip", "tail_clip", "plan", "youtube_plan", "place_seconds", "previous_clip", "build",
+    "youtube_file", "build_youtube", "public_plan",
 ]

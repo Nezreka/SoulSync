@@ -255,6 +255,32 @@ def player_hero_preview(kind: str, item_id: int):
     return jsonify({"success": True, "preview": HP.public_plan(plan, signed)})
 
 
+@bp.route("/api/player/preview/youtube/<video_id>", methods=["GET"])
+@device_playback
+@requires_any(*VIDEO_SECTIONS)
+def player_hero_preview_youtube(video_id: str):
+    """the home hero's clip for a downloaded youtube video: the 30 s before
+    the resume point, or its first 30 s ("start"). one that isn't downloaded
+    is "none" (it plays from youtube's embed)"""
+    from core.player import hero_preview as HP
+    from core.player.sources.youtube import VIDEO_ID_CHARS
+    if not (6 <= len(video_id) <= 20) or not set(video_id) <= VIDEO_ID_CHARS:
+        return jsonify({"success": False, "error": "That isn't a YouTube video id."}), 400
+    # youtube's own rule on its pages: any video access (it has no rating to cap)
+    from api.player import _is_guest, _youtube_gate
+    refused = _youtube_gate()
+    if refused:
+        return refused
+    pid = get_current_profile_id()
+    try:
+        plan = HP.build_youtube(_vdb(), _pdb(), video_id=video_id,
+                                profile_id=int(pid) if pid is not None else None, guest=_is_guest(pid))
+    except Exception:  # noqa: BLE001
+        logger.exception("hero preview failed for youtube %s", video_id)
+        return jsonify({"success": False, "error": "failed"}), 500
+    return jsonify({"success": True, "preview": HP.public_plan(plan)})
+
+
 def _proxy_trailer(youtube_key: str):
     """a resolved youtube trailer, relayed with ranges"""
     resolved = TS.resolve_trailer(youtube_key)

@@ -291,6 +291,8 @@ def test_route_answers_the_plan(client, vdb, pdb):
 
 
 def test_route_refuses_other_kinds_and_missing_episodes(client):
+    assert client.get("/api/player/preview/home/1").status_code == 400
+    # a youtube id that isn't one
     assert client.get("/api/player/preview/youtube/1").status_code == 400
     assert client.get("/api/player/preview/episode/999").status_code == 404
 
@@ -321,10 +323,103 @@ def test_route_holds_back_a_title_the_profile_cant_have(client, vdb, monkeypatch
     assert client.get(f"/api/player/preview/movie/{mid}").status_code == 403
 
 
+# ── youtube: the 30 s before the place, else its opening ─────────────────
+
+YT = "dQw4w9WgXcQ"
+
+
+def test_youtube_part_way_plays_the_30s_before_and_play_carries_on():
+    p = HP.youtube_plan(YT, 400.0, 600.0)
+    assert p["mode"] == HP.RESUME and p["label"] is None and p["trailer"] is None
+    assert p["clip"] == {"item_type": "youtube", "item_id": YT, "start": 370.0, "end": 400.0}
+    assert p["play"] == {"item_type": "youtube", "item_id": YT, "start": 400.0}
+
+
+def test_youtube_unstarted_or_barely_started_plays_its_opening_from_the_top():
+    for place in (0.0, 12.0, 29.9):
+        p = HP.youtube_plan(YT, place, 600.0)
+        assert p["mode"] == HP.START
+        assert p["clip"] == {"item_type": "youtube", "item_id": YT, "start": 0.0, "end": 30.0}
+        assert p["play"] == {"item_type": "youtube", "item_id": YT, "start": 0.0}
+    # shorter than the clip: all of it; an unknown length: the first 30 s
+    assert HP.youtube_plan(YT, 0.0, 18.0)["clip"]["end"] == 18.0
+    assert HP.youtube_plan(YT, 0.0, None)["clip"]["end"] == 30.0
+
+
+def test_youtube_not_downloaded_has_no_clip():
+    p = HP.youtube_plan(YT, 400.0, 600.0, downloaded=False)
+    assert p["mode"] == HP.NONE and p["clip"] is None and p["play"] is None
+
+
+def _yt_downloaded(vdb, video_id=YT, duration="10:00"):
+    with vdb._get_connection() as conn:
+        conn.execute("INSERT INTO video_download_history (kind, source, outcome, media_id, dest_path) "
+                     "VALUES ('youtube', 'youtube', 'completed', ?, '/yt/x.webm')", (video_id,))
+        if duration is not None:
+            conn.execute("INSERT INTO youtube_channel_videos (channel_id, youtube_id, duration) "
+                         "VALUES ('UCx', ?, ?)", (video_id, duration))
+        conn.commit()
+
+
+def test_youtube_build_reads_the_players_place(vdb, pdb):
+    _yt_downloaded(vdb)
+    progress.save(pdb, 1, "youtube", YT, 300, 600)
+    p = HP.build_youtube(vdb, pdb, video_id=YT, profile_id=1)
+    assert p["mode"] == HP.RESUME and p["clip"]["start"] == 270.0 and p["play"]["start"] == 300.0
+    # the guest records nothing: the opening
+    assert HP.build_youtube(vdb, pdb, video_id=YT, profile_id=1, guest=True)["mode"] == HP.START
+
+
+def test_youtube_build_finished_starts_over_and_reads_the_badge_length(vdb, pdb):
+    _yt_downloaded(vdb)
+    progress.finish(pdb, 1, "youtube", YT, 600)
+    p = HP.build_youtube(vdb, pdb, video_id=YT, profile_id=1)
+    assert p["mode"] == HP.START and p["clip"]["end"] == 30.0 and p["play"]["start"] == 0.0
+    # the catalog's length is badge text
+    _yt_downloaded(vdb, "shortVid01", duration="0:20")
+    assert HP.build_youtube(vdb, pdb, video_id="shortVid01", profile_id=1)["clip"]["end"] == 20.0
+
+
+def test_youtube_build_not_downloaded_or_pruned_is_the_art(vdb, pdb):
+    progress.save(pdb, 1, "youtube", YT, 300, 600)
+    assert HP.build_youtube(vdb, pdb, video_id=YT, profile_id=1)["mode"] == HP.NONE
+    _yt_downloaded(vdb)
+    with vdb._get_connection() as conn:
+        conn.execute("UPDATE video_download_history SET pruned_at = '2026-12-01' WHERE media_id = ?", (YT,))
+        conn.commit()
+    assert HP.build_youtube(vdb, pdb, video_id=YT, profile_id=1)["mode"] == HP.NONE
+
+
+def test_youtube_route_answers_the_plan(client, vdb, pdb):
+    _yt_downloaded(vdb)
+    progress.save(pdb, 1, "youtube", YT, 300, 600)
+    body = client.get(f"/api/player/preview/youtube/{YT}").get_json()
+    assert body["success"] is True
+    assert body["preview"]["mode"] == "resume" and body["preview"]["play"]["start"] == 300.0
+    assert body["preview"]["clip"]["item_type"] == "youtube"
+
+
+def test_youtube_route_keeps_youtubes_own_gate(client, vdb, monkeypatch):
+    """the same rule as the youtube pages: no video access, no preview"""
+    import api.player as P
+    _yt_downloaded(vdb)
+    monkeypatch.setattr(P, "_youtube_gate", lambda: ("no", 403))
+    assert client.get(f"/api/player/preview/youtube/{YT}").status_code == 403
+
+
+def test_youtube_route_guest_gets_the_opening(client, vdb, pdb, monkeypatch):
+    import api.player as P
+    _yt_downloaded(vdb)
+    progress.save(pdb, 1, "youtube", YT, 300, 600)
+    monkeypatch.setattr(P, "_is_guest", lambda pid: True)
+    assert client.get(f"/api/player/preview/youtube/{YT}").get_json()["preview"]["mode"] == "start"
+
+
 # ── a preview isn't someone watching ─────────────────────────────────────
 
+@pytest.mark.parametrize("item", ["movie/7", f"youtube/{YT}"])
 @pytest.mark.parametrize("route", ["stream", "token_stream"])
-def test_a_preview_stream_is_kept_out_of_server_activity(route, monkeypatch):
+def test_a_preview_stream_is_kept_out_of_server_activity(route, item, monkeypatch):
     """the call site: both stream routes skip the served note on ?preview=1"""
     noted = []
     monkeypatch.setattr(PS, "_note_served", lambda *a, **k: noted.append(a))
@@ -338,7 +433,7 @@ def test_a_preview_stream_is_kept_out_of_server_activity(route, monkeypatch):
     app.secret_key = "test"
     app.register_blueprint(PS.bp)
     c = app.test_client()
-    path = "/api/player/stream/movie/7" if route == "stream" else "/api/player/token-stream/movie/7?ct=x"
+    path = f"/api/player/stream/{item}" if route == "stream" else f"/api/player/token-stream/{item}?ct=x"
     sep = "&" if "?" in path else "?"
     assert c.get(path + sep + "preview=1").status_code == 200
     assert noted == []
@@ -350,5 +445,6 @@ def test_the_preview_route_is_open_to_paired_devices():
     """roku and the tv app call it with their device token"""
     from core.connect.device_access import PLAYBACK, device_access
     assert device_access(PP.player_hero_preview) == PLAYBACK
+    assert device_access(PP.player_hero_preview_youtube) == PLAYBACK
     # the signed trailer route takes no device token: ?ct= is the credential
     assert "_verify_cast_token" in inspect.getsource(PP.player_token_trailer_stream)
