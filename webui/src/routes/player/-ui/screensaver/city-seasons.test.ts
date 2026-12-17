@@ -23,7 +23,7 @@ it('tracks new, full and both quarter moons', () => {
   expect(first.waxing).toBe(true);
   for (const phase of [first, last]) expect(Math.abs(phase.fraction - 0.5)).toBeLessThan(0.01);
 });
-it('chooses only the fourth Thursday of November', () => {
+it('runs thanksgiving the week before the fourth Thursday through the week after', () => {
   for (const [year, day] of [
     [2025, 27],
     [2026, 26],
@@ -31,8 +31,13 @@ it('chooses only the fourth Thursday of November', () => {
     [2028, 23],
     [2029, 22],
   ]) {
-    for (let n = 1; n <= 30; n++)
-      expect(holidayFor(new Date(year, 10, n))).toBe(n === day ? 'thanksgiving' : null);
+    for (let n = -10; n <= 10; n++) {
+      const date = new Date(year, 10, day + n);
+      const want = Math.abs(n) <= 7 ? 'thanksgiving' : null;
+      // halloween's window ends nov 7: before that it's halloween, not nothing
+      const md = (date.getMonth() + 1) * 100 + date.getDate();
+      expect(holidayFor(date)).toBe(want ?? (md <= 1107 ? 'halloween' : null));
+    }
   }
 });
 it('adds a seasonal stop and a full approach without shortening the railway or shifting later districts', () => {
