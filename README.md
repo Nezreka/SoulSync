@@ -108,7 +108,8 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 |---|---|
 | **The manager** | The SoulSync web app at `http://<server>:8008`: search, downloads, playlist sync, library, tools, automations, settings and people. Where you run the place. |
 | **[The player](#the-player)** | A Plex-style watch-and-listen app at `/player`: home, movies, TV, music, YouTube, audiobooks, podcasts, home videos and a live guide, for every profile. Runs in any browser. |
-| **[SoulSync Player app](https://github.com/Nezreka/soulsync-mobile-app/releases/latest)** | The player as a native Android app for phones, tablets and Android TV (Shield included), with downloads for offline. Paired from Settings > Devices, then [streams directly from your server](#remote-streaming), at home or away. |
+| **[SoulSync Player app](https://github.com/Nezreka/soulsync-mobile-app/releases/latest)** | The player as a native Android app for phones, tablets and Android TV (Shield included), with downloads for offline, games streamed from your server and the Soul City screensaver. Paired from Settings > Devices, then [streams directly from your server](#remote-streaming), at home or away. |
+| **[SoulSync for Roku](https://github.com/Nezreka/soulsync-roku)** | The player on Roku TVs and sticks, installed in developer mode and paired the same way: your rows, movies, TV, music, the live guide and Soul City. |
 | **[Music apps](#music-apps-subsonic)** | A Subsonic / OpenSubsonic API at `/rest`, so Symfonium, Feishin, Amperfy, Music Assistant and friends play your library as one profile. |
 | **[SoulSync Companion](#companion-browser-extension)** | A Chrome and Firefox extension that shows what you own while you browse Spotify, YouTube, Bandcamp and others, and wishlists in one click. |
 | **[MetaSync](#metasync--soulsync-charts)** | An optional companion program that shares anonymous weekly taste signals with other installs and brings back **SoulSync Charts**. Off unless you install it. |
@@ -117,7 +118,7 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 
 | | |
 |---|---|
-| **Player** | Its own web player and Android / Android TV app: rows you arrange, libraries (4K, Kids, Anime, home videos), a live guide with channels, watch parties, Chromecast, chapters with pictures and skip intro, downloads for offline, notifications |
+| **Player** | Its own web player, Android / Android TV app and Roku app: rows you arrange, libraries (4K, Kids, Anime, home videos), a live guide with channels, watch parties, Chromecast, chapters with pictures and skip intro, previews on the TV home, the Soul City screensaver, downloads for offline, notifications |
 | **Remote streaming** | Free. Pair with a one-time code, then direct, certificate-pinned HTTPS between the app and your server. No subscription and no media through any cloud |
 | **Download sources** | Soulseek (slskd), Tidal, Qobuz, Deezer, HiFi, YouTube, SoundCloud, Lidarr, Torrent and Usenet (via Prowlarr). One source or a drag-ordered hybrid chain. |
 | **Metadata** | Spotify (with or without an account), Apple Music / iTunes, Deezer, Discogs, MusicBrainz, plus 14 background enrichment workers |
@@ -126,8 +127,9 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 | **Video** | Movies, TV and YouTube channels with TMDB / TVDB, Prowlarr, qBittorrent / Transmission / Deluge / SABnzbd / NZBGet, Plex, Jellyfin, or **Standalone** (SoulSync scans your own folders, no server needed). Plex and Jellyfin can be linked as one library with watched kept in step |
 | **Audiobooks & podcasts** | Audible's catalogue with Soulseek / torrent / usenet fetching, RSS and Apple Podcasts with auto-download, both playable in the player |
 | **Automation** | Visual WHEN → DO → THEN builder, 60+ triggers and actions, Discord / Telegram / Pushbullet / ntfy / Gotify / webhook notifications that retry until they land |
+| **Games** | A retro library verified against No-Intro and Redump, Prowlarr and Soulseek downloads that stop when they should, and games that stream from your server over WebRTC with co-op, handoff and Instant Resume. PS3, Xbox and Xbox 360 are experimental |
 | **Network (optional)** | **MetaSync** companion: share anonymous weekly taste signals with other SoulSync installs and get **SoulSync Charts** back as ready-to-sync playlists |
-| **Runs on** | Docker (amd64 + arm64), Unraid, or plain Python 3.11 |
+| **Runs on** | Docker (amd64 + arm64), Unraid, Proxmox (community script), or plain Python 3.11 |
 
 ## What's inside
 
@@ -189,6 +191,7 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 
 [Automations](#automations)<br>
 [Profiles & access](#profiles--access)<br>
+[Games](#games)<br>
 [Chat & arcade](#chat--arcade)<br>
 [API & webhooks](#api--webhooks)<br>
 [Help](#help)<br>
@@ -227,6 +230,8 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **A home that knows your libraries**: "Recently added in" and "Continue in" rows for any library, a film you have in two libraries shown once with a 4K chip, and **On this day** for home videos filmed on today's date.
 - **Card previews**: rest on a movie or show (mouse or remote) and the card opens with its backdrop, year, length, rating and overview. A right-click menu on every card.
 - **Home previews on the TV**: rest on a title on the Android TV or Roku home and a muted clip plays in the art: the 30 seconds before where you stopped, the end of the last episode marked **Previously**, or the trailer. Play carries on from the moment shown. Never a random scene from something you haven't seen. Clips play the file as it is; only a Continue Watching title the TV can't play as it is (a 4K AV1 YouTube download) gets a short 720p conversion, and not while a game streams or the converter is busy. Wi-Fi only by default, off in Player settings.
+- **Pictures made for each card**: Continue Watching shows the episode's own still, a movie its backdrop, live TV the episode on now, and a poster that's the only picture shows whole over a blur of itself instead of cropped.
+- **Soul City screensaver**: leave the player or a TV app idle and it drives through Soul City, a six district town with traffic, a harbour, a steam railway, lit windows, your local daylight and weather, real moon phases and Continue Watching on its billboards. Snow and autumn leaves follow the season, and holidays (Halloween, Thanksgiving, Christmas, New Year) get two weeks of their own. Two more scenes, Sea and Voyage, are a pick away. The TV apps draw it natively from an art pack the server hands them.
 - **People pages**: an actor's or director's page has up next for you (their titles you haven't finished), every photo and the scenes they're in in a full screen viewer, the filmography by department with sorts and filters, who they work with most, career at a glance, links out (IMDb, Wikipedia, socials), and Follow for their new work.
 
 ## Watching
@@ -271,6 +276,8 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Channels from your own library** that run on the server's clock, so every device shows the same thing airing. Tune in at the minute it's on, then channel up and down like a TV (page up / down, a remote's channel keys, or type a channel number).
 - **Make channels**: movies, TV or one show start to finish; genres, decades, studios, networks, a film series, a lowest score, only what's new, kids only; shuffled or in order. Admins make them for everyone, anyone can make their own, and each profile arranges its own lineup.
 - **Premieres** are decided by the server, YouTube can be a channel source, and **retro commercial breaks** are an opt-in.
+- **Built on the server**: one schedule per profile, cached and the same on every screen to the minute, so a TV with hundreds of channels never builds it itself.
+- **Reads like a TV guide**: station logos, Live, New and Premiere marks, category colours, a program preview, group filters with per-profile group access, a channel number column and a column you can resize. Live TV from an HDHomeRun or M3U source plays on the guide's own timeline, with a pick of which sources show and stream stats.
 - **Favorite channels**: star a channel and Home gets a **Favorite channels** row under *On Live TV right now*, with what's on each favorite now, on every screen of the profile.
 - **Reminders** ring on whichever screen you have open, set on the TV and heard on the phone. Faces on a channel show who else is watching, and you can join them where they are.
 
@@ -544,6 +551,7 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Gap-fill** pulls in releases your other metadata sources know about.
 - **Live folder watching**: copy an album in, retag it elsewhere, rename or delete files by hand, and the Library catches up a few seconds later, one album at a time, with no scan. Moved files keep their plays, padlocks and history (undoable from Tools). Local disks are watched live, network shares checked on a timer; temp files, half-finished copies and SoulSync's own writes are ignored, and a drive that goes away is never read as a mass delete. Settings → Library → Folders shows every watched folder and how.
 - **Your media server's folders** (Settings → Library → Folders → Music): every folder Plex, Jellyfin or Navidrome keeps music in, whether SoulSync scans it, and how much of it SoulSync can read directly (a sample of real files from each folder). A folder SoulSync sees but doesn't scan adds as a library folder in one click; one it can't see says why, with the compose volume line in Docker. Names don't have to match: SoulSync finds `/data/music` as its own `/music` on its own, and a folder override covers the rare setup it can't work out. Help warns when SoulSync can read less than half of the server's music.
+- **Play the best copy**: the same recording on two releases (a 128 kbps MP3 on a compilation, a FLAC on the album) plays from the better file everywhere, and a playlist sent to your media server uses it too. Only exact matches count (same recording id, artist, title, version, explicit flag and length), files never change, and it's off until you turn it on.
 - **Label pages**: a label's full catalog with owned / missing filters. Follow a label for new releases or its whole backlog.
 
 <details>
@@ -590,8 +598,11 @@ An inbox for everything in your staging folder, with a Picard-style matcher.
 - **Backups** on one page under Settings > System: every database (music, video, player, audiobooks) with what each backup holds, back up now, restore and delete. Each backup is checked, the newest five are kept, a restore verifies first and keeps what was there, and the encryption key file can be downloaded. A damaged database is reported in the bell and can be **repaired** in place, or restored from the newest healthy backup.
 - **Everything in one file**: one zip with every database, profile pictures and playlist covers, and a manifest with a checksum for each file, streamed to your browser. The encryption key goes in only when you tick it. **Restore from a file** uploads it in pieces (a big library is fine), checks every file, each database and the key, shows what would change, and after you confirm swaps it in at the next start with what was there kept. Moving SoulSync to a new server is one download and one upload.
 - **Tasks** under Settings > System: every background worker on the music and video side in one list, running, idle, paused or failed, what it's on, its last run, and **stuck** when it has gone far longer than its own normal. Pause, resume, stop and clear stuck right there.
+- **One Activity view**: running jobs and recent history from every job system (games, automations, repair, downloads, scans, video jobs, overlays, backups) in a drawer you open from any page.
+- **Server Comparison** (admins): SoulSync's artist, album and track counts next to your media server's, with what's linked and what isn't. **Read the Server** reads every track the server has, **Only on the server** and **Not linked** list the difference, and **Link** writes only the confident matches.
 - **Outage pauses**: a service that keeps failing (MusicBrainz, Deezer, ListenBrainz, Last.fm, Spotify, Apple Music, Discogs, AudioDB, the Cover Art Archive, fanart.tv, Ticketmaster, setlist.fm, Amazon Music) is paused for a while instead of every request waiting out its timeout, and the enrichment workers wait instead of marking your library "not found". One call checks when the pause ends; the API monitor and Tasks say until when, with a **Resume** button.
 - **Update file locations** after moving the music library folder: the library's records follow the files to the new folder (checked, grouped by folder, undoable; scans do it on their own once the old folder is gone).
+- **Path mismatch moves you can undo**: a path fix plans the move again from today's settings before anything moves, never files a song outside your library folders, moves between library folders only when you allow it, and keeps every run under **Tools > Path Mismatch Moves** with undo.
 - **Removed library folders**: take a music folder out on purpose and SoulSync asks whether to keep its songs or check the folder. The check shows what's still there, what you have a copy of elsewhere and what would be looked for again, then marks only what's really gone as missing. Folders removed before that are listed under Tools.
 
 <details>
@@ -787,6 +798,7 @@ The Library page is your movies and shows three ways: posters, a sortable table 
 
 - Follow channels and playlists as TV shows, with no API key.
 - Per-channel resolution, codec, length and title filters, and retention.
+- **Downloads that check out**: each video is built in the server's temp folder and checked (the file adds up and the length agrees) before it's filed. A broken one is downloaded again once, never filed, and the **YouTube broken files** repair job finds older ones and replaces them only with a copy that checks out.
 - Everything lands as a Plex "TV by date" show, and each channel is a library in SoulSync with its files, what needs attention, delete with undo and clean now.
 
 <p align="right"><a href="#top">↑ back to top</a></p>
@@ -828,6 +840,7 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 - **Per-profile everything**: watchlists, wishlists, playlists, queues, listening history, the player's rows, sidebar and notifications, and which libraries each profile sees. A shared device switches profiles behind the profile's PIN.
 - **My Account** for non-admins: their own Spotify, Tidal, ListenBrainz and Last.fm, and their own media-server identity (Plex Home user, Jellyfin / Navidrome login).
 - **Make SoulSync yours**: every profile picks what shows up, from **Customize** at the bottom of the sidebar (or Settings → Appearance). Start from **Simple** or **Everything**, then switch single parts on or off. Each template has its own Sidebar & look, and admins can set it for one person and lock it. A side nobody uses (Movies & TV, Audiobooks, Podcasts, Games) can be turned off for the whole server: nothing of it runs or loads, and **Free up space** removes what it built (after a backup), never your media.
+- **A personal library on the shared pool**: a profile set to personal sees only its own music (what it asked for, liked, keeps in playlists or played lately) in the player, music apps and mixes, while the files stay one pool on disk.
 - **Own library per profile** (Plex / Jellyfin / Navidrome 0.58+): a profile can have its own folder and server library. On Navidrome the profile picks its library under its own Navidrome login; its scans read only that library and its playlists are written as that user.
 - **Content caps**: G / PG / PG-13 / R per profile for movies, with TV following it or set on its own, and hide explicit music.
 - **Devices and music apps** (Settings > Devices): pair the SoulSync Player app or a Subsonic music app to one profile, play only. See [Remote streaming](#remote-streaming).
@@ -868,7 +881,8 @@ Retro games, played in the browser and the apps from your own server.
 - **Get what you're missing**: search Prowlarr and Soulseek from any game's page, ranked by your region order and disc format, with a wishlist that keeps looking and a watchlist for a series, a developer or a publisher. A download that verifies as another game, or another edition of the one you wished for, is refused and its file removed. Each wish gets 8 downloads and never grabs a file, checksum or failing peer twice; a run of downloads too fast pauses them all with a notification, and the Downloads page shows every wish's attempts and blocklist. PC releases are never taken for a console.
 - **Experimental PS3, Xbox and Xbox 360**: install RPCS3, xemu or Xenia Edge in Games settings. Supply PS3UPDAT.PUP for PS3, or mcpx_1.0.bin and Complex_4627v1.03.bin for Xbox. Keep an xbox_hdd.qcow2 seed available for xemu builds that require one. Xbox 360 needs no BIOS. Use a fast x86-64 CPU and a GPU with a Vulkan driver. Save in game before exiting. They show up everywhere the other consoles do: Browse by console, Search, Wishlist, Watchlist, Import and collection indexing. See [setup and limitations](docs/games-vulkan.md).
 - **PS3 and Xbox 360 updates and DLC**: drop the PKG (with its .rap license) or STFS package next to the game or in an updates folder and SoulSync attaches it to the game by title ID. The game page lists them under Updates & DLC, with install, remove and a scoped search. They install once into shared storage and every profile gets them at launch, with its own saves.
-- **Play from the server**: the game runs on SoulSync and streams to the browser, the app and the TV app over WebRTC, with your controller, keyboard or, on a phone, on-screen controls laid out like that console's pad. Save states, Instant Resume where you left off, multi-disc games with a Next disc button, and a friend can join for co-op.
+- **Play from the server**: the game runs on SoulSync and streams to the browser, the app and the TV app over WebRTC, with your controller, keyboard or, on a phone, on-screen controls laid out like that console's pad. Save states, Instant Resume where you left off, multi-disc games with a Next disc button, a friend can join for co-op, and **handoff** moves the game to another screen where you left it.
+- **Game mode**: while a game streams, heavy background work waits (network work keeps going) so the emulator keeps its CPU and GPU.
 - **Watch live games**: anyone on the server can watch a game someone's playing from **Watching now**, on the web, the app, the TV app and Roku, unless their age rating rules the game out. Playing needs Games access; watching doesn't.
 - **Requests and issues** work the way they do for music and video, and the admin decides who may play, request and download, per profile.
 - **Cores, BIOS and the game host** are managed from the games settings: install a core, upload or organise BIOS files, update the host built for your server.
@@ -910,6 +924,7 @@ The MCP server, the Lidarr and Seerr compatible APIs and ReadMeABook are off unt
 
 - Fully responsive, and installable as a **PWA** (cover art cached for speed, never stale pages).
 - For phones, tablets and TVs, the **[SoulSync Player app](https://github.com/Nezreka/soulsync-mobile-app/releases/latest)** (Android and Android TV) plays everything, with downloads for offline. See [The player](#the-player).
+- **Languages**: pick one in Settings > Appearance. English and Russian ship built in, and a language pack (plain JSON) can be uploaded there for the whole server or one profile, or dropped into `config/i18n/`.
 - Accent colours (presets or any custom colour), a sidebar visualizer, background particles, worker orbs, and **Reduce visual effects** / **Max performance** switches for low-power devices (kept per device).
 
 ## Companion browser extension
@@ -1039,7 +1054,7 @@ The image runs as a non-root user with `PUID` / `PGID` / `UMASK` support, and bu
 | Channel | Image | What it is |
 |---|---|---|
 | **Stable** | `boulderbadgedad/soulsync:latest` | Promoted from `dev` to `main` when a release is ready. Recommended. |
-| **Pinned** | `boulderbadgedad/soulsync:3.6.6` or `ghcr.io/nezreka/soulsync:3.6.6` | A permanent tag for each stable release |
+| **Pinned** | `boulderbadgedad/soulsync:3.7.3` or `ghcr.io/nezreka/soulsync:3.7.3` | A permanent tag for each stable release |
 | **Dev** | `ghcr.io/nezreka/soulsync:dev` | Rebuilt on every push to `dev`. New features first, occasional rough edges |
 | **Nightly** | `ghcr.io/nezreka/soulsync:nightly` | Built at 04:00 UTC when `dev` changed that day |
 | **Snapshot** | `ghcr.io/nezreka/soulsync:dev-YYYYMMDD-<sha>` | An exact dev build to pin to |
@@ -1065,6 +1080,13 @@ https://raw.githubusercontent.com/Nezreka/SoulSync/main/templates/soulsync.xml
 ```
 
 Set `PUID` / `PGID` to match your share permissions (default 99 / 100). For the dev channel, change the container's **Repository** to `ghcr.io/nezreka/soulsync:dev`. See [Support/UNRAID.md](Support/UNRAID.md).
+
+### Proxmox
+
+The Proxmox VE community scripts can install SoulSync in an LXC. That's a native install (Python, no Docker) maintained by the script's authors, and the data folder notes under [Where your data lives](#where-your-data-lives) apply to it.
+
+> [!IMPORTANT]
+> Updating a native install from **3.7.3 or older**? Back up the `database/` folder (e.g. `/opt/soulsync/database`) first. 3.7.4 moves everything into the data folder on its first start and keeps the originals, but a copy of your own is the safe way in.
 
 ### Python (no Docker)
 
@@ -1194,6 +1216,11 @@ If your media server keeps music on more drives than SoulSync's library folder, 
 | `SOULSYNC_URL_BASE` | Serve under a sub-path. See [docs/REVERSE_PROXY_SUBPATH.md](docs/REVERSE_PROXY_SUBPATH.md). |
 | `SOULSYNC_LOG_LEVEL` | Log verbosity |
 | `SOULSYNC_GUNICORN_THREADS` | Request threads, default 32. Every open browser tab holds one for its websocket. |
+| `DATABASE_PATH` | The music database, and the data folder everything else lives in. See [Where your data lives](#where-your-data-lives). |
+| `VIDEO_DATABASE_PATH`, `AUDIOBOOK_DATABASE_PATH`, `GAMES_DATABASE_PATH`, `PLAYER_DATABASE_PATH` | Move one database out of the data folder |
+| `SOULSYNC_CONFIG_PATH` | Where `config.json` lives |
+| `SOULSYNC_AVATAR_DIR`, `SOULSYNC_PLAYLIST_COVER_DIR` | Move profile pictures or playlist covers out of the data folder |
+| `SOULSYNC_CONNECT_PUBLISHED_PORT` | The host port you published 8443 on, when it isn't 8443. See [Remote streaming](#remote-streaming). |
 | `SOULSYNC_COMPRESSION` | `0` turns off SoulSync's own brotli/gzip compression of pages, JSON and web UI files (on by default). |
 
 ### 5. Sign in with OIDC (optional)
@@ -1218,7 +1245,7 @@ To let people sign in with Pocket ID, Authentik, Authelia, Keycloak or another O
 | Layer | What it is |
 |---|---|
 | **Backend** | Python 3.11, Flask + Flask-SocketIO on Gunicorn, SQLite in WAL mode (separate music, video, player and audiobook databases). Settings live in the database, and secrets are encrypted at rest. |
-| **Frontend** | A React 19 + TypeScript app (TanStack Router and Query, Vite) running alongside the original vanilla-JS shell, which is being migrated page by page. The player is React end to end. Live updates arrive over WebSockets. |
+| **Frontend** | A React 19 + TypeScript app (TanStack Router and Query, Vite) running alongside the original vanilla-JS shell, which is being migrated page by page. The player and chat are React end to end. Live updates arrive over WebSockets. |
 | **Player app** | A native Android and Android TV client (Kotlin, Jetpack Compose, Media3 ExoPlayer) in [soulsync-mobile-app](https://github.com/Nezreka/soulsync-mobile-app). |
 
 **Core pieces**
