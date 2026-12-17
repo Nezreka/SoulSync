@@ -655,7 +655,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   <Badge tone="neutral">IGDB Catalog</Badge>
                 )}
                 {data.unchecked ? (
-                  <span title="A compressed GameCube / Wii disc (.rvz). It plays, but SoulSync couldn't check it against the catalog: that needs DolphinTool, which isn't installed. Put DolphinTool in config/tools and redownload to check it.">
+                  <span title="SoulSync kept this disc by matching its filename. Its contents could not be verified against the catalog.">
                     <Badge tone="warning">Not checked</Badge>
                   </span>
                 ) : null}

@@ -100,7 +100,7 @@ def test_without_dolphin_tool_an_rvz_named_for_the_game_is_kept_not_checked(tmp_
     res, sid = _unchecked(lib, rvz)
     assert res.status == "unknown" and res.unchecked
     acq = GamesAcquisition(lib.db, lib.settings)
-    got = acq._accept_unchecked_rvz([res], gid, sid)
+    got = acq._accept_unchecked_disc([res], gid, sid)
     assert len(got) == 1 and got[0].game_id == gid and got[0].unchecked
     dest, _ = file_verified_rom(lib.db, got[0], tmp_path / "library", "gc")
     assert dest.suffix == ".rvz" and dest.read_bytes() == rvz.read_bytes()
@@ -119,4 +119,4 @@ def test_an_unchecked_rvz_for_another_game_or_disc_is_refused(tmp_path, monkeypa
         rvz = tmp_path / name
         rvz.write_bytes(b"RVZ")
         res, sid = _unchecked(lib, rvz)
-        assert acq._accept_unchecked_rvz([res], gid, sid) == [], name
+        assert acq._accept_unchecked_disc([res], gid, sid) == [], name
