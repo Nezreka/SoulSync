@@ -712,6 +712,66 @@
  "games": [
   {
    "defaults": null,
+   "endpoint": "games_api.game_addons",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/<int:game_id>/addons",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.manage_addons",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "DELETE"
+   ],
+   "rule": "/api/games/<int:game_id>/addons/<int:addon_id>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.manage_addons",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/<int:game_id>/addons/install",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.find_addons",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/<int:game_id>/addons/search",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_art",
    "marks": {
     "_soulsync_access": [
@@ -1271,6 +1331,21 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_downloads_resume",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/downloads/resume",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_downloads_seeding_sweep",
    "marks": {
     "_soulsync_access": [
@@ -1282,6 +1357,51 @@
     "POST"
    ],
    "rule": "/api/games/downloads/seeding/sweep",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_wish_blocklist",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/downloads/wishes/<int:wishlist_id>/blocklist",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_wish_loop_cleanup",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/downloads/wishes/<int:wishlist_id>/loop-cleanup",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_wish_reset",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/downloads/wishes/<int:wishlist_id>/reset",
    "strict_slashes": true
   },
   {

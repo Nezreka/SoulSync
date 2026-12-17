@@ -260,7 +260,7 @@ _OFF_READS: Dict[Tuple[str, str], Callable[[], Any]] = {
         "running": False, "total": 0, "started_at": None, "finished_at": None},
     ("video", "/api/video/scan/status"): lambda: {"last_scan_at": None, "state": "idle"},
     ("video", "/api/video/issues/counts"): _issue_counts,
-    ("video", "/api/video/requests/counts"): lambda: {"success": True, "pending": 0, "active": 0},
+    ("video", "/api/video/requests/counts"): lambda: {"success": True, "pending": 0, "active": 0, "moderator": False},
     ("video", "/api/video/requests"): lambda: {
         "success": True, "requests": [], "pending": 0, "counts": {"approved": 0, "denied": 0, "pending": 0},
         "acquisition": {}, "moderator": False, "see_all": False, "quota": None, "quotas": {}},
