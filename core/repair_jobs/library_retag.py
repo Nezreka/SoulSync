@@ -98,8 +98,10 @@ def _describe(entry: dict, manual_fields: list) -> str:
 class LibraryRetagJob(RepairJob):
     job_id = "library_retag"
     display_name = "Library Re-tag"
-    description = "Finds files whose embedded tags are behind the library's metadata"
+    description = "Writes SoulSync's info into your files: finds files whose tags are behind the library"
     help_text = (
+        "Direction: SoulSync's info goes into your files. Use File Tags goes the other "
+        "way (your files' tags into SoulSync); only one of the two can fix itself.\n\n"
         "Compares the tags written in each audio file against what the Library "
         "holds for that track, and reports every field that differs.\n\n"
         "A tag that is blank in the file and known to the library is filled on its own "

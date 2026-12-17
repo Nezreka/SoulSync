@@ -25,7 +25,7 @@ import pytest
 
 from core.repair_fix_kinds import (
     ACQUIRES, AUTO_FIX_CONFIG_KEY, DATA, DECISION, DESTRUCTIVE, FILES, MUSIC_FIX_NATURE,
-    SWITCHABLE, TAGS, auto_fix_on, clean_auto_fix_choices, is_safe_flags, nature_flags,
+    TAGS, auto_fix_on, can_switch, clean_auto_fix_choices, is_safe_flags, nature_flags,
 )
 from core.video.repair.catalog import VIDEO_FINDING_TYPE_META, is_safe_type
 
@@ -41,7 +41,7 @@ def _build() -> dict:
         flags = nature_flags(nature)
         rows.append({'side': 'music', 'type': t, 'nature': nature, 'fixable': True, **flags,
                      'safe': is_safe_flags(True, flags), 'auto_fix_default': auto_fix_on(t, {}),
-                     'auto_fix_switch': nature in SWITCHABLE})
+                     'auto_fix_switch': can_switch(t)})
     for t in sorted(VIDEO_FINDING_TYPE_META):
         meta = VIDEO_FINDING_TYPE_META[t]
         flags = {k: bool(meta.get(k)) for k in FLAG_KEYS}

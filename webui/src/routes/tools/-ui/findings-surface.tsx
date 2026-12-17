@@ -1441,12 +1441,22 @@ export function FindingsSurface({
   const switchAutoFix = useCallback(
     async (findingType: string, on: boolean) => {
       try {
+        // the tag type that goes the other way stops fixing itself: both on
+        // would undo each other every run (core/repair_fix_kinds.py)
+        const opposite = typeMap.get(findingType)?.auto_fix_opposite;
+        const oppositeWasOn = Boolean(on && opposite && typeMap.get(opposite)?.auto_fix);
         const next = await setAutoFix(findingType, on);
         if (next.length) setTypes(next);
         const label = typeMap.get(findingType)?.label || findingType.replace(/_/g, ' ');
+        const otherLabel = opposite
+          ? typeMap.get(opposite)?.label || opposite.replace(/_/g, ' ')
+          : '';
         toast(
           on
-            ? `${label} now fixes itself with Fix all and the maintenance automation`
+            ? `${label} now fixes itself with Fix all and the maintenance automation` +
+                (oppositeWasOn
+                  ? `. ${otherLabel} stopped fixing itself: it goes the other way, and the two would undo each other`
+                  : '')
             : `${label} now waits for you`,
           'success',
         );

@@ -47,6 +47,27 @@ ON_BY_DEFAULT = frozenset({DATA, TAGS})
 
 AUTO_FIX_CONFIG_KEY = 'repair.auto_fix_types'
 
+# two types that fix the same thing in opposite directions. Library Re-tag
+# writes SoulSync's info into the files; File Tags Differ takes the files'
+# tags into SoulSync. both fixing themselves would undo each other on every
+# run, so only one direction may: switching one on switches the other off.
+OPPOSITE_DIRECTIONS: Dict[str, str] = {
+    'library_retag': 'file_tags_differ',
+    'file_tags_differ': 'library_retag',
+}
+
+# which way each of them goes, in words the Tools page shows on its card
+DIRECTION_WORDS: Dict[str, str] = {
+    'library_retag': "Writes SoulSync's info into your files.",
+    'file_tags_differ': "Takes your files' tags into SoulSync.",
+}
+
+# a decision a person may still hand to automation, off until they do. "the
+# library follows my files" is a choice about whose tags are right, never a
+# default (a library with bad tags would be made worse), but someone who
+# fixes tags outside SoulSync can make it the direction that runs by itself.
+OPT_IN_DECISIONS = frozenset({'file_tags_differ'})
+
 MUSIC_FIX_NATURE: Dict[str, str] = {
     # data: SoulSync's own rows only
     'missing_artist_art': DATA,           # the artist row's photo
@@ -136,24 +157,40 @@ def is_safe_flags(fixable: bool, flags: Mapping[str, Any]) -> bool:
         flags.get(key) for key in ('destructive', 'acquires', 'moves_files', 'needs_decision'))
 
 
+def can_switch(finding_type: str) -> bool:
+    """whether a person may switch this type's "Fix automatically" """
+    return music_nature(finding_type) in SWITCHABLE or finding_type in OPT_IN_DECISIONS
+
+
 def clean_auto_fix_choices(saved: Any) -> Dict[str, bool]:
     """what is kept of a saved switch map: booleans for types a person may
     switch, never a decision or destructive type whatever the map says"""
     if not isinstance(saved, Mapping):
         return {}
     return {str(t): bool(on) for t, on in saved.items()
-            if isinstance(on, bool) and music_nature(str(t)) in SWITCHABLE}
+            if isinstance(on, bool) and can_switch(str(t))}
+
+
+def _own_switch(finding_type: str, choices: Mapping[str, bool]) -> bool:
+    if not can_switch(finding_type):
+        return False
+    if finding_type in choices:
+        return bool(choices[finding_type])
+    return music_nature(finding_type) in ON_BY_DEFAULT
 
 
 def auto_fix_on(finding_type: str, choices: Mapping[str, bool]) -> bool:
     """whether this type fixes itself: the person's switch when they set one
-    and may, else its default"""
-    nature = music_nature(finding_type)
-    if nature not in SWITCHABLE:
+    and may, else its default. never both of two opposite directions: an
+    opt-in direction a person switched on wins over its opposite's default"""
+    if not _own_switch(finding_type, choices):
         return False
-    if finding_type in choices:
-        return bool(choices[finding_type])
-    return nature in ON_BY_DEFAULT
+    other = OPPOSITE_DIRECTIONS.get(finding_type)
+    if other and _own_switch(other, choices):
+        # both on: the one a person opted into wins (switching one on turns
+        # the other off, so only a map edited by hand gets here)
+        return finding_type in OPT_IN_DECISIONS
+    return True
 
 
 def load_auto_fix_choices(config_manager: Any) -> Dict[str, bool]:

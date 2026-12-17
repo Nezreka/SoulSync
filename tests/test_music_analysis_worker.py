@@ -48,7 +48,7 @@ class Settings:
         self.v[k] = val
 
 
-def make(db, analyze=None, written=None, **cfg):
+def make(db, analyze=None, written=None, root_healthy=lambda p: False, **cfg):
     seen = []
 
     def fake(path):
@@ -59,7 +59,7 @@ def make(db, analyze=None, written=None, **cfg):
         (written if written is not None else []).append((path, bpm, key))
         return True
     w = worker.MusicAnalysisWorker(db, Settings(**cfg), analyze=fake, resolve=lambda p: p,
-                                   write_tags=write, gate=lambda: None)
+                                   write_tags=write, gate=lambda: None, root_healthy=root_healthy)
     return w, seen
 
 
@@ -259,6 +259,42 @@ def test_a_file_that_cant_be_reached_isnt_a_failure_and_a_run_of_them_rests(db):
         while w.step():
             pass
     assert {int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen} == set(tracks)
+
+
+def test_dead_records_on_a_drive_that_is_there_are_skipped_and_the_live_ones_analysed(db):
+    """Discord, Dec 17: a library with thousands of stale records (renamed
+    outside SoulSync, a server's made-up path) said "the music files aren't
+    reachable right now" forever. three missing FILES in a row are not a
+    missing drive: the library folder decides that"""
+    with db._get_connection() as conn:
+        live = [seed.track(conn, "A", "X", f"live{i}") for i in range(3)]
+        dead = [seed.track(conn, "B", "Y", f"dead{i}") for i in range(10)]
+        conn.commit()
+    files = _files(db)
+    w, seen = make(db, root_healthy=lambda p: True)
+    w._resolve = lambda p: None if any(p.endswith(f"/{t}.flac") for t in dead) else p
+    while w.step():
+        pass
+    assert w.waiting == "all caught up", "it never rested: the drive is there"
+    assert {int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen} == set(live)
+    assert w.stats["missing"] == 10 and w.stats["unreachable"] == 0
+    assert not _attempts(db).keys() & set(dead), "a missing file is not a failed song"
+    # skipped for now, looked at again on a later pass
+    assert {files[t] for t in dead} <= set(w._unreachable)
+
+
+def test_files_the_scan_already_found_missing_are_not_asked_for(db):
+    with db._get_connection() as conn:
+        tracks = [seed.track(conn, "A", "X", f"s{i}") for i in range(3)]
+        files = {r["track_id"]: r["id"] for r in conn.execute("SELECT id, track_id FROM lib2_track_files")}
+        conn.execute("UPDATE lib2_track_files SET file_state='missing_confirmed' WHERE id=?", (files[tracks[0]],))
+        conn.execute("UPDATE lib2_track_files SET file_state='missing_suspected' WHERE id=?", (files[tracks[1]],))
+        conn.commit()
+    w, seen = make(db)
+    while w.step():
+        pass
+    assert [int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen] == [tracks[2]]
+    assert w.stats["unreachable"] == 0 and w.stats["missing"] == 0
 
 
 def test_a_drive_that_goes_away_mid_song_isnt_a_failure(db):

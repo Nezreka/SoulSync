@@ -251,7 +251,7 @@
       "needs_decision": true,
       "safe": false,
       "auto_fix_default": false,
-      "auto_fix_switch": false
+      "auto_fix_switch": true
     },
     {
       "side": "music",

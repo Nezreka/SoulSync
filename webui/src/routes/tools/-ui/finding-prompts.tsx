@@ -196,15 +196,17 @@ export function deadFileWording(count = 1): { title: string; body: string } {
     return {
       title: `${count.toLocaleString()} files are gone`,
       body:
-        'The library lists these tracks, but their files are no longer on disk. Download fresh copies, ' +
-        'or take the tracks out of your library. Nothing is deleted from disk either way: the files are already gone.',
+        'The library lists these tracks, but their files are not where it looked. If a song is on disk ' +
+        'under another name or another record, use that file. Otherwise download fresh copies, or take ' +
+        'the tracks out of your library. Nothing is deleted from disk either way.',
     };
   }
   return {
     title: 'This file is gone',
     body:
-      'The library lists this track, but its file is no longer on disk. Download a fresh copy, ' +
-      'or take the track out of your library. Nothing is deleted from disk either way: the file is already gone.',
+      'The library lists this track, but its file is not where it looked. If the song is on disk ' +
+      'under another name or another record, use that file. Otherwise download a fresh copy, or take ' +
+      'the track out of your library. Nothing is deleted from disk either way.',
   };
 }
 
@@ -224,7 +226,15 @@ function DeadFilePrompt({
       cancelId="_dead-cancel"
       onCancel={() => resolve(null)}
     >
-      <div style={ROW}>
+      <div style={ROW_WRAP}>
+        <button
+          id="_dead-use-live"
+          type="button"
+          style={INDIGO}
+          onClick={() => resolve('use_live_file')}
+        >
+          Use the file that&apos;s there
+        </button>
         <button
           id="_dead-redownload"
           type="button"
@@ -236,6 +246,11 @@ function DeadFilePrompt({
         <button id="_dead-remove" type="button" style={RED} onClick={() => resolve('remove')}>
           Remove from library
         </button>
+      </div>
+      <div style={HINT}>
+        Use the file that&apos;s there points the record at the song&apos;s file when it was
+        renamed, or makes two records of one song into one, keeping plays, ratings and playlists. A
+        song with no other copy on disk is left as it is. Nothing is downloaded or deleted.
       </div>
     </PromptOverlay>
   );

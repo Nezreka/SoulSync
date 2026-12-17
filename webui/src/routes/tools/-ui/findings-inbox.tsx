@@ -246,14 +246,25 @@ export function FindingsInbox({
                 </span>
               ) : null}
             </span>
-            <span className="repair-inbox-blurb">{blurb}</span>
+            <span className="repair-inbox-blurb">
+              {blurb}
+              {/* the two tag types go opposite ways: say so where the switch is */}
+              {autoSwitch && info?.auto_fix_opposite
+                ? ` Only one direction fixes itself: switching this on turns ${typeInfo(info.auto_fix_opposite)?.label || info.auto_fix_opposite.replace(/_/g, ' ')} off.`
+                : ''}
+            </span>
           </span>
           <span className="repair-inbox-count">{count.toLocaleString()}</span>
           <span className="repair-inbox-actions" onClick={(event) => event.stopPropagation()}>
             {autoSwitch ? (
               <label
                 className="operations-pillar-autopilot repair-inbox-autofix"
-                title={`${fixNatureNote(info)} On: Fix all${safe ? ' safe' : ''} and the maintenance automation fix these without asking.`}
+                title={
+                  `${info?.direction ? `${info.direction} ` : ''}${fixNatureNote(info)} On: Fix all${safe ? ' safe' : ''} and the maintenance automation fix these without asking.` +
+                  (info?.auto_fix_opposite
+                    ? ` Only one tag direction can fix itself: switching this on switches ${typeInfo(info.auto_fix_opposite)?.label || info.auto_fix_opposite.replace(/_/g, ' ')} off.`
+                    : '')
+                }
               >
                 <input
                   type="checkbox"

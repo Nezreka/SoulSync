@@ -607,6 +607,8 @@ An inbox for everything in your staging folder, with a Picard-style matcher.
 | **Collection** | album completeness, discography backfill, quality upgrades, quality profile audit |
 | **Bulk changes** | lossy conversion, reorganize, re-tag |
 
+A dead file whose song is still on disk (renamed outside SoulSync, or a second record a media server's new id made) says where SoulSync looked and where the song is, and **Use the file that's there** makes them one, keeping plays, ratings and playlists; scans do it by themselves when the match is clear. Library Re-tag writes SoulSync's info into your files and Use File Tags takes your files' tags into SoulSync: only one of the two can fix itself.
+
 </details>
 
 ## Listening stats & scrobbling

@@ -13049,6 +13049,13 @@ class MusicDatabase:
                     file_size=file_size,
                     bitrate=bitrate,
                 )
+                if catalogue_track_id is not None and first_sight and file_path:
+                    # a track recognised only now (a new server id for a
+                    # song whose record was already missing) takes the file
+                    # the server plays, instead of the file becoming a
+                    # second track (Discord, Dec 17)
+                    follow_played_file(cursor, server_source, server_track_id,
+                                       file_path, file_size, bitrate)
                 if catalogue_track_id is None:
                     if adopt_scanned_file(cursor, file_path, server_path, server_source,
                                           server_info=server_track_names(track_obj)):

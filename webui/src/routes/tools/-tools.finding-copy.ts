@@ -413,14 +413,33 @@ const WRITERS: Record<string, Writer> = {
     };
   },
 
-  dead_file: (finding, _d, s, verb) => ({
-    title: s.track || withoutPrefix(finding.title),
-    sub: joinSub(s.artist, s.album),
-    problem: 'The library lists this track, but its file is gone.',
-    fix: [redownload(verb), 'Remove takes the track out of your library and downloads nothing.']
-      .filter(Boolean)
-      .join(' '),
-  }),
+  dead_file: (finding, d, s, verb) => {
+    const looked = str(arr(d.looked_at)[0]);
+    const twin = obj(d.live_twin);
+    const live = str(twin.path);
+    const where = looked ? ` SoulSync looked for it at ${looked}.` : '';
+    if (live) {
+      return {
+        title: s.track || withoutPrefix(finding.title),
+        sub: joinSub(s.artist, s.album),
+        problem:
+          `The library's record of this track points at a file that is gone, but the song is on disk at ${live}.` +
+          where,
+        fix:
+          twin.kind === 'same_track'
+            ? "Use the file that's there drops the old record; the track keeps the file it has."
+            : "Use the file that's there makes the two records one song on that file, keeping plays, ratings and playlists.",
+      };
+    }
+    return {
+      title: s.track || withoutPrefix(finding.title),
+      sub: joinSub(s.artist, s.album),
+      problem: `The library lists this track, but its file is gone.${where}`,
+      fix: [redownload(verb), 'Remove takes the track out of your library and downloads nothing.']
+        .filter(Boolean)
+        .join(' '),
+    };
+  },
 
   library_unreachable: (finding, d, _s, verb) => {
     const outage = obj(d.outage);

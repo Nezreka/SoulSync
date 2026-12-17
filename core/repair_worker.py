@@ -28,8 +28,10 @@ from core.metadata_service import (
 from core.library.path_resolver import resolve_library_file_path
 from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
 from core.repair_fix_kinds import (
-    AUTO_FIX_CONFIG_KEY, DESTRUCTIVE as FIX_DESTRUCTIVE, MUSIC_FIX_NATURE, SWITCHABLE as FIX_SWITCHABLE,
-    auto_fix_on, clean_auto_fix_choices, is_safe_flags, load_auto_fix_choices, music_nature,
+    AUTO_FIX_CONFIG_KEY, DESTRUCTIVE as FIX_DESTRUCTIVE, MUSIC_FIX_NATURE,
+    DIRECTION_WORDS as FIX_DIRECTION_WORDS, OPPOSITE_DIRECTIONS as FIX_OPPOSITES,
+    auto_fix_on, can_switch as can_switch_auto_fix,
+    clean_auto_fix_choices, is_safe_flags, load_auto_fix_choices, music_nature,
     nature_flags,
 )
 from core.repair_jobs import get_all_jobs
@@ -775,6 +777,9 @@ RETAG_NEEDS_EDITION = (
 RETAG_REPLACE_ACTION = 'replace_differences'
 #: a Library Re-tag finding answered the other way: the Library takes the file's tags (#2794)
 USE_FILE_TAGS_ACTION = 'use_file_tags'
+#: a Dead File answered with "use the file that's there": the record follows
+#: the file on disk, or folds into the live copy of the same song
+DEAD_FILE_USE_LIVE_ACTION = 'use_live_file'
 
 RETAG_ONLY_QUIET = (
     "The only differences here are ones your Library Re-tag settings leave alone "
@@ -4134,6 +4139,12 @@ class RepairWorker:
             # what the fix changed stays on the row, not in the reply
             changes = result.pop('changes', None)
 
+            if result.get('success') and finding_type in FIX_OPPOSITES:
+                # the other direction's open findings for these files were
+                # judged against what this just changed: applied later they
+                # would undo it. they settle as obsolete; the next run of
+                # their job files them again if they still hold
+                self._settle_opposite_tag_findings(finding_type, entity_id)
             if result.get('success'):
                 try:
                     from core.library2.maintenance_sync import sync_repair_change
@@ -4324,7 +4335,11 @@ class RepairWorker:
                 'safe': is_safe_flags(fixable, flags),
                 'auto_fix': fixable and auto_fix_on(slug, choices),
                 'auto_fix_default': fixable and auto_fix_on(slug, {}),
-                'auto_fix_switch': nature in FIX_SWITCHABLE,
+                'auto_fix_switch': fixable and can_switch_auto_fix(slug),
+                # which way the fix goes, and the type that goes the other way:
+                # only one of the two may fix itself
+                **({'direction': FIX_DIRECTION_WORDS[slug]} if slug in FIX_DIRECTION_WORDS else {}),
+                **({'auto_fix_opposite': FIX_OPPOSITES[slug]} if slug in FIX_OPPOSITES else {}),
                 'job_ids': sorted(jobs_by_type.get(slug, [])),
                 # What the bulk-fix confirmation says for this type, where the
                 # generic "moves or deletes files ... cannot be undone" is wrong.
@@ -4346,18 +4361,35 @@ class RepairWorker:
         default changed later still reaches them"""
         if finding_type not in self._fix_handlers():
             return {'success': False, 'error': f'No fix for finding type: {finding_type}'}
-        if music_nature(finding_type) not in FIX_SWITCHABLE:
+        if not can_switch_auto_fix(finding_type):
             return {'success': False, 'error': 'This one always waits for you: it decides '
                                               'something or removes files'}
         if not self._config_manager:
             return {'success': False, 'error': 'Settings are not available'}
         choices = load_auto_fix_choices(self._config_manager)
-        if bool(on) == auto_fix_on(finding_type, {}):
-            choices.pop(finding_type, None)
-        else:
-            choices[finding_type] = bool(on)
+
+        def store(slug, value):
+            if bool(value) == auto_fix_on(slug, {}):
+                choices.pop(slug, None)
+            else:
+                choices[slug] = bool(value)
+
+        other = FIX_OPPOSITES.get(finding_type)
+        was_on = bool(other) and auto_fix_on(other, choices)
+        store(finding_type, on)
+        reply = {'success': True, 'type': finding_type, 'auto_fix': bool(on)}
+        if on and other and can_switch_auto_fix(other):
+            # the two directions would undo each other on every run: one only
+            choices[other] = False
+            if not auto_fix_on(other, {}):
+                choices.pop(other, None)
+            if was_on:
+                label = (FINDING_TYPE_META.get(other) or {}).get('label') or other
+                reply['turned_off'] = other
+                reply['note'] = (f"{label} stopped fixing itself: it goes the other way, "
+                                 f"and the two would undo each other.")
         self._config_manager.set(AUTO_FIX_CONFIG_KEY, clean_auto_fix_choices(choices))
-        return {'success': True, 'type': finding_type, 'auto_fix': bool(on)}
+        return reply
 
     def _fix_handlers(self) -> dict:
         """Single source of truth for finding_type → fix handler.
@@ -5388,6 +5420,8 @@ class RepairWorker:
             return stale
 
         fix_action = details.get('_fix_action', 'redownload')
+        if fix_action == DEAD_FILE_USE_LIVE_ACTION:
+            return self._dead_file_use_live(details)
         # A finding is a snapshot. If the file is on disk now, Fix would drop
         # a reference or re-download a track that is fine, so say so instead.
         download_folder = (self._config_manager.get('soulseek.download_path', '')
@@ -5432,6 +5466,62 @@ class RepairWorker:
                 f'The track keeps its other file.'
             )
         return payload
+
+    def _settle_opposite_tag_findings(self, finding_type, entity_id) -> int:
+        """Settle the open findings of the other tag direction that cover the
+        files a fix just changed (OPPOSITE_DIRECTIONS). Library Re-tag is per
+        track, File Tags Differ per album: a track's re-tag settles its
+        album's File Tags Differ finding, an album's Use File Tags settles the
+        re-tag findings of its tracks. Index-backed (idx_rf_entity). Returns
+        how many were settled; never raises."""
+        other = FIX_OPPOSITES.get(finding_type)
+        native = _lib2_id(entity_id)
+        if not other or native is None:
+            return 0
+        conn = None
+        try:
+            conn = self.db._get_connection()
+            if finding_type == 'library_retag':
+                row = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (native,)).fetchone()
+                entities = [('album', f'lib2:{row[0]}')] if row and row[0] is not None else []
+            else:
+                entities = [('track', f'lib2:{r[0]}') for r in conn.execute(
+                    "SELECT id FROM lib2_tracks WHERE album_id=?", (native,))]
+            settled = 0
+            for start in range(0, len(entities), 400):
+                part = entities[start:start + 400]
+                kind = part[0][0]
+                ids = [e[1] for e in part]
+                cur = conn.execute(
+                    "UPDATE repair_findings SET status='resolved', user_action='obsolete', "
+                    "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP "
+                    f"WHERE entity_type=? AND entity_id IN ({','.join('?' * len(ids))}) "
+                    "AND finding_type=? AND status='pending'", (kind, *ids, other))
+                settled += cur.rowcount or 0
+            conn.commit()
+            if settled:
+                logger.info("%s applied on %s: %d open %s finding(s) settled, they went the "
+                            "other way", finding_type, entity_id, settled, other)
+            return settled
+        except Exception as exc:  # noqa: BLE001 - the fix itself already landed
+            logger.debug("settling opposite tag findings failed: %s", exc)
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def _dead_file_use_live(self, details):
+        """"Use the file that's there": the record points at its file when a
+        fallback finds it, or folds into the live copy of the same song
+        (core/library2/dead_file_twins). Nothing on disk is touched and
+        nothing is downloaded."""
+        linked = (details or {}).get('library_v2') or {}
+        file_id = linked.get('file_id') or ((details or {}).get('dedup_file') or {}).get('id')
+        if file_id in (None, ''):
+            return {'success': False, 'error': 'This finding names no file record. Run Dead File '
+                                               'Cleaner again to list it with one.'}
+        from core.library2.dead_file_twins import use_live_file
+        return use_live_file(self.db, int(file_id))
 
     def _load_lib2_redownload_row(self, native_track_id: int) -> Optional[Dict[str, Any]]:
         """Load the redownload payload fields for a native Library-v2 track in

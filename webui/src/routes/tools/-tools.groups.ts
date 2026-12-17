@@ -75,6 +75,11 @@ export interface FindingTypeInfo {
   auto_fix_default?: boolean;
   /** #2789: the page may offer the Fix automatically switch. */
   auto_fix_switch?: boolean;
+  /** which way the fix goes, for the two tag types that go opposite ways */
+  direction?: string;
+  /** the type that goes the other way: switching this one on to fix
+   *  itself switches that one off */
+  auto_fix_opposite?: string;
   /** Served one-liner (video). Music's live in FINDING_TYPE_BLURBS below. */
   blurb?: string;
 }
@@ -143,7 +148,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   mbid_mismatch: 'MusicBrainz recording IDs in the library that point to another song.',
   album_mbid_mismatch: "Files carrying another MusicBrainz album ID than the library's.",
   album_tag_inconsistency: 'Tracks in one album carrying conflicting album tags.',
-  file_tags_differ: 'Albums whose files say something the Library does not.',
+  file_tags_differ: "Takes your files' tags into SoulSync, album by album.",
   artist_merge_made: 'Artist merges SoulSync made by itself. Approve to undo one.',
   artist_merge_doubt: 'Two artists sharing one catalogue id, left for you to decide.',
   artist_merged_by_mistake: 'One artist whose albums are filed under two names.',
@@ -160,7 +165,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   quality_format_not_targeted: 'Formats outside your profile. Review the profile before replacing.',
   quality_unknown: 'Audio quality could not be measured. Inspect before replacing.',
   missing_discography_track: 'Releases by your artists that are not in the library.',
-  library_retag: "Files whose tags are behind the library's metadata.",
+  library_retag: "Writes SoulSync's info into your files' tags.",
   short_preview_track: '30-second preview clips saved in place of full tracks.',
   corrupt_audio: 'Files that fail to decode — damaged or truncated audio.',
   canonical_version: 'Albums with several versions and no pinned favourite.',

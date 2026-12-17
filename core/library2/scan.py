@@ -523,6 +523,15 @@ def _rescan_loop(database, rows, total, *, progress, stats, manual: bool = False
         moved = repoint_scanned(database, relocated)
         if moved:
             stats["paths_relocated"] = stats.get("paths_relocated", 0) + len(moved)
+        # found by a fallback, under another album folder or file name (a
+        # rename outside SoulSync, a server's made-up path): the record names
+        # the file it found from now on (path_drift.follow_found_paths)
+        from core.library2.path_drift import follow_found_paths, found_by_fallback
+        followed = follow_found_paths(database, [
+            row for row in relocated if int(row["id"]) not in moved
+            and found_by_fallback(row["path"], row.get("_found"))])
+        if followed:
+            stats["path_repointed"] += len(followed)
     if not unresolved:
         return
     repointed, ambiguous, still_missing = _reconcile_drifted_paths(
@@ -563,6 +572,7 @@ def _probe_rows(database, rows, total, *, progress, stats,
             unresolved.append(row)
             continue
         if relocated is not None and path != row["path"]:
+            row["_found"] = path
             relocated.append(row)
 
         stats["scanned"] += 1
@@ -714,6 +724,21 @@ def _observe_missing(database, rows, *, stats, manual: bool, ambiguous,
             stats["moved_records"] = stats.get("moved_records", 0) + len(settled)
             stats["missing"] += len(settled)
             rows = [row for row in rows if int(row["id"]) not in settled]
+    if rows:
+        # the same song is on disk under another track of the same album
+        # (a new server id adopted it as a second track) or the track has
+        # another live file: the record is settled onto it, one clear twin
+        # only, never on a drive that is away (core/library2/dead_file_twins)
+        try:
+            from core.library2.dead_file_twins import settle_unambiguous
+            twins = settle_unambiguous(database, rows)
+        except Exception as exc:  # noqa: BLE001 - the ordinary lifecycle still runs
+            logger.error("dead-file twin settle failed during rescan: %s", exc, exc_info=True)
+            twins = {}
+        if twins:
+            stats["dead_twins_settled"] = stats.get("dead_twins_settled", 0) + len(twins)
+            stats["missing"] += len(twins)
+            rows = [row for row in rows if int(row["id"]) not in twins]
 
     # a file already confirmed missing is a known miss, not news of an outage:
     # a library someone emptied and confirmed would otherwise read as a

@@ -560,6 +560,36 @@ def _loose(text: str) -> str:
     return _FILENAME_SUBSTITUTES.sub("_", text or "").casefold().strip()
 
 
+# a name's numbering with or without a separator after it: "04 - Title",
+# "04 Title", "01-04 Title", "04. Title". only used where the track number
+# has to AGREE with the made-up path's, so "99 Luftballons" stays a title
+# everywhere else.
+_ANY_NUMBERING = re.compile(r"^(?:\d{1,3}[-_.])?(?P<track>\d{1,3})(?:\s*[-_.]\s*|\s+)(?P<title>.+)$")
+
+
+def _key(text: str) -> str:
+    """letters and digits only, case folded: a colon a filesystem can't hold,
+    a dash or a doubled space is not a different name"""
+    return "".join(ch for ch in str(text or "").casefold() if ch.isalnum())
+
+
+def _numbered(stem: str) -> Optional[Tuple[int, str]]:
+    """(track number, title key) of a numbered name, None without numbering"""
+    m = _ANY_NUMBERING.match(stem or "")
+    if not m:
+        return None
+    title = _key(m.group("title"))
+    return (int(m.group("track")), title) if title else None
+
+
+def _same_album_folder(folder: str, album_segment: str) -> bool:
+    """the folder is the album the path names, spelled another way: the
+    colon dropped ("FS3: X" as "FS3 X"), or the artist or year in front
+    ("Beck - Guero", "2019 Guero")"""
+    want, have = _key(album_segment), _key(folder)
+    return bool(want) and (have == want or have.endswith(want))
+
+
 def _prefixed_name_matches(entry_base: str, artist: str, album: str,
                            track: int, title: str) -> bool:
     """``"CHVRCHES - The Bones of What You Believe - 04 - Tether"`` against the
@@ -629,6 +659,15 @@ def _resolve_via_synthesized_filename(
 
     matches: List[str] = []
     prefixed: List[str] = []
+    # Discord, Dec 17 (Navidrome on Synology): the made-up path says
+    # "FS3: VIRTUA CLOUDS 3/04 - Title.mp3", the disk "FS3 VIRTUA CLOUDS 3/04
+    # Title.mp3". a name with no separator after its number never peeled, so
+    # thousands of files that play in Navidrome were Dead Files. taken only
+    # when the album folder is the same album, the track number agrees and
+    # the title is the same letter for letter, and only when nothing else
+    # matched
+    wanted_numbered = _numbered(wanted_base)
+    renumbered: List[str] = []
     for base in base_dirs:
         artist_dir = os.path.join(base, artist_segment)
         if not os.path.isdir(artist_dir):
@@ -673,11 +712,16 @@ def _resolve_via_synthesized_filename(
                         int(synth.group("track")), synth.group("title")):
                     if entry.path not in prefixed:
                         prefixed.append(entry.path)
+                elif (wanted_numbered and album_segment
+                        and _numbered(entry_base) == wanted_numbered
+                        and _same_album_folder(album_dir.name, album_segment)):
+                    if entry.path not in renumbered:
+                        renumbered.append(entry.path)
 
     # the plain match wins outright, so a path that resolved before #1298
     # still resolves the same way and can't turn ambiguous
     if not matches:
-        matches = prefixed
+        matches = prefixed or renumbered
     if not matches:
         return None
     resolved = _single_physical_match(matches)

@@ -3031,7 +3031,11 @@ Every fixable music finding type says what approving it does (`core/repair_fix_k
 
 | Route | What it does |
 |-------|--------------|
-| `POST /api/repair/auto-fix` | `{"finding_type": "quality_below_cutoff", "auto_fix": true}`. Switches one type's Fix automatically and answers `{success, type, auto_fix, types}` with the whole catalog. `400` for a decision or destructive type, a type with no fix, or an `auto_fix` that isn't a boolean. Stored as `repair.auto_fix_types`, only the types that differ from their default |
+| `POST /api/repair/auto-fix` | `{"finding_type": "quality_below_cutoff", "auto_fix": true}`. Switches one type's Fix automatically and answers `{success, type, auto_fix, types}` with the whole catalog. `400` for a decision or destructive type, a type with no fix, or an `auto_fix` that isn't a boolean. Stored as `repair.auto_fix_types`, only the types that differ from their default. `library_retag` (SoulSync's info into the files) and `file_tags_differ` (the files' tags into SoulSync, a decision a person may still switch on) go opposite ways: switching one on switches the other off, and the answer then carries `turned_off` (the other type) and `note` |
+
+`library_retag` and `file_tags_differ` also carry `direction` (which way the fix goes, in words) and `auto_fix_opposite` in the catalog. A fix applied on one settles the other's open findings for the same files as `obsolete` (a track's re-tag settles its album's File Tags Differ finding; an album's Use File Tags settles its tracks' re-tag findings).
+
+A `dead_file` finding's `details` carry `looked_at` (the absolute paths SoulSync tried) and, when the same song is on disk under another record, `live_twin: {kind, path, track_id, file_id}` (`kind` is `same_track`, a spare record of a file the track has, or `twin_track`, a second record of the song). Fixing it with `fix_action: "use_live_file"` points the record at the file a fallback finds, or folds the twin into the dead record's track (plays, ratings, playlists and ids kept; nothing on disk touched). It fails, changing nothing, when no other copy is on disk.
 
 ### Edition retag (web UI routes)
 
