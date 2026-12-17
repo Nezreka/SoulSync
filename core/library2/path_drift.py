@@ -470,6 +470,21 @@ def found_by_fallback(stored: Any, found: Any) -> bool:
     return bool(stored) and bool(found) and _tail(stored) != _tail(found)
 
 
+def same_song_spelled_otherwise(stored: Any, found: Any) -> bool:
+    """the found file is the record's own song under its own album folder,
+    spelled another way: the colon dropped, the dash after the number gone.
+    a file under another album folder, or another numbered title, is only
+    the resolver's guess for today and never written into the record
+    (a fallback finds New/01.flac for Old/01.flac by its name alone)"""
+    from core.library.path_resolver import _numbered, _same_album_folder
+    a = str(stored or "").replace("\\", "/").rstrip("/").split("/")
+    b = str(found or "").replace("\\", "/").rstrip("/").split("/")
+    if len(a) < 2 or len(b) < 2 or not _same_album_folder(b[-2], a[-2]):
+        return False
+    want = _numbered(os.path.splitext(a[-1])[0])
+    return want is not None and want == _numbered(os.path.splitext(b[-1])[0])
+
+
 def follow_found_paths(database, rows: Sequence[Dict[str, Any]], *,
                        config_manager: Any = None) -> Dict[int, str]:
     """Point records at the file the resolver found for them by a fallback.
@@ -491,29 +506,45 @@ def follow_found_paths(database, rows: Sequence[Dict[str, Any]], *,
     if not rows:
         return moved
     try:
-        with closing(database._get_connection()) as conn:
-            for row in rows:
-                stored, found = str(row.get("path") or ""), str(row.get("_found") or "")
-                if not found_by_fallback(stored, found) or not os.path.isfile(found):
+        # the disk first, with no connection open (a slow share never holds one)
+        wanted = []
+        for row in rows:
+            stored, found = str(row.get("path") or ""), str(row.get("_found") or "")
+            if (not found_by_fallback(stored, found)
+                    or not same_song_spelled_otherwise(stored, found)
+                    or not os.path.isfile(found)):
+                continue
+            target = found
+            for spelling in _paths._path_where_found(stored, found):
+                if spelling in (found, found.replace("\\", "/")):
                     continue
-                target = found
-                for spelling in _paths._path_where_found(stored, found):
-                    if spelling in (found, found.replace("\\", "/")):
-                        continue
-                    real = _paths.resolve_lib2_path(spelling, config_manager)
-                    try:
-                        if real and os.path.samefile(real, found):
-                            target = spelling
-                            break
-                    except OSError:
-                        continue
-                if target == stored or _claimed_by_other_row(conn, int(row["id"]), target):
+                real = (_paths.resolve_lib2_path(spelling, config_manager)
+                        if config_manager is not None else _paths.resolve_lib2_path(spelling))
+                try:
+                    if real and os.path.samefile(real, found):
+                        target = spelling
+                        break
+                except OSError:
+                    continue
+            if target != stored:
+                wanted.append((int(row["id"]), stored, target, found))
+        # two records that found one file: which one is it is a question
+        seen: Dict[str, int] = {}
+        for *_rest, found in wanted:
+            key = os.path.normcase(os.path.realpath(found))
+            seen[key] = seen.get(key, 0) + 1
+        wanted = [w for w in wanted if seen[os.path.normcase(os.path.realpath(w[3]))] == 1]
+        if not wanted:
+            return moved
+        with closing(database._get_connection()) as conn:
+            for file_id, stored, target, _found in wanted:
+                if _claimed_by_other_row(conn, file_id, target):
                     continue
                 conn.execute(
                     "UPDATE lib2_track_files SET path=?, missing_scan_count=0, missing_since=NULL,"
                     " updated_at=CURRENT_TIMESTAMP WHERE id=? AND path=?",
-                    (target, int(row["id"]), stored))
-                moved[int(row["id"])] = target
+                    (target, file_id, stored))
+                moved[file_id] = target
             conn.commit()
     except Exception as exc:  # noqa: BLE001 - a scan never fails on this
         logger.error("following found files failed: %s", exc, exc_info=True)
@@ -539,7 +570,7 @@ __all__ = [
     "DriftMatch",
     "apply_path_drift_fix",
     "follow_found_paths",
-    "found_by_fallback",
+    "found_by_fallback", "same_song_spelled_otherwise",
     "has_drift_candidate",
     "match_drifted_filename",
     "reconcile_imported_path_drift",

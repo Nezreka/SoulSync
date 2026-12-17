@@ -307,7 +307,10 @@ def settle_unambiguous(database, rows: Iterable[Dict[str, Any]], *, resolve=None
             try:
                 twin = find_live_twin(conn, int(row["id"]), resolve=resolve, strict=True,
                                       known_absent=True)
-                if not twin:
+                # a spare record beside a file the track keeps is a copy someone
+                # deleted (a flac next to the kept mp3): the missing rules and
+                # the wanted list own that, only a person drops it
+                if not twin or twin["kind"] != TWIN_TRACK:
                     continue
                 done[int(row["id"])] = settle(conn, int(row["id"]), twin)
                 conn.commit()
