@@ -389,7 +389,7 @@ for (let k = 0; k < tiles; k++) {
             for (const {matrix:m,args} of rooms) {
               ctx.save();
               ctx.setTransform(m.a/2,0,0,m.d/2,m.e/2,m.f/2);
-              if (kind==='rooms') live.windows(args[1],args[0],args[2],args[3],args[1].width/plan.referenceWidth);
+              if (kind==='rooms') live.windows(args[1],args[0],args[2],args[3],args[1].width/plan.referenceWidth,n);
               else live.interiorLayer(args[0],args[1],[],args[3]);
               ctx.restore();
             }

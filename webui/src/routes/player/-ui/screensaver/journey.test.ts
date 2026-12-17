@@ -26,6 +26,7 @@ import {
   trailerLength,
   routeVehicle,
   roomLife,
+  hotelRoomLife,
   lampPower,
   breeze,
   solarHour,
@@ -565,5 +566,28 @@ it('turns the harbor gulls as soon as the camera overtakes them', () => {
     const angle = (n * Math.PI) / 32;
     const x = (t: number) => 490 * Math.sin(angle + t * 0.14) - t * plan.speed;
     expect(gullFacing(angle)).toBe(Math.sign(x(0.01) - x(-0.01)));
+  }
+});
+
+it('staggers the ten hotel lights through a full web cycle and the TV loop seam', () => {
+  for (const key of [0, 2383, 41134]) {
+    const lights = (t: number, frame?: number) =>
+      Array.from({ length: 10 }, (_, i) => hotelRoomLife(t, key, i, frame).light);
+    let previous = lights(0);
+    const changes = previous.map(() => 0);
+    for (let tick = 1; tick <= 1400; tick++) {
+      const next = lights(tick / 10);
+      expect(next.filter((v, i) => v !== previous[i]).length).toBeLessThanOrEqual(1);
+      next.forEach((v, i) => {
+        if (v > 0.5 !== previous[i] > 0.5) changes[i]++;
+      });
+      previous = next;
+    }
+    expect(changes).toEqual(Array(10).fill(2));
+    for (let frame = 0; frame < 8; frame++) {
+      const a = lights(0, frame);
+      const b = lights(0, (frame + 1) % 8);
+      expect(a.filter((v, i) => v !== b[i])).toHaveLength(1);
+    }
   }
 });
