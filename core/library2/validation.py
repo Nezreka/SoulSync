@@ -268,7 +268,7 @@ def validate_tags(conn, file_id, tags, config):
             'checked_at': datetime.now(timezone.utc).isoformat()}
 
 
-_JSON_LINKS = {'key': None, 'at': 0.0, 'links': {}, 'gen': 0}
+_JSON_LINKS = {'key': None, 'at': 0.0, 'links': {}, 'gen': 0, 'cost': 0.0}
 # one whole pass at a time: when the map aged out every post-processing worker
 # and the running repair job rebuilt it at once, each pass (236k findings)
 # slowed the others down to about a minute and no track was post-processed
@@ -276,6 +276,14 @@ _JSON_LINKS_LOCK = threading.Lock()
 # a finding whose details were edited to name a file is seen within this
 # long; new findings are added as they come (_json_file_links)
 _JSON_LINKS_TTL = 300.0
+# ...or this many times what the last whole build took, when that is longer:
+# on 330k pending findings a build took 70-120 s, and rebuilding it every
+# 5 min only because it aged was a third of a Library Re-tag pass
+_JSON_LINKS_COST_FACTOR = 10.0
+
+
+def _links_ttl():
+    return max(_JSON_LINKS_TTL, _JSON_LINKS_COST_FACTOR * float(_JSON_LINKS.get('cost') or 0.0))
 # the pending count (a finding put back to pending) is read at most this
 # often while the newest id stays the same: counting 236k pending findings
 # twice per file was a third of a cover art scan. a new finding (a newer id)
@@ -304,7 +312,7 @@ def _json_file_links(conn):
     now = time.monotonic()
     cached = _JSON_LINKS['key']
     if (cached is not None and cached[0] == db_file
-            and now - _JSON_LINKS['at'] < _JSON_LINKS_TTL
+            and now - _JSON_LINKS['at'] < _links_ttl()
             and now - _JSON_LINKS.get('counted', 0.0) < _JSON_LINKS_COUNT_EVERY):
         newest = conn.execute("SELECT MAX(id) FROM repair_findings").fetchone()[0]
         if newest == cached[2]:
@@ -321,8 +329,9 @@ def _json_file_links(conn):
     # a transaction, rebuilds it (and past three times the age, a caller that
     # only ever asks inside transactions gets it rebuilt anyway)
     age = now - _JSON_LINKS['at']
-    fresh = same_db and (age < _JSON_LINKS_TTL or (
-        getattr(conn, "in_transaction", False) and age < 3 * _JSON_LINKS_TTL))
+    ttl = _links_ttl()
+    fresh = same_db and (age < ttl or (
+        getattr(conn, "in_transaction", False) and age < 3 * ttl))
     if fresh and cached[2] == newest and (count or 0) <= (cached[1] or 0):
         # the count kept is the most the map has seen, never lowered: a
         # finding closed since is still in the map, so counting it again (a
@@ -355,9 +364,11 @@ def _json_file_links(conn):
                 and done[2] == newest and (count or 0) <= (done[1] or 0)):
             return _JSON_LINKS['links']  # built while this one waited
         links = {}
+        started = time.monotonic()
         _add_json_links(links, _json_link_rows(conn))
         _JSON_LINKS.update(key=key, at=now, links=links,
-                           gen=_JSON_LINKS.get('gen', 0) + 1)
+                           gen=_JSON_LINKS.get('gen', 0) + 1,
+                           cost=time.monotonic() - started)
         return links
     finally:
         _JSON_LINKS_LOCK.release()

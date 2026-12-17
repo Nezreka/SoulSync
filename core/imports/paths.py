@@ -781,8 +781,8 @@ def clean_track_title(track_title: str, artist_name: str) -> str:
 # real song title starts with one), OR a plain number followed by a real separator
 # AND a space ("3 - ", "12. "). Deliberately NOT a bare "number space word", so it
 # leaves "7 Rings", "99 Luftballons", "50 Ways to Leave Your Lover" and
-# "1-800-273-8255" untouched.
-_TRACK_NUM_PREFIX_RE = re.compile(r"^\s*(?:0\d{1,2}[\s._)\-]*|\d{1,3}\s*[._)\-]\s+)(?=\S)")
+# "1-800-273-8255" untouched, nor "0700h" (the zero-padded number ends with its digits).
+_TRACK_NUM_PREFIX_RE = re.compile(r"^\s*(?:0\d{1,2}(?!\d)[\s._)\-]*|\d{1,3}\s*[._)\-]\s+)(?=\S)")
 
 
 def strip_leading_track_number(title: str) -> str:
@@ -994,8 +994,8 @@ def apply_artist_facts(template: str, album_artist: str, track_artist: str, cont
 
 
 def _apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict,
-                        modes) -> str:
-    """apply_artist_facts with the naming modes the render read (None reads them)."""
+                        modes, hold=None) -> str:
+    """apply_artist_facts with the render's naming modes (None reads them) and held values."""
     if not template or not _ARTIST_FACT_RE.search(template):
         return template
     from core.imports.artist_facts import artist_facts, composite_chain, info_chain
@@ -1026,12 +1026,51 @@ def _apply_artist_facts(template: str, album_artist: str, track_artist: str, con
         }
         for name in _ARTIST_FACT_NAMES:
             value = clean(values[name]) if values[name] else ""
+            if hold is not None:
+                value = hold(value)
             result = result.replace("${" + prefix + name + "}", value)
             result = re.sub(r"\$" + prefix + name + r"(?![a-z])", lambda _m, v=value: v, result)
     return result
 
 
+# while the template's own text is tidied, each value is held as one private-use
+# character, so the tidy can't reach into it ("-27" keeps its dash)
+_HELD_BASE = 0xF0000
+_HELD_RE = re.compile("[\U000F0000-\U000FFFFD]")
+
+
+class _HeldValues:
+    def __init__(self):
+        self._values: list = []
+
+    def hold(self, value) -> str:
+        """``value``'s mark; an empty value gets none, so the tidy still collapses it."""
+        value = "" if value is None else str(value)
+        if not value:
+            return ""
+        self._values.append(value)
+        return chr(_HELD_BASE + len(self._values) - 1)
+
+    def fill(self, text: str, token: str, value) -> str:
+        return text.replace(token, self.hold(value)) if token in text else text
+
+    def put_back(self, text: str) -> str:
+        values = self._values
+
+        def value(match):
+            index = ord(match.group()) - _HELD_BASE
+            return values[index] if index < len(values) else match.group()
+
+        return _HELD_RE.sub(value, text)
+
+
 def _replace_template_variables(template: str, context: dict, modes=None) -> str:
+    held = _HeldValues()
+    return held.put_back(_render_template(template, context, modes, held))
+
+
+def _render_template(template: str, context: dict, modes, held: _HeldValues) -> str:
+    """``template`` with its variables filled in as held values and its own text tidied."""
     if modes is None:
         modes = _naming_modes()
     clean_context = _sanitize_context(context, modes)
@@ -1115,7 +1154,8 @@ def _replace_template_variables(template: str, context: dict, modes=None) -> str
     _facts_album_artist = (
         str(context.get("albumartist") or context.get("artist") or "")
         if album_artist_value == clean_context.get("albumartist") else album_artist_value)
-    result = _apply_artist_facts(result, _facts_album_artist, context.get("artist"), context, modes)
+    result = _apply_artist_facts(result, _facts_album_artist, context.get("artist"), context, modes,
+                                  held.hold)
 
     bracket_map = {
         "albumartist": album_artist_value,
@@ -1150,45 +1190,45 @@ def _replace_template_variables(template: str, context: dict, modes=None) -> str
         "label": clean_context.get("label", ""),
     }
     for var_name, val in bracket_map.items():
-        result = result.replace("${" + var_name + "}", val)
+        result = held.fill(result, "${" + var_name + "}", val)
 
     # $discalways / $discnumalways: the disc number on EVERY album, one disc
     # or five. $disc and $discnum drop out on a single-disc album (#981, so
     # nobody gets "01-" stamped on every file), which is wrong for someone who
     # wants every file named 01-06 the same way (#2044). both start with
     # $disc, so they go first, here, before anything can eat that prefix.
-    result = result.replace("$discnumalways", str(_disc_number))
-    result = result.replace("$discalways", f"{_disc_number:02d}")
+    result = held.fill(result, "$discnumalways", str(_disc_number))
+    result = held.fill(result, "$discalways", f"{_disc_number:02d}")
 
-    result = result.replace("$disambiguation", clean_context.get("disambiguation", ""))
-    result = result.replace("$label", clean_context.get("label", ""))
+    result = held.fill(result, "$disambiguation", clean_context.get("disambiguation", ""))
+    result = held.fill(result, "$label", clean_context.get("label", ""))
     # $albumartisttheletter, $albumartistthe and $albumartistletter must
     # replace before $albumartist (longest-prefix-first)
     if uses_the:
-        result = result.replace("$albumartisttheletter", album_artist_the_letter_value)
-        result = result.replace("$albumartistthe", album_artist_the_value)
-    result = result.replace("$albumartistletter", album_artist_letter_value)
-    result = result.replace("$albumartist", album_artist_value)
-    result = result.replace("$albumtype", clean_context.get("albumtype", "Album"))
+        result = held.fill(result, "$albumartisttheletter", album_artist_the_letter_value)
+        result = held.fill(result, "$albumartistthe", album_artist_the_value)
+    result = held.fill(result, "$albumartistletter", album_artist_letter_value)
+    result = held.fill(result, "$albumartist", album_artist_value)
+    result = held.fill(result, "$albumtype", clean_context.get("albumtype", "Album"))
     # Order is not load-bearing here — "$atypes" and "$album" share only "$a",
     # so neither can consume the other. ($albumtype above genuinely does start
     # with $album, which is why THAT one has to come first.)
-    result = result.replace("$atypes", clean_context.get("atypes", ""))
-    result = result.replace("$playlist", clean_context.get("playlist_name", ""))
-    result = result.replace("$artistletter", artist_letter_value)
-    result = result.replace("$artist", artist_value)
-    result = result.replace("$album", clean_context.get("album", "Unknown Album"))
-    result = result.replace("$title", clean_context.get("title", "Unknown Track"))
+    result = held.fill(result, "$atypes", clean_context.get("atypes", ""))
+    result = held.fill(result, "$playlist", clean_context.get("playlist_name", ""))
+    result = held.fill(result, "$artistletter", artist_letter_value)
+    result = held.fill(result, "$artist", artist_value)
+    result = held.fill(result, "$album", clean_context.get("album", "Unknown Album"))
+    result = held.fill(result, "$title", clean_context.get("title", "Unknown Track"))
     # $track_disambiguation must replace before $track: it starts with $track,
     # so the shorter replace would otherwise eat its prefix (longest-prefix-first,
     # same rule the $cdnum/$track pair below follows).
-    result = result.replace("$track_disambiguation", clean_context.get("track_disambiguation", ""))
+    result = held.fill(result, "$track_disambiguation", clean_context.get("track_disambiguation", ""))
     # $cdnum must replace before $track to follow the longest-prefix-first
     # rule used throughout this function (no current $c* var collides, but
     # ordering matches the web_server.py path-builder for parity).
-    result = result.replace("$cdnum", cdnum_value)
-    result = result.replace("$track", track_value)
-    result = result.replace("$year", str(clean_context.get("year", "")))
+    result = held.fill(result, "$cdnum", cdnum_value)
+    result = held.fill(result, "$track", track_value)
+    result = held.fill(result, "$year", str(clean_context.get("year", "")))
 
     result = re.sub(r"\s+", " ", result)
     result = re.sub(r"\s*-\s*-\s*", " - ", result)
@@ -1377,9 +1417,21 @@ def _folder_quality_template(template: str) -> str:
     return "/".join([p.replace("${quality}", "$quality") for p in parts[:-1]] + parts[-1:])
 
 
+def _tidy_empty_values(text: str, leading_dash: bool = True) -> str:
+    """drop what empty variables leave: empty brackets, edge dashes, runs of spaces."""
+    text = re.sub(r"\s*\[\s*\]", "", text)
+    text = re.sub(r"\s*\(\s*\)", "", text)
+    text = re.sub(r"\s*\{\s*\}", "", text)
+    text = re.sub(r"\s*-\s*$", "", text)
+    if leading_dash:
+        text = re.sub(r"^\s*-\s*", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _clean_folder_segment(part: str, disc_value: str, disc_value_raw: str,
                           template_has_disc: bool = False,
-                          quality_value: str = "") -> str:
+                          quality_value: str = "",
+                          held: Optional[_HeldValues] = None) -> str:
     """Resolve one FOLDER segment of a rendered path template.
 
     ``$quality`` used to be stripped here as filename-only, so
@@ -1395,26 +1447,61 @@ def _clean_folder_segment(part: str, disc_value: str, disc_value_raw: str,
 
     ``$cdnum`` is already gone by this point; the replace is kept as a no-op
     guard so a future change to the global pass cannot leak a raw token into a
-    directory name.
+    directory name. ``held`` is the render's held values, put back at the end.
     """
+    if held is None:
+        held = _HeldValues()
     had_disc_var = template_has_disc or "$discnum" in part or "$disc" in part
-    part = part.replace("$quality", quality_value)
-    part = part.replace("$discnum", disc_value_raw)
-    part = part.replace("$disc", disc_value)
+    part = held.fill(part, "$quality", quality_value)
+    part = held.fill(part, "$discnum", disc_value_raw)
+    part = held.fill(part, "$disc", disc_value)
     part = part.replace("$cdnum", "")
     # Same no-op guard, same reason: $atypes is substituted in the global pass
     # above, and a raw token leaking into a directory name is the failure worth
     # spending one replace to prevent.
     part = part.replace("$atypes", "")
-    part = re.sub(r"\s*\[\s*\]", "", part)
-    part = re.sub(r"\s*\(\s*\)", "", part)
-    part = re.sub(r"\s*\{\s*\}", "", part)
-    part = re.sub(r"\s*-\s*$", "", part)
-    part = re.sub(r"^\s*-\s*", "", part)
-    part = re.sub(r"\s+", " ", part).strip()
+    part = _tidy_empty_values(part)
     if had_disc_var and not disc_value_raw and _DANGLING_DISC_LABEL_RE.match(part):
         return ""
-    return part
+    return held.put_back(part)
+
+
+def _split_rendered_path(full_path: str, context: dict, held: _HeldValues,
+                         template_has_disc: bool, modes: tuple) -> tuple[str, str]:
+    """(folder, file name) of a rendered path whose values are still held."""
+    folder_quality = context.get("album_quality") or context.get("quality", "")
+    quality_value = context.get("quality", "")
+    disc_number = _coerce_int(context.get("disc_number", 1), 1)
+    # #981: $disc/$discnum are empty on single-disc albums, same as $cdnum — a
+    # single-disc album shouldn't stamp "01-" on every filename. Multi-disc is
+    # either 2+ total discs OR a track that's itself on disc 2+ (so a known disc-3
+    # track still shows even if total_discs wasn't populated). The leading-dash
+    # cleanup below drops the orphaned separator (e.g. "$disc-$track" -> "$track").
+    _multi_disc = _coerce_int(context.get("total_discs", 1), 1) > 1 or disc_number > 1
+    disc_value = f"{disc_number:02d}" if _multi_disc else ""
+    disc_value_raw = str(disc_number) if _multi_disc else ""
+
+    def file_name(name: str, leading_dash: bool) -> str:
+        name = held.fill(name, "$quality", quality_value)
+        name = held.fill(name, "$discnum", disc_value_raw)
+        name = held.fill(name, "$disc", disc_value)
+        return _sanitize(held.put_back(_tidy_empty_values(name, leading_dash)), modes)
+
+    path_parts = full_path.split("/")
+    if len(path_parts) > 1:
+        cleaned_folders = []
+        for part in path_parts[:-1]:
+            part = _clean_folder_segment(part, disc_value, disc_value_raw,
+                                         template_has_disc, folder_quality, held)
+            if part:
+                cleaned_folders.append(part)
+        sanitized_folders = [_sanitize(part, modes) for part in cleaned_folders]
+        folder_path = os.path.join(*sanitized_folders) if sanitized_folders else ""
+        # Leading dash cleanup — lets $cdnum at the start of a filename
+        # cleanly disappear on single-disc albums (empty-value case).
+        return folder_path, file_name(path_parts[-1], leading_dash=True)
+
+    return "", file_name(full_path, leading_dash=False)
 
 
 def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, str]:
@@ -1429,53 +1516,9 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
     template = _folder_quality_template(template)
     # the naming modes, read once for the values, the folders and the name
     modes = _naming_modes()
-    full_path = _replace_template_variables(template, context, modes)
-    folder_quality = context.get("album_quality") or context.get("quality", "")
-
-    quality_value = context.get("quality", "")
-    disc_number = _coerce_int(context.get("disc_number", 1), 1)
-    # #981: single-disc albums drop $disc/$discnum (like $cdnum) so no "01-" prefix.
-    _multi_disc = _coerce_int(context.get("total_discs", 1), 1) > 1 or disc_number > 1
-    disc_value = f"{disc_number:02d}" if _multi_disc else ""
-    disc_value_raw = str(disc_number) if _multi_disc else ""
-
-    path_parts = full_path.split("/")
-    if len(path_parts) > 1:
-        folder_parts = path_parts[:-1]
-        filename_base = path_parts[-1]
-
-        cleaned_folders = []
-        for part in folder_parts:
-            part = _clean_folder_segment(part, disc_value, disc_value_raw,
-                                         _template_has_disc, folder_quality)
-            if part:
-                cleaned_folders.append(part)
-
-        filename_base = filename_base.replace("$quality", quality_value)
-        filename_base = filename_base.replace("$discnum", disc_value_raw)
-        filename_base = filename_base.replace("$disc", disc_value)
-        filename_base = re.sub(r"\s*\[\s*\]", "", filename_base)
-        filename_base = re.sub(r"\s*\(\s*\)", "", filename_base)
-        filename_base = re.sub(r"\s*\{\s*\}", "", filename_base)
-        filename_base = re.sub(r"\s*-\s*$", "", filename_base)
-        # Leading dash cleanup — lets $cdnum at the start of a filename
-        # cleanly disappear on single-disc albums (empty-value case).
-        filename_base = re.sub(r"^\s*-\s*", "", filename_base)
-        filename_base = re.sub(r"\s+", " ", filename_base).strip()
-
-        sanitized_folders = [_sanitize(part, modes) for part in cleaned_folders]
-        folder_path = os.path.join(*sanitized_folders) if sanitized_folders else ""
-        return folder_path, _sanitize(filename_base, modes)
-
-    full_path = full_path.replace("$quality", quality_value)
-    full_path = full_path.replace("$discnum", disc_value_raw)
-    full_path = full_path.replace("$disc", disc_value)
-    full_path = re.sub(r"\s*\[\s*\]", "", full_path)
-    full_path = re.sub(r"\s*\(\s*\)", "", full_path)
-    full_path = re.sub(r"\s*\{\s*\}", "", full_path)
-    full_path = re.sub(r"\s*-\s*$", "", full_path)
-    full_path = re.sub(r"\s+", " ", full_path).strip()
-    return "", _sanitize(full_path, modes)
+    held = _HeldValues()
+    full_path = _render_template(template, context, modes, held)
+    return _split_rendered_path(full_path, context, held, _template_has_disc, modes)
 
 
 _ARTIST_TOKEN_RE = re.compile(r"\$\{(?:album)?artist[a-z]*\}|\$(?:album)?artist[a-z]*")
@@ -1578,58 +1621,9 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
     template = _folder_quality_template(template)
     # the naming modes, read once for the values, the folders and the name
     modes = _naming_modes()
-    full_path = _replace_template_variables(template, context, modes)
-    folder_quality = context.get("album_quality") or context.get("quality", "")
-
-    path_parts = full_path.split("/")
-    quality_value = context.get("quality", "")
-    disc_number = _coerce_int(context.get("disc_number", 1), 1)
-    # #981: $disc/$discnum are empty on single-disc albums, same as $cdnum — a
-    # single-disc album shouldn't stamp "01-" on every filename. Multi-disc is
-    # either 2+ total discs OR a track that's itself on disc 2+ (so a known disc-3
-    # track still shows even if total_discs wasn't populated). The leading-dash
-    # cleanup below drops the orphaned separator (e.g. "$disc-$track" -> "$track").
-    _multi_disc = _coerce_int(context.get("total_discs", 1), 1) > 1 or disc_number > 1
-    disc_value = f"{disc_number:02d}" if _multi_disc else ""
-    disc_value_raw = str(disc_number) if _multi_disc else ""
-
-    if len(path_parts) > 1:
-        folder_parts = path_parts[:-1]
-        filename_base = path_parts[-1]
-
-        cleaned_folders = []
-        for part in folder_parts:
-            part = _clean_folder_segment(part, disc_value, disc_value_raw,
-                                         _template_has_disc, folder_quality)
-            if part:
-                cleaned_folders.append(part)
-
-        filename_base = filename_base.replace("$quality", quality_value)
-        filename_base = filename_base.replace("$discnum", disc_value_raw)
-        filename_base = filename_base.replace("$disc", disc_value)
-        filename_base = re.sub(r"\s*\[\s*\]", "", filename_base)
-        filename_base = re.sub(r"\s*\(\s*\)", "", filename_base)
-        filename_base = re.sub(r"\s*\{\s*\}", "", filename_base)
-        filename_base = re.sub(r"\s*-\s*$", "", filename_base)
-        # Leading dash cleanup — lets $cdnum at the start of a filename
-        # cleanly disappear on single-disc albums (empty-value case).
-        filename_base = re.sub(r"^\s*-\s*", "", filename_base)
-        filename_base = re.sub(r"\s+", " ", filename_base).strip()
-
-        sanitized_folders = [_sanitize(part, modes) for part in cleaned_folders]
-        folder_path = os.path.join(*sanitized_folders) if sanitized_folders else ""
-        filename = _sanitize(filename_base, modes)
-        return folder_path, filename
-
-    full_path = full_path.replace("$quality", quality_value)
-    full_path = full_path.replace("$discnum", disc_value_raw)
-    full_path = full_path.replace("$disc", disc_value)
-    full_path = re.sub(r"\s*\[\s*\]", "", full_path)
-    full_path = re.sub(r"\s*\(\s*\)", "", full_path)
-    full_path = re.sub(r"\s*\{\s*\}", "", full_path)
-    full_path = re.sub(r"\s*-\s*$", "", full_path)
-    full_path = re.sub(r"\s+", " ", full_path).strip()
-    return "", _sanitize(full_path, modes)
+    held = _HeldValues()
+    full_path = _render_template(template, context, modes, held)
+    return _split_rendered_path(full_path, context, held, _template_has_disc, modes)
 
 
 def _max_disc_number(album_tracks: Any) -> int:
@@ -2393,6 +2387,8 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         "_track_artists_list": _artists,
         "_collab_known_names": [artist_name] if artist_name else [],
         "_itunes_artist_id": _itunes_aid,
+        # #1299: the release's disambiguation, read as the album branch does.
+        "disambiguation": str((_album_ctx or {}).get("disambiguation") or "").strip(),
         # #1536: recording disambiguation for the single filename.
         "track_disambiguation": str((track_info or {}).get("disambiguation") or "").strip(),
         # #1860: $explicit / $contentrating

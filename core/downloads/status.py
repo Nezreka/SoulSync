@@ -644,7 +644,9 @@ def build_batch_status_data(batch_id: str, batch: dict, live_transfers_lookup: d
                             # Verify bytes actually transferred before trusting state string
                             expected_size = live_info.get('size', 0)
                             transferred = live_info.get('bytesTransferred', 0)
-                            if expected_size > 0 and transferred < expected_size:
+                            # (streaming sources: the size can be an estimate, see monitor)
+                            if (expected_size > 0 and transferred < expected_size
+                                    and task.get('username') not in _STREAMING_SOURCE_NAMES):
                                 # State says complete but bytes don't match — keep current status
                                 task_status['status'] = task['status']
                                 logger.info(f"Task {task_id} state says complete but bytes incomplete ({transferred}/{expected_size})")

@@ -118,6 +118,12 @@ _PLANNER_STATS_MIN_ROWS = 1000
 # between two indexes' ANALYZE: a writer that waited on one gets the lock
 # before the next starts (sqlite's busy handler sleeps up to 100 ms a try)
 _PLANNER_STATS_YIELD_SECONDS = 0.05
+# the after-scan refresh (no tables named) runs at most this often per
+# database. an update runs about hourly on a big library, and under disk load
+# one index's ANALYZE held the write lock up to ~54 s; statistics barely move
+# in an hour on a 1M-track library. named tables (the boot check) always run.
+_PLANNER_STATS_MIN_INTERVAL = 6 * 3600
+_planner_stats_last: Dict[str, float] = {}
 # media server play counts: rows per write transaction, and the pause between
 _PLAY_COUNT_WRITE_BATCH = 200
 _PLAY_COUNT_WRITE_PAUSE = 0.02
@@ -4990,7 +4996,19 @@ class MusicDatabase:
         activity, the acquisition sweep and automations queued behind it (most
         of the lock watchdog's dumps once the folder watch was fixed). one
         index writes the same sqlite_stat1 row a table pass does, and the
-        pause between them lets a waiting writer in."""
+        pause between them lets a waiting writer in.
+
+        with no tables named (after a scan) it runs at most every
+        _PLANNER_STATS_MIN_INTERVAL per database."""
+        if tables is None:
+            key = str(self.database_path)
+            now = time.monotonic()
+            with _planner_stats_lock:
+                last = _planner_stats_last.get(key)
+                if last is not None and now - last < _PLANNER_STATS_MIN_INTERVAL:
+                    logger.debug("planner stats refreshed %.0f s ago; skipped", now - last)
+                    return
+                _planner_stats_last[key] = now
         try:
             conn = self._get_connection()
             try:
@@ -26774,6 +26792,10 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
+                # counted before the write: inside it, on a busy disk, the
+                # COUNT held the write lock for 15 s
+                cursor.execute("SELECT COUNT(*) FROM quarantine_source_blocks")
+                total = cursor.fetchone()[0]
                 cursor.execute("""
                     INSERT OR IGNORE INTO quarantine_source_blocks
                         (username, filename, trigger, expected_artist, expected_track)
@@ -26781,18 +26803,15 @@ class MusicDatabase:
                 """, (str(username), str(filename), str(trigger or 'unknown'),
                       str(expected_artist or ''), str(expected_track or '')))
                 inserted = cursor.rowcount > 0
-                if inserted:
-                    cursor.execute("SELECT COUNT(*) FROM quarantine_source_blocks")
-                    total = cursor.fetchone()[0]
-                    if total > self.QUARANTINE_BLOCK_CAP:
-                        cursor.execute("""
-                            DELETE FROM quarantine_source_blocks
-                            WHERE id IN (
-                                SELECT id FROM quarantine_source_blocks
-                                ORDER BY created_at ASC, id ASC
-                                LIMIT ?
-                            )
-                        """, (total - self.QUARANTINE_BLOCK_CAP,))
+                if inserted and total + 1 > self.QUARANTINE_BLOCK_CAP:
+                    cursor.execute("""
+                        DELETE FROM quarantine_source_blocks
+                        WHERE id IN (
+                            SELECT id FROM quarantine_source_blocks
+                            ORDER BY created_at ASC, id ASC
+                            LIMIT ?
+                        )
+                    """, (total + 1 - self.QUARANTINE_BLOCK_CAP,))
                 conn.commit()
                 return inserted
         except Exception as e:

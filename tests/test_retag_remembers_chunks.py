@@ -11,8 +11,9 @@ class _Changes:
     def __init__(self):
         self.checked_ids = []
 
-    def checked(self, album_ids):
+    def checked(self, album_ids, judged_files=None):
         self.checked_ids.append(sorted(album_ids))
+        self.judged = getattr(self, 'judged', []) + [judged_files]
 
 
 def _context(changes):
@@ -24,11 +25,13 @@ def _context(changes):
 
 def _run(monkeypatch, stop_on_chunk=None):
     job = lr.LibraryRetagJob()
-    chunks = [[{'album_id': 1}, {'album_id': 2}], [{'album_id': 3}], [{'album_id': 4}]]
+    chunks = [[{'album_id': 1, 'file_id': 11}, {'album_id': 2, 'file_id': 21}],
+              [{'album_id': 3, 'file_id': 31}], [{'album_id': 4, 'file_id': 41}]]
 
     def fake_chunks(context, on_plan=None):
         for chunk in chunks:
             job._chunk_albums = {s['album_id'] for s in chunk}
+            job._chunk_files = lr.judged_files(chunk)
             yield chunk
     calls = []
 
@@ -45,6 +48,7 @@ def _run(monkeypatch, stop_on_chunk=None):
     monkeypatch.setattr(lr, 'scope_findings_only', lambda context: False)
     changes = _Changes()
     job.scan(_context(changes))
+    _run.judged = getattr(changes, 'judged', [])
     return changes.checked_ids
 
 
@@ -54,3 +58,13 @@ def test_every_finished_chunk_is_remembered(monkeypatch):
 
 def test_a_chunk_cut_short_is_not_remembered(monkeypatch):
     assert _run(monkeypatch, stop_on_chunk=2) == [[1, 2]]
+
+
+def test_the_files_each_chunk_judged_are_passed_on(monkeypatch):
+    _run(monkeypatch)
+    assert _run.judged == [{1: {11}, 2: {21}}, {3: {31}}, {4: {41}}]
+
+
+def test_judged_files_skips_subjects_without_ids():
+    assert lr.judged_files([{'album_id': 1, 'file_id': 11}, {'album_id': 1, 'file_id': 12},
+                            {'album_id': None, 'file_id': 5}, {'album_id': 2}]) == {1: {11, 12}}
