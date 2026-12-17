@@ -241,8 +241,7 @@ def _rss_pass_inner(*, fetch, log, extto=None) -> Dict[str, Any]:
     for media_type, items in (("movie", db.movie_wishlist_to_download(due_only=False)),
                               ("episode", _with_scene_numbering(db.episode_wishlist_to_download(due_only=False), db))):
         if any(it.get("owned") for it in items):
-            per_item = vpw._cutoff_rank_for_item if any(
-                it.get("quality_profile_id") for it in items) else None
+            per_item = vpw.per_item_cutoff(items, media_type)
             items = vpw.annotate_upgrades(items, cutoff, cutoff_for=per_item,
                                           held=vpw.held_titles(db))
         target = vpw._default_target_dir(media_type)

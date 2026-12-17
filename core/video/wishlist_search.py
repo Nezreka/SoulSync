@@ -62,8 +62,7 @@ def _prepare(items: List[Dict[str, Any]], media_type: str, *, user_initiated: bo
     A direct user click means "go get this", so it bypasses the owned/cutoff skip
     that protects the background drain from pointless equal-quality churn."""
     if any(it.get("owned") for it in items) and not user_initiated:
-        per_item = vpw._cutoff_rank_for_item if any(
-            it.get("quality_profile_id") for it in items) else None
+        per_item = vpw.per_item_cutoff(items, media_type)
         from api.video import get_video_db as _held_db
         items = vpw.annotate_upgrades(items, _cutoff_rank(), cutoff_for=per_item,
                                       held=vpw.held_titles(_held_db()))
