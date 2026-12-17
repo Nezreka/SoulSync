@@ -4115,6 +4115,9 @@ class RepairWorker:
             # explicit request from one run into a later bulk run.
             details['_explicit_single_fix'] = bool(explicit)
             details['_unattended'] = bool(unattended) and not explicit
+            # which finding a move came from, for its journal row (#2829).
+            # in memory only, like the two flags above
+            details['_finding_id'] = fid
 
             # review 4 R4-C-4: an expired-download finding filed before G08-3
             # says 'track' with a download-history id; read as a track, the
@@ -8360,6 +8363,61 @@ class RepairWorker:
         )
         return ' '.join(lines)
 
+    def _path_mismatch_check(self, entity_id, details, src, dst) -> dict:
+        """#2829: may this saved move run now? ``{'result': reply}`` when not
+        (or when there is nothing to move), else ``{'src_root', 'dst_root'}``.
+
+        1. the destination is inside a folder SoulSync files music into.
+        2. a file only leaves its library folder for another one when the
+           run says so (``fix_action='cross_library'``), and never in a run
+           that fixes by itself.
+        3. today's plan for the track still says this file goes to this
+           destination. a finding saved before the music library folder (or
+           the naming) changed would put files where nothing points any more:
+           it is stale, the next scan raises it with the right destination.
+        """
+        from core.library import path_moves
+        roots = path_moves.library_roots(self._config_manager)
+        src_root, dst_root, kind = path_moves.classify(src, dst, roots)
+        if kind == 'outside':
+            logger.warning("Path mismatch fix: %s is not in a library folder, refused", dst)
+            return {'result': {
+                'success': False, 'skipped_by_design': True, 'needs_you': 'outside_library',
+                'error': (f'Would move to {dst}, which is not in any of your library folders. '
+                          'Nothing was moved. Run the scan again to get a fresh destination.')}}
+        if kind == 'cross':
+            allowed = (details.get('_fix_action') == path_moves.CROSS_LIBRARY_ACTION
+                       and not details.get('_unattended'))
+            if not allowed:
+                return {'result': {
+                    'success': False, 'skipped_by_design': True, 'needs_you': 'cross_library',
+                    'error': (f'Would move from {path_moves.describe(src_root)} to '
+                              f'{path_moves.describe(dst_root)}. Files only move between '
+                              'libraries when you allow it for the run.')}}
+
+        album_id = details.get('lib2_album_id') or details.get('album_id')
+        track_id = details.get('lib2_track_id') or _lib2_id(entity_id)
+        src_there = os.path.isfile(src)
+        planned_from = src if src_there else dst
+        item = path_moves.replan(self.db, self._config_manager, album_id, track_id, planned_from)
+        stale_reply = {
+            'success': False, 'stale': True, 'skipped_by_design': True,
+            'error': ('Your library settings or this file changed since the scan, so the saved '
+                      'destination is out of date. Nothing was moved. Run the scan again.')}
+        if not src_there:
+            if (os.path.isfile(dst) and item is not None and item.get('unchanged')):
+                return {'result': {'success': True, 'action': 'already_moved',
+                                   'message': 'File already at expected location'}}
+            logger.info("Path mismatch fix: %s is gone and the plan moved on, stale", src)
+            return {'result': stale_reply}
+        if (item is None or item.get('unchanged') or not item.get('matched')
+                or item.get('collision')
+                or not path_moves.same_path(item.get('new_path_abs'), dst)):
+            logger.info("Path mismatch fix: saved destination %s is not today's (%s), stale",
+                        dst, (item or {}).get('new_path_abs'))
+            return {'result': stale_reply}
+        return {'src_root': src_root, 'dst_root': dst_root}
+
     def _fix_path_mismatch(self, entity_type, entity_id, file_path, details):
         """Move a file from its current location to the expected template path."""
         # A `path_mismatch` names a catalogue row, so it earns the same
@@ -8401,14 +8459,15 @@ class RepairWorker:
                 logger.warning("Path mismatch fix: legacy finding escapes the music library folder — re-scan to refresh. src=%s, dst=%s, transfer=%s", src, dst, transfer_norm)
                 return {'success': False, 'error': 'Path escapes the music library folder (legacy finding — re-scan the library to refresh)'}
 
-        logger.info("Path mismatch fix: src=%s dst=%s", src, dst)
+        # #2829: the saved destination is only what the scan worked out. it
+        # is checked against today's library folders and today's plan, and a
+        # move between libraries needs the run to say so
+        checked = self._path_mismatch_check(entity_id, details, src, dst)
+        if checked.get('result') is not None:
+            return checked['result']
+        src_root, dst_root = checked.get('src_root'), checked.get('dst_root')
 
-        if not os.path.isfile(src):
-            # Source may have been moved already — check if destination already exists
-            if os.path.isfile(dst):
-                return {'success': True, 'action': 'already_moved', 'message': 'File already at expected location'}
-            logger.warning("Path mismatch fix: source file not found: %s", src)
-            return {'success': False, 'error': f'Source file not found: {rel_from}'}
+        logger.info("Path mismatch fix: src=%s dst=%s", src, dst)
 
         if os.path.exists(dst) and not os.path.samefile(src, dst):
             logger.warning("Path mismatch fix: destination already exists (different file): %s", dst)
@@ -8432,16 +8491,23 @@ class RepairWorker:
             dst_dir = os.path.dirname(dst)
             src_stem = os.path.splitext(os.path.basename(src))[0]
             dst_stem = os.path.splitext(os.path.basename(dst))[0]
-            sidecar_exts = {'.lrc', '.jpg', '.jpeg', '.png', '.nfo', '.txt', '.cue'}
-            for ext in sidecar_exts:
+            from core.library.path_moves import SIDECAR_EXTS, record_move
+            moved_sidecars = []
+            for ext in SIDECAR_EXTS:
                 sidecar_src = os.path.join(src_dir, src_stem + ext)
                 if os.path.isfile(sidecar_src):
                     sidecar_dst = os.path.join(dst_dir, dst_stem + ext)
                     if not os.path.exists(sidecar_dst):
                         try:
                             shutil.move(sidecar_src, sidecar_dst)
+                            moved_sidecars.append((sidecar_src, sidecar_dst))
                         except Exception as e:
                             logger.debug("Failed to move sidecar %s: %s", sidecar_src, e)
+            # every move goes in the journal, so a run can be put back (#2829)
+            record_move(self.db, src=src, dst=dst,
+                        track_id=details.get('lib2_track_id') or entity_id,
+                        finding_id=details.get('_finding_id'), src_root=src_root,
+                        dst_root=dst_root, sidecars=moved_sidecars)
 
             # Update DB file path
             conn = None
@@ -8907,6 +8973,10 @@ class RepairWorker:
             ids_to_fix = self._pending_fixable_ids(
                 job_id=job_id, severity=severity, finding_ids=finding_ids,
                 replace_tags=fix_action == RETAG_REPLACE_ACTION)
+            # one run's file moves are one batch to look at and undo (#2829)
+            from core.library import path_moves
+            path_moves.begin_batch()
+            path_moves.forget_plans()
 
             fixed = 0
             failed = 0
@@ -8955,6 +9025,9 @@ class RepairWorker:
         except Exception as e:
             logger.error("Error bulk fixing findings: %s", e, exc_info=True)
             return {'fixed': 0, 'failed': 0, 'skipped': 0, 'total': 0, 'error': str(e)}
+        finally:
+            from core.library import path_moves
+            path_moves.end_batch()
 
     # ------------------------------------------------------------------
     # Background bulk fix — "Fix All" at library scale
@@ -9053,6 +9126,8 @@ class RepairWorker:
                 # Per-type tallies so a mixed run can say WHAT it is fixing
                 # ("312 cover art, 40 lyrics") instead of one opaque number.
                 'per_type': {},
+                # the journal batch this run's file moves went into (#2829)
+                'move_batch': None,
             }
             # the library the ids were picked from: a thread starts without it
             # and would look for every file in the shared one
@@ -9104,6 +9179,36 @@ class RepairWorker:
         finally:
             conn.close()
 
+    def path_mismatch_scope(self, job_id: str = None, severity: str = None,
+                            finding_ids: List[int] = None) -> dict:
+        """#2829: what a Path Mismatch group fix would move, by source folder
+        and destination folder, before anything moves. Read from the saved
+        destinations; each fix checks its own again before moving."""
+        from core.library.path_moves import scope_summary
+        where = ["status='pending'", "finding_type='path_mismatch'"]
+        params: List[Any] = []
+        if job_id:
+            where.append("job_id=?")
+            params.append(job_id)
+        if severity:
+            where.append("severity=?")
+            params.append(severity)
+        if finding_ids:
+            where.append(f"id IN ({_JSON_IDS})")
+            params.append(_json_ids(finding_ids))
+        library = _findings_library_clause()
+        if library:
+            where.append(library)
+        conn = self.db._get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT json_extract(details_json, '$.from_abs'), "
+                "json_extract(details_json, '$.to_abs') FROM repair_findings "
+                f"WHERE {' AND '.join(where)}", params).fetchall()
+        finally:
+            conn.close()
+        return scope_summary(((r[0], r[1]) for r in rows), self._config_manager)
+
     def _types_for_findings(self, ids: List[int]) -> Dict[int, str]:
         """finding_id → finding_type, read once so the bulk loop can tally per
         type without a query per row."""
@@ -9140,6 +9245,10 @@ class RepairWorker:
         # "failed" fixes for what is one outage).
         lrclib_transient_streak = 0
         lrclib_tripped = False
+        # one run's file moves are one batch to look at and undo (#2829)
+        from core.library import path_moves
+        state['move_batch'] = path_moves.begin_batch()
+        path_moves.forget_plans()
         try:
             for fid in ids:
                 if self._bulk_fix_stop_event.is_set() or self.should_stop:
@@ -9283,6 +9392,7 @@ class RepairWorker:
             # loop raises, and if start_bulk_fix re-assigns the reference after
             # a very fast run it can only store an already-dead thread, which
             # the guard reads as not-running anyway.
+            path_moves.end_batch()
             self._bulk_fix_thread = None
             state['running'] = False
             logger.info("Background bulk fix finished: %d fixed, %d failed of %d",

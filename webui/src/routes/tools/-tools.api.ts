@@ -453,6 +453,41 @@ export interface FixResult {
  * wishlist other artists' tracks: only a fix of one specific finding
  * counts as asking for that album.
  */
+/** #2829: what a Path Mismatch group fix would move, by folder */
+export interface PathMismatchScopeGroup {
+  from: string;
+  to: string;
+  from_root: string;
+  to_root: string;
+  kind: 'same' | 'cross' | 'outside';
+  count: number;
+}
+
+export interface PathMismatchScope {
+  total: number;
+  same: number;
+  cross: number;
+  outside: number;
+  unknown: number;
+  groups: PathMismatchScopeGroup[];
+}
+
+export async function fetchPathMismatchScope(filters: {
+  jobId?: string | null;
+  severity?: string | null;
+}): Promise<PathMismatchScope | null> {
+  try {
+    const body: { job_id?: string; severity?: string } = {};
+    if (filters.jobId) body.job_id = filters.jobId;
+    if (filters.severity) body.severity = filters.severity;
+    const response = await postJson(repairUrl('/path-mismatch/scope'), body);
+    if (!response.ok) return null;
+    return (await response.json()) as PathMismatchScope;
+  } catch {
+    return null;
+  }
+}
+
 export async function fixFinding(
   id: number,
   fixAction?: string | null,

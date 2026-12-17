@@ -332,6 +332,22 @@ export function useFindingFix({
           }
           result = await fixFinding(finding.id, 'delete_confirmed');
         }
+        if (result.needs_you === 'cross_library') {
+          // #2829: the file would leave its library folder for another one.
+          // only on a yes for this one file
+          const confirmed = await window.showConfirmDialog?.({
+            title: 'Move To Another Library',
+            message: `${result.error || 'This file would move to another library folder.'}\n\nMove it anyway?`,
+            confirmText: 'Move it',
+            destructive: true,
+          });
+          if (!confirmed) {
+            setBusy?.(finding.id, false);
+            refresh();
+            return;
+          }
+          result = await fixFinding(finding.id, 'cross_library');
+        }
         toast(
           result.success ? result.message || 'Fixed successfully' : result.error || 'Fix failed',
           result.success ? 'success' : 'error',

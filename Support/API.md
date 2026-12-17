@@ -3040,6 +3040,16 @@ Every fixable music finding type says what approving it does (`core/repair_fix_k
 
 **Fix all safe** (`POST /api/repair/findings/bulk-fix-start` with `safe_only: true`) and the **Run Maintenance Job** automation's *apply fixes when the scan ends* both run the types with `auto_fix` on: data and tags unless switched off, downloads and file moves only when switched on, decisions and deletions never.
 
+### Path Mismatch moves (#2829)
+
+A Path Mismatch fix works the destination out again from today's settings right before it moves. A saved destination that no longer matches is stale: nothing moves, the finding resolves as `obsolete` and the next scan raises it again. A destination outside every library folder is refused (`needs_you: outside_library`). A file that would leave its library folder for another one (the music library, an own library, an extra library, the audiobook or Lidarr folder, or a Settings > Library music path) is held (`needs_you: cross_library`) unless the run sends `fix_action: "cross_library"`; a run that fixes by itself never moves one. Every move is recorded in `repair_file_moves`, one batch per bulk run.
+
+- `POST /api/repair/path-mismatch/scope` `{job_id?, severity?, ids?}`: read only. `{total, same, cross, outside, unknown, groups: [{from, to, from_root, to_root, kind, count}]}` for the open findings, from their saved destinations.
+- `GET /api/repair/path-moves`: `{batches: [{batch_id, kind, moves, undone, undo_failed, started, finished, roots}], job}`.
+- `POST /api/repair/path-moves/<batch_id>/undo`: moves a batch back, newest first. A file that moved again, or whose old place is taken, stays. Poll `GET /api/repair/path-moves/status`.
+- `GET /api/repair/path-moves/past`: read only. Files fixes from before the record moved out of a library folder, read from the fixed findings: `{moves, restorable, gone, occupied, no_root, groups}`.
+- `POST /api/repair/path-moves/past/restore` `{from_roots?}`: moves the restorable ones back, each checked again, as one `restore` batch that can be undone.
+
 | Route | What it does |
 |-------|--------------|
 | `POST /api/repair/auto-fix` | `{"finding_type": "quality_below_cutoff", "auto_fix": true}`. Switches one type's Fix automatically and answers `{success, type, auto_fix, types}` with the whole catalog. `400` for a decision or destructive type, a type with no fix, or an `auto_fix` that isn't a boolean. Stored as `repair.auto_fix_types`, only the types that differ from their default. `library_retag` (SoulSync's info into the files) and `file_tags_differ` (the files' tags into SoulSync, a decision a person may still switch on) go opposite ways: switching one on switches the other off, and the answer then carries `turned_off` (the other type) and `note` |

@@ -56,6 +56,7 @@ import {
   fetchFindingTypes,
   fetchKeepBestSummary,
   fetchRepairFindings,
+  fetchPathMismatchScope,
   fixFinding,
   reopenFinding,
   undoFinding,
@@ -1283,6 +1284,60 @@ export function FindingsSurface({
         );
         if (!choice) return;
         fixAction = keepBestAction({ move: choice.move, confirm: false });
+      } else if (group.finding_type === 'path_mismatch') {
+        // #2829: say which folders the files leave and land in before any
+        // move. a move between libraries is its own yes
+        const scope = await fetchPathMismatchScope(groupFilters);
+        if (!scope) {
+          toast('Could not check where these files would go', 'error');
+          return;
+        }
+        const line = (g: { from: string; to: string; count: number }) =>
+          `${g.count.toLocaleString()}: ${g.from} to ${g.to}`;
+        const same = scope.groups.filter((g) => g.kind === 'same');
+        const cross = scope.groups.filter((g) => g.kind === 'cross');
+        const notes = [
+          scope.outside
+            ? `${scope.outside.toLocaleString()} would land outside your library folders and are skipped.`
+            : '',
+          scope.unknown
+            ? `${scope.unknown.toLocaleString()} are from an old scan and are checked one by one.`
+            : '',
+        ].filter(Boolean);
+        const confirmed = await window.showConfirmDialog?.({
+          title: `Reorganize ${label}`,
+          message: [
+            `Move ${scope.same.toLocaleString()} files inside their own library folder?`,
+            ...same.map(line),
+            ...(scope.cross
+              ? [
+                  `${scope.cross.toLocaleString()} would move to another library. Those stay put unless you allow it next.`,
+                ]
+              : []),
+            ...notes,
+            'Each file is checked against your settings right before it moves. Every move is recorded and the run can be undone in Tools > Path Mismatch Moves.',
+          ].join('\n\n'),
+          confirmText: scope.same ? 'Move' : 'Next',
+          destructive: true,
+        });
+        if (!confirmed) return;
+        if (scope.cross) {
+          const allow = await window.showConfirmDialog?.({
+            title: 'Move Between Libraries?',
+            message: [
+              `These ${scope.cross.toLocaleString()} files are in one library folder and the plan puts them in another:`,
+              ...cross.map(line),
+              'Move them too? No keeps them where they are.',
+            ].join('\n\n'),
+            confirmText: 'Move them too',
+            cancelText: 'Keep them',
+            destructive: true,
+          });
+          if (allow) fixAction = 'cross_library';
+          else if (!scope.same) return;
+        } else if (!scope.same) {
+          return;
+        }
       } else if (!(await confirmDefault())) {
         return;
       }

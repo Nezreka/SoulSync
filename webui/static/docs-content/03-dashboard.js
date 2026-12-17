@@ -242,6 +242,8 @@ Findings opens with one health score and sorts every kind of finding by what fix
 | Your call (artist merges, editions, file tags against the library, compilation songs) | Always waits for you |
 | Removes files | Always waits for you |
 
+Path Mismatch checks each file against your settings right before it moves, and never moves a file from one library folder into another unless you allow it for that run. Every move is recorded: Tools > Path Mismatch Moves shows each run with Undo, and Find Past Moves finds files an older run moved out of a library folder so you can move them back.
+
 A row says **fixes itself** when you switched on a download or file type, and **waits for you** when you switched off a safe one. With any download or file type switched on, the button reads **Fix all chosen** and its question names them. A Combined Artists split that fixes itself updates the tags but never queues Reorganize. Some jobs also act on their own when their dry run is off (Library Reorganize, Track Number Repair and others); that is the job's own setting.
 
 The section holding the worst finding comes first. Each row is one kind of finding, with its own fix-all (and dismiss-all when you point at the row) and a few covers from the albums it is about. Click a row to open that kind alone; **All findings** takes you back.
