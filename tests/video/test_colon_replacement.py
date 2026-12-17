@@ -80,3 +80,10 @@ def test_the_settings_select_offers_every_mode_and_saves_it():
     js = (tabs / "video-organization.ts").read_text(encoding="utf-8")
     assert "colon_replacement: s('colon_replacement') || 'delete'" in js
     assert "colon_replacement: text(o.colon_replacement, 'delete')" in js
+
+
+def test_music_smart_keeps_a_final_colon_as_a_bare_dash():
+    from core.text.colons import lidarr_smart_colons
+    assert lidarr_smart_colons("Title:") == "Title-"
+    assert lidarr_smart_colons("Live at 12:30: The Show") == "Live at 12-30 - The Show"
+    assert org.replace_colons("Title:", "smart") != lidarr_smart_colons("Title:")

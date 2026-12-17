@@ -23,7 +23,8 @@ from core.library2.artist_lookup import credit_knowledge
 from core.imports.compilation import is_various_artists_credit, is_various_artists_name
 from core.imports.library_names import library_names, swap_credit
 from core.library.case_folding import resolve_existing_case_dir
-from core.text.colons import COLON_MODES, replace_colons
+from core.text.colons import COLON_MODES, lidarr_smart_colons, replace_colons
+from core.text.diacritics import title_first_character
 from core.imports.context import (
     extract_artist_name,
     get_import_clean_title,
@@ -37,7 +38,7 @@ from core.imports.context import (
 logger = get_logger("imports.paths")
 
 
-def artist_letter(artist, symbol_fallback=None, *, lidarr=False):
+def artist_letter(artist, symbol_fallback=None, *, lidarr=False, lidarr_table=None):
     """The $artistletter value — the ONE implementation all four call sites
     share (both template engines + the music-video path builder).
 
@@ -56,12 +57,17 @@ def artist_letter(artist, symbol_fallback=None, *, lidarr=False):
     else the second, else '_'; uppercased with its accent dropped
     ('Édith Piaf' → 'E', ':wumpscut:' → 'W', '!!!' → '_'). other scripts
     keep their initial ('坂本龍一' → '坂'). the symbol fallback setting is
-    not read in this mode.
+    not read in this mode. with Lidarr-style symbols it is lidarr's exact
+    TitleFirstCharacter, through its diacritics table ('Øystein' → 'O').
 
     ``symbol_fallback=None`` reads the config; pass a bool to force either
-    mode (tests, previews).
+    mode (tests, previews). ``lidarr_table=None`` reads the symbols setting.
     """
     if lidarr:
+        if lidarr_table is None:
+            lidarr_table = illegal_character_replacement_mode() == "lidarr"
+        if lidarr_table:
+            return title_first_character(str(artist or ""))
         for char in str(artist or "")[:2]:
             category = unicodedata.category(char)
             if category[0] == "L" or category == "Nd":
@@ -637,6 +643,22 @@ _LIDARR_CHARACTERS = str.maketrans({
 _FORBIDDEN_RE = re.compile(r'[<>:"/\\|?*]')
 # lidarr's FileNameCleanupRegex: a run of one separator character becomes one
 _SEPARATOR_RUN_RE = re.compile(r"([- ._])\1+")
+# lidarr's TrimSeparatorsRegex: separators at the end of a track-format component
+_TRAILING_SEPARATORS_RE = re.compile(r"[- ._]+$")
+
+
+def _music_colons(text: str, colon: str) -> str:
+    """music's colon mode: smart is lidarr's rule, the rest as video has them."""
+    return lidarr_smart_colons(text) if colon == "smart" else replace_colons(text, colon)
+
+
+def _lidarr_component(component: str, artist_folder: bool) -> str:
+    """lidarr's cleanup of a finished component: GetArtistFolder's for the artist folder,
+    BuildTrackFileName's (trailing separators dropped) for the rest."""
+    if artist_folder:
+        return _SEPARATOR_RUN_RE.sub(r"\1", component).strip(" .")
+    component = _SEPARATOR_RUN_RE.sub(r"\1", component.strip())
+    return _TRAILING_SEPARATORS_RE.sub("", component)
 
 
 def replace_lidarr_characters(name: str) -> str:
@@ -655,16 +677,33 @@ def lidarr_clean_value(value: str) -> str:
 
 
 def _lidarr_clean(value: str, modes: tuple) -> str:
+    return _lidarr_clean_text(value, modes) or "_"
+
+
+# lidarr's TrackTitleTrimCharacters
+_TRACK_TITLE_TRIM = " .?"
+
+
+def _lidarr_track_title(title: str, modes: tuple) -> str:
+    """a track title as lidarr's GetTrackTitles gives it: trailing ' .?' trimmed, then cleaned."""
+    return _lidarr_clean_text(str(title).rstrip(_TRACK_TITLE_TRIM), modes)
+
+
+def lidarr_track_title(title: str) -> str:
+    """``_lidarr_track_title`` with the configured naming modes."""
+    return _lidarr_track_title(title, _naming_modes())
+
+
+def _lidarr_clean_text(value: str, modes: tuple) -> str:
     lookalikes, colon, _symbols = modes
     text = str(value).strip()
     if colon != "underscore":
-        text = replace_colons(text, colon)
+        text = _music_colons(text, colon)
     text = replace_lidarr_characters(text)
     text = _SEPARATOR_RUN_RE.sub(r"\1", text)
     text = text.lstrip(" .").rstrip(" ")
-    text = _FORBIDDEN_RE.sub(
+    return _FORBIDDEN_RE.sub(
         lambda m: _LOOKALIKES.get(m.group(), "_") if lookalikes else "_", text)
-    return text or "_"
 
 
 def substitute_lookalikes(name: str) -> str:
@@ -698,7 +737,7 @@ def _sanitize(filename: str, modes: tuple) -> str:
     lookalikes, colon, symbols = modes
     # the opt-in modes go first; lookalikes and '_' take whatever they leave
     if colon != "underscore":
-        filename = replace_colons(filename, colon)
+        filename = _music_colons(filename, colon)
     if symbols == "lidarr":
         filename = replace_lidarr_characters(filename)
     if lookalikes:
@@ -981,7 +1020,8 @@ _ARTIST_FACT_RE = re.compile(
     r"\$\{?(?:albumartist|artist)(?:disambiguation|country|genre|info|composite|clash)(?![a-z])")
 
 
-def apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict) -> str:
+def apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict,
+                       hold=None) -> str:
     """Fill $albumartist{disambiguation,country,genre,info,composite,clash} and
     the $artist... set for the track artist.
 
@@ -989,8 +1029,9 @@ def apply_artist_facts(template: str, album_artist: str, track_artist: str, cont
     disambiguation, else country and genre together ("US Rock"). clash is info, but
     only when another artist in the library has the same name, so unique
     artists keep a plain folder. all of it comes from what enrichment
-    stored; an artist the library doesn't know renders nothing."""
-    return _apply_artist_facts(template, album_artist, track_artist, context, None)
+    stored; an artist the library doesn't know renders nothing. ``hold``
+    puts each value in as a render's held mark."""
+    return _apply_artist_facts(template, album_artist, track_artist, context, None, hold)
 
 
 def _apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict,
@@ -1179,7 +1220,8 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
     if uses_the:
         _album_artist_the = title_the(album_artist_raw)
         album_artist_the_value = clean_value(_album_artist_the)
-        album_artist_the_letter_value = artist_letter(_album_artist_the, lidarr=True)
+        album_artist_the_letter_value = artist_letter(
+            _album_artist_the, lidarr=True, lidarr_table=modes[2] == "lidarr")
     has_albumartist_in_template = bool(re.search(r"\$(?:\{albumartist\}|albumartist(?![a-zA-Z0-9_]))", template))
     has_artist_in_template = bool(re.search(r"\$(?:\{artist\}|artist(?![a-zA-Z0-9_]))", template))
 
@@ -1192,6 +1234,11 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
     else:
         letter_artist_name = clean_context.get("artist", "U")
     artist_letter_value = artist_letter(letter_artist_name)
+
+    title_value = clean_context.get("title", "Unknown Track")
+    raw_title = context.get("title")
+    if modes[2] == "lidarr" and isinstance(raw_title, str) and raw_title:
+        title_value = _lidarr_track_title(raw_title, modes)
 
     # the name the library knows the album artist by: the raw one, since the
     # sanitized folder name ("AC_DC") isn't what the artists table holds
@@ -1212,7 +1259,7 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
         "artistletter": artist_letter_value,
         "artist": artist_value,
         "album": clean_context.get("album", "Unknown Album"),
-        "title": clean_context.get("title", "Unknown Track"),
+        "title": title_value,
         "track": track_value,
         "cdnum": cdnum_value,
         # #981: ${disc}/${discnum} vanish on single-disc albums, matching ${cdnum}
@@ -1266,7 +1313,7 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
     result = held.fill(result, "$artistletter", artist_letter_value)
     result = held.fill(result, "$artist", artist_value)
     result = held.fill(result, "$album", clean_context.get("album", "Unknown Album"))
-    result = held.fill(result, "$title", clean_context.get("title", "Unknown Track"))
+    result = held.fill(result, "$title", title_value)
     # $track_disambiguation must replace before $track: it starts with $track,
     # so the shorter replace would otherwise eat its prefix (longest-prefix-first,
     # same rule the $cdnum/$track pair below follows).
@@ -1487,7 +1534,8 @@ def _tidy_empty_values(text: str, leading_dash: bool = True) -> str:
 def _clean_folder_segment(part: str, disc_value: str, disc_value_raw: str,
                           template_has_disc: bool = False,
                           quality_value: str = "",
-                          held: Optional[_HeldValues] = None) -> str:
+                          held: Optional[_HeldValues] = None,
+                          lidarr: Optional[bool] = None) -> str:
     """Resolve one FOLDER segment of a rendered path template.
 
     ``$quality`` used to be stripped here as filename-only, so
@@ -1504,6 +1552,7 @@ def _clean_folder_segment(part: str, disc_value: str, disc_value_raw: str,
     ``$cdnum`` is already gone by this point; the replace is kept as a no-op
     guard so a future change to the global pass cannot leak a raw token into a
     directory name. ``held`` is the render's held values, put back at the end.
+    ``lidarr``: lidarr's component cleanup, True for an artist folder, False for others.
     """
     if held is None:
         held = _HeldValues()
@@ -1519,12 +1568,17 @@ def _clean_folder_segment(part: str, disc_value: str, disc_value_raw: str,
     part = _tidy_empty_values(part)
     if had_disc_var and not disc_value_raw and _DANGLING_DISC_LABEL_RE.match(part):
         return ""
-    return held.put_back(part)
+    part = held.put_back(part)
+    if lidarr is not None:
+        part = _lidarr_component(part, lidarr)
+    return part
 
 
 def _split_rendered_path(full_path: str, context: dict, held: _HeldValues,
-                         template_has_disc: bool, modes: tuple) -> tuple[str, str]:
-    """(folder, file name) of a rendered path whose values are still held."""
+                         template_has_disc: bool, modes: tuple,
+                         template: str = "") -> tuple[str, str]:
+    """(folder, file name) of a rendered path whose values are still held. ``template``
+    tells lidarr-style symbols which folders are artist-only."""
     folder_quality = context.get("album_quality") or context.get("quality", "")
     quality_value = context.get("quality", "")
     disc_number = _coerce_int(context.get("disc_number", 1), 1)
@@ -1538,18 +1592,27 @@ def _split_rendered_path(full_path: str, context: dict, held: _HeldValues,
     disc_value = f"{disc_number:02d}" if _multi_disc else ""
     disc_value_raw = str(disc_number) if _multi_disc else ""
 
+    lidarr = modes[2] == "lidarr"
+
     def file_name(name: str, leading_dash: bool) -> str:
         name = held.fill(name, "$quality", quality_value)
         name = held.fill(name, "$discnum", disc_value_raw)
         name = held.fill(name, "$disc", disc_value)
-        return _sanitize(held.put_back(_tidy_empty_values(name, leading_dash)), modes)
+        name = held.put_back(_tidy_empty_values(name, leading_dash))
+        if lidarr:
+            name = _lidarr_component(name, artist_folder=False)
+        return _sanitize(name, modes)
 
     path_parts = full_path.split("/")
     if len(path_parts) > 1:
+        template_parts = template.split("/")
+        if len(template_parts) != len(path_parts):
+            template_parts = [""] * len(path_parts)
         cleaned_folders = []
-        for part in path_parts[:-1]:
+        for part, template_part in zip(path_parts[:-1], template_parts[:-1], strict=True):
+            trim = _is_artist_folder(template_part) if lidarr else None
             part = _clean_folder_segment(part, disc_value, disc_value_raw,
-                                         template_has_disc, folder_quality, held)
+                                         template_has_disc, folder_quality, held, trim)
             if part:
                 cleaned_folders.append(part)
         sanitized_folders = [_sanitize(part, modes) for part in cleaned_folders]
@@ -1575,10 +1638,15 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
     modes = _naming_modes()
     held = _HeldValues()
     full_path = _render_template(template, context, modes, held)
-    return _split_rendered_path(full_path, context, held, _template_has_disc, modes)
+    return _split_rendered_path(full_path, context, held, _template_has_disc, modes, template)
 
 
 _ARTIST_TOKEN_RE = re.compile(r"\$\{(?:album)?artist[a-z]*\}|\$(?:album)?artist[a-z]*")
+
+
+def _is_artist_folder(segment: str) -> bool:
+    """is this template folder only artist variables and fixed text?"""
+    return bool(_ARTIST_TOKEN_RE.search(segment)) and "$" not in _ARTIST_TOKEN_RE.sub("", segment)
 
 
 def artist_folder_names(artist_name: str) -> set:
@@ -1600,11 +1668,10 @@ def artist_folder_names(artist_name: str) -> set:
         if not isinstance(template, str):
             continue
         for segment in template.replace("\\", "/").split("/")[:-1]:
-            # a folder made of nothing but the artist: tokens and fixed text
-            if segment in seen or not _ARTIST_TOKEN_RE.search(segment):
+            if segment in seen:
                 continue
             seen.add(segment)
-            if "$" in _ARTIST_TOKEN_RE.sub("", segment):
+            if not _is_artist_folder(segment):
                 continue
             try:
                 folder, _file = get_file_path_from_template_raw(
@@ -1680,7 +1747,7 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
     modes = _naming_modes()
     held = _HeldValues()
     full_path = _render_template(template, context, modes, held)
-    return _split_rendered_path(full_path, context, held, _template_has_disc, modes)
+    return _split_rendered_path(full_path, context, held, _template_has_disc, modes, template)
 
 
 def _max_disc_number(album_tracks: Any) -> int:

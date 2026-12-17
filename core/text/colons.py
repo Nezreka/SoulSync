@@ -31,3 +31,10 @@ def replace_colons(text: Any, mode: Any = "delete") -> str:
         s = re.sub(r"\s*:(?:\s+|$)", " - ", s)
         return s.replace(":", "-")
     return s.replace(":", "")
+
+
+def lidarr_smart_colons(text: Any) -> str:
+    """music's smart colon, lidarr's rule: "Title: Sub" -> "Title - Sub", "12:30" -> "12-30".
+    video keeps ``replace_colons``'s smart."""
+    s = str(text if text is not None else "")
+    return s.replace(": ", " - ").replace(":", "-")
