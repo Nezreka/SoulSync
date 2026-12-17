@@ -127,6 +127,7 @@ export function painting(j: Journey, name: string, center: number, bottom: numbe
     c.drawImage(img, sx, sy, sw, sh, left, top, width, h);
     c.restore();
   } else j.c.drawImage(img, sx, sy, sw, sh, left, top, width, h);
+  j.illuminated(name,img,rect,left,top,width,h);
   // Chimney caps differ between seasonal paintings.
   const winter = j.holiday === 'christmas';
   const pot =
@@ -208,6 +209,7 @@ export function snowScene(
   c.translate(x - width / 2, bottom - sh * scale);
   c.scale(scale, scale);
   c.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  j.illuminated(name,img,frame,0,0,sw,sh);
   // Individual circuits run along the actual ropes in the art.
   const strings = circuits[key + index];
   if (strings) {

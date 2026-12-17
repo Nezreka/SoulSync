@@ -219,6 +219,26 @@ for (const cut of cuts) {
   fs.writeFileSync(path.join(raw,cut.key+'.png'), Buffer.from(url.split(',')[1],'base64'));
   actors[cut.key]={ax,ay};
 }
+// The same light masks are used on the web. Preserve transparent margins so
+// a client can attach a mask to the exact transform of its parent sprite.
+for (const [key,url] of await page.evaluate(()=>{
+  const {journey,plan}=window.SS;
+  const result=[];
+  for (const name of ['harbor','light','towers','cove','castle','coach','engine']){
+    const rail = ['castle','coach','engine'].includes(name);
+    const source=window.J.art.get((rail?'railway':name)+'.png');
+    const rect=rail?plan.railway[name]:[0,0,source.width,source.height];
+    const width=name==='towers'?850:Math.min(540,Math.round(rect[2]/2));
+    const banks=journey.lightBanks(source,rect,width,Math.round(width*rect[3]/rect[2]));
+    banks.forEach((mask,i)=>{
+      if(mask)result.push(['emit-'+name+'-'+i,mask.toDataURL()]);
+    });
+  }
+  return result;
+})){
+  fs.writeFileSync(path.join(raw,key+'.png'),Buffer.from(url.split(',')[1],'base64'));
+  actors[key]={ax:0,ay:0};
+}
 const made = [];
 const seasons = {};
 const chimneys = {};
@@ -235,6 +255,13 @@ for (let k = 0; k < tiles; k++) {
       j.person = () => {};
       j.homeLife = () => {};
       const rooms = [];
+      const streams = [];
+      j.illuminated = () => {};
+      j.shimmer = (x,y,width,depth)=>{
+        const m=c.getTransform();
+        const u=m.a*x+m.e;
+        if (u+width/2>0 && u-width/2<w) streams.push([u,m.d*y+m.f,width,depth]);
+      };
       delete j.interiorLayer;
       delete j.signal;
       if (!holiday && layer === 'world') {
@@ -312,6 +339,29 @@ for (let k = 0; k < tiles; k++) {
       c.restore();
       globalThis.BAKE = null;
       const panels = [];
+      // Use the composited tile so foliage, rooflines and bridge piers occlude
+      // the lamps behind them. Do not tint road markings or vehicle lanes.
+      const tileKey=layer+'-'+variant+'-'+scroll/w;
+      const banks=S.journey.lightBanks(c.canvas,[0,0,w,1080],360,360);
+      banks.forEach((bank,i)=>{
+        if(!bank)return;
+        bank.getContext('2d').clearRect(0,316,360,44);
+        panels.push({key:'emit-'+tileKey+'-'+i,url:bank.toDataURL()});
+      });
+      if(streams.length){
+        const glints=document.createElement('canvas');
+        glints.width=540; glints.height=540;
+        const gc=glints.getContext('2d');
+        gc.scale(.5,.5);
+        for(const [x,y,width,depth] of streams){
+          for(let k=0;k<width/7+6;k++){
+            const p=(k*.618034)%1;
+            gc.fillStyle=k%3?'#accde899':'#ffe2ae99';
+            gc.fillRect(x+(p-.5)*width,y+depth*((k*.384+y*.007)%1),5+k%9,2.4);
+          }
+        }
+        panels.push({key:'emit-'+tileKey+'-2',url:glints.toDataURL()});
+      }
       if (rooms.length) {
         // Sparse half-resolution glass overlays keep the TV texture budget bounded.
         // Architectural glass changes slowly. The storefronts run on a faster clock.

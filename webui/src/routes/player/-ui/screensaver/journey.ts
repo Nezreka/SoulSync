@@ -395,7 +395,107 @@ export function clearGlowSprites() {
   glowSprites.clear();
 }
 
+// Extract illuminated paint once per source crop, never from the live framebuffer.
+// Contiguous panes share a switch. Narrow filaments get a gentler pulse.
+export function lightBanks(source: CanvasImageSource, rect: number[], width: number, height: number) {
+  const [sx,sy,sw,sh] = rect;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', {willReadFrequently:true});
+  if (!ctx?.getImageData) return [];
+  ctx.drawImage(source,sx,sy,sw,sh,0,0,width,height);
+  const data = ctx.getImageData(0,0,width,height).data;
+  const pixels = width*height;
+  const bright = new Uint8Array(pixels);
+  const queue = new Int32Array(pixels);
+  const banks = [ctx.createImageData(width,height),ctx.createImageData(width,height)];
+  for(let p=0;p<pixels;p++){
+    const k=p*4;
+    const r=data[k],g=data[k+1],b=data[k+2];
+    if(data[k+3]<120) continue;
+    // Avoid timber, roofs, earth and autumn leaves.
+    if(r>171 && g>116 && r-b>42 && g-b>18 && r-g<100)
+      bright[p]=Math.min(255, (r-164)*4, (g-104)*5);
+    else if(b>202 && g>158 && b-r>42) bright[p]=Math.min(220,(b-198)*6);
+  }
+  for(let p=0;p<pixels;p++){
+    if(!bright[p]) continue;
+    let end=1;
+    queue[0]=p;
+    const channel = hash(p+sx+sy*17)>.5?1:0;
+    const mask=banks[channel].data;
+    const visit=(n:number)=>{
+      if(bright[n] && !mask[4*n+3]){
+        mask[4*n+3]=bright[n];
+        queue[end++]=n;
+      }
+    };
+    mask[4*p+3]=bright[p];
+    for(let j=0;j<end;j++){
+      const n=queue[j];
+      bright[n]=0;
+      if(n%width) visit(n-1);
+      if(n%width<width-1) visit(n+1);
+      if(n>=width) visit(n-width);
+      if(n<pixels-width) visit(n+width);
+    }
+    // Dim individual rooms, never an entire connected marquee.
+    const dim=end>=3 && end<100 && hash(p+81)<.57;
+    for(let j=0;j<end;j++){
+      const k=4*queue[j];
+      mask[k]=dim?18:255;
+      mask[k+1]=dim?23:237;
+      mask[k+2]=dim?46:data[k+2]>data[k]?255:182;
+      mask[k+3]*=dim?.88:.51;
+    }
+  }
+  return banks.map(bank=>{
+    if(!bank.data.some((v,i)=>i%4===3 && v)) return null;
+    const out=document.createElement('canvas');
+    out.width=width;
+    out.height=height;
+    out.getContext('2d')!.putImageData(bank,0,0);
+    return out;
+  });
+}
+
+const litScenery = new Set(['terraces','waysides','landings','greenways','parks','promenade',
+  'railway','flotilla','towers','light','harbor','quay','shore','headland','cove','verges',
+  'tunnel','northline','snowbank','markets','festive-gates','warehouse','snowline',
+  'palace','shops','corner','homes','porches','estate','barn','orchard']);
+
 export class Journey {
+  private lightCache = new WeakMap<CanvasImageSource,Map<string,ReturnType<typeof lightBanks>>>();
+
+  illuminated(name:string, source:CanvasImageSource, rect:number[], x:number, y:number,
+              w:number,h:number, offset=0) {
+    if(!litScenery.has(name) || typeof document==='undefined' || w<45) return;
+    let crops=this.lightCache.get(source);
+    if(!crops) {
+      crops=new Map();
+      this.lightCache.set(source,crops);
+    }
+    const key=rect.join(',');
+    let masks=crops.get(key);
+    if(!masks){
+      const scale=Math.min(1,800/rect[2],430/rect[3]);
+      masks=lightBanks(source,rect,Math.max(1,Math.round(rect[2]*scale)),Math.max(1,Math.round(rect[3]*scale)));
+      crops.set(key,masks);
+    }
+    const phase=hash(rect[0]+rect[1]*7+name.charCodeAt(0)*37+offset)*47;
+    const alpha=this.c.globalAlpha;
+    masks.forEach((mask,i)=>{
+      if(!mask) return;
+      const t=this.time+phase+19*i;
+      const duty=ease((Math.abs(mod(t,31+i*6)-14)-7)*1.45);
+      this.c.globalAlpha=alpha*(1-this.daylight*.7)*(.055+.13*wave(t*1.43)+.68*(1-duty));
+      this.c.drawImage(mask,x,y,w,h);
+    });
+    this.c.globalAlpha=alpha;
+  }
+
+
   banners: Banner[] = [];
   /** the ?ssfps=1 readout's section marks; null (the default) costs nothing */
   probe: FrameProbe | null = null;
@@ -503,6 +603,22 @@ export class Journey {
     this.glow(x, y, 14, hue + '58');
     this.oval(x, y, 2.4, 2.4, hue);
   }
+  // A travelling glint narrows and disappears before it wraps at the bank.
+  shimmer(x:number,y:number,width:number,depth:number) {
+    const c=this.c;
+    c.save();
+    const alpha=c.globalAlpha;
+    for(let k=0;k<Math.ceil(width/9)+9;k++){
+      const phase=this.time*(.07+.09*hash(k+7))+hash(k+41);
+      const p=mod(phase,1);
+      const wavelet=wave(phase*18+k);
+      c.globalAlpha=alpha*.48*Math.sin(Math.PI*p)*wavelet;
+      this.oval(x+width*(p-.5),y+depth*hash(29+k)+Math.sin(phase*12),
+        2+wavelet*6,.65+.6*hash(k),k%3?'#a1ccf2':'#ffd291');
+    }
+    c.restore();
+  }
+
   // Sample the wind at emission time so curls travel up the plume.
   chimney(x: number, y: number, key: number, size = 1) {
     const c = this.c;
@@ -1536,6 +1652,11 @@ export class Journey {
     if (painting(this, name, x + width / 2, bottom > 960 ? 951 : bottom - 40, width)) return true;
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
+    // Secondary stacks on the split-level and the last two bungalows.
+    const roof = bottom - width * img.height / img.width;
+    if (name === 'homes') this.chimney(x+width*178/880,roof+width*87/880,41,width/2350);
+    if (name === 'estate') this.chimney(x+width*422/880,roof+width*113/880,52,width/2120);
+    if (name === 'porches') this.chimney(x+width*320/880,roof+width*133/880,67,width/2350);
     const pot = (
       {
         homes: [127, 36],
@@ -1944,6 +2065,7 @@ export class Journey {
       width,
       h,
     );
+    this.illuminated(name,img,rect,x-width/2,y-h,width,h,0);
     if (name === 'northline')
       sparkle(
         this,
@@ -1980,6 +2102,7 @@ export class Journey {
       if (i % 2) c.scale(-1, 1);
       const sourceWidth = image.width - 8;
       c.drawImage(image, 0, 236, sourceWidth, 268, 0, -91, span + 1, 92);
+      this.illuminated('quay',image,[0,236,sourceWidth,268],0,-91,span+1,92,i);
       // Break the mirror image into shifting bands at the waterline.
       for (let j = 0; j < 31; j++) {
         const phase = this.time * 1.45 + j * 2.7;
@@ -2020,6 +2143,7 @@ export class Journey {
       const height = width * (far ? 0.139 : 0.204);
       c.globalAlpha = 1;
       c.drawImage(img, 0, 100, 2172, 438, left, y - height, width, height);
+      this.illuminated('shore',img,[0,100,2172,438],left,y-height,width,height,side);
       // Reflect just the visible part of the bank in broken horizontal strips.
       for (let n = 0; n < 22; n++) {
         const phase = this.time * 1.32 + n * 2.4 + side;
@@ -2216,6 +2340,7 @@ export class Journey {
         for (let k = 0; k < 33; k++)
           this.bulb(a - 152 + k * 10, 560 + 31 * Math.sin((k * Math.PI) / 32), k);
       }
+      if (!winterHull) this.chimney(a-198,521+2*Math.sin(t*.53),73,.64);
       const hull = this.art.get(winterHull ? 'fest-coast.png' : 'harbor.png');
       if (hull) {
         const line = 726 + 2 * Math.sin(t * 0.53);
@@ -2591,7 +2716,10 @@ export class Journey {
       if (k === 1) this.facade('estate', u + 104, 906, 856, k, this.time);
       else if (k === 2) this.facade('orchard', u + 45, 910, 948, k, this.time);
       else this.facade('barn', u + 104, 897, 890, k, this.time);
-      if (k === 2 && u + 250 > 0 && u + 90 < w) watermill(this, u + 169, this.time);
+      if (k === 2 && u + 250 > 0 && u + 90 < w) {
+        watermill(this, u + 169, this.time);
+        if(!this.holiday) this.shimmer(u+168,863,86,5);
+      }
     }
     herd(this, x, w, index, this.time);
     const ponyX = x + block + (x * 53) / plan.speed;
@@ -2652,7 +2780,7 @@ export class Journey {
     const cabin = x + 1640 + Math.max(-200, Math.min(200, (seconds - 42) * 6));
     this.stamp('cove', cabin - 192, track + 6, 1030);
     this.glow(cabin, track - 194, 31, '#ffb66155');
-    this.chimney(cabin + 19, track - 221, 12, 0.78);
+    this.chimney(cabin - 39, track - 203, 12, 0.78);
     // The ridge art ends at deck level. Cover the entire opening behind
     // each arch with the same riverbank, including the gaps between piers.
     const gorge = this.art.get('gorge.png');
@@ -2682,6 +2810,10 @@ export class Journey {
     for (let i = 0; i < 2; i++) {
       const start = x + (i * block) / 2;
       if (start > w || start + block / 2 < 0) continue;
+      for(let n=0;n<13;n++) {
+        const u=start+(34+n*63.5)*2160/825;
+        if(u>x+558 && u<x+block-558 && u>-60 && u<w+60) this.shimmer(u,878,78,62);
+      }
       const [sx, sy, sw, sh] = rail.arches;
       c.drawImage(sheet, sx, sy, sw, sh, start, track, block / 2 + 0.5, 220);
     }
@@ -2697,6 +2829,7 @@ export class Journey {
         c.translate(portal, track);
         c.scale(side, 1);
         c.drawImage(tunnel, 0, -344, 680, 420);
+      this.illuminated('tunnel',tunnel,[0,0,tunnel.width,tunnel.height],0,-344,680,420,side);
         c.restore();
       }
     const head = x + nose;
@@ -2780,6 +2913,7 @@ export class Journey {
       this.glow(21, -89, 32 + proximity * 38, '#ffc36d96');
       c.globalAlpha = 1;
       this.stamp('cove', -18, 240, 704);
+      this.chimney(87,97,side+31,.41);
       c.restore();
     }
   }
@@ -2794,6 +2928,7 @@ export class Journey {
       width,
       h,
     );
+    this.illuminated(name,img,[0,0,img.width,img.height],x,bottom-h,width,h);
     return true;
   }
 

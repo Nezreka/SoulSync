@@ -212,6 +212,11 @@ def pack_actors(bake: Path, out: Path, actors: dict) -> dict:
     sprites = {}
     for key, origin in actors.items():
         img = Image.open(bake / 'raw' / f'{key}.png').convert('RGBA')
+        if key.startswith('emit-'):
+            # The transparent extent encodes the parent's coordinate system.
+            rel = f'sprites/{key}.png'
+            sprites[key] = {'file': rel, **both_scales(img, out, rel)}
+            continue
         box = img.getchannel('A').getbbox()
         if not box:
             raise ValueError(f'empty city sprite: {key}')

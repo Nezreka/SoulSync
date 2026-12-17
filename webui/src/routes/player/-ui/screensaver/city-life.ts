@@ -161,18 +161,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
   c.translate(x, 0);
   const light = (u: number, y: number, r = 26) =>
     j.glow(u, y, r + 2 * Math.sin(t * 1.7 + u), '#ffb54c66');
-  const ripple = (u: number, y: number, width: number) => {
-    for (let k = 0; k < 38; k++) {
-      const a = t * 1.4 + k;
-      j.oval(
-        u + (noise(k) - 0.5) * width + 4 * Math.sin(a),
-        y + noise(k + 42) * 15,
-        3 + Math.sin(a) * 2,
-        0.85,
-        '#ffdfa178',
-      );
-    }
-  };
+  const ripple = (u: number, y: number, width: number) => j.shimmer(u,y,width,15);
   const smoke = (u: number, y: number) => j.chimney(u, y, id + 15, 0.8);
   const walkers = (u: number, seed: number) => {
     const span = mod(t * 21 + seed * 8, 830);
@@ -227,7 +216,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       j.cutout('landings', plan.landings[1], 1510, 960, 1480);
       j.cutout('verges', [625, 710, 629, 486], 806, 952, 505);
       j.cutout('greenways', plan.greenways[1], 650 + drift, 950, 1550);
-      ripple(825, 925, 95);
+      ripple(825 + drift, 925, 95);
       j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
       if (j.holiday === 'christmas' && j.art.has('snowbank.png')) {
         j.cutout('snowbank', [0, 700, 765, 279], 2190, 955, 541);
@@ -281,6 +270,10 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       }
       ripple(472, 923, 663);
       ripple(1540, 925, 862);
+      if (!snowy('landings')) {
+        j.chimney(1097,594,44,.7);
+        j.chimney(1300,657,45,.43);
+      }
       if (snowy('waysides')) smoke(337, 660);
       else smoke(335, 663);
       light(1668, 674);
