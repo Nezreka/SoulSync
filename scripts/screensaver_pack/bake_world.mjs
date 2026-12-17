@@ -385,7 +385,7 @@ for (let k = 0; k < tiles; k++) {
           for (let n=0;n<8;n++) {
             ctx.resetTransform();
             ctx.clearRect(0,0,w/2,540);
-            live.time = kind==='rooms' ? n*5.75 : n*.44;
+            live.time = kind==='rooms' ? n*plan.motion.roomStep : n*.44;
             for (const {matrix:m,args} of rooms) {
               ctx.save();
               ctx.setTransform(m.a/2,0,0,m.d/2,m.e/2,m.f/2);

@@ -161,7 +161,7 @@ export function sidewalkMotion(t: number, phase: number, extent: number, pace: n
 
 export function gullFacing(angle: number) {
   // Differentiate the orbit in screen space, including camera travel.
-  return 490 * 0.14 * Math.cos(angle) > plan.speed ? 1 : -1;
+  return plan.motion.gullRadius * plan.motion.gullRate * Math.cos(angle) > plan.speed ? 1 : -1;
 }
 
 // Draw a complete street between districts. All coordinates are relative to
@@ -179,7 +179,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
   const ripple = (u: number, y: number, width: number) => j.shimmer(u, y, width, 15);
   const smoke = (u: number, y: number) => j.chimney(u, y, id + 15, 0.8);
   const walkers = (u: number, seed: number) => {
-    const pace = plan.speed + 10;
+    const pace = plan.speed + plan.motion.pathPace;
     const { offset, facing } = sidewalkMotion(t, seed * 8, 415, pace);
     c.save();
     c.translate(u + offset, 0);
@@ -277,8 +277,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       j.cutout('promenade', plan.promenade[4], 921, 950, 177);
       // A trio of gulls circles above the trawlers.
       for (let n = 0; n < 3; n++) {
-        const a = t * 0.14 + n * 0.43;
-        const u = 1190 + 490 * Math.sin(a),
+        const a = t * plan.motion.gullRate + n * 0.43;
+        const u = 1190 + plan.motion.gullRadius * Math.sin(a),
           v = 482 + 48 * Math.cos(a * 2) + n * 24;
         c.save();
         c.translate(u, v);
