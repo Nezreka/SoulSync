@@ -46556,16 +46556,18 @@ tr.tag-diff-same {
     position: absolute;
     top: 4px;
     right: 4px;
-    background: #ffa500;
-    color: #000;
-    font-size: 10px;
-    font-weight: 700;
-    min-width: 16px;
-    height: 16px;
-    line-height: 16px;
+    background: rgb(var(--warning-rgb));
+    color: rgb(var(--on-warning-rgb));
+    font-size: 11px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    min-width: 18px;
+    height: 18px;
+    line-height: 18px;
     text-align: center;
     border-radius: var(--radius-md);
-    padding: 0 4px;
+    padding: 0 5px;
+    box-sizing: border-box;
 }
 
 /* ============================================ */
@@ -51997,29 +51999,42 @@ body.max-performance #page-particles-canvas {
     display: none;
 }
 
+/* the sidebar's counts (#2822): the ink is picked per accent (black or
+   white, whichever clears 4.5:1), even-width digits, room for 18,467 */
 .dl-nav-badge {
     position: absolute;
     top: 50%;
     right: 8px;
     transform: translateY(-50%);
     background: rgb(var(--accent-rgb));
-    color: #fff;
-    font-size: 0.6rem;
-    font-weight: 700;
-    min-width: 16px;
-    height: 16px;
-    line-height: 16px;
+    color: rgb(var(--on-accent-rgb));
+    font-size: 11px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    min-width: 20px;
+    height: 18px;
+    line-height: 18px;
     border-radius: var(--radius-md);
     text-align: center;
-    padding: 0 4px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    white-space: nowrap;
     box-shadow: 0 2px 6px rgba(var(--accent-rgb), 0.3);
 }
 
-/* files waiting in quarantine, nothing downloading */
-.dl-nav-badge.dl-nav-badge--review {
+/* files waiting in quarantine with nothing downloading, or requests
+   waiting on you (#2821) */
+.dl-nav-badge.dl-nav-badge--review,
+.dl-nav-badge.dl-nav-badge--attention {
     background: rgb(var(--warning-rgb));
-    color: #1a1204;
-    box-shadow: 0 2px 6px rgba(var(--warning-rgb), 0.3);
+    color: rgb(var(--on-warning-rgb));
+    box-shadow: 0 0 0 2px rgba(var(--warning-rgb), 0.28);
+}
+
+/* the Requests button itself, while something waits on you */
+.nav-button.nav-attention:not(.active) .nav-icon {
+    color: var(--warning);
 }
 
 /* Batch filter banner above download list (also the review sub-view banner
@@ -54617,6 +54632,21 @@ body[data-artist-source="source"] .artist-detail-page #library-artist-enhance-bt
 .dash-alert-action:hover {
     background: var(--elev-a09);
     color: var(--text-1);
+}
+/* requests waiting on you (#2821): no pulse, it's a job not an outage,
+   and the way in is the loud part */
+.dash-alert--calm .dash-alert-dot {
+    animation: none;
+}
+.dash-alert-action.dash-alert-action--primary {
+    background: rgb(var(--warning-rgb));
+    border-color: transparent;
+    color: rgb(var(--on-warning-rgb));
+    font-weight: 700;
+}
+.dash-alert-action.dash-alert-action--primary:hover {
+    background: rgba(var(--warning-rgb), 0.88);
+    color: rgb(var(--on-warning-rgb));
 }
 
 /* ── The Listen band (data-card="listen") — the payoff row. Boxless like

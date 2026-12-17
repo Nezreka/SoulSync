@@ -613,6 +613,23 @@ def _accent_on_light_rgb(hue, saturation, lightness):
     return (17, 20, 27)
 
 
+def _relative_luminance(rgb):
+    def _lin(c):
+        v = c / 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+
+
+def _on_accent_rgb(rgb):
+    """text on a solid accent fill (the sidebar badges, #2822): black or
+    white, whichever reads better. one of them always clears 4.5:1.
+    init.js accentInk is the same rule for an accent picked live."""
+    lum = _relative_luminance(rgb)
+    on_white = 1.05 / (lum + 0.05)
+    on_black = (lum + 0.05) / 0.05
+    return (255, 255, 255) if on_white >= on_black else (0, 0, 0)
+
+
 def _initial_appearance_context():
     preset = config_manager.get('ui_appearance.accent_preset', '#1db954')
     custom = config_manager.get('ui_appearance.accent_color', '#1db954')
@@ -633,12 +650,14 @@ def _initial_appearance_context():
     light = _hsl_to_rgb(hue, saturation, min(lightness + 0.16, 0.95))
     neon = _hsl_to_rgb(hue, min(saturation + 0.1, 1.0), min(lightness + 0.30, 0.95))
     on_light = _accent_on_light_rgb(hue, saturation, lightness)
+    on_accent = _on_accent_rgb((r, g, b))
     return {
         'initial_accent_color': accent,
         'initial_accent_rgb': f'{r}, {g}, {b}',
         'initial_accent_light_rgb': f'{light[0]}, {light[1]}, {light[2]}',
         'initial_accent_neon_rgb': f'{neon[0]}, {neon[1]}, {neon[2]}',
         'initial_accent_on_light_rgb': f'{on_light[0]}, {on_light[1]}, {on_light[2]}',
+        'initial_on_accent_rgb': f'{on_accent[0]}, {on_accent[1]}, {on_accent[2]}',
         'initial_particles_enabled': particles_enabled,
         'initial_worker_orbs_enabled': worker_orbs_enabled,
         'initial_reduce_effects': reduce_effects,
@@ -4322,9 +4341,9 @@ def screensaver_embed():
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<title>SoulSync screensaver</title>'
-        + build_webui_vite_assets('head', dev=dev, entry=entry, import_css=True)
+        + build_webui_vite_assets('head', dev=dev, entry=entry)
         + '</head><body><div id="screensaver-root"></div>'
-        + build_webui_vite_assets('body', dev=dev, entry=entry, import_css=True)
+        + build_webui_vite_assets('body', dev=dev, entry=entry)
         + '</body></html>'
     )
     response = make_response(html)

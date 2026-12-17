@@ -206,6 +206,7 @@ describe('the window contract', () => {
       'refreshDiscoverInboxBadge',
       'refreshOidcOnlySettingsStatus',
       'removeSelectedOriginEntries',
+      'reportRequestsPending',
       'saveMyAccountToken',
       'saveSettings',
       'setActiveSource',

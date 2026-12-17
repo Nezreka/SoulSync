@@ -106,19 +106,30 @@ def _warn_missing_entry(entry: str, manifest: dict, manifest_path: Any) -> None:
             path, entry, ", ".join(sorted(manifest)) or "nothing")
 
 
-def _static_import_keys(manifest: dict[str, Any], entry: str) -> list[str]:
-    """the manifest keys of the entry and every chunk it imports statically"""
-    keys: list[str] = []
+def _static_import_css(manifest: dict[str, Any], entry: str) -> list[str]:
+    """the stylesheets of the entry and of every chunk it imports statically,
+    imported chunks first (the order vite applies them in dev). vite puts a
+    shared chunk's css on that chunk, not on the entry, so linking only the
+    entry's own css leaves the page unstyled the day a split moves styles
+    into a shared chunk (#2817: the player's classes landed in store-*.css)"""
+    css: list[str] = []
+    seen: set[str] = set()
 
     def walk(key: str) -> None:
-        if key in keys or not isinstance(manifest.get(key), dict):
+        if key in seen:
             return
-        keys.append(key)
-        for child in manifest[key].get("imports", []) or []:
+        seen.add(key)
+        meta = manifest.get(key)
+        if not isinstance(meta, dict):
+            return
+        for child in meta.get("imports", []) or []:
             walk(child)
+        for file in meta.get("css", []) or []:
+            if file not in css:
+                css.append(file)
 
     walk(entry)
-    return keys
+    return css
 
 
 def _static_import_files(manifest: dict[str, Any], entry: str) -> list[str]:
@@ -152,12 +163,10 @@ def build_webui_vite_assets(
     manifest_path: str | Path | None = None,
     manifest_loader: Callable[[], dict[str, Any]] | None = None,
     static_url_builder: Callable[[str], str] | None = None,
-    import_css: bool = False,
 ) -> str:
-    """Return HTML tags for the WebUI bundle or dev client. ``import_css``
-    also links the stylesheets of the chunks the entry imports statically
-    (a page of its own, like the screensaver embed, whose styles sit in a
-    shared chunk); the main app keeps linking its entry's own."""
+    """Return HTML tags for the WebUI bundle or dev client. the head links
+    the css of the entry and of every chunk it imports statically; lazy
+    chunks bring their own css when they load."""
     if placement not in ("head", "body"):
         return ""
 
@@ -197,12 +206,7 @@ def build_webui_vite_assets(
             f'<link rel="modulepreload" href="{static_url(f"dist/{file}")}">'
             for file in _static_import_files(manifest, entry)
         ]
-        css_files = list(entry_meta.get("css", []))
-        if import_css:
-            for file_key in _static_import_keys(manifest, entry):
-                for css_file in (manifest.get(file_key) or {}).get("css", []) or []:
-                    if css_file not in css_files:
-                        css_files.append(css_file)
+        css_files = _static_import_css(manifest, entry)
         css = [
             f'<link rel="stylesheet" href="{static_url(f"dist/{css_file}")}">'
             for css_file in css_files

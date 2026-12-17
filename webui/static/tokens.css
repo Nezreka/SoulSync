@@ -27,6 +27,10 @@
     --accent: rgb(var(--accent-rgb));
     --accent-light: rgb(var(--accent-light-rgb));
     --accent-color: var(--accent);
+    /* text on a solid accent fill (the sidebar's count badges, #2822): black
+       or white, whichever reads better. one of them always clears 4.5:1.
+       set with the accent (web_server _on_accent_rgb, init.js accentInk) */
+    --on-accent-rgb: 0, 0, 0;
 
     /* ── White-alpha ramp ───────────────────────────────────────────── */
     --white-rgb: 255, 255, 255;
@@ -120,6 +124,8 @@
     --danger-light: #f87171;
     --warning-rgb: 251, 191, 36;
     --warning: #fbbf24;
+    /* text on a solid warning fill */
+    --on-warning-rgb: 26, 18, 4;
     --success-rgb: 74, 222, 128;
     --success: #4ade80;
     --info-rgb: 56, 189, 248;

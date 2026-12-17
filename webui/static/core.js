@@ -759,8 +759,10 @@ function refreshMusicRequestsBadge() {
             const admin = !!(typeof currentProfile !== 'undefined' && currentProfile
                 && (currentProfile.is_admin || currentProfile.id === 1));
             const n = admin ? (d.pending || 0) : (d.updates || 0);
-            badge.textContent = n > 99 ? '99+' : String(n);
+            badge.textContent = String(n);
             badge.classList.toggle('hidden', !n);
+            // waiting on this profile to answer: amber, and the dashboard row (#2821)
+            window.reportRequestsPending?.('music', (admin || d.moderator) ? (d.pending || 0) : 0);
             // nothing waiting and nothing on the way = no button (#2593)
             if (nav) nav.classList.toggle('nav-idle', !(d.pending || d.updates || d.active));
         })

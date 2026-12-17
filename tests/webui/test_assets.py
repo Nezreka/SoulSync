@@ -78,6 +78,50 @@ def test_the_head_preloads_the_bundle_and_its_static_chunks_only():
     ]
 
 
+def test_the_head_links_css_of_every_static_chunk_recursively_never_lazy():
+    # #2817: vite hangs a shared chunk's css on that chunk, not the entry.
+    # every statically imported chunk's css, however deep, imported chunks
+    # first; a lazy chunk's css loads with it
+    manifest = {
+        "_deep.js": {"file": "assets/deep.js", "css": ["assets/deep.css"]},
+        "_store.js": {"file": "assets/store.js", "css": ["assets/store.css"], "imports": ["_deep.js"]},
+        "lazy.js": {"file": "assets/lazy.js", "isDynamicEntry": True, "css": ["assets/lazy.css"]},
+        "src/app/main.tsx": {
+            "file": "assets/main.js",
+            "isEntry": True,
+            "css": ["assets/main.css"],
+            "imports": ["_store.js", "_deep.js"],
+            "dynamicImports": ["lazy.js"],
+        },
+    }
+    head = build_webui_vite_assets(
+        "head", dev=False, manifest_loader=lambda: manifest, static_url_builder=lambda f: f"/static/{f}"
+    )
+    css = [line for line in head.splitlines() if 'rel="stylesheet"' in line]
+    assert css == [
+        '<link rel="stylesheet" href="/static/dist/assets/deep.css">',
+        '<link rel="stylesheet" href="/static/dist/assets/store.css">',
+        '<link rel="stylesheet" href="/static/dist/assets/main.css">',
+    ]
+
+
+def test_the_built_bundle_links_every_static_chunk_stylesheet():
+    # the real build, when there is one: a future chunk split can't strand css
+    manifest = load_webui_vite_manifest()
+    if not manifest.get("src/app/main.tsx"):
+        pytest.skip("webui not built")
+    head = build_webui_vite_assets("head", dev=False, manifest_loader=lambda: manifest)
+    todo, reached = ["src/app/main.tsx"], set()
+    while todo:
+        key = todo.pop()
+        if key not in reached:
+            reached.add(key)
+            todo.extend(manifest[key].get("imports", []))
+    for key in reached:
+        for css_file in manifest[key].get("css", []):
+            assert css_file in head, f"{key} css {css_file} not linked by the main page"
+
+
 @pytest.mark.parametrize(
     "pathname",
     [

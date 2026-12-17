@@ -132,6 +132,15 @@ window.applyThemePreference = applyThemePreference;
 window.getThemePreference = getThemePreference;
 try { applyThemePreference(getThemePreference()); } catch (_) { /* ignore early init error */ }
 
+/* text on a solid accent fill (the sidebar badges, #2822): black or white,
+   whichever reads better. one of them always clears 4.5:1. web_server.py
+   _on_accent_rgb is the same rule for the first paint */
+function accentInk(r, g, b) {
+    const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.05 ? [255, 255, 255] : [0, 0, 0];
+}
+
 function applyAccentColor(hex) {
     // Validate hex format — reject corrupt values
     if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
@@ -186,6 +195,7 @@ function applyAccentColor(hex) {
     root.setProperty('--accent-neon-rgb', `${neon[0]}, ${neon[1]}, ${neon[2]}`);
     const onLight = accentOnLight(h, s, l);
     root.setProperty('--accent-on-light-rgb', `${onLight[0]}, ${onLight[1]}, ${onLight[2]}`);
+    root.setProperty('--on-accent-rgb', accentInk(r, g, b).join(', '));
 
     // Store for instant restore on next page load
     localStorage.setItem('soulsync-accent', hex);

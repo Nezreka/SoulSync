@@ -873,8 +873,11 @@ def register_routes(bp):
         sweep_arrivals()
         scope = None if access.may_see_all_requests() else _me()
         db = get_video_db()
+        # moderator: these are asks waiting on this profile, the badge goes
+        # amber (#2821). see_all alone only watches
         return jsonify({"success": True, "pending": db.video_requests_pending_count(scope),
-                        "active": db.video_requests_active_count(scope)})
+                        "active": db.video_requests_active_count(scope),
+                        "moderator": access.is_moderator()})
 
     @bp.route("/requests/awaiting", methods=["GET"])
     def video_request_awaiting():

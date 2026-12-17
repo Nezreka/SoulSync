@@ -748,9 +748,13 @@
                 if (!d) return;
                 document.querySelectorAll('[data-games-badge]').forEach(function (b) {
                     var n = Number(d[b.getAttribute('data-games-badge')] || 0);
-                    b.textContent = n > 99 ? '99+' : String(n);
+                    b.textContent = String(n);
                     b.classList.toggle('hidden', n <= 0);
                 });
+                // an admin's games Requests count is asks waiting on them (#2821)
+                var admin = typeof currentProfile !== 'undefined' && currentProfile
+                    && (currentProfile.is_admin || currentProfile.id === 1);
+                if (window.reportRequestsPending) window.reportRequestsPending('games', admin ? Number(d.requests || 0) : 0);
             })
             .catch(function () { /* the badges just keep their last numbers */ });
     }

@@ -479,7 +479,7 @@ Everyone can have API keys that act as their own profile, from **My Account > AP
             title: 'Requests',
             lede: 'Members ask, admins and moderators answer, and everyone watches the request arrive.',
             body: `
-Someone who **asks first** doesn't download: what they add becomes a **request**. The **Requests** page shows admins and moderators the queue, and shows members their own asks. A badge on the nav item counts what's waiting.
+Someone who **asks first** doesn't download: what they add becomes a **request**. The **Requests** page shows admins and moderators the queue, and shows members their own asks. A badge on the nav item counts what's waiting. For whoever can answer, it turns amber while asks wait, and the dashboard shows a "N requests need your attention" row with a **Review** button, gone once they're answered.
 
 ![The Requests page: status tabs for waiting, on the way, available and declined requests](profiles-requests.jpg)
 

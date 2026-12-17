@@ -92,6 +92,8 @@ declare global {
     updateWishlistCount?: () => void;
     /** Discover inbox nav badge (src/shell/discover-inbox-badge.ts). */
     refreshDiscoverInboxBadge?: () => void;
+    /** Requests waiting on this profile, per side (src/shell/nav-badges.ts). */
+    reportRequestsPending?: (side: 'music' | 'video' | 'games', n: number) => void;
     /**
      * Shared modals owned by other vanilla files and used from several pages
      * (origin-history.js, watchlist-history.js, blocklist.js). Declared as

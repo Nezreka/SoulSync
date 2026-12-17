@@ -35,7 +35,7 @@ describe('the Discover inbox badge', () => {
     await expect.poll(() => el.classList.contains('hidden')).toBe(true);
   });
 
-  it('caps at 99+ and leaves the badge alone when the poll fails', async () => {
+  it('writes the real count (the shell tidies it, #2822) and leaves the badge alone when the poll fails', async () => {
     const el = badge();
     server.use(
       http.get('*/api/discover/inbox/counts', () =>
@@ -43,13 +43,13 @@ describe('the Discover inbox badge', () => {
       ),
     );
     refreshDiscoverInboxBadge();
-    await expect.poll(() => el.textContent).toBe('99+');
+    await expect.poll(() => el.textContent).toBe('250');
     server.use(
       http.get('*/api/discover/inbox/counts', () => HttpResponse.json({}, { status: 500 })),
     );
     refreshDiscoverInboxBadge();
     await new Promise((r) => setTimeout(r, 20));
-    expect(el.textContent).toBe('99+');
+    expect(el.textContent).toBe('250');
     expect(INBOX_BADGE_POLL_MS).toBe(120000);
   });
 });

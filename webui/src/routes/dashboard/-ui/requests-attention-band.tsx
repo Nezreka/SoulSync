@@ -1,0 +1,83 @@
+/**
+ * "5 requests need your attention" (#2821): one calm amber row at the top of
+ * the dashboard while asks wait on you, with the way in. Nothing at zero.
+ *
+ * The numbers are the sidebar's own Requests counts (src/shell/nav-badges.ts):
+ * they already refresh on their clocks and on the profile-notify push, so
+ * this row follows them without polling anything itself.
+ */
+
+import { useEffect, useState } from 'react';
+
+import type { RequestsAttention } from '@/shell/nav-badges';
+
+import { REQUESTS_ATTENTION_EVENT, requestsAttention } from '@/shell/nav-badges';
+
+function openMusicRequests() {
+  void window.navigateToPage?.('requests');
+}
+
+function openVideoRequests() {
+  document.dispatchEvent(
+    new CustomEvent('soulsync:video-navigate', { detail: { page: 'video-requests' } }),
+  );
+}
+
+export function requestsAttentionLabel(n: number): string {
+  return `${n.toLocaleString()} ${n === 1 ? 'request needs' : 'requests need'} your attention`;
+}
+
+export function RequestsAttentionBand() {
+  const [state, setState] = useState<RequestsAttention>(requestsAttention);
+
+  useEffect(() => {
+    const on = (e: Event) => setState((e as CustomEvent<RequestsAttention>).detail);
+    window.addEventListener(REQUESTS_ATTENTION_EVENT, on);
+    // a report may have landed between the first render and this listener
+    setState(requestsAttention());
+    return () => window.removeEventListener(REQUESTS_ATTENTION_EVENT, on);
+  }, []);
+
+  if (state.total <= 0) return null;
+  const both = state.music > 0 && state.video > 0;
+
+  return (
+    <article className="dash-card dash-alerts" data-card="requests-attention" role="status">
+      <div className="dash-alert dash-alert--warn dash-alert--calm">
+        <span className="dash-alert-dot"></span>
+        <span className="dash-alert-label">{requestsAttentionLabel(state.total)}</span>
+        <span className="dash-alert-detail">
+          {both
+            ? `${state.music.toLocaleString()} music, ${state.video.toLocaleString()} video`
+            : ''}
+        </span>
+        {both ? (
+          <>
+            <button
+              type="button"
+              className="dash-alert-action dash-alert-action--primary"
+              onClick={openMusicRequests}
+            >
+              Review music
+            </button>
+            <button
+              type="button"
+              className="dash-alert-action dash-alert-action--primary"
+              onClick={openVideoRequests}
+            >
+              Review video
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="dash-alert-action dash-alert-action--primary"
+            onClick={state.music > 0 ? openMusicRequests : openVideoRequests}
+          >
+            Review requests
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
