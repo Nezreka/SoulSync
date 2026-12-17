@@ -71,6 +71,7 @@ export const RELEASES: Release[] = [
     features: [
       'Games: a library, search, downloads, wishlist, watchlist, requests, issues, automations and settings, with ROMs verified against No-Intro and Redump DATs, IGDB and ScreenScraper art, multi-disc games as one game and studio pages.',
       'Games stream from the server through libretro cores over WebRTC, with USB or Bluetooth controllers, quick chat, co-op, handoff and Instant Resume. 3D cores like PS2, N64, Dreamcast and GameCube render on the GPU, and the Windows game host installs in one click.',
+      'PS3, Xbox and Xbox 360, experimental: RPCS3, xemu and Xenia Edge run on Vulkan, firmware and BIOS are checked, and every games page knows the three consoles, with their own logos.',
       'Anyone can watch a live game from Watching now on any device, within their age rating.',
       'Game mode pauses heavy and medium background work while a game streams, and live games show in Server Activity, where Stop game saves Instant Resume and the memory card before it ends.',
       'Batocera and RomM collections are indexed in place, read only (#2738 to #2742), and gamelist.xml or RomM metadata comes in with source priority and field locks (#2776 to #2781). Saves and the games database ride along with backups.',
@@ -108,7 +109,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Play from your server',
         icon: 'bolt',
-        desc: 'Games stream from the server to a browser or TV with a controller, co-op, handoff and Instant Resume, PS2 and GameCube included. Anyone can watch a live game.',
+        desc: 'Games stream from the server to a browser or TV with a controller, co-op, handoff and Instant Resume, PS2 and GameCube included, plus PS3, Xbox and Xbox 360 to try. Anyone can watch a live game.',
         page: 'games-dashboard',
       },
       {

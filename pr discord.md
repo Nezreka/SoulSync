@@ -1,6 +1,6 @@
 **SoulSync 3.7.4 is out** :musical_note:
 
-**Games.** A third side: a games library with No-Intro and Redump verified ROMs, search, downloads, wishlist and requests. Games stream from your server through libretro cores to a browser or TV with a controller, co-op, handoff, Instant Resume and spectating, PS2 and GameCube included. Game mode pauses background work while someone plays, and live games show in Server Activity.
+**Games.** A third side: a games library with No-Intro and Redump verified ROMs, search, downloads, wishlist and requests. Games stream from your server through libretro cores to a browser or TV with a controller, co-op, handoff, Instant Resume and spectating, PS2 and GameCube included. PS3, Xbox and Xbox 360 arrive as experimental consoles on Vulkan (#2807). Game mode pauses background work while someone plays, and live games show in Server Activity.
 
 **Soul City.** A screensaver for the player and TV apps with city, sea and voyage scenes. The city follows the seasons, and holidays run for two weeks around the day.
 
@@ -14,6 +14,6 @@
 
 **Video and audiobooks.** Per-library views, scans and renames, whole packs matched at once, and ReadMeABook follow-ups.
 
-**Fixes.** #2632 to #2806. Thanks @rogerr90, @nick2000713, @DCFrost, @FlorisWarmenhoven, @kytmanov and @KumarPriyam123 for PRs, and everyone who reported.
+**Fixes.** #2632 to #2807. Thanks @rogerr90, @nick2000713, @DCFrost, @FlorisWarmenhoven, @kytmanov and @KumarPriyam123 for PRs, and everyone who reported.
 
 Full notes on GitHub.
