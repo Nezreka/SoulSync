@@ -21,6 +21,7 @@ logger = get_logger("games_events")
 #: the events a person would want to hear about, as the bell says them (music
 #: and video put their downloads in the same activity feed; games didn't)
 _BELL = {
+    "games_download_unchecked": ("Game downloaded", "{title}{system}: filed without DAT verification"),
     "games_download_verified": ("Game downloaded", "{title}{system}: verified and filed"),
     "games_download_failed": ("Game download failed", "{title}{system}: {reason}"),
     # the guards (core/games/acq_guard.py): a wish out of attempts, and the

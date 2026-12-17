@@ -351,7 +351,7 @@ def file_verified_rom(
         f"{result.game_name or Path(result.rom_name).stem}.chd"
         if is_chd
         else f"{result.game_name or Path(result.rom_name).stem}{Path(result.path).suffix.lower()}"
-        if result.container_format == "rvz"
+        if result.container_format in KEPT_CONTAINERS
         else result.rom_name
     )
     dest = render_game_path(
@@ -363,7 +363,7 @@ def file_verified_rom(
         revision=result.revision,
         template=template,
         colon_replacement=colon_replacement,
-        ext_override=".chd" if is_chd else Path(result.path).suffix.lower() if result.container_format == "rvz" else None,
+        ext_override=".chd" if is_chd else Path(result.path).suffix.lower() if result.container_format in KEPT_CONTAINERS else None,
     )
 
     expected_hashes = result.container_hashes if result.container_format in KEPT_CONTAINERS else result.hashes

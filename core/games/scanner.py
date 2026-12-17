@@ -104,17 +104,6 @@ def _identify_candidate(
     db: GamesDatabase, system_id: int, path: Path, candidate: HashedCandidate
 ) -> ScanResult:
     """Match one hashed candidate against the catalog, or classify it."""
-    if candidate.unchecked:
-        return ScanResult(
-            path=path,
-            entry_name=candidate.entry_name,
-            status=STATUS_UNKNOWN,
-            reason="a compressed GameCube / Wii disc that can't be checked without DolphinTool",
-            hashes=candidate.hashes,
-            container_format=candidate.container_format,
-            container_hashes=candidate.container_hashes,
-            unchecked=True,
-        )
     # (hashes, matched_via_stripped_view) — the primary hashes are the
     # header-stripped view when a copier header was present; the raw
     # hashes are the file exactly as it sits on disk. header_stripped
@@ -164,6 +153,19 @@ def _identify_candidate(
                 container_hashes=candidate.container_hashes,
                 archive_member=candidate.archive_member,
             )
+    # Some catalogs list the compressed file itself. Try its hash before
+    # passing an undecodable disc to the download-only name fallback.
+    if candidate.unchecked:
+        return ScanResult(
+            path=path,
+            entry_name=candidate.entry_name,
+            status=STATUS_UNKNOWN,
+            reason=f"Cannot compare this {path.suffix} disc to the DAT without decoding it",
+            hashes=candidate.hashes,
+            container_format=candidate.container_format,
+            container_hashes=candidate.container_hashes,
+            unchecked=True,
+        )
     status, reason = _classify_unmatched(db, system_id, candidate.entry_name)
     return ScanResult(
         path=path,

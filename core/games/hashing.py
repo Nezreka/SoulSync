@@ -328,7 +328,7 @@ def find_chdman(explicit: str | None = None) -> str | None:
 # verified through the ISO it holds (the DAT lists the ISO)
 DOLPHIN_CONTAINER_EXTS = (".rvz", ".wia", ".gcz")
 # containers the library keeps whole, verified through what they hold
-KEPT_CONTAINERS = ("chd", "rvz")
+KEPT_CONTAINERS = ("chd", "rvz", "cso", "ciso", "pbp", "xiso", "ecm")
 
 
 def find_dolphin_tool(explicit: str | None = None) -> str | None:
@@ -767,3 +767,69 @@ def hash_candidate(
         logger.warning("Could not hash %s: %s", path, error)
         failures.append((path.name, str(error)))
         return candidates, failures
+
+
+def hash_download_candidate(
+    path: Path, system: str
+) -> tuple[list[HashedCandidate], list[tuple[str, str]]]:
+    """Only single-game downloads may keep a disc we cannot unpack.
+
+    A missing decoder is distinct from a decoder reporting an error. Never
+    retry a failed conversion, failed integrity check or DAT miss by name.
+    """
+    from core.games.systems import valid_extensions_for
+
+    ext = path.suffix.lower()
+    if ext not in valid_extensions_for(system, include_archives=False):
+        return hash_candidate(path, system)
+    if ext == ".chd":
+        if not is_chd_file(path) or find_chdman():
+            return hash_candidate(path, system)
+        header = read_chd_header(path)
+        if not header or not header.logical_bytes or not header.hunk_bytes:
+            return [], [(path.name, "invalid CHD header")]
+    elif ext in DOLPHIN_CONTAINER_EXTS:
+        if find_dolphin_tool():
+            return hash_candidate(path, system)
+    elif ext[1:] not in KEPT_CONTAINERS:
+        return hash_candidate(path, system)
+
+    try:
+        with path.open("rb") as fh:
+            # Avoid trusting a renamed archive, executable or empty file.
+            if ext == ".xiso":
+                fh.seek(0x10000)
+                valid = fh.read(20) == b"MICROSOFT*XBOX*MEDIA"
+            elif ext == ".chd":
+                valid = path.stat().st_size > header.header_len
+            elif ext in {".cso", ".ciso"}:
+                # PSP and GameCube use the same magic but different layouts.
+                prefix = fh.read(24)
+                valid = len(prefix) == 24 and prefix.startswith(b"CISO")
+                if valid:
+                    field = int.from_bytes(prefix[4:8], "little")
+                    if ext == ".cso":
+                        valid = field in (0, 24) and int.from_bytes(prefix[16:20], "little") > 0
+                    else:
+                        valid = field >= 2048 and field & (field - 1) == 0
+            elif ext == ".pbp":
+                prefix = fh.read(40)
+                valid = len(prefix) == 40 and prefix.startswith(b"\0PBP")
+                if valid:
+                    fh.seek(int.from_bytes(prefix[36:40], "little"))
+                    valid = fh.read(12).startswith((b"PSISOIMG", b"PSTITLEIMG"))
+            else:
+                signatures = {
+                    ".ecm": b"ECM\0",
+                    ".rvz": b"RVZ\x01", ".wia": b"WIA\x01", ".gcz": b"\x01\xc0\x0b\xb1",
+                }
+                valid = fh.read(4) == signatures[ext] and len(fh.read(32)) == 32
+            if not valid:
+                return [], [(path.name, f"invalid {ext} disc header")]
+            fh.seek(0)
+            own = hash_stream(fh)
+    except OSError as exc:
+        return [], [(path.name, str(exc))]
+    kind = "rvz" if ext in DOLPHIN_CONTAINER_EXTS else ext[1:]
+    return [HashedCandidate(entry_name=path.name, hashes=own, container_format=kind,
+                            container_hashes=own, unchecked=True)], []

@@ -225,7 +225,7 @@ SYSTEM_SPECS: tuple[GameSystemSpec, ...] = (
         media_kind=MEDIA_DISC,
         dat_source=DAT_REDUMP,
         dat_headers=("Nintendo - GameCube",),
-        extensions=(".rvz", ".iso", ".gcm", ".ciso", ".chd"),
+        extensions=(".rvz", ".wia", ".gcz", ".iso", ".gcm", ".ciso", ".chd"),
         aliases=("GameCube", "GCN", "GC", "Nintendo GameCube"),
     ),
     GameSystemSpec(

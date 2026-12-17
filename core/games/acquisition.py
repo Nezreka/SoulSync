@@ -33,7 +33,7 @@ import requests
 
 from core.downloads import seed_rules
 from core.games import acq_guard as guard
-from core.games.hashing import KEPT_CONTAINERS, hash_candidate
+from core.games.hashing import KEPT_CONTAINERS, hash_download_candidate, read_chd_header
 from core.games import events as game_events
 from core.games import stall
 from core.games.organization import file_verified_rom
@@ -47,6 +47,7 @@ from core.games.systems import (
     canonical_system_code,
     is_disc_system,
     is_system_excluded,
+    valid_extensions_for,
 )
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
@@ -406,7 +407,7 @@ def _base_title_key(name: str | None) -> str:
     m = _MOVED_ARTICLE_RE.match(raw)
     if m:
         raw = f"{m.group(2)} {m.group(1)}{m.group(3)}"
-    raw = re.sub(r"[^a-z0-9]+", " ", raw.casefold()).strip()
+    raw = re.sub(r"[\W_]+", " ", raw.casefold()).strip()
     return raw
 
 
@@ -505,24 +506,22 @@ class GamesAcquisition:
                     return "iso_to_chd"
         return None
 
-    def _accept_unchecked_rvz(
+    def _accept_unchecked_disc(
         self, scan_results: list[ScanResult], game_id: int, system_id: int
     ) -> list[ScanResult]:
-        """An .rvz that couldn't be checked (DolphinTool isn't installed),
-        accepted for the wanted game when its file name is that game's: the
-        same title, the same disc, and, where the catalog has more than one
-        region of it, the region the name says. Filed as owned and marked
-        unchecked. Anything less certain is refused as before."""
-        rvz = [r for r in scan_results if r.unchecked]
-        if not rvz:
+        """Keep one unambiguous disc whose original bytes cannot be read."""
+        discs = [r for r in scan_results if r.unchecked and r.container_hashes]
+        if len(discs) != 1 or any(r.status != "unknown" for r in scan_results):
             return []
+        res = discs[0]
         target = self.db.get_game(game_id) or {}
         key = _base_title_key(target.get("name"))
-        if not key:
+        if not key or target.get("system_id") != system_id:
             return []
-        res = max(rvz, key=lambda r: (r.container_hashes.size if r.container_hashes else 0))
+        if res.path.suffix.lower() not in valid_extensions_for(target["system"], include_archives=False):
+            return []
         stem = Path(res.path).stem
-        if _base_title_key(stem) != key:
+        if _base_title_key(stem) != key or "[" in stem or "{" in stem:
             return []
 
         def disc_of(name: str | None) -> int:
@@ -549,12 +548,38 @@ class GamesAcquisition:
         roms = self.db.roms_for_game(int(game["id"]))
         if not roms:
             return []
-        logger.info("download: %s kept unchecked as %r (no DolphinTool)", res.path.name, game.get("name"))
+        # A catalog listing the container itself has a comparable hash.
+        # The scanner already tried that hash, so a miss is definitive.
+        if any(Path(r["name"]).suffix.lower() == res.path.suffix.lower() for r in roms):
+            return []
+        named_regions, named_tags = guard.name_tags(stem)
+        regions, tags = guard.name_tags(game["name"])
+        if named_regions and regions and not named_regions.intersection(regions):
+            return []
+
+        def edition(tags):
+            return {t for t in tags if not re.fullmatch(r"disc\s*\d+", t)}
+
+        if edition(named_tags) != edition(tags):
+            return []
+        if res.container_format == "chd":
+            header = read_chd_header(res.path)
+            if not header:
+                return []
+            # A DVD header exposes its raw ISO SHA1 even without chdman.
+            # A conflicting digest rules out this game, agreement alone
+            # doesn't verify the integrity of the compressed payload.
+            expected = {r["sha1"].lower() for r in roms if r.get("sha1")}
+            if not header.is_cd and header.raw_sha1 and expected and header.raw_sha1 not in expected:
+                return []
+        if self.db.owned_files_for_game(int(game["id"])):
+            return []
+        logger.info("download: %s kept unchecked as %r", res.path.name, game.get("name"))
         return [ScanResult(
             path=res.path,
             entry_name=res.entry_name,
             status=STATUS_VERIFIED,
-            reason="kept without a checksum check: DolphinTool isn't installed to read an .rvz",
+            reason=res.reason,
             game_name=game.get("name"),
             rom_name=roms[0]["name"],
             game_id=int(game["id"]),
@@ -562,7 +587,7 @@ class GamesAcquisition:
             region=game.get("region"),
             revision=game.get("revision"),
             hashes=res.hashes,
-            container_format="rvz",
+            container_format=res.container_format,
             container_hashes=res.container_hashes,
             unchecked=True,
         )]
@@ -1329,7 +1354,7 @@ class GamesAcquisition:
         files = list(iter_rom_files(src, self.settings.scan_exclusions))
         scan_results: list[ScanResult] = []
         for path in files:
-            candidates, failures = hash_candidate(path, system_code)
+            candidates, failures = hash_download_candidate(path, system_code)
             for cand in candidates:
                 scan_results.append(_identify_candidate(self.db, system_id, path, cand))
             for entry_name, err_reason in failures:
@@ -1417,10 +1442,8 @@ class GamesAcquisition:
                     if stub_wish is not None and self.db.get_wishlist_for_game(game_id) is None:
                         self.db.move_wishlist_item(stub_wish["id"], game_id)
 
-        if not matched:
-            # an .rvz with no DolphinTool to check it: kept, marked not
-            # checked, when its name is the wanted game's (and disc's)
-            matched = self._accept_unchecked_rvz(scan_results, game_id, system_id)
+        if not matched and not dl.get("is_upgrade") and not dl.get("upgrade_reason"):
+            matched = self._accept_unchecked_disc(scan_results, game_id, system_id)
             if matched and matched[0].game_id is not None and matched[0].game_id != game_id:
                 game_id = int(matched[0].game_id)
                 self.db.update_download(download_id, {"game_id": game_id})
@@ -1505,9 +1528,10 @@ class GamesAcquisition:
             ]
 
         filed_entries: list[dict[str, Any]] = []
+        unchecked = any(r.unchecked for r in matched)
         filed_chds: dict[tuple[int | None, Path], tuple[Path, bool]] = {}
         for res in matched:
-            chd_key = (res.game_id, res.path) if res.container_format in ("chd", "rvz") else None
+            chd_key = (res.game_id, res.path) if res.container_format in KEPT_CONTAINERS else None
             same_copy = None if dl.get("is_upgrade") else self._owned_identical(res)
             if chd_key is not None and chd_key in filed_chds:
                 dest, already = filed_chds[chd_key]
@@ -1556,7 +1580,7 @@ class GamesAcquisition:
                 job_type="hash_verification",
                 source=dl["source"],
                 title=res.rom_name or res.entry_name,
-                status="passed",
+                status="unchecked" if unchecked else "passed",
                 detail=res.reason,
                 stats_json=json.dumps({
                     "entry_name": res.entry_name,
@@ -1581,8 +1605,8 @@ class GamesAcquisition:
         self.db.update_download(download_id, {
             "status": "completed",
             "progress": 100.0,
-            "verification_status": "passed",
-            "verification_detail": f"DAT hash verified ({len(filed_entries)} ROM(s) filed)",
+            "verification_status": "unchecked" if unchecked else "passed",
+            "verification_detail": matched[0].reason if unchecked else f"DAT hash verified ({len(filed_entries)} ROM(s) filed)",
             "dest_path": filed_entries[0]["dest_path"],
             "seeding_status": seeding_status,
             "completed_at": _utc_now_iso(),
@@ -1593,14 +1617,14 @@ class GamesAcquisition:
             self._missed_for_other_wish(dl, other_wish_filing)
         self._refresh_wishlist_after_filing(game_id, download_id=download_id)
         self._schedule_post_import_enrichment([game_id])
-        game_events.publish("games_download_verified", {
+        game_events.publish("games_download_unchecked" if unchecked else "games_download_verified", {
             "title": (self.db.get_game(game_id) or {}).get("name") or dl.get("release_title") or "",
             "system": system_code,
             "source": dl.get("source") or "",
             "filename": Path(filed_entries[0]["dest_path"]).name if filed_entries else "",
         })
         return {
-            "outcome": "verified_and_filed",
+            "outcome": "unchecked_and_filed" if unchecked else "verified_and_filed",
             "filed": filed_entries,
             "seeding_status": seeding_status,
             "download": self.db.get_download(download_id),
@@ -2265,7 +2289,7 @@ class GamesAcquisition:
                 continue
 
             outcome = res.get("outcome")
-            if outcome == "verified_and_filed":
+            if outcome in {"verified_and_filed", "unchecked_and_filed"}:
                 completed += 1
             elif outcome in ("failed", "hash_failed", "retrying"):
                 failed += 1
