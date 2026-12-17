@@ -26,6 +26,7 @@ import {
   trailerLength,
   routeVehicle,
   facadeRoomLife,
+  windowTrack,
   lampPower,
   breeze,
   solarHour,
@@ -598,6 +599,36 @@ it('never switches a bank of windows on a TV frame, including the rewind', () =>
     for (let n = 0; n < 8; n++) {
       const next = lights((n + 1) % 8);
       expect(lights(n).filter((v, i) => v !== next[i]).length).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
+it('separates neighboring facades on the same street, including the TV loop seam', () => {
+  for (const street of [
+    ['palace', 'shops'],
+    ['palace', 'corner'],
+    ['homes', 'estate', 'porches'],
+    ['barn', 'estate', 'orchard'],
+  ]) {
+    const lights = (t: number, frame?: number) =>
+      street.flatMap((name, j) => {
+        const track = windowTrack(name, street[0] === 'barn' ? j : j * 1440);
+        return Array.from(
+          { length: 10 },
+          (_, i) => facadeRoomLife(t, 75 + j, i, 10, frame, track).light,
+        );
+      });
+    let prev = lights(0, 7);
+    for (let n = 0; n < 8; n++) {
+      const next = lights(0, n);
+      expect(next.filter((v, i) => v !== prev[i])).toHaveLength(1);
+      prev = next;
+    }
+    prev = lights(0);
+    for (let n = 1; n <= 1400; n++) {
+      const next = lights(n / 10);
+      expect(next.filter((v, i) => v !== prev[i]).length).toBeLessThanOrEqual(1);
+      prev = next;
     }
   }
 });

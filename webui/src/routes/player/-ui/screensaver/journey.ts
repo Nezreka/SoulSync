@@ -89,6 +89,31 @@ function roomActivity(phase: number, bedtime: number, key: number) {
   return { light, crossing, arrival };
 }
 
+// Neighbors share a clock. Allocate its four TV switch pairs across
+// adjacent strips. Web towers use the spaces between street-level fades.
+export function windowTrack(name: string, slot: number) {
+  switch (name) {
+    case 'palace':
+      return { offset: 0, stride: 2 };
+    case 'shops':
+    case 'corner':
+      return { offset: 1, stride: 2 };
+    case 'towers':
+      return { offset: mod(slot, spacing) === 2290 ? 3 : 2, stride: 4 };
+    case 'homes':
+      return { offset: 0, stride: 4 };
+    case 'estate':
+      return { offset: 1, stride: 2 };
+    case 'porches':
+    case 'orchard':
+      return { offset: 2, stride: 4 };
+    case 'barn':
+      return { offset: 0, stride: 4 };
+    default:
+      return { offset: 0, stride: 1 };
+  }
+}
+
 // One clock per facade. A stride coprime to the slot count keeps ranks
 // unique even when the number of extra painted panes changes.
 export function facadeRoomLife(
@@ -97,16 +122,18 @@ export function facadeRoomLife(
   room: number,
   count: number,
   frame?: number,
+  track = { offset: 0, stride: 1 },
 ) {
-  const slots = Math.max(10, count + Number(count % 7 === 0));
-  const rank = mod(room * 7 + Math.floor(hash(key) * slots), slots);
+  const slots = Math.max(10, count);
+  const rank = mod(room * (count % 7 ? 7 : count - 1) + Math.floor(hash(key) * count), count);
   const guest = key + room * 71;
   if (frame !== undefined) {
     // Eight TV frames allow four complete on/off cycles. Other rooms hold
     // their state so even the last-to-first transition changes one pane.
-    if (rank >= 4) return { light: hash(guest + 31) < 0.73 ? 1 : 0, crossing: -1, arrival: false };
+    const pair = track.offset + rank * track.stride;
+    if (pair >= 4) return { light: hash(guest + 31) < 0.73 ? 1 : 0, crossing: -1, arrival: false };
     return roomActivity(
-      mod(frame - 2 * rank, 8) * plan.motion.roomStep + 1,
+      mod(frame - 2 * pair, 8) * plan.motion.roomStep + 1,
       5 * plan.motion.roomStep,
       guest,
     );
@@ -117,10 +144,12 @@ export function facadeRoomLife(
   const { roomMin, roomMax } = plan.motion;
   const interval = (roomMax + roomMin) / 2;
   const period = 2 * slots * interval;
-  const event = (slot: number) => slot * interval + (interval - roomMin) * hash(key + slot * 101);
+  const lane = interval / 4;
+  const event = (slot: number) =>
+    slot * interval + track.offset * lane + (lane - 1) * hash(key + slot * 101);
   const start = event(rank * 2);
   const stop = event(mod(rank * 2 + 2 * Math.floor(slots * 0.65) + 1, 2 * slots));
-  const phase = mod(t + period * hash(key + 17) - start, period);
+  const phase = mod(t - start, period);
   return roomActivity(phase, mod(stop - start, period), guest);
 }
 
@@ -1801,9 +1830,10 @@ export class Journey {
       t = frame === undefined ? this.time : 0,
       alpha = c.globalAlpha;
     if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name, key);
+    const track = windowTrack(name, key - this.seed * 37);
     const clock = key + name.charCodeAt(0) * 103 + name.length;
     rooms.forEach(([u, v, w, h], i) => {
-      const { light, crossing, arrival } = facadeRoomLife(t, clock, i, rooms.length, frame);
+      const { light, crossing, arrival } = facadeRoomLife(t, clock, i, rooms.length, frame, track);
       // Tint the glass only. The lit state reveals the actual painted room.
       if (light < 1) {
         c.globalAlpha = alpha * (1 - light);
