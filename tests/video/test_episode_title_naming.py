@@ -117,6 +117,8 @@ def test_the_wishlist_grab_carries_a_real_title():
 
 def test_the_import_fills_the_title_before_it_plans_the_name():
     import inspect
-    src = inspect.getsource(monitor._make_organizer)
+    # the organizer plans through plan_for (#2793), which fills the title first
+    assert "plan_for(db, dl, src" in inspect.getsource(monitor._make_organizer)
+    src = inspect.getsource(monitor.plan_for)
     fill = src.find("dl = _with_episode_title(db, dl)")
     assert fill != -1 and fill < src.find("plan = plan_import(dl, src")

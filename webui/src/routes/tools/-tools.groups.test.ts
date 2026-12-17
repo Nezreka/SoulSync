@@ -424,6 +424,8 @@ describe('the blurbs', () => {
     'fake_lossless',
     'album_needs_enrichment',
     'album_release_year_mismatch',
+    'provider_id_mismatch',
+    'misfiled_song_repair',
   ];
 
   it('covers every finding type', () => {

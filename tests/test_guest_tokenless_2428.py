@@ -130,4 +130,7 @@ def test_a_finished_setup_isnt_reopened_by_a_settings_save(monkeypatch):
     db = web_server.get_database()
     monkeypatch.setattr(db, "get_all_profiles", lambda: [dict(ADMIN)])
     c.post("/api/settings", json={"setup": {"in_progress": True}})
-    assert "setup.in_progress" not in vals
+    # setup run again on a finished install marks its saves for an hour
+    # (#2783), but the install stays finished: the guest still counts
+    assert vals.get("setup.rerun_at")
+    assert web_server._setup_finished() is True
