@@ -529,10 +529,10 @@ it('keeps both clues apart and uses every curio before repeating', () => {
     const seen = new Set<number>();
     for (let n = 0; n < plan.find.city.length / 2; n++) {
       const t = plan.findPeriod * n + plan.findStart + 4;
-      const a = streetFind(width,t,5);
-      const b = streetFind(width,t,5,null,true);
+      const a = streetFind(width, t, 5);
+      const b = streetFind(width, t, 5, null, true);
       expect(a.visible && b.visible).toBe(true);
-      expect(b.x-a.x).toBeGreaterThan(90);
+      expect(b.x - a.x).toBeGreaterThan(90);
       seen.add(a.id);
       seen.add(b.id);
     }

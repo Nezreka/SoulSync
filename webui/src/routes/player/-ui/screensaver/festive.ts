@@ -127,7 +127,7 @@ export function painting(j: Journey, name: string, center: number, bottom: numbe
     c.drawImage(img, sx, sy, sw, sh, left, top, width, h);
     c.restore();
   } else j.c.drawImage(img, sx, sy, sw, sh, left, top, width, h);
-  j.illuminated(name,img,rect,left,top,width,h);
+  j.illuminated(name, img, rect, left, top, width, h);
   // Chimney caps differ between seasonal paintings.
   const winter = j.holiday === 'christmas';
   const pot =
@@ -209,7 +209,7 @@ export function snowScene(
   c.translate(x - width / 2, bottom - sh * scale);
   c.scale(scale, scale);
   c.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-  j.illuminated(name,img,frame,0,0,sw,sh);
+  j.illuminated(name, img, frame, 0, 0, sw, sh);
   // Individual circuits run along the actual ropes in the art.
   const strings = circuits[key + index];
   if (strings) {
@@ -268,12 +268,13 @@ export function marquee(
   if (id === 'palace') {
     const art = j.art.get('palace.png');
     if (!art || !j.title.trim()) return;
-    const c=j.c;
+    const c = j.c;
     c.save();
-    c.translate(left,top); c.scale(scale,scale);
-    c.drawImage(art,810,458,13,26,846,458,218,26);
-    c.textBaseline='alphabetic';
-    j.label(j.title.trim().toUpperCase(),955,480,24,211,'#3d1c21');
+    c.translate(left, top);
+    c.scale(scale, scale);
+    c.drawImage(art, 810, 458, 13, 26, 846, 458, 218, 26);
+    c.textBaseline = 'alphabetic';
+    j.label(j.title.trim().toUpperCase(), 955, 480, 24, 211, '#3d1c21');
     c.restore();
     return;
   }

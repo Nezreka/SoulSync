@@ -115,27 +115,175 @@ export function district(i: number, h: HolidayId | null = null) {
 // Street furniture and moving reflections share the actual bulb position.
 // [left, top, width, height] in the 880-wide inspection plate.
 const storefronts: Record<string, number[][]> = {
-  palace: [[32,215,31,29],[67,215,24,29],[122,207,31,24],[157,207,32,24],[213,207,36,24],[254,207,26,24],[497,209,34,31],[546,209,23,31],[717,213,38,29],[759,213,31,29],[806,210,16,32],[826,210,28,32]],
-  shops: [[36,233,42,33],[111,233,33,33],[177,233,48,31],[258,233,42,31],[324,221,40,43],[401,221,34,43],[465,236,44,30],[547,236,37,30],[616,230,23,34],[685,230,23,34],[771,231,48,34],[829,231,19,34]],
-  corner: [[22,213,46,45],[234,213,25,45],[379,230,46,30],[461,230,41,30],[545,222,26,39],[681,222,21,39],[745,225,31,37],[815,225,32,37]],
+  palace: [
+    [32, 215, 31, 29],
+    [67, 215, 24, 29],
+    [122, 207, 31, 24],
+    [157, 207, 32, 24],
+    [213, 207, 36, 24],
+    [254, 207, 26, 24],
+    [497, 209, 34, 31],
+    [546, 209, 23, 31],
+    [717, 213, 38, 29],
+    [759, 213, 31, 29],
+    [806, 210, 16, 32],
+    [826, 210, 28, 32],
+  ],
+  shops: [
+    [36, 233, 42, 33],
+    [111, 233, 33, 33],
+    [177, 233, 48, 31],
+    [258, 233, 42, 31],
+    [324, 221, 40, 43],
+    [401, 221, 34, 43],
+    [465, 236, 44, 30],
+    [547, 236, 37, 30],
+    [616, 230, 23, 34],
+    [685, 230, 23, 34],
+    [771, 231, 48, 34],
+    [829, 231, 19, 34],
+  ],
+  corner: [
+    [22, 213, 46, 45],
+    [234, 213, 25, 45],
+    [379, 230, 46, 30],
+    [461, 230, 41, 30],
+    [545, 222, 26, 39],
+    [681, 222, 21, 39],
+    [745, 225, 31, 37],
+    [815, 225, 32, 37],
+  ],
 };
 const extraRooms: Record<string, number[][]> = {
-  palace: [[45,116,12,25],[21,157,11,25],[45,157,11,25],[72,157,11,25],[110,74,8,20],[130,74,8,20],[171,74,8,20],[130,111,8,18],[150,111,8,18],[171,111,8,18],[130,145,8,17],[150,145,8,17],[228,114,9,18],[249,114,9,18],[206,146,8,18],[228,146,9,18],[249,146,9,18],[271,146,8,18],[517,80,10,23],[542,80,10,23],[568,80,10,23],[491,121,11,22],[517,121,10,22],[568,121,10,22],[491,162,10,22],[543,162,10,22],[568,162,10,22],[596,118,8,18],[612,118,8,18],[596,151,8,17],[653,88,8,15],[670,88,8,15],[708,88,8,15],[653,118,8,17],[670,118,8,17],[690,118,8,17],[726,118,8,17],[713,158,10,26],[736,158,10,26],[760,158,10,26],[822,111,12,25],[795,155,11,22],[848,155,11,22]],
-  shops: [[78,91,15,30],[78,146,15,29],[125,146,15,29],[276,105,15,28],[184,154,15,28],[231,154,14,28],[417,87,14,26],[331,142,14,28],[374,142,14,28],[518,109,15,26],[474,158,15,25],[562,158,15,25],[650,102,14,26],[617,152,15,28],[650,152,14,28],[690,152,14,28],[826,99,15,28],[744,150,15,28],[781,150,15,28]],
-  corner: [[24,80,41,29],[179,76,18,29],[234,80,22,29],[24,139,41,29],[103,139,18,29],[143,139,17,29],[234,139,22,29],[293,60,10,16],[336,60,10,16],[289,156,17,29],[334,156,17,29],[337,215,14,33],[432,139,19,28],[612,76,23,39],[550,132,23,34],[674,132,23,34],[785,138,17,25],[823,81,24,25],[823,138,24,25]],
-  homes: [[312,124,14,24],[357,124,14,24]],
-  porches: [[202,181,14,32],[390,154,33,9],[611,222,46,15]],
+  palace: [
+    [45, 116, 12, 25],
+    [21, 157, 11, 25],
+    [45, 157, 11, 25],
+    [72, 157, 11, 25],
+    [110, 74, 8, 20],
+    [130, 74, 8, 20],
+    [171, 74, 8, 20],
+    [130, 111, 8, 18],
+    [150, 111, 8, 18],
+    [171, 111, 8, 18],
+    [130, 145, 8, 17],
+    [150, 145, 8, 17],
+    [228, 114, 9, 18],
+    [249, 114, 9, 18],
+    [206, 146, 8, 18],
+    [228, 146, 9, 18],
+    [249, 146, 9, 18],
+    [271, 146, 8, 18],
+    [517, 80, 10, 23],
+    [542, 80, 10, 23],
+    [568, 80, 10, 23],
+    [491, 121, 11, 22],
+    [517, 121, 10, 22],
+    [568, 121, 10, 22],
+    [491, 162, 10, 22],
+    [543, 162, 10, 22],
+    [568, 162, 10, 22],
+    [596, 118, 8, 18],
+    [612, 118, 8, 18],
+    [596, 151, 8, 17],
+    [653, 88, 8, 15],
+    [670, 88, 8, 15],
+    [708, 88, 8, 15],
+    [653, 118, 8, 17],
+    [670, 118, 8, 17],
+    [690, 118, 8, 17],
+    [726, 118, 8, 17],
+    [713, 158, 10, 26],
+    [736, 158, 10, 26],
+    [760, 158, 10, 26],
+    [822, 111, 12, 25],
+    [795, 155, 11, 22],
+    [848, 155, 11, 22],
+  ],
+  shops: [
+    [78, 91, 15, 30],
+    [78, 146, 15, 29],
+    [125, 146, 15, 29],
+    [276, 105, 15, 28],
+    [184, 154, 15, 28],
+    [231, 154, 14, 28],
+    [417, 87, 14, 26],
+    [331, 142, 14, 28],
+    [374, 142, 14, 28],
+    [518, 109, 15, 26],
+    [474, 158, 15, 25],
+    [562, 158, 15, 25],
+    [650, 102, 14, 26],
+    [617, 152, 15, 28],
+    [650, 152, 14, 28],
+    [690, 152, 14, 28],
+    [826, 99, 15, 28],
+    [744, 150, 15, 28],
+    [781, 150, 15, 28],
+  ],
+  corner: [
+    [24, 80, 41, 29],
+    [179, 76, 18, 29],
+    [234, 80, 22, 29],
+    [24, 139, 41, 29],
+    [103, 139, 18, 29],
+    [143, 139, 17, 29],
+    [234, 139, 22, 29],
+    [293, 60, 10, 16],
+    [336, 60, 10, 16],
+    [289, 156, 17, 29],
+    [334, 156, 17, 29],
+    [337, 215, 14, 33],
+    [432, 139, 19, 28],
+    [612, 76, 23, 39],
+    [550, 132, 23, 34],
+    [674, 132, 23, 34],
+    [785, 138, 17, 25],
+    [823, 81, 24, 25],
+    [823, 138, 24, 25],
+  ],
+  homes: [
+    [312, 124, 14, 24],
+    [357, 124, 14, 24],
+  ],
+  porches: [
+    [202, 181, 14, 32],
+    [390, 154, 33, 9],
+    [611, 222, 46, 15],
+  ],
 };
 const entrances: Record<string, number[][]> = {
-  homes: [[100,183,11,31],[532,179,15,36],[762,180,13,34]],
-  estate: [[153,177,14,39],[459,177,13,39],[741,177,13,39]],
-  porches: [[164,187,15,40],[401,188,16,38],[696,175,15,39]],
+  homes: [
+    [100, 183, 11, 31],
+    [532, 179, 15, 36],
+    [762, 180, 13, 34],
+  ],
+  estate: [
+    [153, 177, 14, 39],
+    [459, 177, 13, 39],
+    [741, 177, 13, 39],
+  ],
+  porches: [
+    [164, 187, 15, 40],
+    [401, 188, 16, 38],
+    [696, 175, 15, 39],
+  ],
 };
 const garages: Record<string, number[][]> = {
-  homes: [[574,184,41,44],[803,185,45,43]],
-  porches: [[760,205,80,42]],
+  homes: [
+    [574, 184, 41, 44],
+    [803, 185, 45, 43],
+  ],
+  porches: [[760, 205, 80, 42]],
 };
-const facadeFeet: Record<string,number> = {palace:633,shops:699,corner:701,homes:568,estate:595,porches:625};
+const facadeFeet: Record<string, number> = {
+  palace: 633,
+  shops: 699,
+  corner: 701,
+  homes: 568,
+  estate: 595,
+  porches: 625,
+};
 
 export function streetLamp(k: number, h: HolidayId | null = null) {
   const offset = mod(k * 360, spacing);
@@ -267,18 +415,24 @@ export function beaconSweep(time: number, seed = 0) {
       : 0;
   return { depth, dx, y, targetX, targetY, opacity };
 }
-export function streetFind(width: number, time: number, seed: number, h: HolidayId | null = null, second = false) {
+export function streetFind(
+  width: number,
+  time: number,
+  seed: number,
+  h: HolidayId | null = null,
+  second = false,
+) {
   const turn = Math.floor(time / plan.findPeriod);
   const phase = mod(time, plan.findPeriod) - plan.findStart;
   const half = Math.floor(plan.find.city.length / 2);
   const slot = second ? half + mod(turn + Math.floor(turn / half), half) : mod(turn, half);
   const id = mod(slot + seed, plan.find.city.length);
-  const travel = Math.min(plan.findDuration * plan.speed, Math.max(0, width - 120) * .68);
+  const travel = Math.min(plan.findDuration * plan.speed, Math.max(0, width - 120) * 0.68);
   const room = Math.max(0, width - 120 - travel);
   // Reserve a clear gap even on narrow portrait screens.
-  const jitter = Math.max(0, Math.min(room * .36, (room - 96) / 2));
-  const start = 60 + travel + (second ? room - jitter : 0)
-    + jitter * hash(turn + seed + (second ? 71 : 0));
+  const jitter = Math.max(0, Math.min(room * 0.36, (room - 96) / 2));
+  const start =
+    60 + travel + (second ? room - jitter : 0) + jitter * hash(turn + seed + (second ? 71 : 0));
   const x = start - phase * plan.speed;
   const location = mod(x + time * plan.speed, spacing);
   const zone = district(Math.floor((x + time * plan.speed) / spacing), h);
@@ -397,106 +551,152 @@ export function clearGlowSprites() {
 
 // Extract illuminated paint once per source crop, never from the live framebuffer.
 // Contiguous panes share a switch. Narrow filaments get a gentler pulse.
-export function lightBanks(source: CanvasImageSource, rect: number[], width: number, height: number) {
-  const [sx,sy,sw,sh] = rect;
+export function lightBanks(
+  source: CanvasImageSource,
+  rect: number[],
+  width: number,
+  height: number,
+) {
+  const [sx, sy, sw, sh] = rect;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d', {willReadFrequently:true});
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx?.getImageData) return [];
-  ctx.drawImage(source,sx,sy,sw,sh,0,0,width,height);
-  const data = ctx.getImageData(0,0,width,height).data;
-  const pixels = width*height;
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const pixels = width * height;
   const bright = new Uint8Array(pixels);
   const queue = new Int32Array(pixels);
-  const banks = [ctx.createImageData(width,height),ctx.createImageData(width,height)];
-  for(let p=0;p<pixels;p++){
-    const k=p*4;
-    const r=data[k],g=data[k+1],b=data[k+2];
-    if(data[k+3]<120) continue;
+  const banks = [ctx.createImageData(width, height), ctx.createImageData(width, height)];
+  for (let p = 0; p < pixels; p++) {
+    const k = p * 4;
+    const r = data[k],
+      g = data[k + 1],
+      b = data[k + 2];
+    if (data[k + 3] < 120) continue;
     // Avoid timber, roofs, earth and autumn leaves.
-    if(r>171 && g>116 && r-b>42 && g-b>18 && r-g<100)
-      bright[p]=Math.min(255, (r-164)*4, (g-104)*5);
-    else if(b>202 && g>158 && b-r>42) bright[p]=Math.min(220,(b-198)*6);
+    if (r > 171 && g > 116 && r - b > 42 && g - b > 18 && r - g < 100)
+      bright[p] = Math.min(255, (r - 164) * 4, (g - 104) * 5);
+    else if (b > 202 && g > 158 && b - r > 42) bright[p] = Math.min(220, (b - 198) * 6);
   }
-  for(let p=0;p<pixels;p++){
-    if(!bright[p]) continue;
-    let end=1;
-    queue[0]=p;
-    const channel = hash(p+sx+sy*17)>.5?1:0;
-    const mask=banks[channel].data;
-    const visit=(n:number)=>{
-      if(bright[n] && !mask[4*n+3]){
-        mask[4*n+3]=bright[n];
-        queue[end++]=n;
+  for (let p = 0; p < pixels; p++) {
+    if (!bright[p]) continue;
+    let end = 1;
+    queue[0] = p;
+    const channel = hash(p + sx + sy * 17) > 0.5 ? 1 : 0;
+    const mask = banks[channel].data;
+    const visit = (n: number) => {
+      if (bright[n] && !mask[4 * n + 3]) {
+        mask[4 * n + 3] = bright[n];
+        queue[end++] = n;
       }
     };
-    mask[4*p+3]=bright[p];
-    for(let j=0;j<end;j++){
-      const n=queue[j];
-      bright[n]=0;
-      if(n%width) visit(n-1);
-      if(n%width<width-1) visit(n+1);
-      if(n>=width) visit(n-width);
-      if(n<pixels-width) visit(n+width);
+    mask[4 * p + 3] = bright[p];
+    for (let j = 0; j < end; j++) {
+      const n = queue[j];
+      bright[n] = 0;
+      if (n % width) visit(n - 1);
+      if (n % width < width - 1) visit(n + 1);
+      if (n >= width) visit(n - width);
+      if (n < pixels - width) visit(n + width);
     }
     // Dim individual rooms, never an entire connected marquee.
-    const dim=end>=3 && end<100 && hash(p+81)<.57;
-    for(let j=0;j<end;j++){
-      const k=4*queue[j];
-      mask[k]=dim?18:255;
-      mask[k+1]=dim?23:237;
-      mask[k+2]=dim?46:data[k+2]>data[k]?255:182;
-      mask[k+3]*=dim?.88:.51;
+    const dim = end >= 3 && end < 100 && hash(p + 81) < 0.57;
+    for (let j = 0; j < end; j++) {
+      const k = 4 * queue[j];
+      mask[k] = dim ? 18 : 255;
+      mask[k + 1] = dim ? 23 : 237;
+      mask[k + 2] = dim ? 46 : data[k + 2] > data[k] ? 255 : 182;
+      mask[k + 3] *= dim ? 0.88 : 0.51;
     }
   }
-  return banks.map(bank=>{
-    if(!bank.data.some((v,i)=>i%4===3 && v)) return null;
-    const out=document.createElement('canvas');
-    out.width=width;
-    out.height=height;
-    out.getContext('2d')!.putImageData(bank,0,0);
+  return banks.map((bank) => {
+    if (!bank.data.some((v, i) => i % 4 === 3 && v)) return null;
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = height;
+    out.getContext('2d')!.putImageData(bank, 0, 0);
     return out;
   });
 }
 
 // Downtown has individually mapped panes. Sampling the whole facade would switch
 // individual letters on shop signs and double-light the painted windows.
-const litScenery = new Set(['terraces','waysides','landings','greenways','parks','promenade',
-  'railway','flotilla','towers','light','harbor','quay','shore','headland','cove','verges',
-  'tunnel','northline','snowbank','markets','festive-gates','warehouse','snowline',
-  'homes','porches','estate','barn','orchard']);
+const litScenery = new Set([
+  'terraces',
+  'waysides',
+  'landings',
+  'greenways',
+  'parks',
+  'promenade',
+  'railway',
+  'flotilla',
+  'towers',
+  'light',
+  'harbor',
+  'quay',
+  'shore',
+  'headland',
+  'cove',
+  'verges',
+  'tunnel',
+  'northline',
+  'snowbank',
+  'markets',
+  'festive-gates',
+  'warehouse',
+  'snowline',
+  'homes',
+  'porches',
+  'estate',
+  'barn',
+  'orchard',
+]);
 
 export class Journey {
-  private lightCache = new WeakMap<CanvasImageSource,Map<string,ReturnType<typeof lightBanks>>>();
+  private lightCache = new WeakMap<CanvasImageSource, Map<string, ReturnType<typeof lightBanks>>>();
 
-  illuminated(name:string, source:CanvasImageSource, rect:number[], x:number, y:number,
-              w:number,h:number, offset=0) {
-    if(!litScenery.has(name) || typeof document==='undefined' || w<45) return;
-    let crops=this.lightCache.get(source);
-    if(!crops) {
-      crops=new Map();
-      this.lightCache.set(source,crops);
+  illuminated(
+    name: string,
+    source: CanvasImageSource,
+    rect: number[],
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    offset = 0,
+  ) {
+    if (!litScenery.has(name) || typeof document === 'undefined' || w < 45) return;
+    let crops = this.lightCache.get(source);
+    if (!crops) {
+      crops = new Map();
+      this.lightCache.set(source, crops);
     }
-    const key=rect.join(',');
-    let masks=crops.get(key);
-    if(!masks){
-      const scale=Math.min(1,800/rect[2],430/rect[3]);
-      masks=lightBanks(source,rect,Math.max(1,Math.round(rect[2]*scale)),Math.max(1,Math.round(rect[3]*scale)));
-      crops.set(key,masks);
+    const key = rect.join(',');
+    let masks = crops.get(key);
+    if (!masks) {
+      const scale = Math.min(1, 800 / rect[2], 430 / rect[3]);
+      masks = lightBanks(
+        source,
+        rect,
+        Math.max(1, Math.round(rect[2] * scale)),
+        Math.max(1, Math.round(rect[3] * scale)),
+      );
+      crops.set(key, masks);
     }
-    const phase=hash(rect[0]+rect[1]*7+name.charCodeAt(0)*37+offset)*47;
-    const alpha=this.c.globalAlpha;
-    masks.forEach((mask,i)=>{
-      if(!mask) return;
-      const t=this.time+phase+19*i;
-      const duty=ease((Math.abs(mod(t,31+i*6)-14)-7)*1.45);
-      this.c.globalAlpha=alpha*(1-this.daylight*.7)*(.055+.13*wave(t*1.43)+.68*(1-duty));
-      this.c.drawImage(mask,x,y,w,h);
+    const phase = hash(rect[0] + rect[1] * 7 + name.charCodeAt(0) * 37 + offset) * 47;
+    const alpha = this.c.globalAlpha;
+    masks.forEach((mask, i) => {
+      if (!mask) return;
+      const t = this.time + phase + 19 * i;
+      const duty = ease((Math.abs(mod(t, 31 + i * 6) - 14) - 7) * 1.45);
+      this.c.globalAlpha =
+        alpha * (1 - this.daylight * 0.7) * (0.055 + 0.13 * wave(t * 1.43) + 0.68 * (1 - duty));
+      this.c.drawImage(mask, x, y, w, h);
     });
-    this.c.globalAlpha=alpha;
+    this.c.globalAlpha = alpha;
   }
-
 
   banners: Banner[] = [];
   /** the ?ssfps=1 readout's section marks; null (the default) costs nothing */
@@ -606,17 +806,22 @@ export class Journey {
     this.oval(x, y, 2.4, 2.4, hue);
   }
   // A travelling glint narrows and disappears before it wraps at the bank.
-  shimmer(x:number,y:number,width:number,depth:number) {
-    const c=this.c;
+  shimmer(x: number, y: number, width: number, depth: number) {
+    const c = this.c;
     c.save();
-    const alpha=c.globalAlpha;
-    for(let k=0;k<Math.ceil(width/9)+9;k++){
-      const phase=this.time*(.07+.09*hash(k+7))+hash(k+41);
-      const p=mod(phase,1);
-      const wavelet=wave(phase*18+k);
-      c.globalAlpha=alpha*.48*Math.sin(Math.PI*p)*wavelet;
-      this.oval(x+width*(p-.5),y+depth*hash(29+k)+Math.sin(phase*12),
-        2+wavelet*6,.65+.6*hash(k),k%3?'#a1ccf2':'#ffd291');
+    const alpha = c.globalAlpha;
+    for (let k = 0; k < Math.ceil(width / 9) + 9; k++) {
+      const phase = this.time * (0.07 + 0.09 * hash(k + 7)) + hash(k + 41);
+      const p = mod(phase, 1);
+      const wavelet = wave(phase * 18 + k);
+      c.globalAlpha = alpha * 0.48 * Math.sin(Math.PI * p) * wavelet;
+      this.oval(
+        x + width * (p - 0.5),
+        y + depth * hash(29 + k) + Math.sin(phase * 12),
+        2 + wavelet * 6,
+        0.65 + 0.6 * hash(k),
+        k % 3 ? '#a1ccf2' : '#ffd291',
+      );
     }
     c.restore();
   }
@@ -646,40 +851,45 @@ export class Journey {
   }
   // Measured on the uncropped homes plate, using the same transform as the glass.
   private homeLife(key: number, preview?: number) {
-    const c = this.c, t = this.time;
+    const c = this.c,
+      t = this.time;
     c.save();
     c.scale(640 / 880, 640 / 880);
     const peek = preview ?? ease((4 - Math.abs(mod(t + key, 23) - 11)) / 1.25);
     if (peek > 0) {
       c.save();
-      c.beginPath(); c.rect(324, 176, 15, 41); c.clip();
-      this.box(324, 176, 15, 41, this.wash(176,217,'#ffdfa1','#bb7148'));
+      c.beginPath();
+      c.rect(324, 176, 15, 41);
+      c.clip();
+      this.box(324, 176, 15, 41, this.wash(176, 217, '#ffdfa1', '#bb7148'));
       const x = 322 + peek * 9;
       this.oval(x, 212, 7, 16, '#395368');
-      this.oval(x, 192 + Math.sin(t*3), 4, 5, '#c58964');
-      this.oval(x-1,189 + Math.sin(t*3),4.6,3.6,'#382535');
-      this.oval(x+2,192 + Math.sin(t*3),0.6,0.8,'#241732');
-      this.box(324,176,15*(1-peek*.72),41,'#653a2d');
+      this.oval(x, 192 + Math.sin(t * 3), 4, 5, '#c58964');
+      this.oval(x - 1, 189 + Math.sin(t * 3), 4.6, 3.6, '#382535');
+      this.oval(x + 2, 192 + Math.sin(t * 3), 0.6, 0.8, '#241732');
+      this.box(324, 176, 15 * (1 - peek * 0.72), 41, '#653a2d');
       c.restore();
     }
     const lift = preview ?? ease((9 - Math.abs(mod(t + key * 3, 37) - 18)) / 4);
     if (lift > 0) {
       c.save();
-      c.beginPath(); c.rect(139,229-40*lift,59,40*lift); c.clip();
-      this.box(139,189,59,40,this.wash(189,229,'#291e36','#754361','#30263a'));
-      this.glow(172,202,29,'#ffaf6366');
-      this.box(146,197,13,21,'#211b28');
-      for (const y of [202,211]) this.oval(152,y,4,4,'#514353');
-      this.box(161,213,33,13,'#87444a');
-      for (const x of [169,184]) {
-        const y = 206 + Math.sin(t*3+x);
-        this.oval(x,217,6,8,x===169?'#385276':'#c38845');
-        this.oval(x,y,4,5,'#cb8968');
-        this.oval(x-1,y-3,4.5,3,'#2b1a28');
-        this.path('#242032',3,x-3,220,x-5,227,x,227);
-        this.path('#242032',3,x+3,220,x+4,227,x+7,227);
+      c.beginPath();
+      c.rect(139, 229 - 40 * lift, 59, 40 * lift);
+      c.clip();
+      this.box(139, 189, 59, 40, this.wash(189, 229, '#291e36', '#754361', '#30263a'));
+      this.glow(172, 202, 29, '#ffaf6366');
+      this.box(146, 197, 13, 21, '#211b28');
+      for (const y of [202, 211]) this.oval(152, y, 4, 4, '#514353');
+      this.box(161, 213, 33, 13, '#87444a');
+      for (const x of [169, 184]) {
+        const y = 206 + Math.sin(t * 3 + x);
+        this.oval(x, 217, 6, 8, x === 169 ? '#385276' : '#c38845');
+        this.oval(x, y, 4, 5, '#cb8968');
+        this.oval(x - 1, y - 3, 4.5, 3, '#2b1a28');
+        this.path('#242032', 3, x - 3, 220, x - 5, 227, x, 227);
+        this.path('#242032', 3, x + 3, 220, x + 4, 227, x + 7, 227);
       }
-      this.box(139,229-40*lift,59,1.5,'#ab8980');
+      this.box(139, 229 - 40 * lift, 59, 1.5, '#ab8980');
       c.restore();
     }
     c.restore();
@@ -689,11 +899,14 @@ export class Journey {
   treasure(index: number, x: number, y: number, width: number) {
     const c = this.c;
     c.save();
-    c.translate(x-width/2,y-width);
-    c.scale(width/40,width/40);
+    c.translate(x - width / 2, y - width);
+    c.scale(width / 40, width / 40);
     c.lineJoin = 'round';
     c.lineCap = 'round';
-    const brass = '#e5a74e', cream = '#ffebbd', teal = '#419e91', red = '#c54945';
+    const brass = '#e5a74e',
+      cream = '#ffebbd',
+      teal = '#419e91',
+      red = '#c54945';
     const paint = (color: string, d: string) => {
       const shape = new Path2D(d);
       c.strokeStyle = '#241932';
@@ -702,98 +915,105 @@ export class Journey {
       c.fill(shape);
       c.stroke(shape);
     };
-    const stud = (u:number,v:number,r:number,color:string) => {
-      this.oval(u,v,r+.8,r+.8,'#302138');
-      this.oval(u,v,r,r,color);
-      this.oval(u-r*.3,v-r*.4,r*.32,r*.25,cream);
+    const stud = (u: number, v: number, r: number, color: string) => {
+      this.oval(u, v, r + 0.8, r + 0.8, '#302138');
+      this.oval(u, v, r, r, color);
+      this.oval(u - r * 0.3, v - r * 0.4, r * 0.32, r * 0.25, cream);
     };
-    switch(index) {
+    switch (index) {
       case 0:
-        paint(red,'M16 19Q3 22 5 39L18 31H22L35 39Q37 22 24 19Z');
-        paint(cream,'M15 35Q6 16 20 1Q34 16 25 35Z');
-        paint(red,'M14 11Q16 5 20 1L26 11ZM14 31H26L25 36H15Z');
-        stud(20,20,5,'#457491');
+        paint(red, 'M16 19Q3 22 5 39L18 31H22L35 39Q37 22 24 19Z');
+        paint(cream, 'M15 35Q6 16 20 1Q34 16 25 35Z');
+        paint(red, 'M14 11Q16 5 20 1L26 11ZM14 31H26L25 36H15Z');
+        stud(20, 20, 5, '#457491');
         break;
       case 1:
-        paint('#c3762b','M10 11H30Q43 34 30 39H10Q-3 34 10 11Z');
-        paint(cream,'M6 21H34V32H6Z');
-        paint(brass,'M8 4H32L36 13Q31 10 29 16T24 14Q19 8 12 15L4 12Z');
-        paint(red,'M7 6H33V10H7Z');
-        stud(20,26,4,brass);
-        this.path('#422a30',2,18,24,18,28,22,24,22,28);
+        paint('#c3762b', 'M10 11H30Q43 34 30 39H10Q-3 34 10 11Z');
+        paint(cream, 'M6 21H34V32H6Z');
+        paint(brass, 'M8 4H32L36 13Q31 10 29 16T24 14Q19 8 12 15L4 12Z');
+        paint(red, 'M7 6H33V10H7Z');
+        stud(20, 26, 4, brass);
+        this.path('#422a30', 2, 18, 24, 18, 28, 22, 24, 22, 28);
         break;
       case 2:
-        for(const u of [9,31]) stud(u,36,3,brass);
-        paint(teal,'M1 27L9 30H31L39 26Q39 35 30 34H8Q2 34 1 27Z');
-        this.path(cream,1.3,14,31,21,31);
+        for (const u of [9, 31]) stud(u, 36, 3, brass);
+        paint(teal, 'M1 27L9 30H31L39 26Q39 35 30 34H8Q2 34 1 27Z');
+        this.path(cream, 1.3, 14, 31, 21, 31);
         break;
       case 3:
-        paint(brass,'M5 19L32 6L36 14L7 23Z');
-        paint('#925136','M18 18L21 17L34 39H30L21 25V39H18V25L9 39H5Z');
-        paint(teal,'M29 7L34 4L39 14L34 17Z');
-        stud(20,19,3,brass);
+        paint(brass, 'M5 19L32 6L36 14L7 23Z');
+        paint('#925136', 'M18 18L21 17L34 39H30L21 25V39H18V25L9 39H5Z');
+        paint(teal, 'M29 7L34 4L39 14L34 17Z');
+        stud(20, 19, 3, brass);
         break;
       case 4:
-        for(const u of [1,17]) {
-          this.path(teal,2,u+8,25,u+6,11,u+11,5);
-          for(let j=0;j<5;j++) this.oval(u+11+4*Math.sin(j*1.26),6+4*Math.cos(j*1.26),2.6,2.6,red);
-          stud(u+11,6,2,cream);
-          c.save(); c.translate(u,0);
-          paint(brass,'M1 16H13V29Q22 29 21 38H2Z');
-          paint(teal,'M1 16H14V20H1ZM2 36H21V39H2Z');
+        for (const u of [1, 17]) {
+          this.path(teal, 2, u + 8, 25, u + 6, 11, u + 11, 5);
+          for (let j = 0; j < 5; j++)
+            this.oval(u + 11 + 4 * Math.sin(j * 1.26), 6 + 4 * Math.cos(j * 1.26), 2.6, 2.6, red);
+          stud(u + 11, 6, 2, cream);
+          c.save();
+          c.translate(u, 0);
+          paint(brass, 'M1 16H13V29Q22 29 21 38H2Z');
+          paint(teal, 'M1 16H14V20H1ZM2 36H21V39H2Z');
           c.restore();
         }
         break;
       case 5:
-        this.path('#58323d',2,19,5,19,34);
-        paint(cream,'M17 6V28H3ZM21 11L35 28H21Z');
-        paint(red,'M2 31H38L31 39H10ZM19 4L30 6L19 9Z');
-        this.path(brass,1.5,8,34,33,34);
+        this.path('#58323d', 2, 19, 5, 19, 34);
+        paint(cream, 'M17 6V28H3ZM21 11L35 28H21Z');
+        paint(red, 'M2 31H38L31 39H10ZM19 4L30 6L19 9Z');
+        this.path(brass, 1.5, 8, 34, 33, 34);
         break;
       case 6:
-        paint(teal,'M15 28L4 18L2 21L16 36M28 20C44 13 42 37 28 33V30C39 32 39 20 28 24Z');
-        paint(teal,'M12 19H31V39H12ZM14 19Q20 1 30 19H27Q21 8 17 19Z');
-        paint(brass,'M1 22L5 15L8 17L3 24Z');
-        stud(21,29,4,brass);
+        paint(teal, 'M15 28L4 18L2 21L16 36M28 20C44 13 42 37 28 33V30C39 32 39 20 28 24Z');
+        paint(teal, 'M12 19H31V39H12ZM14 19Q20 1 30 19H27Q21 8 17 19Z');
+        paint(brass, 'M1 22L5 15L8 17L3 24Z');
+        stud(21, 29, 4, brass);
         break;
       case 7:
-        paint('#8e483a','M5 26H34V39H5ZM5 25L2 9H29L34 25Z');
-        paint('#64436d','M8 22L6 12H26L29 22Z');
-        paint(brass,'M4 26H35V29H4ZM34 31H39V36H37V33H34Z');
-        stud(19,32,2,brass);
-        this.path(cream,1.6,16,22,16,16,22,14,22,20);
-        this.oval(14,22,2.7,2,cream);
-        this.oval(20,20,2.7,2,cream);
+        paint('#8e483a', 'M5 26H34V39H5ZM5 25L2 9H29L34 25Z');
+        paint('#64436d', 'M8 22L6 12H26L29 22Z');
+        paint(brass, 'M4 26H35V29H4ZM34 31H39V36H37V33H34Z');
+        stud(19, 32, 2, brass);
+        this.path(cream, 1.6, 16, 22, 16, 16, 22, 14, 22, 20);
+        this.oval(14, 22, 2.7, 2, cream);
+        this.oval(20, 20, 2.7, 2, cream);
     }
     c.restore();
   }
 
   cyclist(x: number, y: number, phase: number) {
     const c = this.c;
-    c.save(); c.translate(x,y);
-    c.lineCap='round';
-    this.oval(0,0,30,2,'#15112566');
-    for(const u of [-17,17]) {
-      c.beginPath(); c.arc(u,-11,10,0,Math.PI*2);
-      c.strokeStyle='#201e32'; c.lineWidth=2; c.stroke();
-      for(let k=0;k<8;k++){
-        const a=k*Math.PI/4+phase*1.9;
-        this.path('#c1c7cc99',.7,u,-11,u+10*Math.cos(a),-11+10*Math.sin(a));
+    c.save();
+    c.translate(x, y);
+    c.lineCap = 'round';
+    this.oval(0, 0, 30, 2, '#15112566');
+    for (const u of [-17, 17]) {
+      c.beginPath();
+      c.arc(u, -11, 10, 0, Math.PI * 2);
+      c.strokeStyle = '#201e32';
+      c.lineWidth = 2;
+      c.stroke();
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4 + phase * 1.9;
+        this.path('#c1c7cc99', 0.7, u, -11, u + 10 * Math.cos(a), -11 + 10 * Math.sin(a));
       }
     }
-    this.path('#cb7652',2,-17,-11,-7,-26,0,-11,-17,-11,-7,-24,11,-24,0,-11);
-    this.path('#49435c',2,17,-11,10,-31,15,-32);
-    const bob = Math.sin(phase*2);
-    for (const side of [-1,1]) {
-      const px=5*Math.cos(phase)*side, py=-11+5*Math.sin(phase)*side;
-      this.path(side===1?'#39354b':'#25243a',4,-7,-27,px+3,-21+side*bob,px,py);
-      this.path('#d8c4ac',2,px-1,py,px+4,py);
+    this.path('#cb7652', 2, -17, -11, -7, -26, 0, -11, -17, -11, -7, -24, 11, -24, 0, -11);
+    this.path('#49435c', 2, 17, -11, 10, -31, 15, -32);
+    const bob = Math.sin(phase * 2);
+    for (const side of [-1, 1]) {
+      const px = 5 * Math.cos(phase) * side,
+        py = -11 + 5 * Math.sin(phase) * side;
+      this.path(side === 1 ? '#39354b' : '#25243a', 4, -7, -27, px + 3, -21 + side * bob, px, py);
+      this.path('#d8c4ac', 2, px - 1, py, px + 4, py);
     }
-    this.path('#355971',10,-7,-30,2,-43+bob);
-    this.path('#477899',4,2,-42+bob,6,-33,14,-32);
-    this.oval(5,-50+bob,5,6,'#dfaa84');
-    this.oval(4,-53+bob,7,4,'#f7bd54');
-    this.path('#39374a',2,5,-51+bob,11,-51+bob);
+    this.path('#355971', 10, -7, -30, 2, -43 + bob);
+    this.path('#477899', 4, 2, -42 + bob, 6, -33, 14, -32);
+    this.oval(5, -50 + bob, 5, 6, '#dfaa84');
+    this.oval(4, -53 + bob, 7, 4, '#f7bd54');
+    this.path('#39374a', 2, 5, -51 + bob, 11, -51 + bob);
     c.restore();
   }
 
@@ -853,37 +1073,37 @@ export class Journey {
     this.oval(4, y - 40, 0.65, 0.72, ink);
     const look = mod(i, 12);
     if (look === 0) {
-      this.oval(0,y-44,6,3.8,'#d39650');
-      this.path('#6b3c38',1.8,-6,y-43,9,y-43);
+      this.oval(0, y - 44, 6, 3.8, '#d39650');
+      this.path('#6b3c38', 1.8, -6, y - 43, 9, y - 43);
     } else if (look === 1) {
-      this.oval(-4,y-45,3.8,3.7,hair);
-      this.path('#edb568',1,-6,y-42,-3,y-44);
+      this.oval(-4, y - 45, 3.8, 3.7, hair);
+      this.path('#edb568', 1, -6, y - 42, -3, y - 44);
     } else if (look === 2) {
-      this.path('#251e34',1.5,0,y-40,6,y-40);
-      this.oval(4,y-40,1.6,1.5,'#383751');
+      this.path('#251e34', 1.5, 0, y - 40, 6, y - 40);
+      this.oval(4, y - 40, 1.6, 1.5, '#383751');
     } else if (look === 3) {
-      this.path('#dbbc8b',2,-4,y-34,4,y-34,3,y-26);
+      this.path('#dbbc8b', 2, -4, y - 34, 4, y - 34, 3, y - 26);
     } else if (look === 4) {
-      this.oval(0,y-44,5.4,4.4,coat);
-      this.oval(0,y-49,2.1,2.1,'#ebdfb7');
+      this.oval(0, y - 44, 5.4, 4.4, coat);
+      this.oval(0, y - 49, 2.1, 2.1, '#ebdfb7');
     }
     if (look === 5) {
-      this.oval(-3,y-40,2.6,3.4,'#e99452');
-      this.path('#e99452',1.5,-4,y-41,-3,y-46,2,y-46,5,y-42);
+      this.oval(-3, y - 40, 2.6, 3.4, '#e99452');
+      this.path('#e99452', 1.5, -4, y - 41, -3, y - 46, 2, y - 46, 5, y - 42);
     } else if (look === 6) {
-      this.oval(0,y-44,6,3,'#93434d');
-      this.path('#ecb290',1.4,-7,y-43,8,y-43);
-      this.path(hair,4,-4,y-41,-7,y-36,-8,y-31);
+      this.oval(0, y - 44, 6, 3, '#93434d');
+      this.path('#ecb290', 1.4, -7, y - 43, 8, y - 43);
+      this.path(hair, 4, -4, y - 41, -7, y - 36, -8, y - 31);
     } else if (look === 7) {
-      this.oval(-2,y-42,7,6,hair);
-      this.oval(4,y-37,1.4,1.4,'#f6ca7b');
+      this.oval(-2, y - 42, 7, 6, hair);
+      this.oval(4, y - 37, 1.4, 1.4, '#f6ca7b');
     } else if (look === 8) {
-      this.path('#e7d7ab',2,-5,y-34,5,y-19);
-      this.box(-2,y-22,10,8,'#9a603d');
-      this.box(-2,y-22,10,3,'#d6a06b');
+      this.path('#e7d7ab', 2, -5, y - 34, 5, y - 19);
+      this.box(-2, y - 22, 10, 8, '#9a603d');
+      this.box(-2, y - 22, 10, 3, '#d6a06b');
     } else if (look === 9) {
-      this.path('#749e99',4,-5,y-34,5,y-34);
-      this.path('#749e99',3,-5,y-34,-13,y-32+Math.sin(walk),-16,y-34);
+      this.path('#749e99', 4, -5, y - 34, 5, y - 34);
+      this.path('#749e99', 3, -5, y - 34, -13, y - 32 + Math.sin(walk), -16, y - 34);
     }
     if (hash(i + 7) > 0.6) {
       this.path('#382736', 6, -5, y - 29, -6, y - 21);
@@ -1270,12 +1490,12 @@ export class Journey {
         if (u >= -70 && u <= w + 70) drawSecret(this, secret.kind, u, t);
       }
     }
-    const bike = mod(t*83, 5400) - 100;
-    if (bike < w + 50) this.cyclist(bike,969,t*4.3);
+    const bike = mod(t * 83, 5400) - 100;
+    if (bike < w + 50) this.cyclist(bike, 969, t * 4.3);
     neighbors(this, w, t, weather === 'rain' || weather === 'snow');
     this.probe?.mark('neighbors');
-    for (const second of [false,true]) {
-      const target = streetFind(w,t,this.seed,this.holiday,second);
+    for (const second of [false, true]) {
+      const target = streetFind(w, t, this.seed, this.holiday, second);
       if (!target.visible || !this.art.has('curios.png')) continue;
       const { x, id, y } = target;
       c.save();
@@ -1283,8 +1503,9 @@ export class Journey {
       const width = plan.curioSizes[id];
       this.oval(x, y - 1, width * 0.44, 3, '#120c2555');
       if (id < plan.curios.length) this.cutout('curios', plan.curios[id], x, y, width);
-      else if (id < 12) this.cutout('keepsakes', plan.keepsakes[id - plan.curios.length + 3], x, y, width);
-      else this.treasure(id - 12,x,y,width);
+      else if (id < 12)
+        this.cutout('keepsakes', plan.keepsakes[id - plan.curios.length + 3], x, y, width);
+      else this.treasure(id - 12, x, y, width);
       c.restore();
     }
     streak(this, w, t);
@@ -1325,8 +1546,13 @@ export class Journey {
           // earth or paving underneath, leaving the bridge openings clear.
           const lawn = strip.district === 'neighborhood';
           const ground = lawn ? '#384133' : '#79616a';
-          this.box(Math.floor(x), 933, Math.ceil(x + width) - Math.floor(x), 16,
-            this.wash(933, 943, ground + '00', ground));
+          this.box(
+            Math.floor(x),
+            933,
+            Math.ceil(x + width) - Math.floor(x),
+            16,
+            this.wash(933, 943, ground + '00', ground),
+          );
         }
         this.facade(name, x, base, width, i * spacing + left, this.time);
       }
@@ -1353,141 +1579,177 @@ export class Journey {
   // samples this same method without flattening the actors into the walls.
   interiorLayer(name: string, img: HTMLImageElement, rooms: number[][], key: number) {
     this.windows(img, name, rooms, key, img.width / plan.referenceWidth);
-    const c = this.c, t = this.time;
+    const c = this.c,
+      t = this.time;
     c.save();
     c.scale(640 / 880, 640 / 880);
     if (name === 'towers') {
-      for (const [x,y] of [[47,133],[319,11],[522,89],[534,117],[616,114],[633,137]])
-        this.signal(x,y,x,.58);
+      for (const [x, y] of [
+        [47, 133],
+        [319, 11],
+        [522, 89],
+        [534, 117],
+        [616, 114],
+        [633, 137],
+      ])
+        this.signal(x, y, x, 0.58);
     }
     const panes = storefronts[name] ?? [];
-    panes.forEach(([x,y,w,h],i) => {
-      const phase = key+i*37;
-      const beat = t + hash(phase)*67;
-      const level = .65 + .35 * wave(beat*.77);
+    panes.forEach(([x, y, w, h], i) => {
+      const phase = key + i * 37;
+      const beat = t + hash(phase) * 67;
+      const level = 0.65 + 0.35 * wave(beat * 0.77);
       c.save();
       c.beginPath();
-      c.rect(x,y,w,h);
+      c.rect(x, y, w, h);
       c.clip();
       c.globalAlpha *= level;
-      this.glow(x+w*.5,y+h*.22,w*.64,'#ffce7754');
+      this.glow(x + w * 0.5, y + h * 0.22, w * 0.64, '#ffce7754');
       // Reflections follow passing traffic across the panes.
-      const glint = x + mod(t*42+phase,360)-35;
-      this.path('#ffeace38',0,glint,y,glint+4,y,glint-7,y+h,glint-12,y+h);
-      if (i%3 === 0) {
-        const sway = x+w*.54+Math.sin(beat*1.4)*1.5;
-        this.path('#443243',.8,x+w*.54,y,sway,y+6);
-        this.path('#744632',0,sway-4,y+9,sway,y+5,sway+4,y+9);
-        this.oval(sway,y+9,2,1,'#fff2bf');
+      const glint = x + mod(t * 42 + phase, 360) - 35;
+      this.path('#ffeace38', 0, glint, y, glint + 4, y, glint - 7, y + h, glint - 12, y + h);
+      if (i % 3 === 0) {
+        const sway = x + w * 0.54 + Math.sin(beat * 1.4) * 1.5;
+        this.path('#443243', 0.8, x + w * 0.54, y, sway, y + 6);
+        this.path('#744632', 0, sway - 4, y + 9, sway, y + 5, sway + 4, y + 9);
+        this.oval(sway, y + 9, 2, 1, '#fff2bf');
       }
       // Keep the painted patrons and door frames intact. A soft shadow passes
       // behind the counter, at a fixed scale independent of display height.
-      const p = mod(beat, 24 + i % 5) / 4;
+      const p = mod(beat, 24 + (i % 5)) / 4;
       if (p < 1 && w >= 24) {
-        const xPos = x + w * (.2 + .6 * (i % 2 ? p : 1 - p));
-        const base = y + h * .84;
-        c.globalAlpha *= .38 * Math.sin(Math.PI * p);
-        this.oval(xPos, base - 9 + .35 * Math.sin(p * 19), 1.6, 2, '#392839');
+        const xPos = x + w * (0.2 + 0.6 * (i % 2 ? p : 1 - p));
+        const base = y + h * 0.84;
+        c.globalAlpha *= 0.38 * Math.sin(Math.PI * p);
+        this.oval(xPos, base - 9 + 0.35 * Math.sin(p * 19), 1.6, 2, '#392839');
         this.oval(xPos, base - 3.8, 3, 4, '#392839');
       }
       c.restore();
     });
     if (name === 'palace') {
-      const neon = ['#49efff','#ff50bd','#9aff8c','#ffe876'];
-      for (const [i,x] of [606,634,650,677].entries()) {
-        const y = i===1 || i===2 ? 224 : 222;
-        const frame = Math.floor(t*6)+i*7;
-        const hue = neon[mod(i+Math.floor(frame/21),4)];
-        const flash = mod(frame,21) === 0;
-        this.box(x-5,y-3,10,7,'#1a1937');
-        for (let k=0;k<4;k++)
-          this.box(x-4+mod(frame+3*k,8),y-2+k,2,1,hue);
-        this.box(x-4+mod(frame,7),y+2,3,1,'#fff6db');
+      const neon = ['#49efff', '#ff50bd', '#9aff8c', '#ffe876'];
+      for (const [i, x] of [606, 634, 650, 677].entries()) {
+        const y = i === 1 || i === 2 ? 224 : 222;
+        const frame = Math.floor(t * 6) + i * 7;
+        const hue = neon[mod(i + Math.floor(frame / 21), 4)];
+        const flash = mod(frame, 21) === 0;
+        this.box(x - 5, y - 3, 10, 7, '#1a1937');
+        for (let k = 0; k < 4; k++) this.box(x - 4 + mod(frame + 3 * k, 8), y - 2 + k, 2, 1, hue);
+        this.box(x - 4 + mod(frame, 7), y + 2, 3, 1, '#fff6db');
         c.save();
-        c.globalCompositeOperation='screen';
-        c.globalAlpha *= flash ? 1 : .46+.25*wave(t*4+i);
-        this.glow(x,y,flash?18:13,hue+'d5');
-        this.glow(x,y+13,11,hue+'8a');
+        c.globalCompositeOperation = 'screen';
+        c.globalAlpha *= flash ? 1 : 0.46 + 0.25 * wave(t * 4 + i);
+        this.glow(x, y, flash ? 18 : 13, hue + 'd5');
+        this.glow(x, y + 13, 11, hue + '8a');
         c.restore();
       }
     }
     c.restore();
   }
 
-  signal(x: number,y: number,seed: number, scale=1) {
+  signal(x: number, y: number, seed: number, scale = 1) {
     this.c.save();
-    this.oval(x,y,2.25*scale,2.35*scale,'#37223a');
-    const power = ease((wave(this.time*1.47+seed*1.37)-.42)/.35);
+    this.oval(x, y, 2.25 * scale, 2.35 * scale, '#37223a');
+    const power = ease((wave(this.time * 1.47 + seed * 1.37) - 0.42) / 0.35);
     this.c.globalAlpha *= power;
-    this.glow(x,y,17*scale,'#ff2316a8');
-    this.oval(x,y,2.1*scale,2.1*scale,'#ff2319');
-    this.oval(x,y,scale,scale,'#ffeed2');
+    this.glow(x, y, 17 * scale, '#ff2316a8');
+    this.oval(x, y, 2.1 * scale, 2.1 * scale, '#ff2319');
+    this.oval(x, y, scale, scale, '#ffeed2');
     this.c.restore();
   }
 
   private porchActivity(name: string, key: number) {
     const c = this.c;
     c.save();
-    c.scale(640/880,640/880);
+    c.scale(640 / 880, 640 / 880);
     const t = this.time;
-    entrances[name].forEach(([x,y,w,h],i) => {
-      const phase = mod(t+key*7+i*13,41);
-      const open = ease(Math.min(phase,7-phase)/1.3);
+    entrances[name].forEach(([x, y, w, h], i) => {
+      const phase = mod(t + key * 7 + i * 13, 41);
+      const open = ease(Math.min(phase, 7 - phase) / 1.3);
       if (open <= 0) return;
       c.save();
-      c.beginPath(); c.rect(x,y,w,h); c.clip();
-      this.box(x,y,w,h,this.wash(y,y+h,'#e89c58','#ffe5ad','#84503f'));
-      const head = x+w*(.1+.46*open), height = y+h*(i===1?.58:.34)+Math.sin(t*2)*.55;
-      this.oval(head,height+15,6,12,['#315367','#813747','#4d6044'][i]);
-      this.oval(head,height,3.6,4.6,['#a26040','#ebaf7a','#bd8055'][i]);
-      this.oval(head-.6,height-3,4.3,2.9,['#32232b','#863d24','#cbc0af'][i]);
-      this.oval(head+1.7,height,.52,.65,'#331d2a');
-      this.path('#b5754e',1.7,head+2,height+10,head+5,height+7,head+5+1.7*Math.sin(6*t),height+2);
-      this.box(x,y,w*(1-.77*open),h,'#493034');
-      this.box(x+w*(1-.77*open)-1,y,1,h,'#905945');
+      c.beginPath();
+      c.rect(x, y, w, h);
+      c.clip();
+      this.box(x, y, w, h, this.wash(y, y + h, '#e89c58', '#ffe5ad', '#84503f'));
+      const head = x + w * (0.1 + 0.46 * open),
+        height = y + h * (i === 1 ? 0.58 : 0.34) + Math.sin(t * 2) * 0.55;
+      this.oval(head, height + 15, 6, 12, ['#315367', '#813747', '#4d6044'][i]);
+      this.oval(head, height, 3.6, 4.6, ['#a26040', '#ebaf7a', '#bd8055'][i]);
+      this.oval(head - 0.6, height - 3, 4.3, 2.9, ['#32232b', '#863d24', '#cbc0af'][i]);
+      this.oval(head + 1.7, height, 0.52, 0.65, '#331d2a');
+      this.path(
+        '#b5754e',
+        1.7,
+        head + 2,
+        height + 10,
+        head + 5,
+        height + 7,
+        head + 5 + 1.7 * Math.sin(6 * t),
+        height + 2,
+      );
+      this.box(x, y, w * (1 - 0.77 * open), h, '#493034');
+      this.box(x + w * (1 - 0.77 * open) - 1, y, 1, h, '#905945');
       c.restore();
-      this.glow(x+w*.5,y+h,w*1.25,'#ffd07c44');
+      this.glow(x + w * 0.5, y + h, w * 1.25, '#ffd07c44');
     });
-    garages[name]?.forEach(([x,y,w,h],i) => {
-      const phase = mod(t+key*11+i*24,53);
-      const lift = ease(Math.min(phase,20-phase)/4);
+    garages[name]?.forEach(([x, y, w, h], i) => {
+      const phase = mod(t + key * 11 + i * 24, 53);
+      const lift = ease(Math.min(phase, 20 - phase) / 4);
       if (lift <= 0) return;
       c.save();
-      c.beginPath(); c.rect(x,y+h*(1-lift),w,h*lift); c.clip();
-      this.box(x,y,w,h,this.wash(y,y+h,'#241d35','#774758','#372638'));
-      c.translate(x+w/2,y+h);
-      c.scale(Math.min(1,w/48),1);
-      if (name==='porches') {
-        for (const side of [-1,1]) {
-          this.box(side*25-6,-27,12,27,'#1e192b');
-          for (const v of [-19,-7]) this.oval(side*25,v,4.5,4.5,'#544055');
+      c.beginPath();
+      c.rect(x, y + h * (1 - lift), w, h * lift);
+      c.clip();
+      this.box(x, y, w, h, this.wash(y, y + h, '#241d35', '#774758', '#372638'));
+      c.translate(x + w / 2, y + h);
+      c.scale(Math.min(1, w / 48), 1);
+      if (name === 'porches') {
+        for (const side of [-1, 1]) {
+          this.box(side * 25 - 6, -27, 12, 27, '#1e192b');
+          for (const v of [-19, -7]) this.oval(side * 25, v, 4.5, 4.5, '#544055');
         }
-        const beat = Math.sin(t*6);
-        this.oval(0,-19,8,10,'#476895');
-        this.oval(0,-30+beat,5,5,'#af7056');
-        this.oval(-1,-33+beat,6,4,'#251d29');
-        for (const d of [-1,1]) {
-          this.path('#eabc88',1,d*5,-20,d*14,-23+d*beat*6);
-          this.path('#b87939',1,d*14,-1,d*14,-16);
-          this.oval(d*14,-16,6,1.6,'#dbb46c');
+        const beat = Math.sin(t * 6);
+        this.oval(0, -19, 8, 10, '#476895');
+        this.oval(0, -30 + beat, 5, 5, '#af7056');
+        this.oval(-1, -33 + beat, 6, 4, '#251d29');
+        for (const d of [-1, 1]) {
+          this.path('#eabc88', 1, d * 5, -20, d * 14, -23 + d * beat * 6);
+          this.path('#b87939', 1, d * 14, -1, d * 14, -16);
+          this.oval(d * 14, -16, 6, 1.6, '#dbb46c');
         }
-        this.oval(0,-9,9,9,'#aa513c');
-        this.oval(0,-9,7,7,'#302637');
-        this.glow(0,-30,19,'#9d7aff55');
+        this.oval(0, -9, 9, 9, '#aa513c');
+        this.oval(0, -9, 7, 7, '#302637');
+        this.glow(0, -30, 19, '#9d7aff55');
       } else {
-        this.box(-19,-30,38,3,'#71432f');
-        for(let k=0;k<5;k++) this.box(-17+k*7,-36,4,6,k%2?'#bf8655':'#618981');
-        for(const d of [-12,12]) {
-          this.oval(d,-10,9,9,'#aca489');
-          this.oval(d,-10,7.6,7.6,'#34283b');
+        this.box(-19, -30, 38, 3, '#71432f');
+        for (let k = 0; k < 5; k++) this.box(-17 + k * 7, -36, 4, 6, k % 2 ? '#bf8655' : '#618981');
+        for (const d of [-12, 12]) {
+          this.oval(d, -10, 9, 9, '#aca489');
+          this.oval(d, -10, 7.6, 7.6, '#34283b');
         }
-        this.path(i?'#e7ac4d':'#6bb8aa',1.7,-12,-10,-5,-22,1,-10,-12,-10,10,-21,12,-10);
-        this.path('#ccc0a6',1.5,10,-21,8,-26,13,-26);
-        this.path('#241d27',2.6,-9,-22,-3,-22);
-        this.glow(-9,-28,19,'#ffb85b66');
+        this.path(
+          i ? '#e7ac4d' : '#6bb8aa',
+          1.7,
+          -12,
+          -10,
+          -5,
+          -22,
+          1,
+          -10,
+          -12,
+          -10,
+          10,
+          -21,
+          12,
+          -10,
+        );
+        this.path('#ccc0a6', 1.5, 10, -21, 8, -26, 13, -26);
+        this.path('#241d27', 2.6, -9, -22, -3, -22);
+        this.glow(-9, -28, 19, '#ffb85b66');
       }
       c.restore();
-      this.box(x,y+h*(1-lift),w,1.3,'#c49175');
+      this.box(x, y + h * (1 - lift), w, 1.3, '#c49175');
     });
     c.restore();
   }
@@ -1496,7 +1758,7 @@ export class Journey {
     const c = this.c,
       t = this.time,
       alpha = c.globalAlpha;
-    if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name,key);
+    if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name, key);
     rooms.forEach(([u, v, w, h], i) => {
       const { light, crossing, arrival } = roomLife(t, key + i * 71);
       // Tint the glass only. The lit state reveals the actual painted room.
@@ -1522,14 +1784,29 @@ export class Journey {
       }
       if (w >= 6 && h >= 9 && !tv) {
         c.save();
-        c.beginPath(); c.rect(u,v,w,h); c.clip();
-        const open = ease((10-Math.abs(mod(t+key+i*11,39)-19))/3);
-        const sash = v+h*(.5-.28*open);
-        this.box(u,sash,w,.55,'#372839');
-        for (const sign of [-1,1]) {
-          const edge = sign===1 ? u : u+w;
-          const hem = edge+sign*w*(.22+.09*open*Math.sin(t*2.7+i));
-          this.path('#79384caa',0,edge,v,edge+sign*w*.29,v,hem,v+h*.65,edge+sign*w*.12,v+h,edge,v+h);
+        c.beginPath();
+        c.rect(u, v, w, h);
+        c.clip();
+        const open = ease((10 - Math.abs(mod(t + key + i * 11, 39) - 19)) / 3);
+        const sash = v + h * (0.5 - 0.28 * open);
+        this.box(u, sash, w, 0.55, '#372839');
+        for (const sign of [-1, 1]) {
+          const edge = sign === 1 ? u : u + w;
+          const hem = edge + sign * w * (0.22 + 0.09 * open * Math.sin(t * 2.7 + i));
+          this.path(
+            '#79384caa',
+            0,
+            edge,
+            v,
+            edge + sign * w * 0.29,
+            v,
+            hem,
+            v + h * 0.65,
+            edge + sign * w * 0.12,
+            v + h,
+            edge,
+            v + h,
+          );
         }
         c.restore();
       }
@@ -1537,29 +1814,47 @@ export class Journey {
       const downtown = Object.hasOwn(storefronts, name);
       if (crossing <= 0 || crossing >= 1) {
         c.save();
-        c.beginPath(); c.rect(u,v,w,h); c.clip();
+        c.beginPath();
+        c.rect(u, v, w, h);
+        c.clip();
         if (downtown) {
           // Existing artwork already includes table lamps and seated guests.
-          this.glow(u + w / 2, v + h * .68, h * .45, '#ffcb7333');
+          this.glow(u + w / 2, v + h * 0.68, h * 0.45, '#ffcb7333');
           c.restore();
           return;
         }
-        const motion = t * .93 + key + i*37;
-        const px = u+w*(.5+.16*Math.sin(motion*.37));
+        const motion = t * 0.93 + key + i * 37;
+        const px = u + w * (0.5 + 0.16 * Math.sin(motion * 0.37));
         if (i % 3 === 0) {
-          const shade = v+h*.35;
-          this.path('#492a39',.32,u+w*.5,v,px,shade);
-          this.path('#823f37',0,px-h*.12,shade+h*.11,px,shade,px+h*.12,shade+h*.11);
-          this.glow(px,shade+h*.12,h*.3,'#ffda8363');
-        } else if (i%3 === 1) {
-          const tint = wave(motion*.82)>.5 ? '#62b4ff' : '#c58cfa';
-          this.box(u+w*.17,v+h*.63,w*.58,h*.23,'#322639');
-          this.box(u+w*.21,v+h*.66,w*.5,h*.15,tint+'b0');
-          this.glow(u+w*.47,v+h*.68,h*.55,tint+'58');
+          const shade = v + h * 0.35;
+          this.path('#492a39', 0.32, u + w * 0.5, v, px, shade);
+          this.path(
+            '#823f37',
+            0,
+            px - h * 0.12,
+            shade + h * 0.11,
+            px,
+            shade,
+            px + h * 0.12,
+            shade + h * 0.11,
+          );
+          this.glow(px, shade + h * 0.12, h * 0.3, '#ffda8363');
+        } else if (i % 3 === 1) {
+          const tint = wave(motion * 0.82) > 0.5 ? '#62b4ff' : '#c58cfa';
+          this.box(u + w * 0.17, v + h * 0.63, w * 0.58, h * 0.23, '#322639');
+          this.box(u + w * 0.21, v + h * 0.66, w * 0.5, h * 0.15, tint + 'b0');
+          this.glow(u + w * 0.47, v + h * 0.68, h * 0.55, tint + '58');
         } else {
-          this.oval(px,v+h*.63,h*.105,h*.123,'#4b303dcc');
-          this.oval(px+h*.025,v+h*.98,h*.19,h*.28,'#402b3adb');
-          this.path('#533545',h*.045,px,v+h*.83,px+w*.23,v+h*(.7+.12*Math.sin(motion)));
+          this.oval(px, v + h * 0.63, h * 0.105, h * 0.123, '#4b303dcc');
+          this.oval(px + h * 0.025, v + h * 0.98, h * 0.19, h * 0.28, '#402b3adb');
+          this.path(
+            '#533545',
+            h * 0.045,
+            px,
+            v + h * 0.83,
+            px + w * 0.23,
+            v + h * (0.7 + 0.12 * Math.sin(motion)),
+          );
         }
         c.restore();
         return;
@@ -1570,11 +1865,16 @@ export class Journey {
       c.clip();
       const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
       const stride = crossing * (w / h + 0.6) * 8;
-      const size = downtown ? Math.min(11, h * .6) : h;
-      c.translate(cx, v + (h - size) * .82 + size * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)));
+      const size = downtown ? Math.min(11, h * 0.6) : h;
+      c.translate(
+        cx,
+        v +
+          (h - size) * 0.82 +
+          size * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)),
+      );
       c.scale(size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
       c.fillStyle = '#271e32';
-      c.globalAlpha *= downtown ? .5 : .8;
+      c.globalAlpha *= downtown ? 0.5 : 0.8;
       // A single filled profile keeps head, shoulders and swinging arm at the same opacity.
       const swing = 0.17 * Math.sin(stride);
       c.beginPath();
@@ -1659,10 +1959,13 @@ export class Journey {
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
     // Secondary stacks on the split-level and the last two bungalows.
-    const roof = bottom - width * img.height / img.width;
-    if (name === 'homes') this.chimney(x+width*178/880,roof+width*87/880,41,width/2350);
-    if (name === 'estate') this.chimney(x+width*422/880,roof+width*113/880,52,width/2120);
-    if (name === 'porches') this.chimney(x+width*320/880,roof+width*133/880,67,width/2350);
+    const roof = bottom - (width * img.height) / img.width;
+    if (name === 'homes')
+      this.chimney(x + (width * 178) / 880, roof + (width * 87) / 880, 41, width / 2350);
+    if (name === 'estate')
+      this.chimney(x + (width * 422) / 880, roof + (width * 113) / 880, 52, width / 2120);
+    if (name === 'porches')
+      this.chimney(x + (width * 320) / 880, roof + (width * 133) / 880, 67, width / 2350);
     const pot = (
       {
         homes: [127, 36],
@@ -1692,22 +1995,22 @@ export class Journey {
       ? plan.rooms[name as keyof typeof plan.rooms]
       : [];
     if (name === 'homes' && !this.holiday) this.homeLife(key);
-    const extra = extraRooms[name]?.map(rect => rect.map(v => v * 640 / 880)) ?? [];
+    const extra = extraRooms[name]?.map((rect) => rect.map((v) => (v * 640) / 880)) ?? [];
     if (name === 'palace') {
       c.save();
-      c.scale(640/880,640/880);
-      c.globalCompositeOperation='screen';
-      c.globalAlpha *= 1-this.daylight*.85;
-      for(let n=0;n<23;n++){
-        const a=wave(t*3.1-n*.94);
-        this.glow(300+n*7.9,201,4+a*3,'#ffb93a99');
+      c.scale(640 / 880, 640 / 880);
+      c.globalCompositeOperation = 'screen';
+      c.globalAlpha *= 1 - this.daylight * 0.85;
+      for (let n = 0; n < 23; n++) {
+        const a = wave(t * 3.1 - n * 0.94);
+        this.glow(300 + n * 7.9, 201, 4 + a * 3, '#ffb93a99');
       }
-      this.glow(387,120,65,'#ff76312e');
-      c.globalAlpha *= 0.68 + 0.25*wave(t*2) - (mod(t,31)<.12?.33:0);
-      for(const u of [612,643,672]) this.glow(u,188,31,'#ef42fe60');
+      this.glow(387, 120, 65, '#ff76312e');
+      c.globalAlpha *= 0.68 + 0.25 * wave(t * 2) - (mod(t, 31) < 0.12 ? 0.33 : 0);
+      for (const u of [612, 643, 672]) this.glow(u, 188, 31, '#ef42fe60');
       c.restore();
     }
-    this.interiorLayer(name,img,rooms.concat(extra),key);
+    this.interiorLayer(name, img, rooms.concat(extra), key);
     // Evergreen swags follow the actual window frames, even when the
     // lights inside the room are switched off.
     if (this.holiday && name !== 'towers') {
@@ -2020,9 +2323,12 @@ export class Journey {
     c.fillStyle = '#fff7edce';
     c.font = '400 31px system-ui';
     c.shadowColor = ink;
-    const clue = id === 'city'
-      ? plan.find.city[target.id] + '  &  ' + plan.find.city[streetFind(w,t,this.seed,this.holiday,true).id]
-      : plan.find[id][k];
+    const clue =
+      id === 'city'
+        ? plan.find.city[target.id] +
+          '  &  ' +
+          plan.find.city[streetFind(w, t, this.seed, this.holiday, true).id]
+        : plan.find[id][k];
     this.shadowedText('Find: ' + clue, 48, w < 920 ? 147 : 76, Math.max(100, w - 100));
     if (id === 'city') {
       c.restore();
@@ -2071,7 +2377,7 @@ export class Journey {
       width,
       h,
     );
-    this.illuminated(name,img,rect,x-width/2,y-h,width,h,0);
+    this.illuminated(name, img, rect, x - width / 2, y - h, width, h, 0);
     if (name === 'northline')
       sparkle(
         this,
@@ -2108,7 +2414,7 @@ export class Journey {
       if (i % 2) c.scale(-1, 1);
       const sourceWidth = image.width - 8;
       c.drawImage(image, 0, 236, sourceWidth, 268, 0, -91, span + 1, 92);
-      this.illuminated('quay',image,[0,236,sourceWidth,268],0,-91,span+1,92,i);
+      this.illuminated('quay', image, [0, 236, sourceWidth, 268], 0, -91, span + 1, 92, i);
       // Break the mirror image into shifting bands at the waterline.
       for (let j = 0; j < 31; j++) {
         const phase = this.time * 1.45 + j * 2.7;
@@ -2149,7 +2455,7 @@ export class Journey {
       const height = width * (far ? 0.139 : 0.204);
       c.globalAlpha = 1;
       c.drawImage(img, 0, 100, 2172, 438, left, y - height, width, height);
-      this.illuminated('shore',img,[0,100,2172,438],left,y-height,width,height,side);
+      this.illuminated('shore', img, [0, 100, 2172, 438], left, y - height, width, height, side);
       // Reflect just the visible part of the bank in broken horizontal strips.
       for (let n = 0; n < 22; n++) {
         const phase = this.time * 1.32 + n * 2.4 + side;
@@ -2207,17 +2513,38 @@ export class Journey {
       c.globalAlpha = 1;
     }
     // A low tidal shelf behind both crossings breaks up the straight horizon.
-    for (let n=0;n<18;n++){
-      const u=x-480+n*310;
-      if (u>w+380 || u < -380) continue;
-      const hill=11+hash(n+52)*25;
-      this.path(this.wash(640,686,'#423f5c','#514d6a00'),0,
-        u-330,640,u+330,640,u+215,649,u+93,649+hill*.48,u,643+hill,
-        u-86,649+hill*.35,u-177,650);
-      for(let k=0;k<8;k++){
-        const lamp=u+hash(n*12+k)*200-100;
-        this.oval(lamp,646+hash(k)*4,1.7,1,'#ffe8b077');
-        this.oval(lamp+Math.sin(t+k)*2,666+hill,3+wave(t+n+k)*6,.9,'#ffe1a544');
+    for (let n = 0; n < 18; n++) {
+      const u = x - 480 + n * 310;
+      if (u > w + 380 || u < -380) continue;
+      const hill = 11 + hash(n + 52) * 25;
+      this.path(
+        this.wash(640, 686, '#423f5c', '#514d6a00'),
+        0,
+        u - 330,
+        640,
+        u + 330,
+        640,
+        u + 215,
+        649,
+        u + 93,
+        649 + hill * 0.48,
+        u,
+        643 + hill,
+        u - 86,
+        649 + hill * 0.35,
+        u - 177,
+        650,
+      );
+      for (let k = 0; k < 8; k++) {
+        const lamp = u + hash(n * 12 + k) * 200 - 100;
+        this.oval(lamp, 646 + hash(k) * 4, 1.7, 1, '#ffe8b077');
+        this.oval(
+          lamp + Math.sin(t + k) * 2,
+          666 + hill,
+          3 + wave(t + n + k) * 6,
+          0.9,
+          '#ffe1a544',
+        );
       }
     }
     // Ripples get broader and faster toward the deck. Their motion is
@@ -2346,7 +2673,7 @@ export class Journey {
         for (let k = 0; k < 33; k++)
           this.bulb(a - 152 + k * 10, 560 + 31 * Math.sin((k * Math.PI) / 32), k);
       }
-      if (!winterHull) this.chimney(a-198,521+2*Math.sin(t*.53),73,.64);
+      if (!winterHull) this.chimney(a - 198, 521 + 2 * Math.sin(t * 0.53), 73, 0.64);
       const hull = this.art.get(winterHull ? 'fest-coast.png' : 'harbor.png');
       if (hull) {
         const line = 726 + 2 * Math.sin(t * 0.53);
@@ -2702,7 +3029,7 @@ export class Journey {
           h / 4,
           h * 0.978,
         );
-        this.signal(u,742-h*.98,i*3);
+        this.signal(u, 742 - h * 0.98, i * 3);
       }
     // Mirror the same edge texels where adjoining meadow panels meet.
     const meadow =
@@ -2724,7 +3051,7 @@ export class Journey {
       else this.facade('barn', u + 104, 897, 890, k, this.time);
       if (k === 2 && u + 250 > 0 && u + 90 < w) {
         watermill(this, u + 169, this.time);
-        if(!this.holiday) this.shimmer(u+168,863,86,5);
+        if (!this.holiday) this.shimmer(u + 168, 863, 86, 5);
       }
     }
     herd(this, x, w, index, this.time);
@@ -2816,9 +3143,10 @@ export class Journey {
     for (let i = 0; i < 2; i++) {
       const start = x + (i * block) / 2;
       if (start > w || start + block / 2 < 0) continue;
-      for(let n=0;n<13;n++) {
-        const u=start+(34+n*63.5)*2160/825;
-        if(u>x+558 && u<x+block-558 && u>-60 && u<w+60) this.shimmer(u,878,78,62);
+      for (let n = 0; n < 13; n++) {
+        const u = start + ((34 + n * 63.5) * 2160) / 825;
+        if (u > x + 558 && u < x + block - 558 && u > -60 && u < w + 60)
+          this.shimmer(u, 878, 78, 62);
       }
       const [sx, sy, sw, sh] = rail.arches;
       c.drawImage(sheet, sx, sy, sw, sh, start, track, block / 2 + 0.5, 220);
@@ -2835,7 +3163,16 @@ export class Journey {
         c.translate(portal, track);
         c.scale(side, 1);
         c.drawImage(tunnel, 0, -344, 680, 420);
-      this.illuminated('tunnel',tunnel,[0,0,tunnel.width,tunnel.height],0,-344,680,420,side);
+        this.illuminated(
+          'tunnel',
+          tunnel,
+          [0, 0, tunnel.width, tunnel.height],
+          0,
+          -344,
+          680,
+          420,
+          side,
+        );
         c.restore();
       }
     const head = x + nose;
@@ -2919,7 +3256,7 @@ export class Journey {
       this.glow(21, -89, 32 + proximity * 38, '#ffc36d96');
       c.globalAlpha = 1;
       this.stamp('cove', -18, 240, 704);
-      this.chimney(87,97,side+31,.41);
+      this.chimney(87, 97, side + 31, 0.41);
       c.restore();
     }
   }
@@ -2934,7 +3271,7 @@ export class Journey {
       width,
       h,
     );
-    this.illuminated(name,img,[0,0,img.width,img.height],x,bottom-h,width,h);
+    this.illuminated(name, img, [0, 0, img.width, img.height], x, bottom - h, width, h);
     return true;
   }
 
@@ -3169,9 +3506,9 @@ export class Journey {
           const y = 1080 - lane.groundOffset;
           c.save();
           c.translate(x, y);
-          const roll = Math.sin((x + t*plan.speed)*.048);
-          c.translate(0, -.65 * roll * roll);
-          c.rotate(.003 * roll);
+          const roll = Math.sin((x + t * plan.speed) * 0.048);
+          c.translate(0, -0.65 * roll * roll);
+          c.rotate(0.003 * roll);
           c.scale(-dir, 1);
           this.oval(0, -2, (width + extension) * 0.5, 6, '#09061699');
           c.translate(-extension / 2, 0);
@@ -3223,7 +3560,7 @@ export class Journey {
           beam.addColorStop(0, '#ffe5a774');
           beam.addColorStop(1, '#ffdf9800');
           this.path(beam, 0, hx, hy - 2, hx - reach, hy * 0.67, hx - reach, 1, hx, hy + 3);
-          this.glow(hx, hy, 33 + 2*roll, '#ffeab899');
+          this.glow(hx, hy, 33 + 2 * roll, '#ffeab899');
           this.oval(hx, hy, 3, 3, '#fff5d3');
           this.glow(width * 0.46 + extension, -20, 21, '#ff414691');
           c.restore();
@@ -3307,18 +3644,25 @@ export class Journey {
         this.c.translate(x + 39 + offset, 0);
         if (walk >= extent) this.c.scale(-1, 1);
         this.person(0, 962, k + this.seed, pace);
-        if (mod(k,3) !== 1) this.person(-27, 965, k + this.seed + 97, pace);
-        if (d === 'downtown' && mod(k,2) === 0) this.person(45, 959, k + this.seed + 173, pace);
+        if (mod(k, 3) !== 1) this.person(-27, 965, k + this.seed + 97, pace);
+        if (d === 'downtown' && mod(k, 2) === 0) this.person(45, 959, k + this.seed + 173, pace);
         this.c.restore();
         const prop = ['sp-hotdog', 'sp-hydrant', 'sp-mailbox', 'sp-newsstand'][mod(k, 4)];
-        if (d === 'downtown' && k % 3 === 0) this.stamp(prop, x + 148, 965, [74, 21, 28, 68][mod(k, 4)]);
+        if (d === 'downtown' && k % 3 === 0)
+          this.stamp(prop, x + 148, 965, [74, 21, 28, 68][mod(k, 4)]);
       }
       const lamp = streetLamp(k, this.holiday);
       if (!lamp) continue;
       const { kind, scale, top, bulb } = lamp;
       const rect = plan.lamps[kind];
       const b = bulb - s;
-      this.cutout('lamps', rect, x + lamp.shift + [0, 100, 128][kind] * scale, 957, rect[2] * scale);
+      this.cutout(
+        'lamps',
+        rect,
+        x + lamp.shift + [0, 100, 128][kind] * scale,
+        957,
+        rect[2] * scale,
+      );
       if (this.holiday) trim(this, this.holiday, x, top, k);
       this.c.save();
       this.c.globalAlpha *= lampPower(this.time, k, this.seed) * (1 - this.daylight);

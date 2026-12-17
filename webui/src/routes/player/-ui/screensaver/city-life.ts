@@ -161,7 +161,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
   c.translate(x, 0);
   const light = (u: number, y: number, r = 26) =>
     j.glow(u, y, r + 2 * Math.sin(t * 1.7 + u), '#ffb54c66');
-  const ripple = (u: number, y: number, width: number) => j.shimmer(u,y,width,15);
+  const ripple = (u: number, y: number, width: number) => j.shimmer(u, y, width, 15);
   const smoke = (u: number, y: number) => j.chimney(u, y, id + 15, 0.8);
   const walkers = (u: number, seed: number) => {
     const span = mod(t * 21 + seed * 8, 830);
@@ -271,8 +271,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       ripple(472, 923, 663);
       ripple(1540, 925, 862);
       if (!snowy('landings')) {
-        j.chimney(1097,594,44,.7);
-        j.chimney(1300,657,45,.43);
+        j.chimney(1097, 594, 44, 0.7);
+        j.chimney(1300, 657, 45, 0.43);
       }
       if (snowy('waysides')) smoke(337, 660);
       else smoke(335, 663);
@@ -407,14 +407,14 @@ export function neighbors(j: Journey, w: number, t: number, wet: boolean) {
 export function biplane(j: Journey) {
   j.cutout('county', plan.county[5], 0, 48, 150);
   // A tiny aviator peers above the cockpit rim.
-  for (const x of [-13,1]) j.oval(x,-12,4,4,'#af7350');
-  j.oval(-6,-13,8,9,'#4c2c25');
-  j.oval(-8,-10,6,4,'#dfaa75');
-  j.oval(-10,-10,1,1,'#281e27');
-  for (const x of [-11,-4]) {
-    j.oval(x,-16,4,3.6,'#d8984c');
-    j.oval(x,-16,3,2.6,'#283547');
-    j.oval(x-1,-17,1,.7,'#bdedfa');
+  for (const x of [-13, 1]) j.oval(x, -12, 4, 4, '#af7350');
+  j.oval(-6, -13, 8, 9, '#4c2c25');
+  j.oval(-8, -10, 6, 4, '#dfaa75');
+  j.oval(-10, -10, 1, 1, '#281e27');
+  for (const x of [-11, -4]) {
+    j.oval(x, -16, 4, 3.6, '#d8984c');
+    j.oval(x, -16, 3, 2.6, '#283547');
+    j.oval(x - 1, -17, 1, 0.7, '#bdedfa');
   }
   j.oval(-70, 17, 4, 34, '#ffedbc40');
 }
