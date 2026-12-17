@@ -1942,8 +1942,13 @@ class GamesLibrary:
             _ROMS_TOTAL_SQL,
         )
 
+        from database.packed_rows import packed_dicts
+
+        # one json row, not a row a game (#2816): each row stepped waited for
+        # the GIL behind the downloads' busy threads, and this took minutes
         with self.db.connect() as conn:
-            rows = conn.execute(
+            rows = packed_dicts(
+                conn,
                 "SELECT g.id, COALESCE(g.disc_set, g.name) AS name, g.region, g.revision, "
                 "s.code AS system, s.name AS system_name, "
                 "m.igdb_id, m.summary, m.genres, m.release_date, "
@@ -1984,7 +1989,10 @@ class GamesLibrary:
                 f"AND {_OWNED_SQL} = 1 "
                 "ORDER BY imported_at DESC, name COLLATE NOCASE ASC",
                 (pid, pid, pid, pid),
-            ).fetchall()
+            )
+        # newest import first, then by name (nulls last, as sqlite sorts them)
+        rows.sort(key=lambda r: str(r["name"] or "").lower())
+        rows.sort(key=lambda r: (r["imported_at"] is not None, str(r["imported_at"] or "")), reverse=True)
 
         play = self.db.play_seconds(pid)
         favorites = set(self.db.favorite_ids(pid))

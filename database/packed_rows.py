@@ -15,18 +15,27 @@ query, so it is for plain columns only.
 from __future__ import annotations
 
 import json
-from typing import Any, List, Sequence
+from typing import Any, Dict, List, Sequence, Tuple
 
 
 def packed_rows(conn: Any, sql: str, params: Sequence[Any] = ()) -> List[list]:
     """``conn.execute(sql, params).fetchall()`` as lists, read in one step"""
-    params = tuple(params)
-    width = len(conn.execute(f"SELECT * FROM ({sql}) LIMIT 0", params).description)  # noqa: S608 - the caller's own sql
-    cols = ",".join(f"c{i}" for i in range(width))
+    return _packed(conn, sql, tuple(params))[1]
+
+
+def packed_dicts(conn: Any, sql: str, params: Sequence[Any] = ()) -> List[Dict[str, Any]]:
+    """the same rows as dicts by column name (the query's names must differ)"""
+    names, rows = _packed(conn, sql, tuple(params))
+    return [dict(zip(names, r, strict=True)) for r in rows]
+
+
+def _packed(conn: Any, sql: str, params: tuple) -> Tuple[List[str], List[list]]:
+    names = [d[0] for d in conn.execute(f"SELECT * FROM ({sql}) LIMIT 0", params).description]  # noqa: S608 - the caller's own sql
+    cols = ",".join(f"c{i}" for i in range(len(names)))
     row = conn.execute(
         f"WITH packed_rows_({cols}) AS ({sql}) SELECT json_group_array(json_array({cols})) FROM packed_rows_",  # noqa: S608
         params).fetchone()
-    return json.loads(row[0]) if row and row[0] else []
+    return names, (json.loads(row[0]) if row and row[0] else [])
 
 
-__all__ = ["packed_rows"]
+__all__ = ["packed_rows", "packed_dicts"]

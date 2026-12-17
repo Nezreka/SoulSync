@@ -195,6 +195,11 @@ def configure(**deps):
 
 bp = Blueprint('discover_routes', __name__)
 
+from core.single_flight import SingleFlight  # noqa: E402
+
+# hidden gems, one draw per profile and library scope at a time (#2816)
+_hidden_gems_builds = SingleFlight("discover-hidden-gems")
+
 
 def create_blueprint():
     return bp
@@ -2139,11 +2144,23 @@ def get_hidden_gems_playlist():
 
         database = get_database()
         service = get_personalized_playlists_service(database, _spotify_client())
+        pid = get_current_profile_id()
 
         # "best obscure, not random obscure" - the cached genre-taste profile
-        # ranks candidates before the diversity cut
-        tracks = service.get_hidden_gems(
-            limit=50, taste_profile=_discover_genre_taste(database, get_current_profile_id()))
+        # ranks candidates before the diversity cut. one draw per profile and
+        # library scope at a time: tabs asking at once share it (#2816)
+        from core.library_scope import current_library_scope
+        from core.single_flight import StillBuilding
+        try:
+            tracks = _hidden_gems_builds.lead_or_join(
+                (pid, repr(current_library_scope())),
+                lambda: service.get_hidden_gems(
+                    limit=50, taste_profile=_discover_genre_taste(database, pid)),
+                20.0)
+        except StillBuilding:
+            return jsonify({"success": False, "error": "busy",
+                            "message": "SoulSync is busy right now, try again in a few seconds."}
+                           ), 503, {"Retry-After": "5"}
 
         return jsonify({
             "success": True,

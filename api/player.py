@@ -453,6 +453,17 @@ from core.single_flight import SingleFlight, StillBuilding  # noqa: E402
 _catalog_builds = SingleFlight("player-catalog")
 
 
+def _disk_fingerprint(vdb, conn):
+    """what a kept catalog must match (core/player/catalog_disk.py), or None"""
+    try:
+        from core.player import catalog_disk
+        from core.player import libraries as player_libraries
+        return catalog_disk.fingerprint(conn, vdb.database_path, player_libraries.libraries(player_db()))
+    except Exception:  # noqa: BLE001 - nothing kept, nothing served from disk
+        logger.debug("video catalog fingerprint failed", exc_info=True)
+        return None
+
+
 def _build_catalog(key):
     sees_movies, sees_shows, sees_youtube = key
     started = time.monotonic()
@@ -460,12 +471,34 @@ def _build_catalog(key):
     library_of = _library_of(vdb)
     conn = vdb._get_connection()
     try:
+        fp = _disk_fingerprint(vdb, conn)
         raw = catalog.read_all(conn, sees_movies, sees_shows, sees_youtube, library_of)
     finally:
         conn.close()
     with _cache_lock:
         _cache[key] = (started, raw)
+    if fp:
+        # kept for the next restart, so its first page is instant (#2816)
+        from core.player import catalog_disk
+        catalog_disk.save(key, raw, fp)
     return raw
+
+
+def _kept_catalog(key):
+    """the copy kept on disk before a restart, if it still matches the
+    library; None otherwise"""
+    try:
+        from core.player import catalog_disk
+        vdb = get_video_db()
+        conn = vdb._get_connection()
+        try:
+            fp = _disk_fingerprint(vdb, conn)
+        finally:
+            conn.close()
+        return catalog_disk.load(key, fp) if fp else None
+    except Exception:  # noqa: BLE001 - read the library instead
+        logger.debug("kept video catalog unreadable", exc_info=True)
+        return None
 
 
 def _read_catalog(sees_movies, sees_shows, sees_youtube, *, force: bool = False):
@@ -487,6 +520,14 @@ def _read_catalog(sees_movies, sees_shows, sees_youtube, *, force: bool = False)
         if age < _CACHE_STALE_SECONDS:
             _catalog_builds.start(key, lambda: _build_catalog(key))
             return hit[1]
+    if not force and not hit and not _catalog_builds.running(key):
+        # after a restart: the copy kept on disk now, a fresh build behind it
+        kept = _kept_catalog(key)
+        if kept is not None:
+            with _cache_lock:
+                _cache.setdefault(key, (now - _CACHE_SECONDS, kept))
+            _catalog_builds.start(key, lambda: _build_catalog(key))
+            return kept
     return _catalog_builds.run(key, lambda: _build_catalog(key), _COLD_WAIT_SECONDS)
 
 
@@ -3202,6 +3243,8 @@ def _forget_catalog_views():
     """who sees what just changed: the next catalog read is a fresh one"""
     with _cache_lock:
         _cache.clear()
+    from core.player import catalog_disk
+    catalog_disk.forget()
 
 
 # ── player media issue reports (all media types: movie/episode/youtube/track/podcast/audiobook) ──

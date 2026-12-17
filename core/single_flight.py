@@ -69,6 +69,33 @@ class SingleFlight:
         threading.Thread(target=run, daemon=True, name=f"{self.name}-build").start()
         return flight
 
+    def lead_or_join(self, key: Hashable, build: Callable[[], Any], timeout: float) -> Any:
+        """for a build that needs the request (its profile, its scope): the
+        first ask builds on its own thread, the rest wait at most ``timeout``
+        seconds for that result (StillBuilding after that)"""
+        with self._lock:
+            flight = self._flights.get(key)
+            lead = flight is None
+            if lead:
+                flight = self._flights[key] = _Flight()
+                self.builds += 1
+        if lead:
+            try:
+                flight.result = build()
+                return flight.result
+            except BaseException as exc:
+                flight.error = exc
+                raise
+            finally:
+                with self._lock:
+                    self._flights.pop(key, None)
+                flight.done.set()
+        if not flight.done.wait(timeout):
+            raise StillBuilding(self.name)
+        if flight.error is not None:
+            raise flight.error
+        return flight.result
+
     def run(self, key: Hashable, build: Callable[[], Any], timeout: float) -> Any:
         """the build's result, waiting at most ``timeout`` seconds for it.
         StillBuilding after that; the build's own error if it failed"""
