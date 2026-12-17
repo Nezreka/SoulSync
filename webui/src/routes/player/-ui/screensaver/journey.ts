@@ -3651,7 +3651,8 @@ export class Journey {
         this.c.scale(facing, 1);
         this.person(0, 962, k + this.seed, pace);
         if (mod(k, 3) !== 1) this.person(-27 * facing, 965, k + this.seed + 97, pace);
-        if (d === 'downtown' && mod(k, 2) === 0) this.person(45 * facing, 959, k + this.seed + 173, pace);
+        if (d === 'downtown' && mod(k, 2) === 0)
+          this.person(45 * facing, 959, k + this.seed + 173, pace);
         this.c.restore();
         const prop = ['sp-hotdog', 'sp-hydrant', 'sp-mailbox', 'sp-newsstand'][mod(k, 4)];
         if (d === 'downtown' && k % 3 === 0)

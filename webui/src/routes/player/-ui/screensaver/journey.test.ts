@@ -3,7 +3,15 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { encounter, festivalTime, greenway, gullFacing, herd, sidewalkMotion, streetCast } from './city-life';
+import {
+  encounter,
+  festivalTime,
+  greenway,
+  gullFacing,
+  herd,
+  sidewalkMotion,
+  streetCast,
+} from './city-life';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
@@ -554,7 +562,7 @@ it('faces pedestrians along their screen travel on both legs of a sidewalk', () 
 
 it('turns the harbor gulls as soon as the camera overtakes them', () => {
   for (let n = 0; n < 64; n++) {
-    const angle = n * Math.PI / 32;
+    const angle = (n * Math.PI) / 32;
     const x = (t: number) => 490 * Math.sin(angle + t * 0.14) - t * plan.speed;
     expect(gullFacing(angle)).toBe(Math.sign(x(0.01) - x(-0.01)));
   }
