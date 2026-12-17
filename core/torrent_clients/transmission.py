@@ -246,6 +246,21 @@ class TransmissionAdapter:
             return None
         return str(torrent.get('hashString') or '') or None
 
+    async def list_files(self, torrent_id: str) -> Optional[List[str]]:
+        """every file of this torrent, as paths under its save folder
+        (its own top folder first, the way it sits on disk), or None when
+        the client can't say. how a finished torrent whose folder isn't
+        named like the torrent is still found (#2824)"""
+        return await run_control(self._list_files_sync, torrent_id)
+
+    def _list_files_sync(self, torrent_id: str) -> Optional[List[str]]:
+        data = self._rpc('torrent-get', {'ids': [torrent_id], 'fields': ['files']})
+        torrents = (data or {}).get('torrents') if isinstance(data, dict) else None
+        if not isinstance(torrents, list) or not torrents:
+            return None
+        return [str(f.get('name')) for f in (torrents[0].get('files') or [])
+                if isinstance(f, dict) and f.get('name')]
+
     async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
                                only: bool = True) -> bool:
         """``only``: download just ``keep`` (the rest is skipped). Otherwise

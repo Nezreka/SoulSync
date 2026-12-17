@@ -47,6 +47,59 @@ def _norm(p: str) -> str:
     return unicodedata.normalize("NFC", os.path.normcase(os.path.normpath(str(p or ""))))
 
 
+def other_titles(row: dict) -> List[str]:
+    """the other names tmdb knows a film by: its original title and each
+    country's (display_titles keeps them). the server can show a short title
+    ('13 Hours') where tmdb, and radarr with it, name the file by the full
+    one ('13 Hours: The Secret Soldiers of Benghazi', #2826). [] for an
+    episode or a film with none kept yet"""
+    if row.get("scope") not in (None, "movie"):
+        return []
+    import json
+    out: List[str] = []
+    seen = {str(row.get("title") or "").strip().lower()}
+
+    def add(name):
+        t = str(name or "").strip()
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+
+    add(row.get("title_original"))
+    regional = row.get("title_regional")
+    if isinstance(regional, str):
+        try:
+            regional = json.loads(regional)
+        except (TypeError, ValueError):
+            regional = None
+    if isinstance(regional, dict):
+        for names in regional.values():
+            for n in (names if isinstance(names, list) else []):
+                add(n)
+    return out[:24]
+
+
+def other_name_path(scope: Any, root: str, fields: dict, settings: dict, ext: str, real: str,
+                    names: List[str], stored_edition: Any = None) -> Optional[str]:
+    """``real`` when the template, rendered with one of the film's other
+    names as $title, names this file exactly (it conforms), else None"""
+    if scope != "movie" or not names:
+        return None
+    from core.video import organization
+    for name in names:
+        alt = dict(fields, title=name)
+        if not stored_edition:
+            from core.video.disk_source import edition_of
+            alt["edition"] = edition_of(os.path.basename(real), name)
+        try:
+            path = organization.render_path("movie", root, alt, settings, ext)["path"]
+        except Exception:   # noqa: BLE001 - a name that won't render just isn't this one
+            continue
+        if same_path(real, path):
+            return path
+    return None
+
+
 def same_path(a: str, b: str) -> bool:
     """one path, however it is spelled: a name in decomposed unicode (a mac
     or a share wrote it) is the name the template renders, not a rename."""
@@ -105,6 +158,9 @@ def name_check(row: dict, real: str, roots: List[str], settings: dict) -> Dict[s
         fields["edition"] = edition_of(os.path.basename(real), fields.get("title") or "")
     ext = os.path.splitext(real)[1]
     want = organization.render_path(row.get("scope"), root, fields, settings, ext)["path"]
+    if not same_path(real, want):
+        want = other_name_path(row.get("scope"), root, fields, settings, ext, real,
+                               other_titles(row), stored_edition=row.get("edition")) or want
     missing = organization.missing_ids(row.get("scope"), fields, settings)
     if missing and not same_path(real, want):
         # renaming now would strip the '{imdb-tt...}' its name may carry

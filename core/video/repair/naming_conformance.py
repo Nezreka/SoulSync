@@ -81,6 +81,8 @@ class NamingConformanceJob(VideoRepairJob):
         from core.video.library_roots import library_roots
         roots = {kind: library_roots(context.db, kind) for kind in ("movie", "episode")}
         rows = context.db.repair_library_files() or []
+        from core.video import display_titles
+        display_titles.backfill_for_naming(rows)
         context.report(total=len(rows), phase="checking names")
         valid = []
         held = {}   # (scope, title_id) -> the title whose files wait on an id

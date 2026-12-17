@@ -442,6 +442,20 @@ def strip_site_tag(name: Any) -> str:
     return stripped if stripped.strip() else t
 
 
+# a release group's tag on the front: '[ToonsHub] The Apothecary Diaries S02E06',
+# '[SubsPlease] One Piece - 1071'. anime groups put it first and the title
+# read 'toonshub the apothecary diaries' (#2823). a film named in brackets
+# ('[REC] 2007', '[REC] 2') keeps it: only cut when a title starting with a
+# letter follows
+_GROUP_TAG = re.compile(r"^\s*(?:\[[^\[\]]*\]\s*[._-]?\s*)+(?=[^\W\d_])")
+
+
+def strip_group_tag(name: Any) -> str:
+    """``name`` without a leading [Group] tag (#2823), see _GROUP_TAG"""
+    t = str(name or "")
+    return _GROUP_TAG.sub("", t, count=1)
+
+
 def extract_title(release_name: Any) -> str:
     """The title portion of a release name — everything before the release year (the
     LAST year token, so 'Blade Runner 2049 2017 1080p' keeps '2049') or before the
@@ -450,7 +464,7 @@ def extract_title(release_name: Any) -> str:
     AFTER the SxxExx, and cutting only at the year would leave numbering junk in the
     title. Returns '' when the title can't be isolated (e.g. a numeric-only title
     like '2012' with no release year)."""
-    t = strip_site_tag(str(release_name or "")).strip()
+    t = strip_group_tag(strip_site_tag(str(release_name or ""))).strip()
     if not t:
         return ""
     cut = None

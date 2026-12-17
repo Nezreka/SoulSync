@@ -272,6 +272,19 @@ class DelugeAdapter:
         self._rpc_sync('label.add', [label])
         self._rpc_sync('label.set_torrent', [torrent_hash, label])
 
+    async def list_files(self, torrent_id: str) -> Optional[List[str]]:
+        """every file of this torrent, as paths under its save folder
+        (its own top folder first, the way it sits on disk), or None when
+        the client can't say. how a finished torrent whose folder isn't
+        named like the torrent is still found (#2824)"""
+        return await run_control(self._list_files_sync, torrent_id)
+
+    def _list_files_sync(self, torrent_id: str) -> Optional[List[str]]:
+        got = self._rpc_sync('core.get_torrent_status', [torrent_id, ['files']])
+        if not isinstance(got, dict) or not isinstance(got.get('files'), list):
+            return None
+        return [str(f.get('path')) for f in got['files'] if isinstance(f, dict) and f.get('path')]
+
     async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
                                only: bool = True) -> bool:
         """``only``: download just ``keep`` (the rest is skipped). Otherwise

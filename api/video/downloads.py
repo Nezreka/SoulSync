@@ -2381,7 +2381,7 @@ def register_routes(bp):
 
         # already followed: a second match would make a second row importing the
         # same files
-        for existing in db.list_video_downloads(limit=500):
+        for existing in db.list_video_downloads(limit=500, include_cleared=True):
             if (str(existing.get("client_ref") or "").lower() == client_ref.lower()
                     and str(existing.get("status") or "").lower()
                     not in ("failed", "import_failed", "cancelled")):
@@ -2881,9 +2881,14 @@ def register_routes(bp):
                 cleared = db.clear_failed_video_downloads(include_import_failed=inc_imp)
                 return jsonify({"cleared": cleared, "files_deleted": files_deleted, "blocked": blocked})
             return jsonify({"cleared": db.clear_failed_video_downloads(include_import_failed=inc_imp)})
+        # a torrent still seeding toward a goal is hidden, not forgotten:
+        # the sweep still removes it from the client once the goal is met (#2825)
+        from core.downloads import seed_rules
+        from core.video import download_config
+        keep = seed_rules.any_goal_set(download_config.load(db))
         if scope == "everything":
-            return jsonify({"cleared": db.clear_everything_video_downloads()})
-        return jsonify({"cleared": db.clear_finished_video_downloads()})
+            return jsonify({"cleared": db.clear_everything_video_downloads(keep_seeding=keep)})
+        return jsonify({"cleared": db.clear_finished_video_downloads(keep_seeding=keep)})
 
     @bp.route("/downloads/youtube-quality", methods=["GET"])
     def video_youtube_quality():

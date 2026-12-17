@@ -243,6 +243,17 @@ def _forget_stale_names(conn) -> None:
         logger.debug("stale display title names not cleared", exc_info=True)
 
 
+def backfill_for_naming(rows: Iterable[Dict[str, Any]]) -> bool:
+    """start a backfill when a film the naming checks read has no names kept:
+    they accept a file named by its tmdb title (#2826), whatever title the
+    library shows. True when one started"""
+    for r in rows or ():
+        if (r.get("scope") in (None, "movie") and r.get("tmdb_id")
+                and r.get("title_original") is None and r.get("title_regional") is None):
+            return maybe_backfill()
+    return False
+
+
 def maybe_backfill(force: bool = False) -> bool:
     """start a background backfill unless one is running (or ran lately and
     this isn't ``force``). True when started"""

@@ -95,7 +95,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 90   # v90: video_stream_links (.strm files and stream symlinks under the stream folders, #2565); v89: video_leaving_rules + video_leaving_soon (rules put titles on a dated Leaving Soon list, then act, #2503); v88: video_file_libraries + video_title_memberships (a title is in every library its files sit in, each file follows its own library, #2501) + video_downloads.slow_since (the slow-download rule, #2502); v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 91   # v91: video_downloads.cleared_at (a cleared torrent the seeding sweep still owes a removal, #2825); v90: video_stream_links (.strm files and stream symlinks under the stream folders, #2565); v89: video_leaving_rules + video_leaving_soon (rules put titles on a dated Leaving Soon list, then act, #2503); v88: video_file_libraries + video_title_memberships (a title is in every library its files sit in, each file follows its own library, #2501) + video_downloads.slow_since (the slow-download rule, #2502); v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -435,6 +435,10 @@ _COLUMN_MIGRATIONS = [
     # seeding lifecycle (P5): 1 = the sweep finished with this torrent (goals
     # met + removed from the client, or the client no longer knows it)
     ("video_downloads", "seed_released", "INTEGER"),
+    # when Clear took a torrent row off the queue while the seeding sweep
+    # still owed it a removal: hidden, not deleted, so the sweep still
+    # removes it from the client once the goal is met (#2825)
+    ("video_downloads", "cleared_at", "TEXT"),
     # which prowlarr indexer served this grab. needed for per indexer seed
     # goals, the indexer NAME is already in username but names are not stable
     # keys and two trackers can share one.
@@ -3900,12 +3904,18 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    def list_video_downloads(self, limit: int = 100, profile_id=None) -> list:
+    def list_video_downloads(self, limit: int = 100, profile_id=None,
+                             include_cleared: bool = False) -> list:
         """the queue, live rows first. ``profile_id`` keeps only the rows that
-        profile started by hand (a member's own queue)."""
-        where, args = "", []
+        profile started by hand (a member's own queue). a row Clear hid while
+        its torrent still seeds (#2825) is left out unless ``include_cleared``"""
+        conds, args = [], []
+        if not include_cleared:
+            conds.append("cleared_at IS NULL")
         if profile_id is not None:
-            where, args = "WHERE profile_id = ? ", [int(profile_id)]
+            conds.append("profile_id = ?")
+            args.append(int(profile_id))
+        where = ("WHERE " + " AND ".join(conds) + " ") if conds else ""
         conn = self._get_connection()
         try:
             rows = conn.execute(
@@ -5423,31 +5433,62 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    def clear_finished_video_downloads(self) -> int:
+    # a completed torrent the seeding sweep has not released yet
+    _SEEDING_ROW = ("status = 'completed' AND source = 'torrent' AND client_ref IS NOT NULL "
+                    "AND client_ref <> '' AND COALESCE(seed_released, 0) = 0")
+
+    def _hide_seeding_rows(self, conn) -> int:
+        """Clear on a torrent still seeding toward its goal hides the row
+        instead of deleting it: deleted, the sweep never heard of it again
+        and the torrent seeded forever (#2825)"""
+        cur = conn.execute(
+            "UPDATE video_downloads SET cleared_at = CURRENT_TIMESTAMP "
+            "WHERE cleared_at IS NULL AND " + self._SEEDING_ROW)
+        return cur.rowcount
+
+    def clear_finished_video_downloads(self, keep_seeding: bool = False) -> int:
         """Delete completed rows only. Failed and cancelled rows stay until
         Clear failed or Remove from list takes them; import_failed rows stay
         until Manual import places or dismisses them -- each is the only
-        pointer to a file still sitting in the download area."""
+        pointer to a file still sitting in the download area.
+        ``keep_seeding``: seed goals are on, so a torrent the sweep still owes
+        a removal is hidden, not deleted (#2825)."""
         conn = self._get_connection()
         try:
-            cur = conn.execute("DELETE FROM video_downloads WHERE status = 'completed'")
+            hidden = self._hide_seeding_rows(conn) if keep_seeding else 0
+            cur = conn.execute("DELETE FROM video_downloads WHERE status = 'completed'"
+                               + (" AND cleared_at IS NULL" if keep_seeding else ""))
             conn.commit()
-            return cur.rowcount
+            return cur.rowcount + hidden
         finally:
             conn.close()
 
-    def clear_everything_video_downloads(self) -> int:
+    def clear_everything_video_downloads(self, keep_seeding: bool = False) -> int:
         """Clear everything: completed, failed and cancelled rows together.
         import_failed rows still stay -- each is Manual import's only pointer
-        to a file in the download area, and deleting it strands that file."""
+        to a file in the download area, and deleting it strands that file.
+        ``keep_seeding`` as for clear_finished_video_downloads."""
         statuses = ("completed",) + self.VIDEO_DOWNLOAD_REMOVABLE_STATUSES
         conn = self._get_connection()
         try:
+            hidden = self._hide_seeding_rows(conn) if keep_seeding else 0
             cur = conn.execute(
                 "DELETE FROM video_downloads WHERE status IN (%s)"
-                % ",".join("?" * len(statuses)), statuses)
+                % ",".join("?" * len(statuses))
+                + (" AND cleared_at IS NULL" if keep_seeding else ""), statuses)
             conn.commit()
-            return cur.rowcount
+            return cur.rowcount + hidden
+        finally:
+            conn.close()
+
+    def forget_cleared_video_download(self, dl_id) -> bool:
+        """drop a row Clear hid, once the seeding sweep is done with it"""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute("DELETE FROM video_downloads WHERE id = ? AND cleared_at IS NOT NULL",
+                               (int(dl_id),))
+            conn.commit()
+            return cur.rowcount > 0
         finally:
             conn.close()
 
@@ -6148,7 +6189,8 @@ class VideoDatabase:
                     "active": scalar(
                         "SELECT COUNT(*) FROM video_downloads WHERE status IN ("
                         + ",".join("?" * len(ACTIVE_STATUSES)) + ")", ACTIVE_STATUSES),
-                    "finished": scalar("SELECT COUNT(*) FROM video_downloads WHERE status = 'completed'"),
+                    "finished": scalar("SELECT COUNT(*) FROM video_downloads WHERE status = 'completed' "
+                                       "AND cleared_at IS NULL"),
                     "speed_bps": scalar(
                         "SELECT COALESCE(SUM(speed_bps), 0) FROM video_downloads "
                         "WHERE status = 'downloading'"),
@@ -10850,8 +10892,10 @@ class VideoDatabase:
             rows = conn.execute(
                 "SELECT m.id AS movie_id, m.tmdb_id, m.imdb_id, m.title, m.year, m.runtime_minutes, "
                 "f.id AS file_id, f.relative_path, f.size_bytes, f.resolution, f.quality, "
-                "f.video_codec, f.audio_languages, f.subtitle_languages, f.audio_codec, f.release_source, f.runtime_seconds, f.edition "
+                "f.video_codec, f.audio_languages, f.subtitle_languages, f.audio_codec, f.release_source, f.runtime_seconds, f.edition, "
+                "tn.original AS title_original, tn.regional AS title_regional "
                 "FROM movies m JOIN media_files f ON f.movie_id = m.id "
+                "LEFT JOIN video_title_names tn ON tn.kind = 'movie' AND tn.tmdb_id = m.tmdb_id "
                 "WHERE m.has_file=1 AND m.hands_off=0 "
                 "ORDER BY m.title COLLATE NOCASE, f.size_bytes DESC").fetchall()
             return [dict(r) for r in rows]
@@ -11592,8 +11636,12 @@ class VideoDatabase:
                 "m.title, m.year, m.tmdb_id, m.imdb_id, NULL AS tvdb_id, "
                 "NULL AS season, NULL AS episode, "
                 "NULL AS episode_title, NULL AS series, NULL AS absolute_number, NULL AS series_type, "
-                "f.relative_path, f.size_bytes, f.quality, f.resolution, f.video_codec, f.audio_languages, f.subtitle_languages, f.edition "
+                "f.relative_path, f.size_bytes, f.quality, f.resolution, f.video_codec, f.audio_languages, f.subtitle_languages, f.edition, "
+                # tmdb's names for the film: a file named by its full title
+                # still conforms when the server shows a short one (#2826)
+                "tn.original AS title_original, tn.regional AS title_regional "
                 "FROM movies m JOIN media_files f ON f.movie_id = m.id "
+                "LEFT JOIN video_title_names tn ON tn.kind = 'movie' AND tn.tmdb_id = m.tmdb_id "
                 "WHERE m.has_file = 1 AND m.hands_off = 0")]
             with_sql, naming_cols, naming_joins = _episode_naming_sql(conn)
             eps = [dict(r) for r in conn.execute(
@@ -11635,8 +11683,10 @@ class VideoDatabase:
                 sql = ("SELECT 'movie' AS scope, m.id AS item_id, m.title, m.year, "
                        "m.tmdb_id, m.imdb_id, NULL AS tvdb_id, NULL AS season, NULL AS episode, "
                        "NULL AS episode_title, NULL AS series, NULL AS absolute_number, "
-                       "NULL AS series_type, " + self._TITLE_FILE_COLS + " "
+                       "NULL AS series_type, tn.original AS title_original, "
+                       "tn.regional AS title_regional, " + self._TITLE_FILE_COLS + " "
                        "FROM movies m JOIN media_files f ON f.movie_id = m.id "
+                       "LEFT JOIN video_title_names tn ON tn.kind = 'movie' AND tn.tmdb_id = m.tmdb_id "
                        "WHERE m.id = ? ORDER BY f.size_bytes DESC")
             elif kind == "show":
                 with_sql, naming_cols, naming_joins = _episode_naming_sql(conn, item_id)

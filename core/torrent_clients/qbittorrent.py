@@ -574,6 +574,25 @@ class QBittorrentAdapter:
             resp = self._call('POST', v4_path, data={'hashes': torrent_id})
         return bool(resp and resp.ok)
 
+    async def list_files(self, torrent_id: str) -> Optional[List[str]]:
+        """every file of this torrent, as paths under its save folder
+        (its own top folder first, the way it sits on disk), or None when
+        the client can't say. how a finished torrent whose folder isn't
+        named like the torrent is still found (#2824)"""
+        return await run_control(self._list_files_sync, torrent_id)
+
+    def _list_files_sync(self, torrent_id: str) -> Optional[List[str]]:
+        resp = self._call('GET', '/api/v2/torrents/files', params={'hash': torrent_id})
+        if resp is None or not resp.ok:
+            return None
+        try:
+            files = resp.json()
+        except ValueError:
+            return None
+        if not isinstance(files, list):
+            return None
+        return [str(f.get('name')) for f in files if isinstance(f, dict) and f.get('name')]
+
     async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
                                only: bool = True) -> bool:
         """``only``: download just ``keep`` (the rest is skipped). Otherwise
