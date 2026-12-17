@@ -6,10 +6,14 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 import requests
 
 from core.connect.device_access import device_playback
-from core.permissions import requires_any
+from core.permissions import public, requires_any
 from core.player import trailer_stream as TS
 from core.player import video_playlists as VP
 from core.profile_context import get_current_profile_id
+
+from utils.logging_config import get_logger
+
+logger = get_logger("player_video_playlists")
 
 bp = Blueprint("player_video_playlists_api", __name__)
 VIDEO_SECTIONS = ("movies.access", "tv.access")
@@ -182,6 +186,103 @@ def video_playlists_remove_item(playlist_id: int, entry_id: int):
 @requires_any(*VIDEO_SECTIONS)
 def player_trailer_stream(youtube_key: str):
     """Proxy a resolved YouTube trailer stream with Range support for in-app playback."""
+    return _proxy_trailer(youtube_key)
+
+
+@bp.route("/api/player/token-trailer/<youtube_key>/stream", methods=["GET", "HEAD"])
+@public
+def player_token_trailer_stream(youtube_key: str):
+    """the trailer for a player that loads a url and can't send headers
+    (roku's video node, the home hero's preview): the cast token in ?ct=,
+    minted by /api/player/preview for this key, is the credential"""
+    from api.player_stream import _verify_cast_token
+    if _verify_cast_token(request.args.get("ct", ""), "trailer", youtube_key) is None:
+        return jsonify({"success": False, "error": "invalid_cast_token"}), 401
+    return _proxy_trailer(youtube_key)
+
+
+# ── the tv home's hero preview (core/player/hero_preview.py) ──────────────
+
+@bp.route("/api/player/preview/<kind>/<int:item_id>", methods=["GET"])
+@device_playback
+@requires_any(*VIDEO_SECTIONS)
+def player_hero_preview(kind: str, item_id: int):
+    """what the home hero plays while focus rests on a movie, show or
+    episode: the 30 s before the resume point, the end of the episode before
+    ("Previously"), the trailer, or nothing. {mode, label, clip, trailer, play}"""
+    from core.player import hero_preview as HP
+    if kind not in ("movie", "show", "episode"):
+        return jsonify({"success": False, "error": "kind must be movie, show or episode"}), 400
+    from api.player import _is_guest
+    from api.video.kids import library_title_allowed, restricted_response, video_cap
+    from core.video.watch_scope import current_watcher
+    vdb = _vdb()
+    title_kind, title_id = kind, item_id
+    if kind == "episode":
+        show_id = HP.show_of_episode(vdb, item_id)
+        if show_id is None:
+            return jsonify({"success": False, "error": "Episode not found."}), 404
+        title_kind, title_id = "show", show_id
+    cap = video_cap()
+    if cap is not None and not library_title_allowed(vdb, title_kind, title_id, cap):
+        return restricted_response(title_kind)
+    pid = get_current_profile_id()
+
+    def trailer_for(k: str, i: int):
+        try:
+            from core.video.enrichment.engine import get_video_enrichment_engine
+            return get_video_enrichment_engine().item_trailer(k, i)
+        except Exception:  # noqa: BLE001 - no trailer is the art staying
+            logger.debug("hero preview trailer lookup failed for %s %s", k, i, exc_info=True)
+            return None
+
+    try:
+        plan = HP.build(vdb, _pdb(), kind=kind, item_id=item_id,
+                        profile_id=int(pid) if pid is not None else None,
+                        watcher_rows=current_watcher().rows, guest=_is_guest(pid),
+                        trailer_for=trailer_for)
+    except Exception:  # noqa: BLE001
+        logger.exception("hero preview failed for %s %s", kind, item_id)
+        return jsonify({"success": False, "error": "failed"}), 500
+    signed = None
+    if plan.get("trailer") and pid is not None:
+        from urllib.parse import quote
+
+        from api.player_stream import _request_device_id, _sign_cast_token
+        key = plan["trailer"]["key"]
+        ct = _sign_cast_token(int(pid), "trailer", key, None, device_id=_request_device_id())
+        signed = f"/api/player/token-trailer/{key}/stream?ct={quote(ct, safe='')}"
+    return jsonify({"success": True, "preview": HP.public_plan(plan, signed)})
+
+
+@bp.route("/api/player/preview/youtube/<video_id>", methods=["GET"])
+@device_playback
+@requires_any(*VIDEO_SECTIONS)
+def player_hero_preview_youtube(video_id: str):
+    """the home hero's clip for a downloaded youtube video: the 30 s before
+    the resume point, or its first 30 s ("start"). one that isn't downloaded
+    is "none" (it plays from youtube's embed)"""
+    from core.player import hero_preview as HP
+    from core.player.sources.youtube import VIDEO_ID_CHARS
+    if not (6 <= len(video_id) <= 20) or not set(video_id) <= VIDEO_ID_CHARS:
+        return jsonify({"success": False, "error": "That isn't a YouTube video id."}), 400
+    # youtube's own rule on its pages: any video access (it has no rating to cap)
+    from api.player import _is_guest, _youtube_gate
+    refused = _youtube_gate()
+    if refused:
+        return refused
+    pid = get_current_profile_id()
+    try:
+        plan = HP.build_youtube(_vdb(), _pdb(), video_id=video_id,
+                                profile_id=int(pid) if pid is not None else None, guest=_is_guest(pid))
+    except Exception:  # noqa: BLE001
+        logger.exception("hero preview failed for youtube %s", video_id)
+        return jsonify({"success": False, "error": "failed"}), 500
+    return jsonify({"success": True, "preview": HP.public_plan(plan)})
+
+
+def _proxy_trailer(youtube_key: str):
+    """a resolved youtube trailer, relayed with ranges"""
     resolved = TS.resolve_trailer(youtube_key)
     if not resolved:
         return jsonify({"success": False, "error": "Trailer stream unavailable."}), 404

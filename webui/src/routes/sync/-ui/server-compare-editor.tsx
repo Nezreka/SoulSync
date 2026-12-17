@@ -432,20 +432,29 @@ export function ServerCompareEditor({
 
   /**
    * Linked scrolling (597-606) — PROPORTIONAL, not absolute, because the two
-   * columns can differ in height. The `syncing` guard stops the echo, and the
-   * vanilla clears it on the next frame; an AbortController is unnecessary here
-   * because React removes the listeners with the element.
+   * columns can differ in height. Setting the other column's scrollTop fires
+   * a scroll event of its own a frame later; the old one-frame guard cleared
+   * before that echo arrived, so the echo synced back, the browser's rounding
+   * moved the first column a pixel, and the two chased each other to the top
+   * or bottom (#2806, "rubber bands"). Now the position we wrote is remembered
+   * per column, and a scroll event that lands on it is our own echo: skipped.
    */
-  const syncing = useRef(false);
+  const echo = useRef(new WeakMap<HTMLElement, number>());
   const syncScroll = useCallback((from: HTMLDivElement | null, to: HTMLDivElement | null) => {
-    if (!from || !to || syncing.current) return;
-    syncing.current = true;
+    if (!from || !to) return;
+    const wrote = echo.current.get(from);
+    if (wrote !== undefined) {
+      echo.current.delete(from);
+      if (Math.abs(from.scrollTop - wrote) < 2) return;
+    }
     const maxFrom = from.scrollHeight - from.clientHeight;
     const maxTo = to.scrollHeight - to.clientHeight;
-    if (maxFrom > 0 && maxTo > 0) to.scrollTop = (from.scrollTop / maxFrom) * maxTo;
-    requestAnimationFrame(() => {
-      syncing.current = false;
-    });
+    if (maxFrom <= 0 || maxTo <= 0) return;
+    const target = (from.scrollTop / maxFrom) * maxTo;
+    if (Math.abs(to.scrollTop - target) < 1) return;
+    to.scrollTop = target;
+    // read it back: the browser rounds and clamps what lands
+    echo.current.set(to, to.scrollTop);
   }, []);
 
   /** _compareTrackClick (612-628): highlight the pair, scroll the OTHER side. */

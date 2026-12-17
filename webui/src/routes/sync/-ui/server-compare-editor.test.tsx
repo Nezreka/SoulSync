@@ -118,7 +118,45 @@ function renderEditor(props = {}) {
   );
 }
 
+/** a column whose scroll box behaves like a browser's: rounded, clamped */
+function scrollBox(el: HTMLElement, scrollHeight: number, clientHeight: number) {
+  let top = 0;
+  Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight });
+  Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight });
+  Object.defineProperty(el, 'scrollTop', {
+    configurable: true,
+    get: () => top,
+    set: (v: number) => {
+      top = Math.round(Math.min(Math.max(v, 0), scrollHeight - clientHeight));
+    },
+  });
+}
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+
 describe('ServerCompareEditor', () => {
+  it('linked scrolling never echoes back and drags the column you scroll (#2806)', async () => {
+    renderEditor();
+    await waitFor(() => expect(screen.getAllByText('Alright').length).toBeGreaterThan(0));
+    const source = document.getElementById('server-col-source-scroll')!;
+    const server = document.getElementById('server-col-server-scroll')!;
+    scrollBox(source, 1500, 500);
+    scrollBox(server, 833, 500);
+
+    source.scrollTop = 100;
+    fireEvent.scroll(source);
+    expect(server.scrollTop).toBe(33);
+    // the browser delivers the other column's scroll event a frame later
+    await nextFrame();
+    await nextFrame();
+    fireEvent.scroll(server);
+    expect(source.scrollTop).toBe(100);
+
+    // and scrolling the server column for real still drives the source
+    server.scrollTop = 200;
+    fireEvent.scroll(server);
+    expect(source.scrollTop).toBe(601);
+  });
+
   it('renders both columns paired by index, with the vanilla data attributes', async () => {
     renderEditor();
     await waitFor(() => expect(screen.getAllByText('Alright').length).toBeGreaterThan(0));

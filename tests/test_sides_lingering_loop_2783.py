@@ -93,9 +93,21 @@ SETUPS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _clean_sides():
+    """no check here: every side is on. the app's own check and workers
+    (web_server imported by another file in this process) come back after,
+    or every later test sees a server with no sides registered"""
+    saved, workers = sides._check, list(sides._workers)
+    sides._reset_for_tests()
+    yield
+    sides._reset_for_tests()
+    sides._workers.extend(workers)
+    sides.set_check(saved)
+
+
 @pytest.mark.parametrize("name", list(SETUPS))
 def test_a_quick_off_and_on_never_runs_two_loops(name, monkeypatch):
-    sides._reset_for_tests()   # no check: every side is on
     entered, release, block = _blocker()
     mod, start = SETUPS[name](monkeypatch, block)
     try:
@@ -125,4 +137,3 @@ def test_a_quick_off_and_on_never_runs_two_loops(name, monkeypatch):
         deadline = time.monotonic() + 5
         while mod.is_running() and time.monotonic() < deadline:
             time.sleep(0.05)
-        sides._reset_for_tests()

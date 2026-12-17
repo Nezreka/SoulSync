@@ -69,7 +69,9 @@ def video_off(db):
     uf.set_paused(db, 'video', True)
     sides.forget()
     sides.apply()
-    yield people
+    # the profiles that can sign in: a disabled one another test left in the
+    # shared database is turned away by the session gate before any route
+    yield [p for p in people if not p.get('disabled')]
     for p in people:
         uf.reset(db, p['id'])
     uf.set_paused(db, 'video', False)
