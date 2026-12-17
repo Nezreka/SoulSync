@@ -65,6 +65,22 @@ def _catalog_pick_rank(row: dict, preferred_system: str | None, region_prefs: li
     return (system_miss, region_rank, tagged, len(name), int(row.get("game_id") or 0))
 
 
+def _dat_stem_matches(stem: str, wanted: set[str]) -> bool:
+    """a catalog file's name is this console's: exactly, or the name plus a
+    dated suffix ("Nintendo - Game Boy (20240101-000000)"). never a longer
+    name that only starts the same: gb took gba.dat, and every Game Boy game
+    was checked against the GBA catalog"""
+    stem = stem.lower()
+    for name in wanted:
+        if stem == name:
+            return True
+        if stem.startswith(name):
+            rest = stem[len(name):]
+            if rest[:1] in {" ", "(", "_", "-", "."} and not rest.lstrip(" _-.")[:1].isalpha():
+                return True
+    return False
+
+
 class GamesLibrary:
     """The games pillar's service layer (docs/design-games.md §11)."""
 
@@ -2592,8 +2608,7 @@ class GamesLibrary:
                 return direct
             for ext in ("*.dat", "*.xml"):
                 for path in root.glob(ext):
-                    stem = path.stem.lower()
-                    if stem in wanted_stems or any(stem.startswith(h) for h in wanted_stems):
+                    if _dat_stem_matches(path.stem, wanted_stems):
                         return path
         return None
 
