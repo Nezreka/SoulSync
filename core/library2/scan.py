@@ -731,7 +731,13 @@ def _observe_missing(database, rows, *, stats, manual: bool, ambiguous,
         # only, never on a drive that is away (core/library2/dead_file_twins)
         try:
             from core.library2.dead_file_twins import settle_unambiguous
-            twins = settle_unambiguous(database, rows)
+            # confirmed_gone: a person said the folder is gone on purpose
+            # (#2827, a removed library folder), so its root being away is
+            # the expected state, not an outage. the twin still has to be
+            # on disk to be folded onto
+            twins = settle_unambiguous(
+                database, rows,
+                root_healthy=(lambda _path: True) if confirmed_gone else None)
         except Exception as exc:  # noqa: BLE001 - the ordinary lifecycle still runs
             logger.error("dead-file twin settle failed during rescan: %s", exc, exc_info=True)
             twins = {}

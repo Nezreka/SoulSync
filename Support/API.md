@@ -425,6 +425,16 @@ After the music library folder moves, these point the library's file records at 
 - `GET /api/library/file-locations/status`: `{status, action, checked, total, result, preview, error, runs}`. `runs` lists recent runs, manual, from library scans and from folder watching (`kind`: `manual`, `scan`, `watch`), with `id`, `kind`, `status`, `repointed` and `groups`.
 - `POST /api/library/file-locations/runs/<id>/undo`: put a run's records back. A record changed since is left as it is. `POST /api/library/file-locations/stop` stops the running job.
 
+### Removed library folders (web UI routes, admins only)
+
+A music folder taken out of Settings on purpose (#2827). The scan never confirms files under a folder that isn't reachable, because that looks like a dropped mount; these let a person say the folder is gone. A folder still in Settings (or inside one) is refused with `409` and `configured: true`, and files under a folder still in Settings are never in scope. Nothing on disk is touched. One job at a time, in the background.
+
+- `GET /api/library/removed-folders`: `{folders: [{root, files, tracks, example}]}`, folders the live records point into that aren't in Settings and aren't on disk (a folder whose files are all found elsewhere is a move, see Update file locations).
+- `GET /api/library/removed-folders/count?root=`: `{root, files}`, live records under a folder, counted as if it were already out of Settings. No disk reads.
+- `POST /api/library/removed-folders/preview` `{root}`: read only. The result (on `/status`) has `files`, `tracks`, `open_files`, `already_missing`, `still_there`, `unavailable_files`, `unavailable_tracks`, `copy_elsewhere_tracks`, `twins_to_fold`, `lost_tracks`, `reacquire_tracks`, `released_tracks`, `redownload_deleted` and `examples`.
+- `POST /api/library/removed-folders/reconcile` `{root}`: every active or suspected file under the folder goes through the library rescan with the outage guards answered: a file that's there stays, a moved one is followed, one clear twin elsewhere is folded onto, the rest is confirmed missing. The wanted mirror then runs for the tracks that changed. Result: `{root, checked, confirmed, still_there, repointed, folded, released, tracks_changed, wishlist_updates, stopped}`.
+- `GET /api/library/removed-folders/status`: `{status, action, root, checked, total, result, error}`. `POST /api/library/removed-folders/stop` stops a running job between batches.
+
 ### Live folder watching (web UI routes, admins only)
 
 - `GET /api/library/folder-watch`: `{enabled, running, live_available, watching, last_change, last_change_folder, pending, poll_minutes, roots}`. Each root: `{path, kind: "library"|"import", setting: "auto"|"live"|"polling"|"off", mode: "live"|"polling"|"off", reason, note, reachable, poll_minutes, last_change, last_check, changes, pending}`. Times are Unix seconds. `live_available` is false when the `watchdog` package is missing (every folder is then polled).

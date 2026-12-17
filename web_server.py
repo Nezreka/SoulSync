@@ -26570,6 +26570,10 @@ app.register_blueprint(_bp_df())
 from api.file_locations import configure as _cfg_fl, create_blueprint as _bp_fl
 _cfg_fl(get_database_=get_database)
 app.register_blueprint(_bp_fl())
+# a music library folder removed on purpose: preview, then reconcile (api/removed_root.py, #2827).
+from api.removed_root import configure as _cfg_rr, create_blueprint as _bp_rr
+_cfg_rr(get_database_=get_database)
+app.register_blueprint(_bp_rr())
 # Review-queue verification endpoints (api/verification.py).
 from api.verification import configure as _cfg_verif, create_blueprint as _bp_verif
 _cfg_verif(get_database_=get_database, config_manager_=config_manager,

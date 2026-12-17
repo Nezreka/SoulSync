@@ -332,6 +332,7 @@ describe('ToolsPage shell', () => {
           'duplicate-cleaner-card',
           'media-scan-card',
           'file-locations-card',
+          'removed-folders-card',
           'server-compare-card',
         ],
       },

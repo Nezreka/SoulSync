@@ -319,6 +319,11 @@
     "mappings": [],
     "success": true
   },
+  "/api/library/removed-folders/count?root=%2Fguard%2Fmusic": {
+    "files": 0,
+    "root": "/guard/music",
+    "success": true
+  },
   "/api/logs/tail": {
     "lines": [
       "2026-11-15 10:00:00 - soulsync.app - INFO - sample line 0",

@@ -751,6 +751,24 @@ A record moves only when its file is not where it says, the file is found in exa
 `
         },
         {
+            id: 'dash-tool-removed-folders',
+            title: 'Removed Library Folders',
+            lede: 'Took a music folder out on purpose? Mark the songs that were only there as missing.',
+            body: `
+When a music folder goes away, SoulSync can't tell a folder you removed from a drive that's unplugged, so it keeps every song under it as owned and never marks them missing by itself. The **Removed Library Folders** card (Tools → Database & Scanning, admins only) is how you tell it the folder is gone on purpose.
+
+Removing a folder from **Additional music libraries** in Settings → Library asks the same thing right away: **Keep as is** changes nothing, **Check folder** saves Settings and runs the check below. The card is for folders removed before that, or when you said keep and changed your mind.
+
+::: steps
+1. Click **Find Removed Folders**. It lists folders your library's records still point into that aren't in Settings any more and aren't on disk, with how many files and songs are under each.
+2. Click **Check** on one. It counts the files that are still there (left alone), the ones that can't be found, the songs that have a copy in your other libraries, and the wanted songs that would be looked for again.
+3. Confirm with **Mark N files missing**. Each file is checked again first: a file that's there stays, one that moved into another library folder is followed, a song with one clear copy elsewhere is joined to that copy (plays, ratings and playlists stay), and only the rest is marked missing. Wanted songs with no copy go back on the Wishlist the normal way.
+:::
+
+Nothing on disk is touched, and playlists, history and monitoring stay as they are. A folder still in Settings is never checked, and nothing under another library folder is ever counted, so a share that's only unplugged stays safe. If **Download again when deleted outside SoulSync** is off, the songs marked missing stop being wanted instead, and the check says how many.
+`
+        },
+        {
             id: 'dash-tool-media-scan',
             title: 'Media Server Scan',
             lede: 'Manually trigger a Plex library scan for your music.',
