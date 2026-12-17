@@ -514,3 +514,12 @@ it('rotates residents at each stop on subsequent laps', () => {
       expect(new Set(cast).size).toBe(3);
     }
 });
+
+it('keeps the downtown lamppost outside the theater sign on every lap', () => {
+  for (const lap of [-1, 0, 1]) {
+    const origin = lap * plan.block * plan.route.length;
+    const lamp = streetLamp(origin / 360 + 3)!;
+    expect(lamp.bulb - origin).toBeGreaterThan(1150);
+    expect(lamp.bulb - origin).toBeLessThan(1320);
+  }
+});

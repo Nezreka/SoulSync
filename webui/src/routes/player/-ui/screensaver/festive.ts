@@ -262,6 +262,19 @@ export function marquee(
   top: number,
   scale: number,
 ) {
+  // Preserve the original printed header, rails, bulbs and default film.
+  if (id === 'palace') {
+    const art = j.art.get('palace.png');
+    if (!art || !j.title.trim()) return;
+    const c=j.c;
+    c.save();
+    c.translate(left,top); c.scale(scale,scale);
+    c.drawImage(art,810,458,13,26,846,458,218,26);
+    c.textBaseline='alphabetic';
+    j.label(j.title.trim().toUpperCase(),955,480,24,211,'#3d1c21');
+    c.restore();
+    return;
+  }
   const [x, y, width, height] = atlas.marquee[id];
   const c = j.c;
   c.save();

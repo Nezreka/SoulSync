@@ -382,7 +382,7 @@ export function neighbors(j: Journey, w: number, t: number, wet: boolean) {
       if (slot === null || (j.holiday && transition && slot % 6 === 3)) continue;
       const { id, offset, width } = streetCast(slot, transition, j.seed);
       if (wet && ![4, 7, 8, 9].includes(id)) continue;
-      if (id === 6 && encounter(slot + 141, j.seed) > 0.45) continue;
+      if (id === 2 || id === 6) continue;
       const u = i * plan.block + offset - scroll;
       if (u < -100 || u > w + 100) continue;
       const y = 958;
@@ -411,6 +411,21 @@ export function neighbors(j: Journey, w: number, t: number, wet: boolean) {
     }
   }
 }
+export function biplane(j: Journey) {
+  j.cutout('county', plan.county[5], 0, 48, 150);
+  // A tiny aviator peers above the cockpit rim.
+  for (const x of [-13,1]) j.oval(x,-12,4,4,'#af7350');
+  j.oval(-6,-13,8,9,'#4c2c25');
+  j.oval(-8,-10,6,4,'#dfaa75');
+  j.oval(-10,-10,1,1,'#281e27');
+  for (const x of [-11,-4]) {
+    j.oval(x,-16,4,3.6,'#d8984c');
+    j.oval(x,-16,3,2.6,'#283547');
+    j.oval(x-1,-17,1,.7,'#bdedfa');
+  }
+  j.oval(-70, 17, 4, 34, '#ffedbc40');
+}
+
 export function banner(j: Journey, w: number, t: number) {
   const period = plan.block / plan.speed;
   const n = Math.floor(t / period);
@@ -441,8 +456,7 @@ export function banner(j: Journey, w: number, t: number) {
   const c = j.c;
   c.save();
   c.translate(w + 110 - (w + 640) * p, 151 + 19 * Math.sin(t * 0.38));
-  j.cutout('county', plan.county[5], 0, 48, 150);
-  j.oval(-70, 17, 4, 34, '#ffedbc40');
+  biplane(j);
   const flutter = (u: number) =>
     5 * Math.sin(t * 3.6 + u * 0.035) + 6 * Math.sin(t * 1.5 + u * 0.013);
   j.path('#d9be94', 1, 63, 5, 122, flutter(0) - 18, 122, flutter(0) + 18, 63, 5);

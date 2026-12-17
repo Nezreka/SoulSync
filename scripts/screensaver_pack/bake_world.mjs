@@ -86,7 +86,7 @@ for (const f of ['journey.ts', 'city-life.ts', 'expeditions.ts', 'holidays.ts', 
   // Parallax is a camera transform. Baking each tile as a viewport would
   // shear the square and docks at every seam.
   if (f === 'city-seasons.ts') text = text.replace('0.46 * offset','offset').replace('0.79 * offset','offset').replace(/return at \+ \(tree.*;/, 'return at;');
-  if (f === 'city-life.ts') text = text.replace(/const drift = 175.*;/, 'const drift = 0;');
+  if (f === 'city-life.ts') text = text.replace('bird(j, 0, 0, t * 9 + n * 1.2, 53, true);','').replace(/const drift = 175.*;/, 'const drift = 0;');
   if (f === 'journey.ts') text = text.replace(/const origin = w \/ 2 \+ \(edge.*;/,'const origin = edge - block/2;').replace(/const distance = .*origin.*;/,'const distance = 0;');
   for (const [from, to] of patches[f] ?? []) {
     const n = text.split(from).length - 1;
@@ -155,18 +155,50 @@ for (const [li, lane] of plan.lanes.entries()) {
     }
   }
 }
-for (let i=0;i<6;i++) for(let frame=0;frame<8;frame++)
+for (let i=0;i<16;i++) for(let frame=0;frame<8;frame++)
   cuts.push({key:'walk-'+i+'-'+frame, i,frame});
+for (let frame=0;frame<8;frame++) {
+  for (const room of ['door','garage']) cuts.push({key:room+'-'+frame,room,frame});
+  cuts.push({key:'bike-'+frame,frame,bike:true});
+  for(const gull of [false,true]) cuts.push({key:(gull?'gull-':'goose-')+frame,frame,bird:true,gull});
+}
+cuts.push({key:'aviator',pilot:true},{key:'jet',jet:true});
+cuts.push({key:'letterboard',board:true});
 for (const cut of cuts) {
   const {url,ax,ay} = await page.evaluate(cut => {
     const {plan, journey} = window.SS;
     const canvas = document.createElement('canvas');
-    canvas.width = cut.name ? 900 : 64;
-    canvas.height = cut.name ? 300 : 72;
+    canvas.width = cut.jet ? 620 : cut.pilot ? 160 : cut.name ? 900 : cut.board ? 218 : 80;
+    canvas.height = cut.pilot ? 120 : cut.name ? 300 : cut.board ? 26 : 80;
     const ax = canvas.width/2, ay = canvas.height - (cut.name ? 76 : 6);
     const c = canvas.getContext('2d');
     const j = new journey.Journey(c,window.J.art,7);
-    if (cut.name) {
+    if (cut.room) {
+      const door = cut.room === 'door';
+      canvas.width = door ? 26 : 98;
+      canvas.height = 96;
+      c.translate(door ? -530 : -227,96 - 568*1440/2172);
+      c.drawImage(j.art.get('homes.png'),0,0,1440,480);
+      c.scale(1440/640,1440/640);
+      j.homeLife(0,cut.frame/7);
+    } else if (cut.pilot) {
+      c.translate(ax,ay-48);
+      window.SS.life.biplane(j);
+    } else if (cut.jet) {
+      c.translate(ax,40);
+      const trail=c.createLinearGradient(26,0,288,0);
+      trail.addColorStop(0,'#fff4df80');
+      trail.addColorStop(1,'#ffffff00');
+      for(const dy of [2,7]) j.path(trail,0,24,dy,288,dy-7,288,dy+3);
+      const rect=plan.skyTraffic[0];
+      j.cutout('parks',rect,0,59*rect[3]/rect[2],118);
+    } else if (cut.board) {
+      c.drawImage(j.art.get('palace.png'),810,458,13,26,0,0,218,26);
+    } else if (cut.bike) {
+      j.cyclist(ax,ay,cut.frame*Math.PI/4);
+    } else if (cut.bird) {
+      window.SS.seasons.bird(j,ax,40,cut.frame,cut.gull?53:38,cut.gull);
+    } else if (cut.name) {
       window.lane = plan.lanes[cut.li];
       window.vehicle = { sheet:cut.name,index:cut.index,rect:plan[cut.name][cut.index],scale:plan.sizes[cut.name][cut.index] };
       j.holiday = cut.winter ? 'christmas' : null;
@@ -198,6 +230,7 @@ for (let k = 0; k < tiles; k++) {
       const district = i => S.journey.district(i, holiday);
       const vents = [];
       j.person = () => {};
+      j.homeLife = () => {};
       j.chimney = (x, y, key, size = 1) => {
         const m = c.getTransform();
         const u = m.a*x + m.e;

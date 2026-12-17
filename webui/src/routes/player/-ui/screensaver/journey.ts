@@ -113,6 +113,8 @@ export function district(i: number, h: HolidayId | null = null) {
 }
 
 // Street furniture and moving reflections share the actual bulb position.
+const facadeFeet: Record<string,number> = {palace:633,shops:699,corner:701,homes:568,estate:595,porches:625};
+
 export function streetLamp(k: number, h: HolidayId | null = null) {
   const offset = mod(k * 360, spacing);
   const zone = district(Math.floor((k * 360) / spacing), h);
@@ -121,10 +123,12 @@ export function streetLamp(k: number, h: HolidayId | null = null) {
   const kind =
     zone === 'highway' && offset < block ? 2 : zone === 'neighborhood' || zone === 'valley' ? 1 : 0;
   const scale = [0.209, 0.255, 0.48][kind];
+  const shift = !h && zone === 'downtown' && offset === 1080 ? 100 : 0;
   return {
     kind,
     scale,
-    bulb: k * 360 + 22 + [0, 195, 245][kind] * scale,
+    shift,
+    bulb: k * 360 + 22 + shift + [0, 195, 245][kind] * scale,
     top: 957 - [710, 665, 809][kind] * scale,
   };
 }
@@ -494,6 +498,76 @@ export class Journey {
     }
     c.restore();
   }
+  // Measured on the uncropped homes plate, using the same transform as the glass.
+  private homeLife(key: number, preview?: number) {
+    const c = this.c, t = this.time;
+    c.save();
+    c.scale(640 / 880, 640 / 880);
+    const peek = preview ?? ease((4 - Math.abs(mod(t + key, 23) - 11)) / 1.25);
+    if (peek > 0) {
+      c.save();
+      c.beginPath(); c.rect(324, 176, 15, 41); c.clip();
+      this.box(324, 176, 15, 41, this.wash(176,217,'#ffdfa1','#bb7148'));
+      const x = 322 + peek * 9;
+      this.oval(x, 212, 7, 16, '#395368');
+      this.oval(x, 192 + Math.sin(t*3), 4, 5, '#c58964');
+      this.oval(x-1,189 + Math.sin(t*3),4.6,3.6,'#382535');
+      this.oval(x+2,192 + Math.sin(t*3),0.6,0.8,'#241732');
+      this.box(324,176,15*(1-peek*.72),41,'#653a2d');
+      c.restore();
+    }
+    const lift = preview ?? ease((9 - Math.abs(mod(t + key * 3, 37) - 18)) / 4);
+    if (lift > 0) {
+      c.save();
+      c.beginPath(); c.rect(139,229-40*lift,59,40*lift); c.clip();
+      this.box(139,189,59,40,this.wash(189,229,'#291e36','#754361','#30263a'));
+      this.glow(172,202,29,'#ffaf6366');
+      this.box(146,197,13,21,'#211b28');
+      for (const y of [202,211]) this.oval(152,y,4,4,'#514353');
+      this.box(161,213,33,13,'#87444a');
+      for (const x of [169,184]) {
+        const y = 206 + Math.sin(t*3+x);
+        this.oval(x,217,6,8,x===169?'#385276':'#c38845');
+        this.oval(x,y,4,5,'#cb8968');
+        this.oval(x-1,y-3,4.5,3,'#2b1a28');
+        this.path('#242032',3,x-3,220,x-5,227,x,227);
+        this.path('#242032',3,x+3,220,x+4,227,x+7,227);
+      }
+      this.box(139,229-40*lift,59,1.5,'#ab8980');
+      c.restore();
+    }
+    c.restore();
+  }
+
+  cyclist(x: number, y: number, phase: number) {
+    const c = this.c;
+    c.save(); c.translate(x,y);
+    c.lineCap='round';
+    this.oval(0,0,30,2,'#15112566');
+    for(const u of [-17,17]) {
+      c.beginPath(); c.arc(u,-11,10,0,Math.PI*2);
+      c.strokeStyle='#201e32'; c.lineWidth=2; c.stroke();
+      for(let k=0;k<8;k++){
+        const a=k*Math.PI/4+phase*1.9;
+        this.path('#c1c7cc99',.7,u,-11,u+10*Math.cos(a),-11+10*Math.sin(a));
+      }
+    }
+    this.path('#cb7652',2,-17,-11,-7,-26,0,-11,-17,-11,-7,-24,11,-24,0,-11);
+    this.path('#49435c',2,17,-11,10,-31,15,-32);
+    const bob = Math.sin(phase*2);
+    for (const side of [-1,1]) {
+      const px=5*Math.cos(phase)*side, py=-11+5*Math.sin(phase)*side;
+      this.path(side===1?'#39354b':'#25243a',4,-7,-27,px+3,-21+side*bob,px,py);
+      this.path('#d8c4ac',2,px-1,py,px+4,py);
+    }
+    this.path('#355971',10,-7,-30,2,-43+bob);
+    this.path('#477899',4,2,-42+bob,6,-33,14,-32);
+    this.oval(5,-50+bob,5,6,'#dfaa84');
+    this.oval(4,-53+bob,7,4,'#f7bd54');
+    this.path('#39374a',2,5,-51+bob,11,-51+bob);
+    c.restore();
+  }
+
   person(x: number, y: number, i: number, speed = 25) {
     const c = this.c;
     c.save();
@@ -548,6 +622,22 @@ export class Journey {
     this.oval(-2, y - 39, 3, 4, hair);
     if (hash(i + 40) > 0.6) this.oval(-5, y - 37, 3, 5, hair);
     this.oval(4, y - 40, 0.65, 0.72, ink);
+    const look = mod(i, 7);
+    if (look === 0) {
+      this.oval(0,y-44,6,3.8,'#d39650');
+      this.path('#6b3c38',1.8,-6,y-43,9,y-43);
+    } else if (look === 1) {
+      this.oval(-4,y-45,3.8,3.7,hair);
+      this.path('#edb568',1,-6,y-42,-3,y-44);
+    } else if (look === 2) {
+      this.path('#251e34',1.5,0,y-40,6,y-40);
+      this.oval(4,y-40,1.6,1.5,'#383751');
+    } else if (look === 3) {
+      this.path('#dbbc8b',2,-4,y-34,4,y-34,3,y-26);
+    } else if (look === 4) {
+      this.oval(0,y-44,5.4,4.4,coat);
+      this.oval(0,y-49,2.1,2.1,'#ebdfb7');
+    }
     if (hash(i + 7) > 0.6) {
       this.path('#382736', 6, -5, y - 29, -6, y - 21);
       this.path('#ac6e50', 3, -6, y - 28, -7, y - 22);
@@ -933,6 +1023,8 @@ export class Journey {
         if (u >= -70 && u <= w + 70) drawSecret(this, secret.kind, u, t);
       }
     }
+    const bike = mod(t*83, 5400) - 100;
+    if (bike < w + 50) this.cyclist(bike,969,t*4.3);
     neighbors(this, w, t, weather === 'rain' || weather === 'snow');
     this.probe?.mark('neighbors');
     const target = streetFind(w, t, this.seed, this.holiday);
@@ -974,7 +1066,20 @@ export class Journey {
         )
           ? strip.alternate
           : undefined;
-        this.facade(alternate ?? asset, x, bottom, width, i * spacing + left, this.time);
+        const name = alternate ?? asset;
+        // Last continuous opaque row in each 2172 x 724 source. Tuck four
+        // pixels under the pavement so sampling never reveals the back plate.
+        const foot = facadeFeet[name];
+        const base = !this.holiday && foot ? 951 + ((724 - foot) * width) / 2172 : bottom;
+        if (!this.holiday && foot) {
+          // The painted lawns and stoops have feathered edges. Extend their
+          // earth or paving underneath, leaving the bridge openings clear.
+          const lawn = strip.district === 'neighborhood';
+          const ground = lawn ? '#384133' : '#79616a';
+          this.box(Math.floor(x), 933, Math.ceil(x + width) - Math.floor(x), 16,
+            this.wash(933, 943, ground + '00', ground));
+        }
+        this.facade(name, x, base, width, i * spacing + left, this.time);
       }
     }
     c.globalAlpha = 1;
@@ -1021,6 +1126,19 @@ export class Journey {
         c.globalAlpha *= 1 - this.daylight;
         this.glow(u + w * 0.5, v + h * 0.6, Math.max(w, h) * 0.88, '#ffbf5a1e');
         c.globalAlpha = alpha * light;
+      }
+      if (name !== 'homes' && w >= 6 && i % 3 === 1) {
+        c.save();
+        c.beginPath(); c.rect(u,v,w,h); c.clip();
+        const open = ease((10-Math.abs(mod(t+key+i*11,39)-19))/3);
+        const sash = v+h*(.5-.28*open);
+        this.box(u,sash,w,.55,'#372839');
+        for (const sign of [-1,1]) {
+          const edge = sign===1 ? u : u+w;
+          const hem = edge+sign*w*(.22+.09*open*Math.sin(t*2.7+i));
+          this.path('#79384caa',0,edge,v,edge+sign*w*.29,v,hem,v+h*.65,edge+sign*w*.12,v+h,edge,v+h);
+        }
+        c.restore();
       }
       if (w < 10 || crossing <= 0 || crossing >= 1 || hash(key + i) < 0.4) return;
       c.save();
@@ -1144,6 +1262,21 @@ export class Journey {
     const rooms = Object.hasOwn(plan.rooms, name)
       ? plan.rooms[name as keyof typeof plan.rooms]
       : [];
+    if (name === 'homes' && !this.holiday) this.homeLife(key);
+    if (name === 'palace') {
+      c.save();
+      c.scale(640/880,640/880);
+      c.globalCompositeOperation='screen';
+      c.globalAlpha *= 1-this.daylight*.85;
+      for(let n=0;n<23;n++){
+        const a=wave(t*3.1-n*.94);
+        this.glow(300+n*7.9,201,4+a*3,'#ffb93a99');
+      }
+      this.glow(387,120,65,'#ff76312e');
+      c.globalAlpha *= 0.68 + 0.25*wave(t*2) - (mod(t,31)<.12?.33:0);
+      for(const u of [612,643,672]) this.glow(u,188,31,'#ef42fe60');
+      c.restore();
+    }
     this.windows(img, name, rooms, key, img.width / plan.referenceWidth);
     // Evergreen swags follow the actual window frames, even when the
     // lights inside the room are switched off.
@@ -1636,6 +1769,20 @@ export class Journey {
         this.wash(640, 952, '#97b1c9', '#50799a', '#21395a'),
       );
       c.globalAlpha = 1;
+    }
+    // A low tidal shelf behind both crossings breaks up the straight horizon.
+    for (let n=0;n<18;n++){
+      const u=x-480+n*310;
+      if (u>w+380 || u < -380) continue;
+      const hill=11+hash(n+52)*25;
+      this.path(this.wash(640,686,'#423f5c','#514d6a00'),0,
+        u-330,640,u+330,640,u+215,649,u+93,649+hill*.48,u,643+hill,
+        u-86,649+hill*.35,u-177,650);
+      for(let k=0;k<8;k++){
+        const lamp=u+hash(n*12+k)*200-100;
+        this.oval(lamp,646+hash(k)*4,1.7,1,'#ffe8b077');
+        this.oval(lamp+Math.sin(t+k)*2,666+hill,3+wave(t+n+k)*6,.9,'#ffe1a544');
+      }
     }
     // Ripples get broader and faster toward the deck. Their motion is
     // independent of the foreground scroll, so the waves travel past the shore.
@@ -2579,6 +2726,9 @@ export class Journey {
           const y = 1080 - lane.groundOffset;
           c.save();
           c.translate(x, y);
+          const roll = Math.sin((x + t*plan.speed)*.048);
+          c.translate(0, -.65 * roll * roll);
+          c.rotate(.003 * roll);
           c.scale(-dir, 1);
           this.oval(0, -2, (width + extension) * 0.5, 6, '#09061699');
           c.translate(-extension / 2, 0);
@@ -2630,7 +2780,7 @@ export class Journey {
           beam.addColorStop(0, '#ffe5a774');
           beam.addColorStop(1, '#ffdf9800');
           this.path(beam, 0, hx, hy - 2, hx - reach, hy * 0.67, hx - reach, 1, hx, hy + 3);
-          this.glow(hx, hy, 33, '#ffeab899');
+          this.glow(hx, hy, 33 + 2*roll, '#ffeab899');
           this.oval(hx, hy, 3, 3, '#fff5d3');
           this.glow(width * 0.46 + extension, -20, 21, '#ff414691');
           c.restore();
@@ -2703,7 +2853,7 @@ export class Journey {
     for (let k = Math.floor(s / 360) - 1; k * 360 - s < w; k++) {
       const x = k * 360 - s + 22,
         d = district(Math.floor((k * 360) / spacing), this.holiday);
-      if (d === 'downtown' && mod(k * 360, spacing) < block) {
+      if ((d === 'downtown' || d === 'neighborhood') && mod(k * 360, spacing) < block) {
         if (this.weather === 'rain')
           this.wetReflection(x + 175, ['#ff639c', '#74ccff', '#ffb451'][mod(k, 3)]);
         const extent = mod(k, 18) === 3 ? 112 : 210;
@@ -2714,17 +2864,18 @@ export class Journey {
         this.c.translate(x + 39 + offset, 0);
         if (walk >= extent) this.c.scale(-1, 1);
         this.person(0, 962, k + this.seed, pace);
-        if (hash(k + 22) > 0.66) this.person(-24, 964, k + this.seed + 4, pace);
+        if (mod(k,3) !== 1) this.person(-27, 965, k + this.seed + 97, pace);
+        if (d === 'downtown' && mod(k,2) === 0) this.person(45, 959, k + this.seed + 173, pace);
         this.c.restore();
         const prop = ['sp-hotdog', 'sp-hydrant', 'sp-mailbox', 'sp-newsstand'][mod(k, 4)];
-        if (k % 3 === 0) this.stamp(prop, x + 148, 965, [74, 21, 28, 68][mod(k, 4)]);
+        if (d === 'downtown' && k % 3 === 0) this.stamp(prop, x + 148, 965, [74, 21, 28, 68][mod(k, 4)]);
       }
       const lamp = streetLamp(k, this.holiday);
       if (!lamp) continue;
       const { kind, scale, top, bulb } = lamp;
       const rect = plan.lamps[kind];
       const b = bulb - s;
-      this.cutout('lamps', rect, x + [0, 100, 128][kind] * scale, 957, rect[2] * scale);
+      this.cutout('lamps', rect, x + lamp.shift + [0, 100, 128][kind] * scale, 957, rect[2] * scale);
       if (this.holiday) trim(this, this.holiday, x, top, k);
       this.c.save();
       this.c.globalAlpha *= lampPower(this.time, k, this.seed) * (1 - this.daylight);
