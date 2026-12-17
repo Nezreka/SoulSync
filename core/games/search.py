@@ -73,7 +73,12 @@ _NON_GAME_MEDIA_RE = re.compile(
     r"\b(?:2160p|1080p|720p|480p|WEB-DL|WEBRip|BluRay|BDRip|BRRip|HDRip|HDTV|DVDRip|"
     r"x264|x265|H\.?264|H\.?265|HEVC|REMUX|AMZN|NF|DSNP|HMAX|PCOK|ATVP)\b|"
     r"\b(?:OST|Original\s+Soundtrack|Soundtrack|FLAC|320kbps|V0|MP3|Audiobook|EPUB|PDF|CBR|CBZ)\b|"
-    r"\.(?:mkv|mp4|avi|mov|m4v|flac|mp3|ogg|wav|m4a|epub|pdf|cbr|cbz)\b)"
+    r"\.(?:mkv|mp4|avi|mov|m4v|flac|mp3|ogg|wav|m4a|epub|pdf|cbr|cbz)\b|"
+    # game music rips share a game's exact name and console tag: VGMPP / hcs64
+    # packs, "[MUSIC RIPS ONLY_NOT ROMS]", "Nintendo Music (Tracks)", "[Nintendo AFC]"
+    # (Twilight Princess, Wind Waker, SSX 3 and RE4 were grabbed as games)
+    r"\b(?:VGMPP|VGM|hcs64|BGM|music[\s_-]*rips?|not[\s_-]*roms|nintendo[\s_-]*music|"
+    r"sound[\s_-]*tracks?|game[\s_-]*music)\b|\(tracks\)|\b(?:nintendo|ea)?[\s_-]*afc\])"
 )
 
 # Platform fingerprints used to reject releases explicitly tagged for a DIFFERENT
