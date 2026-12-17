@@ -1,6 +1,6 @@
 # soulsync 3.7.4: `dev` → `main`
 
-**games, played from your server. a soul city screensaver with seasons and holidays, hero previews on the tv home, a smarter converter with 4k hevc, a live tv guide that keeps up, sides you don't use that don't load, one activity view, chat on react, translations and a big pile of fixes.** soulsync gets a third side: a games library with dat-verified roms, search and downloads, and games that stream from the server to a browser or tv with a controller, co-op, handoff and spectating, while game mode moves background work out of the way. the player gets a screensaver city that changes with the seasons, previews that play when you rest on a title, quality badges and hevc up to 4k. #2632 to #2807 are in.
+**games, played from your server. a soul city screensaver with seasons and holidays, hero previews on the tv home, a smarter converter with 4k hevc, a live tv guide that keeps up, sides you don't use that don't load, one activity view, chat on react, translations and a big pile of fixes.** soulsync gets a third side: a games library with dat-verified roms, search and downloads, and games that stream from the server to a browser or tv with a controller, co-op, handoff and spectating, while game mode moves background work out of the way. the player gets a screensaver city that changes with the seasons, previews that play when you rest on a title, quality badges and hevc up to 4k. #2632 to #2830 are in.
 
 ## games
 
@@ -13,6 +13,10 @@
 - **your collection where it sits.** a batocera or romm folder is indexed in place, read only, zips and 7z included (#2738 to #2742), and gamelist.xml or the romm api bring in metadata you already have, with source priority and field locks (#2776 to #2781). the index is a job with progress, pause, resume and a per-console report, and a mount that's down never forgets games (#2766 to #2775).
 - **the rest.** bios uploads and checks, cores installed several at once (#2746), ds firmware optional (#2731), scans read roms and not artwork or manuals (#2733, #2734, #2741), read only mounts say so (#2743), synology metadata skipped (#2744, #2745), the games db lives in the docker data volume (#2708), saves and the games database ride along with backups, stuck downloads move on, and the bell says when a game download lands or fails. search no longer turns down a release tagged with its console ("halo" read as "alo", "ps2" as a sequel), game music rips (vgmpp, hcs64, "music rips only") are never taken for the game, and game boy checks against its own catalog, not the gba one.
 
+- **downloads that stop when they should.** a wish gets 8 tries and never grabs the same release twice, a verified game closes its wish once, a file that turns out to be another version is deleted and blocked instead of filed, pc releases are never taken for a console, a failed download cleans up its own files and an emergency stop pauses everything if 30 grabs start in 10 minutes. a wish attempts tab says why a wish stopped and resets it.
+- **updates and dlc for ps3 and xbox 360 (#2812).** an add-on is read from its own header, kept once and linked into each profile, saves are never linked or touched, and a launch waits at most 20 s for an install. thanks codex.
+- **a cleaner games home.** systems you own as compact rows with their logo and the empty ones folded away, recently imported grouped one card per game with its discs and versions, art for every card (sims 2 and the zelda combo disc too), counts on the games sidebar and a downloads list that pages.
+
 ## the player
 
 - **soul city.** a screensaver for the player and the tv apps with three scenes: soul city, sea and voyage. the city is a six district drive with traffic, a harbour, a steam railway, wildlife, room lights, local daylight and weather, real moon phases and continue watching billboards. it follows the season (snow, autumn leaves) and holidays run two weeks with the day in the middle: christmas dec 18 to 28 around a riverside toy mill and tree farm, new year fireworks dec 29 to jan 4, plus halloween and thanksgiving. the tv apps get it as a baked pack that the docker image ships, and a tv holding an older pack swaps to the new one cleanly instead of mixing old map and new art.
@@ -21,6 +25,9 @@
 - **quality badges** with the controls: resolution, hdr, sound and direct or converted, readable over a bright picture.
 - **a smarter converter.** a device that decodes hevc gets hevc when the gpu can make it, up to 4k, with hdr10 and hlg kept on an hdr screen. auto quality gets a 2160p rung, and a 4k conversion that can't keep up is remembered for 14 days so the next one starts at 1080p. on a gtx 1080 a 4k60 av1 file converts to 4k hevc at 1.6x. copied ac3 and eac3 beside a converted picture start again on ffmpeg 8, and a gpu that can't decode a stream decodes on the cpu and keeps the gpu encoding, at the same resolution, and remembers that across restarts instead of converting the next one in software at 1080p.
 - **a video that ends with nothing next goes back to its page**, your games' continue playing row sits under continue watching when you played in the last 2 weeks, and your ratings moved to the bottom of the sidebar.
+
+- **pictures made for each card (#2819).** continue watching shows the episode's own still, a movie its backdrop, live tv the episode on now, and a poster that's the only picture shows whole over a blur of itself instead of cropped. web now, the tv apps in their next release.
+- **the player starts fast on a big library (#2816).** big reads come back in one step, each catalog builds once with the last copy served meanwhile and kept on disk across a restart, and heavy pages can only use half the request slots so login and status always answer. on a 56k episode library the catalog went from 455 s to 6.6 s under load.
 
 ## live tv
 
@@ -34,6 +41,8 @@
 - **one activity view (#2769).** running jobs and recent history from every job system (games, automations, repair, downloads, scans, video jobs, overlays, backups) in a drawer from any page.
 - **chat moved to react**, all of it: rooms, dms, the arcade, the jukebox, watch together, shares and polls. chat.js went from 11,645 lines to 2,188.
 - **translations.** i18next with language packs you can drop in, a language picker in appearance, and russian to start. thanks @fenihx (#2386).
+
+- **the player's styles always load (#2817)**, sidebar counts are readable in every colour scheme (#2822), and requests that need you turn the badge amber with a band on the dashboard (#2821).
 
 ## music and library
 
@@ -49,12 +58,23 @@
 - **one interactive search (#2751)** wherever it opens, a pasted link's track first, and wishlist picks show the wanted length. a failed task retries inside its batch and quarantine plays stay out of stats. thanks @nick2000713 (#2704).
 - **music fixes.** a reorganize keeps an undated release's tagged year (#2676), zfs no longer resets repair findings (#2677), a deleted plex copy isn't mapped (#2678), settings section titles stand out (#2684), wishlist runs by release type (#2685, #2686), clear finished folders ignores @eaDir and friends (#2687), a big wishlist loads (#2689, #2690, #2705 to #2707), each scan kind keeps when it last finished (#2721), a refused upgrade steps aside (#2725), an empty playlist suggests from what you play (#2726), clean profiles hear clean previews (#2752), hearts on unowned songs show and undo (#2753, #2754), netease outside china is a miss (#2756), a performance name counts as the artist (#2757), spaced titles search (#2758), broken replaygain isn't kept (#2759), a missing artist photo shows what it would apply (#2760), "ost" in a title isn't a soundtrack (#2785), re-tag findings can use the file tags (#2794), youtube file search shows plain videos (#2795), the server playlist compare scroll stops fighting itself (#2806), and a batch window shows its own songs (#2782).
 
+- **files renamed outside soulsync.** a file whose name lost a separator is found again instead of marked dead, a dead record with one live twin folds into it with its plays and ratings, song analysis only rests when a library folder is gone, and re-tag and file tags differ can't undo each other.
+- **a music folder you removed on purpose (#2827)** can be written off after a preview, from settings or tools, and a drive that only went offline never is.
+- **the wishlist page loads (#2649).** 50 albums went from 8 MB and 11 s to 287 KB and 1.3 s, and the page draws its first page at once instead of waiting a minute.
+- **edition names and $media.** more edition patterns group together (#2809), and $media names the format per disc, gone on a single disc (#2810, thanks @DCFrost). listenbrainz takes plays again when an artist carried a wishlist stand-in id (#2818, thanks @fuzzcrash).
+
 ## video and audiobooks
 
 - **each library its own view and scans (#2655)**, rename one library's files with a preview and move one copy of a movie (#2656, #2660), and the wishlist says which library a title goes to and why (#2657).
 - **packs.** a whole pack matched or placed at once (#2755), complete and integrale make a series pack (#2747, #2750), a pack ranks over single episodes (#2748), a pack grabbed after cancelling its episodes is listed (#2749), absolute numbers only for anime packs (#2763, #2764), and a torrent that can't be hardlinked says so.
 - **video fixes.** one file is one movie card (#2642, #2661), the plex recycle bin is never a show (#2643), a wish already at cutoff comes off (#2644), a deleted title is found again and a lumped anime season splits (#2645), a dead tmdb id is flagged (#2662), a moved copy stops counting (#2663), imports keep the file's own quality tag (#2658, #2659), the movie get panel says where it stands (#2720) and stays in sync with the wishlist (thanks @KumarPriyam123, #2724), i have this can locate a file in place (#2793), and daily shows search by date (#2797).
 - **audiobooks.** readmeabook requests say so, an approved book is searched right away, a cancel there is taken back here, and admins see every profile's wanted books (#2632 to #2637, #2640, #2641, #2648). an imported m4b carries its audible asin (#2647), and search has a language filter.
+
+- **video fixes (#2823 to #2826, #2828).** a [group] tag no longer joins an anime title, a torrent whose folder differs from its name imports, seeding torrents are removed at their goal even after clear finished or a client hiccup, and a movie named with its full title matches $title. movie editions survive scan and rename (#2811, thanks @musaaak).
+
+## native installs (proxmox and the like)
+
+- **all your data in one folder.** the video, audiobook and games databases, profile pictures, playlist covers and game saves now live next to the music database (DATABASE_PATH) instead of inside the app folder an update replaces. on start soulsync copies old files over, checks them and keeps the originals as .migrated, never overwrites a different copy, and refuses to start a side on an empty database when the real one is still where it was. docker keeps its volume layout. back up /opt/soulsync/database before updating from 3.7.3 or older.
 
 ## contributors and big libraries
 
