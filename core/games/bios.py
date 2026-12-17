@@ -81,12 +81,12 @@ class SystemBiosSpec:
 # Expected BIOS filenames and verified MD5 hashes (documentation ONLY — never content).
 SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
     "ps3": SystemBiosSpec("ps3", "ps3", (
-        BiosFileSpec("PS3UPDAT.PUP", "PS3 system software (header and size checked)", ""),
+        BiosFileSpec("PS3UPDAT.PUP", "PS3 system software update file, 100 to 512 MB. RPCS3 installs it on first launch. Checked by its SCEUF header and size", ""),
     ), core_dir="rpcs3"),
     "xbox": SystemBiosSpec("xbox", "xbox", (
-        BiosFileSpec("mcpx_1.0.bin", "MCPX boot ROM (512 bytes)", ""),
-        BiosFileSpec("Complex_4627v1.03.bin", "Xbox flash ROM (256 KiB or 1 MiB)", ""),
-        BiosFileSpec("xbox_hdd.qcow2", "Optional initial hard disk image", "", required=False),
+        BiosFileSpec("mcpx_1.0.bin", "MCPX 1.0 boot ROM dumped from your Xbox, exactly 512 bytes. Checked by size", ""),
+        BiosFileSpec("Complex_4627v1.03.bin", "Xbox flash ROM (the BIOS), 256 KiB or 1 MiB. Checked by size", ""),
+        BiosFileSpec("xbox_hdd.qcow2", "Optional xemu hard disk image to start from. It is copied once, then your saves live in the copy", "", required=False),
     ), core_dir="xemu"),
     "psx": SystemBiosSpec(
         system_code="psx",

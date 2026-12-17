@@ -67,7 +67,11 @@ export interface GameGetTarget {
 const DISC_SYSTEMS = new Set([
   'psx',
   'ps2',
+  'ps3',
   'psp',
+  'xbox',
+  'xbox360',
+  'x360',
   'gamecube',
   'gc',
   'dreamcast',

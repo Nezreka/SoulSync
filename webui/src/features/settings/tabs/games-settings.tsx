@@ -1703,7 +1703,11 @@ function GameHostCard() {
         ) : !host ? (
           'Checking for the game host…'
         ) : ready ? (
-          'Ready: games play on this server.'
+          host.vulkan === false ? (
+            "Ready: games play on this server. It has no Vulkan, so Xbox 360 games can't start and PS3 and Xbox games draw through OpenGL."
+          ) : (
+            'Ready: games play on this server.'
+          )
         ) : host.installed && host.outdated ? (
           host.installed_fingerprint ? (
             'This game host was built for another version of SoulSync. Update it so the two match.'
@@ -1840,6 +1844,13 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
               Scanning: <code>{snap.setup.folders.bios_folder}</code>
             </div>
           ) : null}
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            PS3 (RPCS3) needs <code>PS3UPDAT.PUP</code>, the PS3 system software update file.
+            Original Xbox (xemu) needs <code>mcpx_1.0.bin</code> (512 bytes) and{' '}
+            <code>Complex_4627v1.03.bin</code> (256 KiB or 1 MiB); an <code>xbox_hdd.qcow2</code> is
+            optional. These are checked by name, size and header, not by hash, so they show no MD5.
+            Xbox 360 (Xenia Edge) needs no BIOS.
+          </div>
 
           <div
             className={`${biosStyles.dropzone} ${dragging ? biosStyles.dropzoneActive : ''} ${
@@ -1889,8 +1900,8 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                   : 'Set your BIOS root folder under Library → Folders → Games first'}
             </span>
             <span className={biosStyles.dropHint}>
-              Verified PS1, PS2, Dreamcast, Saturn, Sega CD, DS, GBA &amp; PC Engine dumps are filed
-              automatically into the right subfolder.
+              Verified PS1, PS2, PS3, Xbox, Dreamcast, Saturn, Sega CD, DS, GBA &amp; PC Engine
+              dumps are filed automatically into the right subfolder.
             </span>
           </div>
 
@@ -1975,18 +1986,20 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                               <code>{f.actual_md5}</code>)
                             </span>
                           ) : null}
-                          <div className={biosStyles.hashRow}>
-                            <button
-                              type="button"
-                              className={biosStyles.hashBtn}
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(f.expected_md5);
-                                window.showToast?.('Expected MD5 copied', 'success');
-                              }}
-                            >
-                              MD5 {f.expected_md5}
-                            </button>
-                          </div>
+                          {f.expected_md5 ? (
+                            <div className={biosStyles.hashRow}>
+                              <button
+                                type="button"
+                                className={biosStyles.hashBtn}
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(f.expected_md5);
+                                  window.showToast?.('Expected MD5 copied', 'success');
+                                }}
+                              >
+                                MD5 {f.expected_md5}
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
                       ))}
                     </div>
@@ -2207,11 +2220,19 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                         </div>
 
                         {core.notes ? <p className={biosStyles.coreNote}>{core.notes}</p> : null}
+                        {core.vulkan && core.host_vulkan === false ? (
+                          <p className={biosStyles.coreNote} role="note">
+                            {core.vulkan === 'required'
+                              ? "This server's game host has no Vulkan, so this core can't start yet. Install or update the game host above on a server with a Vulkan GPU driver."
+                              : "This server's game host has no Vulkan, so this core draws through OpenGL. Vulkan is faster."}
+                          </p>
+                        ) : null}
 
                         <div className={biosStyles.coreFooter}>
                           {core.version_hash ? (
                             <span className={biosStyles.mono}>
                               sha256 {core.version_hash.slice(0, 10)}
+                              {core.size_bytes ? ` · ${formatBytes(core.size_bytes)}` : ''}
                             </span>
                           ) : (
                             <span className={biosStyles.mono}>libretro buildbot</span>

@@ -74,7 +74,10 @@ const DEFAULT_SYSTEMS: Array<{ code: string; name: string }> = [
   { code: 'segacd', name: 'Sega CD' },
   { code: 'psx', name: 'Sony PlayStation' },
   { code: 'ps2', name: 'Sony PlayStation 2' },
+  { code: 'ps3', name: 'Sony PlayStation 3' },
   { code: 'psp', name: 'PlayStation Portable' },
+  { code: 'xbox', name: 'Microsoft Xbox' },
+  { code: 'xbox360', name: 'Microsoft Xbox 360' },
 ];
 
 function RefreshIcon() {

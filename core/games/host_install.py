@@ -73,7 +73,7 @@ def supported() -> bool:
 
 
 def status() -> dict[str, Any]:
-    from core.games.emu_host import resolve_emu_host_binary
+    from core.games.emu_host import host_vulkan_cached, resolve_emu_host_binary
 
     binary = resolve_emu_host_binary()
     fp = source_fingerprint()
@@ -90,6 +90,8 @@ def status() -> dict[str, Any]:
         # card said Ready over a host without 3D and nothing could replace it
         "outdated": binary is not None and installed_fp != fp,
         "can_install": supported(),
+        # PS3 / Xbox / Xbox 360 cores draw through Vulkan (Xbox 360 only can)
+        "vulkan": host_vulkan_cached() if binary is not None else False,
         "download_url": asset_urls(fp)[0],
     }
 

@@ -856,6 +856,17 @@ describe('games routes', () => {
     expect(screen.getByRole('link', { name: 'Super Nintendo' }).getAttribute('href')).toBe(
       '/games/snes',
     );
+    // every console is on the grid: the PS3 and both Xboxes too, each with its own logo
+    for (const [label, code] of [
+      ['PlayStation 3', 'ps3'],
+      ['Xbox', 'xbox'],
+      ['Xbox 360', 'xbox360'],
+      ['PSP', 'psp'],
+    ]) {
+      const tile = screen.getByRole('link', { name: label });
+      expect(tile.getAttribute('href')).toBe(`/games/${code}`);
+      expect(tile.querySelector('img')?.getAttribute('src')).toContain(`/consoles/${code}.svg`);
+    }
     unmount();
 
     renderGamesRoute(['/games/snes']);

@@ -109,7 +109,10 @@ const SUPPORTED_CONSOLES: Array<{ code: string; label: string }> = [
   { code: 'saturn', label: 'Saturn' },
   { code: 'psx', label: 'PS1' },
   { code: 'ps2', label: 'PS2' },
+  { code: 'ps3', label: 'PS3' },
   { code: 'psp', label: 'PSP' },
+  { code: 'xbox', label: 'Xbox' },
+  { code: 'xbox360', label: 'Xbox 360' },
 ];
 
 const REGION_PRESETS = [

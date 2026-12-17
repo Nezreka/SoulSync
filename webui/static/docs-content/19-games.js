@@ -15,6 +15,10 @@ Install the matching core in Games settings. Use your own loose firmware files i
 
 These systems need a fast server CPU and GPU. Start at 720p. Use in-game saves before exiting. Instant Resume is unavailable. Only games matched to library entries can launch.
 
+Otherwise they're consoles like any other: **Browse by console** on Search and the console pages list them, Search, the Wishlist and the Watchlist find their games (Prowlarr's PS3, Xbox and Xbox 360 categories included), their Redump catalogs sync like the rest, and folders named \`ps3\`, \`xbox\`, \`xbox360\` (Batocera and RomM names, \`x360\`, \`rpcs3\`, \`xemu\`, \`xenia\`) are recognised when you index a collection.
+
+**Settings → Emulation & BIOS** lists RPCS3, xemu and Xenia Edge with Download, Update and Remove like every core, and their size once installed. When this server's game host has no Vulkan, Xenia Edge's card says it can't start yet and the RPCS3 and xemu cards say they'll draw through OpenGL; the Game host card says it too. The BIOS cards list \`PS3UPDAT.PUP\` and the Xbox files with what each one is. They're checked by name, size and header, so they show no MD5.
+
 ## The short version
 
 SoulSync's **Games** side works like music and video. A **catalog** (the No-Intro and Redump DATs) says which games exist and exactly what a good copy looks like. **Search**, the **Wishlist** and the **Watchlist** find what you're missing through Prowlarr (torrent and Usenet) and Soulseek. Every download is **checked against the catalog** before it is filed, so only real, intact copies reach your library. **Play** runs the game on your server and streams it, with your controller, to any player.

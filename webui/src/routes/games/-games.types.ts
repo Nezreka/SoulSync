@@ -483,6 +483,12 @@ export interface GamesCoreItem {
   version_hash: string | null;
   serialization_verified: boolean;
   installed_at: string | null;
+  /** the installed library's size on disk */
+  size_bytes?: number | null;
+  /** 'required': won't start without a Vulkan game host; 'preferred': OpenGL otherwise */
+  vulkan?: 'required' | 'preferred' | null;
+  /** whether this server's game host renders through Vulkan (null: the core doesn't care) */
+  host_vulkan?: boolean | null;
 }
 
 export interface GamesBiosFile {

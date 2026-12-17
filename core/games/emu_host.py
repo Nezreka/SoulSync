@@ -620,6 +620,25 @@ def host_has_vulkan() -> bool:
     return probe.returncode == 0 and "vulkan" in _host_renderers(probe.stdout)
 
 
+_VULKAN_CACHE: dict[tuple[str, float], bool] = {}
+
+
+def host_vulkan_cached() -> bool:
+    """host_has_vulkan, asked once per game host build: the cores list asks on
+    every load and the probe starts the host"""
+    binary = resolve_emu_host_binary()
+    if not binary:
+        return False
+    try:
+        key = (str(binary), binary.stat().st_mtime)
+    except OSError:
+        return False
+    if key not in _VULKAN_CACHE:
+        _VULKAN_CACHE.clear()
+        _VULKAN_CACHE[key] = host_has_vulkan()
+    return _VULKAN_CACHE[key]
+
+
 def _host_has_3d(first_line: str) -> bool:
     return bool(_host_renderers(first_line))
 

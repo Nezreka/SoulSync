@@ -630,6 +630,33 @@ def test_console_hub_route(client, tmp_path, monkeypatch):
     assert c.get("/api/games/console/unknown_xyz").status_code == 404
 
 
+def test_console_hub_knows_ps3_xbox_and_xbox360(client, tmp_path, monkeypatch):
+    c, lib = client
+    _complete_setup(c, tmp_path)
+    asked: list[int] = []
+
+    class _FakeIgdb:
+        enabled = True
+
+        def browse_platform(self, platform_id: int, *, limit: int = 36):
+            asked.append(platform_id)
+            return []
+
+    monkeypatch.setattr(lib.enrichment, "igdb_client", _FakeIgdb(), raising=False)
+    want = {"ps3": ("Sony", 2006), "xbox": ("Microsoft", 2001), "xbox360": ("Microsoft", 2005)}
+    for code, (maker, year) in want.items():
+        data = c.get(f"/api/games/console/{code}").get_json()
+        assert data["console"]["code"] == code
+        assert (data["console"]["manufacturer"], data["console"]["release_year"]) == (maker, year)
+        assert "Instant Resume is unavailable" in data["console"]["tagline"]
+    assert c.get("/api/games/console/x360").get_json()["console"]["code"] == "xbox360"
+    # browse by console asks IGDB for each console's own platform
+    for code, pid in (("ps3", 9), ("xbox", 11), ("xbox360", 12)):
+        asked.clear()
+        assert lib.browse_console(code)["error"] is None
+        assert pid in asked
+
+
 def test_a_game_seen_before_enrichment_is_set_up_is_still_enriched_after(library, monkeypatch):
     """the library page marked games queued before checking there was a
     provider: a game seen before IGDB was set up was never enriched"""
@@ -644,3 +671,46 @@ def test_a_game_seen_before_enrichment_is_set_up_is_still_enriched_after(library
     monkeypatch.setattr(library, "_enrichment_available", lambda: True)
     library.library_page()
     assert gid in library._auto_enrich_queued
+
+
+def test_settings_cores_list_installs_and_removes_the_new_console_cores(client, tmp_path, monkeypatch):
+    """Settings -> Emulation & BIOS: RPCS3, xemu and Xenia Edge are listed,
+    install through the same route and say what Vulkan they need"""
+    import io
+    import zipfile
+    from types import SimpleNamespace
+
+    import core.games.emu_host as emu_host
+
+    c, lib = client
+    _complete_setup(c, tmp_path)
+    monkeypatch.setattr(emu_host, "host_vulkan_cached", lambda: False)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("core_libretro.so", b"FAKE-CORE" * 10)
+    monkeypatch.setattr(lib.cores, "_http", SimpleNamespace(
+        get=lambda url, timeout=60: SimpleNamespace(content=buf.getvalue(), raise_for_status=lambda: None)))
+    monkeypatch.setattr(lib.cores, "_cores_dir", tmp_path / "cores")
+    monkeypatch.setattr("core.games.cores.platform.machine", lambda: "x86_64", raising=False)
+
+    cores = {x["core_id"]: x for x in c.get("/api/games/cores").get_json()["cores"]}
+    want = {"rpcs3": ("ps3", "preferred"), "xemu": ("xbox", "preferred"), "xenia_edge": ("xbox360", "required")}
+    for core_id, (system, vk) in want.items():
+        assert cores[core_id]["systems"] == [system]
+        assert cores[core_id]["status"] == "missing" and cores[core_id]["size_bytes"] is None
+        assert (cores[core_id]["vulkan"], cores[core_id]["host_vulkan"]) == (vk, False)
+    # a core that never asks for Vulkan says nothing about it
+    assert (cores["bsnes"]["vulkan"], cores["bsnes"]["host_vulkan"]) == (None, None)
+    assert [x["core_id"] for x in c.get("/api/games/cores?system=xbox360").get_json()["cores"]] == ["xenia_edge"]
+
+    for core_id in want:
+        res = c.post(f"/api/games/cores/{core_id}/install", json={})
+        assert res.status_code == 200, res.get_json()
+        got = res.get_json()
+        got = got.get("core", got)
+        assert got["core_id"] == core_id and got["status"] == "installed"
+        assert got["size_bytes"] == 90
+    assert c.delete("/api/games/cores/xemu").status_code == 200
+    cores = {x["core_id"]: x for x in c.get("/api/games/cores").get_json()["cores"]}
+    assert cores["xemu"]["status"] == "missing" and cores["rpcs3"]["status"] == "installed"
+    assert c.post("/api/games/cores/xbox-one/install", json={}).status_code in (400, 404)

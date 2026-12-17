@@ -313,7 +313,7 @@ describe('connect a collection where it sits (#2766 #2768 #2770 #2772 #2773 #277
             samples: [],
           }),
         ],
-        skipped_folders: [{ folder: 'xbox', reason: 'console not supported' }],
+        skipped_folders: [{ folder: 'switch', reason: 'console not supported' }],
         summary: {
           systems: 2,
           systems_done: 1,

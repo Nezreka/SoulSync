@@ -302,6 +302,8 @@ class GamesLibrary:
             "md": "genesis",
             "megadrive": "genesis",
             "tg16": "pce",
+            "x360": "xbox360",
+            "playstation3": "ps3",
         }
         code = alias_to_igdb.get(raw, raw)
         platform_id = PLATFORM_IDS.get(code)
@@ -457,19 +459,34 @@ class GamesLibrary:
                 "tagline": "Cinematic 3D worlds, sweeping multi-disc JRPGs, and genre-defining survival horror.",
             },
             "ps3": {
-                "short_name": "PlayStation 3", "name": "Sony PlayStation 3", "manufacturer": "Sony",
-                "release_year": 2006, "generation": "7th Gen", "media_type": "Blu-ray",
-                "tagline": "Save in game before exiting. Instant Resume is unavailable.",
+                "short_name": "PlayStation 3",
+                "name": "Sony PlayStation 3",
+                "manufacturer": "Sony",
+                "release_year": 2006,
+                "generation": "7th Gen · HD",
+                "media_type": "Blu-ray Optical Disc",
+                "tagline": "HD blockbusters, Blu-ray epics and the birth of Souls. "
+                           "Experimental: save in game before exiting, Instant Resume is unavailable.",
             },
             "xbox": {
-                "short_name": "Xbox", "name": "Microsoft Xbox", "manufacturer": "Microsoft",
-                "release_year": 2001, "generation": "6th Gen", "media_type": "DVD",
-                "tagline": "Save in game before exiting. Instant Resume is unavailable.",
+                "short_name": "Xbox",
+                "name": "Microsoft Xbox",
+                "manufacturer": "Microsoft",
+                "release_year": 2001,
+                "generation": "6th Gen · 128-bit",
+                "media_type": "DVD-ROM Optical Disc",
+                "tagline": "Halo, LAN parties and a hard drive in the box. "
+                           "Experimental: save in game before exiting, Instant Resume is unavailable.",
             },
             "xbox360": {
-                "short_name": "Xbox 360", "name": "Microsoft Xbox 360", "manufacturer": "Microsoft",
-                "release_year": 2005, "generation": "7th Gen", "media_type": "DVD",
-                "tagline": "Save in game before exiting. Instant Resume is unavailable.",
+                "short_name": "Xbox 360",
+                "name": "Microsoft Xbox 360",
+                "manufacturer": "Microsoft",
+                "release_year": 2005,
+                "generation": "7th Gen · HD",
+                "media_type": "DVD-ROM Optical Disc",
+                "tagline": "HD shooters, Live Arcade gems and couch co-op classics. "
+                           "Experimental: save in game before exiting, Instant Resume is unavailable.",
             },
             "ps2": {
                 "short_name": "PlayStation 2",
@@ -554,6 +571,8 @@ class GamesLibrary:
             "md": "genesis",
             "megadrive": "genesis",
             "tg16": "pce",
+            "x360": "xbox360",
+            "playstation3": "ps3",
         }
         canonical_to_spec = {
             "gamecube": "gc",

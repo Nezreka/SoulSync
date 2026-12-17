@@ -705,6 +705,8 @@ export interface GameHostStatus {
   outdated: boolean;
   can_install: boolean;
   download_url: string;
+  /** the host renders through Vulkan (PS3 / Xbox prefer it, Xbox 360 needs it) */
+  vulkan?: boolean;
 }
 
 export function fetchGameHost(): Promise<GameHostStatus> {

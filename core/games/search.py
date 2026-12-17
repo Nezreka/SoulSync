@@ -8,7 +8,7 @@ Cartridge vs disc strategy (docs/design-games.md §5):
 - **Cartridge systems** (SNES, NES, GBA, N64, Genesis, ...): runs single-title
   queries AND cartridge full-set queries (No-Intro sets) so the pipeline can
   grab a full set and extract only wanted titles.
-- **Disc systems** (PS1/PS2/GameCube/Dreamcast/Saturn/Sega CD/PSP): runs
+- **Disc systems** (PS1/PS2/PS3/Xbox/Xbox 360/GameCube/Dreamcast/Saturn/Sega CD/PSP): runs
   single-title queries ONLY. Redump full sets are hundreds of GB to TBs and
   are explicitly rejected.
 - **Soulseek (slskd)**: first-class acquisition source alongside Prowlarr
@@ -119,11 +119,13 @@ _EDITION_NOISE = frozenset({
     "chd", "iso", "bin", "cue", "img", "pbp", "rvz", "zip", "7z", "rar", "rom", "roms",
     "ps1", "psx", "psone", "ps2", "psp", "snes", "nes", "n64", "gba", "gbc", "gb", "nds",
     "gc", "gcn", "gamecube", "dc", "dreamcast", "saturn", "genesis", "megadrive", "mega",
+    "ps3", "xbox", "xbox360", "x360", "microsoft", "jtag", "rgh", "xiso",
     # scene release tags: not a subtitle ("Twisted Metal 2 repack" isn't a spin-off)
     "repack", "proper", "rerip", "internal",
     "drive", "sega", "sony", "playstation", "nintendo", "greatest", "hits", "platinum",
     "classics", "edition", "collection", "complete", "retail", "dump", "verified", "slus",
     "scus", "sles", "slps", "sces", "ucus", "ulus", "full", "eng", "english",
+    "blus", "bles", "bljs", "bcus", "bces", "bcjs", "bcas", "blas",
 })
 
 _REGION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -258,6 +260,8 @@ def _canonical_sys(system_code: str) -> str:
         "dreamcast": "dc",
         "megadrive": "genesis",
         "md": "genesis",
+        "x360": "xbox360",
+        "playstation3": "ps3",
     }.get(raw, raw)
 
 
@@ -306,8 +310,10 @@ def _has_wrong_sequel(release_title: str, game_name: str) -> bool:
     wanted_clean = _strip_brackets_and_ext(clean_game_title(game_name))
     rel_clean = _strip_brackets_and_ext(release_title)
 
-    wanted_words = [w.lower() for w in re.findall(r"[a-z0-9]+", wanted_clean)]
-    rel_words = [w.lower() for w in re.findall(r"[a-z0-9]+", rel_clean)]
+    # lower first: [a-z0-9] on the raw title cut "Halo" to "alo" and "PS2" to a
+    # sequel "2", so a release tagged with its console read as another game
+    wanted_words = re.findall(r"[a-z0-9]+", wanted_clean.lower())
+    rel_words = re.findall(r"[a-z0-9]+", rel_clean.lower())
     if not wanted_words or not rel_words:
         return False
 
@@ -335,7 +341,7 @@ def _has_wrong_sequel(release_title: str, game_name: str) -> bool:
                 # "Twisted Metal Head On", "Twisted Metal Small Brawl")
                 if nxt not in _EDITION_NOISE and not nxt.isdigit() and len(nxt) >= 3:
                     # Allow serial codes like "slus00062" or "scus94..."
-                    if not re.match(r"^(?:slus|scus|sles|slps|sces|slpm)\d+", nxt):
+                    if not re.match(r"^(?:slus|scus|sles|slps|sces|slpm|b[lc](?:us|es|js|as))\d+", nxt):
                         # Only reject if it's a clearly distinct subtitle word (not a system alias/format)
                         if nxt not in wanted_words:
                             return True
@@ -487,6 +493,8 @@ _DISC_MAX_BYTES = {
     "psx": 4_500_000_000, "saturn": 4_500_000_000, "segacd": 2_500_000_000,
     "dc": 5_500_000_000, "gc": 6_000_000_000, "psp": 3_000_000_000,
     "ps2": 20_000_000_000, "wii": 20_000_000_000,
+    # dual-layer DVD for both xboxes, a 50 GB Blu-ray for the PS3
+    "xbox": 10_000_000_000, "xbox360": 10_000_000_000, "ps3": 55_000_000_000,
 }
 
 

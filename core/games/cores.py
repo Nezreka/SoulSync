@@ -59,6 +59,9 @@ class CoreSpec:
     # draws through OpenGL / Vulkan (RETRO_ENVIRONMENT_SET_HW_RENDER), never
     # into a plain framebuffer: it needs a game host with 3D rendering
     renders_3d: bool = False
+    # "required": won't start without a Vulkan game host; "preferred": uses
+    # Vulkan when the host has it, OpenGL otherwise; "": never asks
+    vulkan: str = ""
 
 
 CORE_CATALOG: tuple[CoreSpec, ...] = (
@@ -238,18 +241,21 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         tier="tier2", license="GPL-2.0", osi_approved=True, arch_floor="x86_64",
         supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
         libretro_stem="rpcs3_libretro", notes="PS3UPDAT.PUP required. Vulkan or OpenGL 4.5.",
+        vulkan="preferred",
     ),
     CoreSpec(
         core_id="xemu", display_name="xemu", system_codes=("xbox",),
         tier="tier2", license="GPL-2.0", osi_approved=True, arch_floor="x86_64",
         supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
         libretro_stem="xemu_libretro", notes="Experimental. Requires MCPX and flash ROM.",
+        vulkan="preferred",
     ),
     CoreSpec(
         core_id="xenia_edge", display_name="Xenia Edge", system_codes=("xbox360",),
         tier="tier2", license="BSD", osi_approved=True, arch_floor="x86_64",
         supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
         libretro_stem="xenia_edge_libretro", notes="Vulkan 1.1 required. No firmware required.",
+        vulkan="required",
     ),
     CoreSpec(
         core_id="lrps2",
@@ -348,12 +354,20 @@ class GamesCoreManager:
             rows = conn.execute("SELECT * FROM game_cores").fetchall()
         return {str(r["core_id"]): dict(r) for r in rows}
 
-    def list_cores(self, *, system: str | None = None, machine: str | None = None) -> list[dict[str, Any]]:
+    def list_cores(
+        self, *, system: str | None = None, machine: str | None = None,
+        host_vulkan: bool | None = None,
+    ) -> list[dict[str, Any]]:
         installed = self._installed_map()
         out: list[dict[str, Any]] = []
-        for spec in CORE_CATALOG:
-            if system and system.lower() not in spec.system_codes:
-                continue
+        specs = [s for s in CORE_CATALOG if not system or system.lower() in s.system_codes]
+        # the game host says whether it renders through Vulkan (caps
+        # hw_render): asked once, and only when a listed core cares
+        if host_vulkan is None and any(s.vulkan for s in specs):
+            from core.games.emu_host import host_vulkan_cached
+
+            host_vulkan = host_vulkan_cached()
+        for spec in specs:
             row = installed.get(spec.core_id)
             path_ok = bool(row and row.get("installed_path") and Path(row["installed_path"]).is_file())
             if path_ok and row and row.get("update_available"):
@@ -378,6 +392,9 @@ class GamesCoreManager:
                 "version_hash": row["version_hash"] if (row and path_ok) else None,
                 "serialization_verified": bool(row["serialization_verified"]) if (row and path_ok) else False,
                 "installed_at": row["installed_at"] if (row and path_ok) else None,
+                "size_bytes": Path(row["installed_path"]).stat().st_size if (row and path_ok) else None,
+                "vulkan": spec.vulkan or None,
+                "host_vulkan": bool(host_vulkan) if spec.vulkan else None,
             })
         return out
 
