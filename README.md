@@ -307,10 +307,11 @@ Clips from your phone or camera (a Plex "Other videos" or Jellyfin "Home videos"
 
 ## Server Activity
 
-What's playing on SoulSync's own player, Plex and Jellyfin in one drawer (admins only, options under Settings, Connections):
+What's playing on SoulSync's own player, Plex, Jellyfin and live game streams in one drawer (admins only, options under Settings, Connections):
 
 - The file against what's sent, why a stream is converted in plain words, the transcoder, where a remote viewer is, and chapter and whole-book progress for audiobooks.
 - **Stop a stream with a message** on Plex, Jellyfin, SoulSync's player or the app. On SoulSync's own player and app, a message can also go without stopping anything.
+- **Game streams** show who plays which game on which system and device, with the game host's own numbers (emulating against the game's frame rate, sending, encoder, GPU). Stopping one runs the game's own Exit, so it saves before it ends.
 - SoulSync keeps its own play log (forever by default, with a retention setting and a clear button), so **History** and **Stats** show how long, how well and from where, with Plex's own history filling in the time before.
 
 <p align="right"><a href="#top">↑ back to top</a></p>
@@ -774,7 +775,7 @@ The Library page is your movies and shows three ways: posters, a sortable table 
 - **Collection Studio**: smart-filter and list collections from TMDB, IMDb, Trakt and MDBList, with presets, seasonal windows, generated artwork, and wishlisting missing members. Any collection can get its own row on the player's home and its own live channel in the Guide (Show on Home / Show in Guide, with sensible defaults by kind).
 - **Poster Manager** for TMDB posters, including textless ones.
 - **Maintenance jobs**: broken files, duplicates, naming, quality upgrades, watched cleanup and more, on the same Tools page as music (health score, findings inbox, fix-all in the background). Plus backups and mass rename. A name that uses an id the title has none stored for (`{imdb-$imdbid}`) is left alone rather than renamed without its tag, and the naming check says which titles wait on an id.
-- **[Server Activity](#server-activity)**: what's playing on SoulSync's player, Plex and Jellyfin in one drawer, with its own history and stats.
+- **[Server Activity](#server-activity)**: what's playing on SoulSync's player, Plex, Jellyfin and game streams in one drawer, with its own history and stats.
 - **Watch Together** in chat: vote on a title and watch together, or start a [watch party](#watch-parties--watching-now) in the player.
 
 ## YouTube

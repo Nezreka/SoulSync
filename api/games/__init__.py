@@ -48,6 +48,13 @@ def get_games_library():
     return lib
 
 
+def peek_games_library():
+    """The shared GamesLibrary if something already opened it, else None.
+    For readers outside the games side (server activity) that must not open
+    the games database just to find nothing is playing."""
+    return _games_library
+
+
 # Art files are addressed by their cache key — the sha256 hex the art
 # cache names its files with (core/games/artcache.py). A payload never
 # carries a filesystem path to the browser, and the art route accepts

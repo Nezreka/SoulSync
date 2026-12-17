@@ -176,6 +176,9 @@ class GamesSessionManager:
         self._stats_samples: dict[str, tuple[float, int, int]] = {}
         self._stats_logged: dict[str, float] = {}
         self._slow_reported: dict[str, float] = {}
+        # the last host_stats answer per session, so server activity reads the
+        # numbers the player's own 1 s poll just fetched instead of asking again
+        self._last_host_stats: dict[str, tuple[float, dict[str, Any]]] = {}
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
         self._reaper: threading.Thread | None = None
@@ -189,6 +192,13 @@ class GamesSessionManager:
         with self._lock:
             hosts = list(self._hosts.values())
         return sum(1 for h in hosts if h.is_native and not h.paused)
+
+    def hosted_count(self) -> int:
+        """sessions with a host behind them (running, paused or waiting for
+        its player). none means nothing is live: any row still marked playing
+        is an orphan. memory only, so server activity can ask every poll"""
+        with self._lock:
+            return len(self._hosts)
 
     # ── Permissions (§8) ────────────────────────────────────────────────
     def _central_permission_context(self, profile_id: int) -> dict[str, Any] | None:
@@ -1323,7 +1333,7 @@ class GamesSessionManager:
             span = now - prev[0]
             emu_fps = round((int(st.get("frames_emulated") or 0) - prev[1]) / span, 1)
             sent_fps = round((int(st.get("frames_encoded") or 0) - prev[2]) / span, 1)
-        return {
+        out = {
             "emu_fps": emu_fps,
             "sent_fps": sent_fps,
             "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
@@ -1349,6 +1359,22 @@ class GamesSessionManager:
             "intra_refresh": st.get("intra_refresh"),
             "audio_gaps": audio.get("gaps"),
         }
+        self._last_host_stats[session_id] = (now, out)
+        return out
+
+    HOST_STATS_FRESH_S = 4.0
+
+    def recent_host_stats(self, session_id: str) -> dict[str, Any] | None:
+        """host_stats, but the last answer while it's under HOST_STATS_FRESH_S
+        old: a player streaming asks every second, and a second asker would
+        shorten the span its frame rates are measured over. with nobody
+        playing (waiting for the viewer) it asks the host itself"""
+        got = self._last_host_stats.get(session_id)
+        # a first sample has no rates yet: ask again for one that has
+        if got is not None and time.monotonic() - got[0] < self.HOST_STATS_FRESH_S \
+                and got[1].get("emu_fps") is not None and self.get_host(session_id) is not None:
+            return got[1]
+        return self.host_stats(session_id)
 
     # what a player may report, each held to a sane range: anything else is
     # dropped, so a client can't grow the row or put text in the log

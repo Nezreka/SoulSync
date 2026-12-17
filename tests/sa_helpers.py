@@ -162,6 +162,10 @@ def sa_env(monkeypatch, tmp_path):
     monkeypatch.setattr(soulsync, "_server_name", lambda: "SoulSync")
     monkeypatch.setattr(soulsync, "_profiles", lambda: {})
     monkeypatch.setattr(soulsync, "_facts", lambda *a, **k: {})
+    # no game streams unless a test hands one a games library
+    from core.server_activity import games as sa_games
+    env.games_lib = None
+    monkeypatch.setattr(sa_games, "_library", lambda: env.games_lib)
     # background work is collected, not started: a test runs it when it wants
     monkeypatch.setattr(live, "_spawn", lambda fn: env.spawned.append(fn))
     monkeypatch.setattr(stats, "_spawn", lambda fn: env.spawned.append(fn))

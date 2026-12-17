@@ -139,6 +139,7 @@ Each game you play is a **session** on the server.
 - Walk away without ending it and, after 3 minutes with nobody watching, it is **parked**: your place is saved (Instant Resume) and the server stops running it. Press Play to pick up where you were.
 - The server runs at most **N games at once** (Quality → Games → Max concurrent play sessions, 2 by default). At the limit, the play screen lists what's running with **Park** and **End**, and starts your game once a slot is free.
 - Only the person who started a session (or an admin) can end or park it.
+- A game being played shows in **Server Activity** for admins, with the game host's frame rate, encoder and GPU. An admin's **Stop game** there is the same as your own End: the game saves first, and the web play screen says **Session ended.**
 - Games with your saves show in the player home's **Continue playing** row (web, phone and TV). If you've played in the last 2 weeks it sits right under *Continue watching*; otherwise it keeps its usual spot. A home you've arranged yourself in *Customize home* keeps your order.
 `
         },

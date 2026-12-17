@@ -157,7 +157,17 @@ const MicIcon = (p: IconProps) => (
   </Svg>
 );
 
+export const GamepadIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 5.5l-.9 4a2.6 2.6 0 0 1-4.5 1.1L14 16h-4l-1.5 1.6A2.6 2.6 0 0 1 4 16.5l-.9-4A4.5 4.5 0 0 1 7.5 7z" />
+    <path d="M8 10.5v3M6.5 12h3" />
+    <circle cx="15.5" cy="11" r=".6" fill="currentColor" />
+    <circle cx="17" cy="13" r=".6" fill="currentColor" />
+  </Svg>
+);
+
 export function KindIcon({ kind, ...p }: IconProps & { kind: MediaKind }) {
+  if (kind === 'game') return <GamepadIcon {...p} />;
   if (kind === 'episode' || kind === 'live') return <TvIcon {...p} />;
   if (kind === 'track') return <NoteIcon {...p} />;
   if (kind === 'audiobook') return <BookIcon {...p} />;

@@ -32,6 +32,7 @@ import {
 import { GameHudLines } from './game-hud';
 import { GameStageMessage } from './game-stage-message';
 import styles from './games.module.css';
+import { useEndedElsewhere } from './use-ended-elsewhere';
 import { useGamesWebRtc } from './use-games-webrtc';
 
 export function GamesPlayPage({ sessionId }: { sessionId: string }) {
@@ -91,6 +92,10 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
       window.showToast?.('Session ended.', 'info');
       void navigate({ to: '/games' });
     },
+  });
+  useEndedElsewhere(sessionQuery.data?.session.state, endMut.isPending || endMut.isSuccess, () => {
+    void queryClient.invalidateQueries({ queryKey: ['games'] });
+    void navigate({ to: '/games' });
   });
   const saveStateMut = useMutation({
     mutationFn: () => saveGameSessionState(sessionId, 0),

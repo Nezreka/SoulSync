@@ -253,6 +253,7 @@ export const KIND_LABEL: Record<MediaKind, string> = {
   podcast: 'Podcast',
   clip: 'Clip',
   live: 'Live TV',
+  game: 'Game',
   other: 'Item',
 };
 
@@ -337,6 +338,7 @@ export function streamsMix(p: Pulse): string {
   const bits: string[] = [];
   if (p.watching) bits.push(`${p.watching} watching`);
   if (p.listening) bits.push(`${p.listening} listening`);
+  if (p.gaming) bits.push(`${p.gaming} gaming`);
   if (!bits.length) return 'Nothing playing';
   return bits.join(' · ');
 }
@@ -396,6 +398,7 @@ function arrow(key: string, text: string): QualityBadge {
 
 /** the quiet badges after the method badge, in the mockup's order */
 export function qualityBadges(s: Session): QualityBadge[] {
+  if (s.game) return gameBadges(s);
   const out: QualityBadge[] = [];
   const pb = s.playback;
   const audioKind = isAudioKind(s.kind);
@@ -433,6 +436,61 @@ export function qualityBadges(s: Session): QualityBadge[] {
   // the who line already says Remote when the place isn't known
   if (s.connection.remote && s.connection.location) out.push({ key: 'rem', text: 'Remote' });
   return out;
+}
+
+/** a number as the host said it, without a trailing .0 */
+function fpsNumber(v: number): string {
+  return String(Math.round(v * 10) / 10);
+}
+
+/** a game's badges, the way a video's say how it plays: the rate it
+ * emulates at against the game's own, the encoder, the bitrate sent */
+export function gameBadges(s: Session): QualityBadge[] {
+  const out: QualityBadge[] = [];
+  const st = s.game?.stats;
+  if (st?.emu_fps != null && st.target_fps)
+    out.push({
+      key: 'fps',
+      text: `${fpsNumber(st.emu_fps)} of ${fpsNumber(st.target_fps)} fps`,
+    });
+  else if (st?.target_fps) out.push({ key: 'fps', text: `${fpsNumber(st.target_fps)} fps` });
+  if (st?.encoder) out.push({ key: 'enc', text: st.encoder });
+  if (s.bandwidth_kbps) out.push({ key: 'bw', text: mbps(s.bandwidth_kbps) });
+  return out;
+}
+
+/** the game's emulation fact: "59.9 of 60 fps", "Not reported" */
+export function gameRate(s: Session): string {
+  const st = s.game?.stats;
+  if (st?.emu_fps != null && st.target_fps)
+    return `${fpsNumber(st.emu_fps)} of ${fpsNumber(st.target_fps)} fps`;
+  if (st?.emu_fps != null) return `${fpsNumber(st.emu_fps)} fps`;
+  return 'Not reported';
+}
+
+/** under the emulation fact: frame time against its budget, the core */
+export function gameFrameLine(s: Session): string {
+  const g = s.game;
+  const st = g?.stats;
+  const bits: string[] = [];
+  if (g?.slow) bits.push('Running slow');
+  if (st?.frame_ms != null && st.frame_budget_ms)
+    bits.push(`frame ${st.frame_ms.toFixed(1)} of ${st.frame_budget_ms.toFixed(1)} ms`);
+  if (st?.frames_skipped) bits.push(`${st.frames_skipped} skipped`);
+  if (g?.core) bits.push(g.core);
+  return bits.join(' · ');
+}
+
+/** under the stream fact: what is sent and what sends it */
+export function gameSendLine(s: Session): string {
+  const st = s.game?.stats;
+  return [
+    st?.sent_fps != null ? `Sending ${fpsNumber(st.sent_fps)} fps` : null,
+    st?.encoder,
+    st?.gpu,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** 2h 31m · 100%, 1h 12m · book 41%, from Plex history */
