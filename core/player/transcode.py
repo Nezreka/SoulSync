@@ -455,9 +455,11 @@ def gpu_input(enc: Any, p: Plan, tonemap: bool) -> tuple:
 
 
 def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None,
-          can_tonemap: bool = False) -> Job:
+          can_tonemap: bool = False, duration: Optional[float] = None) -> Job:
     """the ffmpeg job for ``source`` (a path, or a media server url) from
-    ``start`` seconds, decoded and encoded on the GPU where it can be"""
+    ``start`` seconds, decoded and encoded on the GPU where it can be.
+    ``duration``: stop after this many seconds (the hero preview's clip),
+    None for the whole rest"""
     from core.player import hwaccel
     enc = hwaccel.enc_for(enc)
     if p.out_codec == "hevc" and enc.key not in hwaccel.HEVC:
@@ -496,10 +498,12 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
     # copied (a Shield or a Roku plays them) can't be described before
     # their first packet: ffmpeg 8 stopped with "Cannot write moov atom
     # before EAC3 packets parsed" and the stream never started
+    if duration is not None and duration > 0:
+        cmd += ["-t", f"{duration:.3f}"]
     cmd += ["-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov",
             "-f", "mp4", "pipe:1"]
     gpu = not p.copy_video and enc.key != "cpu"
-    cpu_cmd = build(ffmpeg, source, p, start, hwaccel.CPU, can_tonemap).cmd if gpu else None
+    cpu_cmd = build(ffmpeg, source, p, start, hwaccel.CPU, can_tonemap, duration).cmd if gpu else None
     job_enc = (hwaccel.as_hevc(enc) if p.out_codec == "hevc" else enc) if not p.copy_video else None
     return Job(cmd, job_enc, hw_decode, cpu_cmd, ffmpeg, pace=p.pace if not p.copy_video else None)
 
@@ -538,6 +542,8 @@ class _Run:
         self.err_file = err_file
         self.closed = False
         self.owner: Optional[str] = None
+        # the tv home's muted hero clip: the first to go when someone wants to watch
+        self.preview = False
         self.job = job
         self.primed = False
         self.used = {"encoder": job.label if job else None,
@@ -752,14 +758,19 @@ def _progress_file(argv: List[str]) -> tuple:
     return [path if a == PROGRESS_SLOT else a for a in argv], path
 
 
-def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
+def stream(cmd: Any, owner: Optional[str] = None, preview: bool = False) -> Iterator[bytes]:
     """run it (a command, or a Job that can fall back to the CPU) and hand
     back its output as it comes (an iterator with a close, for a response
     body). raises Busy when every slot is taken.
 
     owner: the screen asking (profile and player tab). its earlier conversion
     stops first: a screen watches one thing, and hopping channels used to
-    leave the old ones running until every slot was taken."""
+    leave the old ones running until every slot was taken.
+
+    preview: the tv home's muted hero clip (core/player/hero_preview). it
+    takes a free slot or none (Busy: the art stays), never one a stalled
+    viewer holds; and someone who wants to watch, with every slot taken,
+    gets a preview's slot first."""
     job = cmd if isinstance(cmd, Job) else None
     argv = job.cmd if job else cmd
     if owner:
@@ -768,8 +779,12 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
         if before is not None:
             before.close()
     if not _slots.acquire(blocking=False):
-        # every slot taken: one a paused or gone viewer holds is freed for this one
-        if not (_reclaim(full=True) and _slots.acquire(blocking=False)):
+        if preview:
+            raise Busy()
+        # every slot taken: a hero preview gives its slot up first, then one
+        # a paused or gone viewer holds is freed for this one
+        if not ((_end_a_preview() and _slots.acquire(blocking=False))
+                or (_reclaim(full=True) and _slots.acquire(blocking=False))):
             raise Busy()
     err_file = None
     progress = None
@@ -787,12 +802,34 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
         raise
     run = _Run(proc, err_file, job)
     run.progress_path = progress
+    run.preview = preview
     with _owners_lock:
         _live.add(run)
         if owner:
             run.owner = owner
             _owners[owner] = run
     return run
+
+
+def _end_a_preview() -> bool:
+    """end one running hero preview (the oldest), for someone who wants to
+    watch. True when one ended"""
+    with _owners_lock:
+        previews = sorted((r for r in _live if r.preview and not r.closed), key=lambda r: r.last_read)
+    if not previews:
+        return False
+    previews[0].close()
+    return True
+
+
+def previews_running() -> int:
+    """hero previews converting right now"""
+    with _owners_lock:
+        return sum(1 for r in _live if r.preview and not r.closed)
+
+
+def slots_in_use() -> int:
+    return _slots.in_use
 
 
 def _reclaim(full: bool = False) -> int:

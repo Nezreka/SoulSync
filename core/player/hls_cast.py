@@ -46,6 +46,9 @@ logger = get_logger("player.hls_cast")
 
 SEGMENT_SECONDS = 6
 IDLE_TIMEOUT_SEC = 120.0
+# a hero preview's session (the tv home's muted clip, core/player/hero_preview)
+# nobody asked a segment of this long has been scrolled past
+PREVIEW_IDLE_SEC = 20.0
 WAIT_SEGMENT_TIMEOUT_SEC = 25.0
 MAX_SESSIONS = 3
 # a timed 4K session's -progress file, in its folder
@@ -237,6 +240,9 @@ class _HlsSession:
     end_seg: int = 1 << 30
     # a 4K conversion's pace (core/player/pace.Meter), or None
     meter: object = None
+    # the tv home's hero preview: bounded to its clip, the first to give its
+    # slot up, and gone soon after nobody asks for it
+    preview: bool = False
 
     def seg_path(self, idx: int) -> Path:
         # files are numbered from 0 in each session
@@ -332,18 +338,48 @@ REAP_EVERY_SEC = 30.0
 _reaper: Optional[threading.Thread] = None
 
 
+class Busy(Exception):
+    """a hero preview found every slot taken by someone watching"""
+
+
+def _idle_limit(sess: "_HlsSession") -> float:
+    return PREVIEW_IDLE_SEC if sess.preview else IDLE_TIMEOUT_SEC
+
+
 def _prune_locked(now: float) -> None:
     """idle sessions stop: ffmpeg killed, temp folder gone"""
-    stale = [k for k, s in _sessions.items() if now - s.last_access > IDLE_TIMEOUT_SEC]
+    stale = [k for k, s in _sessions.items() if now - s.last_access > _idle_limit(s)]
     for k in stale:
         _sessions.pop(k).close()
 
 
-def _make_room_locked() -> None:
-    """a new session needs a slot: the longest idle one gives it up"""
+def _room_for_preview_locked(keep: str) -> bool:
+    """a preview may start: a free slot, or one another preview holds. it
+    never takes a slot from someone watching"""
+    others = [s for k, s in _sessions.items() if k != keep]
+    return len(others) < _max_sessions() or any(s.preview for s in others)
+
+
+def _make_room_locked(preview: bool = False) -> None:
+    """a new session needs a slot: a hero preview gives its slot up first,
+    then the longest idle one. a new preview takes only a preview's slot
+    (Busy when every slot is someone watching)"""
     while _sessions and len(_sessions) >= _max_sessions():
-        oldest_key = min(_sessions, key=lambda k: _sessions[k].last_access)
+        previews = [k for k, s in _sessions.items() if s.preview]
+        if previews:
+            pool = previews
+        elif preview:
+            raise Busy()
+        else:
+            pool = list(_sessions)
+        oldest_key = min(pool, key=lambda k: _sessions[k].last_access)
         _sessions.pop(oldest_key).close()
+
+
+def watching_sessions() -> int:
+    """sessions converting for someone watching (hero previews left out)"""
+    with _lock:
+        return sum(1 for s in _sessions.values() if not s.preview)
 
 
 def _trim_locked() -> None:
@@ -465,7 +501,7 @@ def _codec(plan) -> str:
 
 
 def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
-           can_tonemap: bool, t0: float) -> _HlsSession:
+           can_tonemap: bool, t0: float, preview_end_seg: Optional[int] = None) -> _HlsSession:
     """a new ffmpeg from ``seg_idx`` (keyframes probed outside the main lock)"""
     from dataclasses import replace
 
@@ -488,6 +524,9 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
         p = p.for_h264()
     out_dir = tempfile.mkdtemp(prefix="ss_cast_hls_")
     end_seg = seg_idx + WINDOW_SEGMENTS
+    if preview_end_seg is not None:
+        # a hero preview converts its clip and stops
+        end_seg = max(seg_idx + 1, min(end_seg, preview_end_seg))
     cmd = hls_command(ffmpeg, source, p, seg_idx, out_dir, enc=enc, can_tonemap=can_tonemap,
                       seek=seek, t0=t0, end_seg=end_seg)
     _pre, _gpu, hw_decode = T.gpu_input(enc, p, p.tonemap and can_tonemap) if enc is not None else (None, None, None)
@@ -506,7 +545,7 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
         err_file=err_file, last_access=time.monotonic(), highest_written=seg_idx - 1,
         first=(seek[1] if seek else t0 + seg_idx * SEGMENT_SECONDS), t0=t0,
         copy=p.copy_video, enc=None if p.copy_video else _job_enc(enc, p),
-        hw_decode=hw_decode, end_seg=end_seg, meter=_meter(p))
+        hw_decode=hw_decode, end_seg=end_seg, meter=_meter(p), preview=preview_end_seg is not None)
 
 
 def _job_enc(enc, p):
@@ -524,8 +563,9 @@ def _meter(p):
 
 
 def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
-                 can_tonemap: bool, t0: float) -> _HlsSession:
+                 can_tonemap: bool, t0: float, preview_end_seg: Optional[int] = None) -> _HlsSession:
     now = time.monotonic()
+    preview = preview_end_seg is not None
     with _lock:
         _prune_locked(now)
         start_lock = _start_locks.setdefault(session_key, threading.Lock())
@@ -535,12 +575,18 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
             if sess is not None and _reusable(sess, seg_idx):
                 sess.last_access = now
                 return sess
-        new = _start(session_key, seg_idx, ffmpeg, source, plan, enc, can_tonemap, t0)
+            if preview and not _room_for_preview_locked(session_key):
+                raise Busy()
+        new = _start(session_key, seg_idx, ffmpeg, source, plan, enc, can_tonemap, t0, preview_end_seg)
         with _lock:
             old = _sessions.pop(session_key, None)
             if old is not None:
                 old.close()
-            _make_room_locked()
+            try:
+                _make_room_locked(preview)
+            except Busy:
+                new.close()
+                raise
             _sessions[session_key] = new
             _ensure_reaper_locked()
         return new
@@ -592,6 +638,7 @@ def get_segment_bytes(
     enc: Optional[tuple] = None,
     can_tonemap: bool = False,
     t0: float = 0.0,
+    preview_end_seg: Optional[int] = None,
 ) -> Optional[bytes]:
     """Return the MPEG-TS bytes for ``seg_idx``, starting or reusing a session.
 
@@ -605,7 +652,8 @@ def get_segment_bytes(
     if session_key in _slow:
         plan = plan.stepped_down()
     for _attempt in range(3):
-        sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0)
+        sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0,
+                            preview_end_seg)
         target = sess.seg_path(seg_idx)
         began = time.monotonic()
         deadline = began + WAIT_SEGMENT_TIMEOUT_SEC

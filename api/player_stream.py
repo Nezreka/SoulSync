@@ -224,6 +224,8 @@ def _requested_out():
     from flask import has_request_context
     if not has_request_context():
         return None
+    if _is_preview():
+        return None  # a hero preview is H.264, whatever the device decodes
     said = getattr(g, "video_out", None)
     if said is not None:
         return said if said[0] == "hevc" else None
@@ -1277,6 +1279,63 @@ def _is_preview() -> bool:
     return request.args.get("preview") == "1"
 
 
+# a converted hero preview (the apps convert only a Continue Watching
+# card's clip, and only when its file doesn't play as it is): light, short,
+# and never in anyone's way
+PREVIEW_QUALITIES = ("720p", "480p")
+PREVIEW_QUALITY = "720p"
+PREVIEW_MAX_SECONDS = 60.0
+
+
+def _preview_quality(quality: str) -> str:
+    """a preview converts at 720p at most, whatever it asked"""
+    return quality if quality in PREVIEW_QUALITIES else PREVIEW_QUALITY
+
+
+def _preview_end() -> float | None:
+    """?end=: where the clip ends on the item's clock (the plan's clip.end).
+    None when it isn't a number"""
+    try:
+        end = float(request.args.get("end") or "")
+    except ValueError:
+        return None
+    return end if end > 0 else None
+
+
+def _preview_seconds(start: float) -> float:
+    """how long a converted preview runs: to its ?end=, the plan's 30 s when
+    it says none, never past PREVIEW_MAX_SECONDS"""
+    from core.player.hero_preview import CLIP_SECONDS
+    end = _preview_end()
+    length = end - start if end is not None and end > start else CLIP_SECONDS
+    return min(PREVIEW_MAX_SECONDS, length)
+
+
+def _preview_refused():
+    """a converted preview waits its turn: the art stays while a game streams
+    from this server (core/background_work/governor) or every converter slot
+    is someone watching. the refusal to send, or None"""
+    from core.background_work.governor import games_streaming
+    from core.player import hls_cast as H
+    from core.player import hwaccel
+    from core.player import transcode as T
+    reason = None
+    try:
+        if games_streaming():
+            reason = "a game is streaming"
+        else:
+            watching = max(0, T.slots_in_use() - T.previews_running()) + H.watching_sessions()
+            if watching >= hwaccel.settings()["slots"]:
+                reason = "every converter slot is in use"
+    except Exception:  # noqa: BLE001 - can't tell: the art, not a conversion
+        logger.debug("couldn't check the converter for a preview", exc_info=True)
+        reason = "the converter couldn't be checked"
+    if reason is None:
+        return None
+    return jsonify({"success": False, "error": "busy", "preview": True,
+                    "message": f"No preview now: {reason}."}), 503
+
+
 def _note_served(pid, item_type, item_id, *, plan=None, quality="original"):
     """what went out, for Server Activity (core/player/served)"""
     try:
@@ -1304,19 +1363,30 @@ def _send_transcode(item_type, item_id, source):
     if not ffmpeg:
         return jsonify({"success": False, "error": "no_ffmpeg",
                         "message": "SoulSync can't find ffmpeg, so it can't convert this file."}), 503
-    refused = _four_k_refused(source, request.args.get("q") or "original", _int_arg("audio") or 0,
+    quality = request.args.get("q") or "original"
+    preview = _is_preview()
+    duration = None
+    if preview:
+        # the hero's muted clip: 720p H.264, just the clip, out of the way
+        refused = _preview_refused()
+        if refused is not None:
+            return refused
+        quality = _preview_quality(quality)
+        duration = _preview_seconds(start)
+    refused = _four_k_refused(source, quality, _int_arg("audio") or 0,
                               _int_arg("burn"), _int_arg("delay") or 0)
     if refused is not None:
         return refused
-    p = _plan_for(source, request.args.get("q") or "original", _int_arg("audio") or 0, _int_arg("burn"),
+    p = _plan_for(source, quality, _int_arg("audio") or 0, _int_arg("burn"),
                   _int_arg("delay") or 0)
     origin = source.path if source.mode == "file" else source.url
-    job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.has_filter(ffmpeg, "zscale"))
+    job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.has_filter(ffmpeg, "zscale"),
+                  duration=duration)
     from flask import g
-    _note_served(getattr(g, "served_pid", None), item_type, item_id, plan=p,
-                 quality=request.args.get("q") or "original")
+    if not preview:
+        _note_served(getattr(g, "served_pid", None), item_type, item_id, plan=p, quality=quality)
     try:
-        body = T.stream(job, owner=_screen())
+        body = T.stream(job, owner=_screen(), preview=preview)
     except T.Busy:
         return jsonify({"success": False, "error": "busy",
                         "message": "The server is already converting as many videos as it can. Try again in a moment."}), 503
@@ -1423,8 +1493,10 @@ def _hls_query() -> str:
 
 
 def _hls_picks():
-    return (request.args.get("q") or "original", _int_arg("audio") or 0, _int_arg("burn"),
-            _int_arg("delay") or 0)
+    quality = request.args.get("q") or "original"
+    if _is_preview():
+        quality = _preview_quality(quality)
+    return (quality, _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0)
 
 
 @bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/index.m3u8", methods=["GET"])
@@ -1441,6 +1513,10 @@ def token_transcode_hls(item_type, item_id):
     if stopped:
         return stopped
     _mark_ts_segments()
+    if _is_preview():
+        refused = _preview_refused()
+        if refused is not None:
+            return refused
     refused = _four_k_refused(source, *_hls_picks())
     if refused is not None:
         return refused
@@ -1478,17 +1554,42 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
                         "message": "SoulSync can't find ffmpeg, so it can't convert this file."}), 503
     quality, audio, burn, delay = _hls_picks()
     _mark_ts_segments()
+    preview = _is_preview()
+    preview_end_seg = None
+    if preview:
+        # the hero's muted clip: up to the segment its ?end= falls in, and
+        # not at all while a game streams or every slot is someone watching
+        end = _preview_end()
+        last = int(end // H.SEGMENT_SECONDS) if end is not None else seg_idx + 5
+        if seg_idx > last:
+            return jsonify({"success": False, "error": "past_the_clip"}), 404
+        refused = _preview_refused()
+        if refused is not None:
+            return refused
+        preview_end_seg = last + 1
     refused = _four_k_refused(source, quality, audio, burn, delay)
     if refused is not None:
         return refused
     p = _plan_for(source, quality, audio, burn, delay)
     origin = source.path if source.mode == "file" else source.url
-    prefix = f"token-hls:{pid}:{item_type}:{item_id}:"
-    key = f"{prefix}{request.args.get('part') or ''}:{quality}:{audio}:{burn}:{delay}"
+    if preview:
+        # a preview's own sessions: the next card's preview ends this one,
+        # and Play's real stream (token-hls:) never shares one with it
+        prefix = f"token-hls-preview:{pid}:"
+    else:
+        prefix = f"token-hls:{pid}:{item_type}:{item_id}:"
+    key = f"{prefix}{item_type}:{item_id}:{request.args.get('part') or ''}:{quality}:{audio}:{burn}:{delay}" \
+        if preview else f"{prefix}{request.args.get('part') or ''}:{quality}:{audio}:{burn}:{delay}"
     H.close_others(prefix, key)
-    data = H.get_segment_bytes(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
-                               plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.has_filter(ffmpeg, "zscale"))
-    _note_served(pid, item_type, item_id, plan=p, quality=quality)
+    try:
+        data = H.get_segment_bytes(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
+                                   plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.has_filter(ffmpeg, "zscale"),
+                                   **({"preview_end_seg": preview_end_seg} if preview else {}))
+    except H.Busy:
+        return jsonify({"success": False, "error": "busy", "preview": True,
+                        "message": "No preview now: every converter slot is in use."}), 503
+    if not preview:
+        _note_served(pid, item_type, item_id, plan=p, quality=quality)
     if not data:
         return jsonify({"success": False, "error": "segment_unavailable"}), 504
     resp = make_response(data, 200)

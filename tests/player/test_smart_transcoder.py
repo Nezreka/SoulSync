@@ -346,7 +346,7 @@ def test_a_slow_hls_session_starts_again_at_1080p_from_the_segment_asked(tmp_pat
         def too_slow(self):
             return self.slow
 
-    def session_for(key, seg_idx, ffmpeg, source, plan, enc, can_tonemap, t0):
+    def session_for(key, seg_idx, ffmpeg, source, plan, enc, can_tonemap, t0, preview_end_seg=None):
         s = Sess(plan, slow=plan.height > 1080)
         started.append(plan)
         if not s.slow:

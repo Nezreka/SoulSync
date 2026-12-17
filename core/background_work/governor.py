@@ -167,6 +167,12 @@ def _streaming_games() -> int:
         return 0
 
 
+def games_streaming() -> int:
+    """game sessions streaming from this server now (the player's hero
+    preview stays art while one does)"""
+    return _streaming_games()
+
+
 # the psutil handle for each registered pid, made when it registers. psutil
 # checks a handle against the process it was made for, so once ours ends a
 # new process that gets the same pid is never suspended or killed by mistake
