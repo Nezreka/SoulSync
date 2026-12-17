@@ -15,8 +15,8 @@ The pack is never committed. Where a server finds it, in order:
 1. bundled: ``webui/static/screensaver/roku`` (the Docker image builds it in,
    or someone ran the bake by hand), when its version is this server's;
 2. downloaded: ``<data folder>/screensaver-roku`` (the folder the music
-   database lives in). A source install has no pack: the first request for
-   one starts a download, in the background, of the pack CI built for this
+   database lives in). On startup or first request, a source install
+   downloads in the background the pack CI built for this
    server's own source (release ``roku-city-<version>``), checks every
    checksum, and swaps it in. A pack of another version (downloaded or
    bundled) keeps being served while the new one comes down.
@@ -41,7 +41,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-logger = logging.getLogger("screensaver.roku_pack")
+logger = logging.getLogger("soulsync.screensaver.roku_pack")
 
 ROOT = Path(__file__).resolve().parents[2]
 SAVER_SRC = "webui/src/routes/player/-ui/screensaver"
@@ -68,7 +68,7 @@ RELEASES = "https://github.com/Nezreka/SoulSync/releases/download"
 ZIP_ASSET = "soulsync-roku-city.zip"
 MANIFEST_ASSET = "soulsync-roku-city.json"
 MANIFEST = "pack.json"
-# the pack is ~66 MB; anything far past that isn't ours
+# the pack is ~268 MB; anything far past that isn't ours
 MAX_BYTES = 400 * 1024 * 1024
 # after a failed download, wait this long before a request tries again
 RETRY_AFTER_S = 600
@@ -193,7 +193,7 @@ class PackError(Exception):
 
 def _http_get(url: str, to: Optional[Path] = None, *, timeout: int = 120) -> Optional[bytes]:
     """``url``'s bytes, or, given ``to``, streamed into that file (the zip is
-    ~66 MB: it never sits in memory)"""
+    ~268 MB: it never sits in memory)"""
     import requests
 
     resp = requests.get(url, timeout=timeout, stream=True)
@@ -332,7 +332,7 @@ def _run(version: str, dest: Path, get: Callable[..., Optional[bytes]]) -> None:
         with _lock:
             _state.update(status="idle", error=None)
     except Exception as exc:  # noqa: BLE001 - kept as words for the route
-        logger.warning("soul city pack %s: %s", version, exc)
+        logger.warning("Soul City pack %s unavailable: %s Retry in %ss.", version, exc, RETRY_AFTER_S)
         with _lock:
             _state.update(status="failed", error=str(exc), failed_at=time.monotonic())
 
@@ -343,12 +343,16 @@ def start_download(version: str, dest: Path, *, get: Optional[Callable[..., Opti
     with _lock:
         if _state["status"] == "downloading":
             return False
-        if _state["status"] == "failed" and time.monotonic() - _state["failed_at"] < RETRY_AFTER_S:
+        if (
+            _state["status"] == "failed"
+            and _state.get("version") == version
+            and time.monotonic() - _state["failed_at"] < RETRY_AFTER_S
+        ):
             return False
-        _state.update(status="downloading", error=None)
+        _state.update(status="downloading", version=version, error=None)
         t = threading.Thread(target=_run, args=(version, dest, get or _http_get), name="roku-city-pack", daemon=True)
         _state["thread"] = t
-    t.start()
+        t.start()
     return True
 
 
@@ -376,13 +380,40 @@ def locate(rel: str, *, version: Optional[str] = None, root: Path = ROOT, get: O
     return None, {"status": "failed" if status == "failed" else "downloading", "error": error}
 
 
+def refresh_until_ready(*, pause: Callable[[float], None] = time.sleep) -> None:
+    """Warm the exact source version off the startup path, even without a TV polling.
+
+    CI may still be baking this commit. Keep the previous pack available and
+    re-evaluate the source on each retry rather than pinning a failed version.
+    """
+    while True:
+        try:
+            want = current_version()
+            folder, state = locate(MANIFEST, version=want)
+            if state["status"] == "ready":
+                logger.info("Soul City pack %s ready (%s)", want, state["source"])
+                return
+            previous = (read_manifest(folder) or {}).get("version") if folder else None
+            logger.info("Soul City pack requested=%s serving=%s", want, previous or "none")
+            with _lock:
+                worker = _state["thread"]
+            if worker is not None:
+                worker.join()
+            with _lock:
+                if _state["status"] != "failed" or _state.get("version") != want:
+                    continue
+        except Exception:
+            logger.exception("Soul City pack check failed; retrying in %ss", RETRY_AFTER_S)
+        pause(RETRY_AFTER_S)
+
+
 def _reset_for_tests() -> None:
     with _lock:
         t = _state.get("thread")
     if t is not None:
         t.join(timeout=10)
     with _lock:
-        _state.update(status="idle", error=None, failed_at=0.0, thread=None)
+        _state.update(status="idle", error=None, failed_at=0.0, thread=None, version=None)
     with _manifest_lock:
         _manifests.clear()
     with _version_lock:
@@ -397,6 +428,7 @@ __all__ = [
     "install",
     "locate",
     "read_manifest",
+    "refresh_until_ready",
     "release_tag",
     "source_fingerprint",
     "start_download",

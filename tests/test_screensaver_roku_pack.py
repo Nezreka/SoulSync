@@ -1,7 +1,7 @@
 """Soul City's pack for the TV apps (core/screensaver/roku_pack.py and the
 /static/screensaver/roku/<file> route). The Docker image has the pack built in;
 a source install has none and downloads the one CI built for its own source,
-in the background, the first time an app asks, checks every checksum, and
+in the background at startup or on demand, checks every checksum, and
 serves it from the same urls. Until then every file answers 503 with what's
 happening. All hermetic: the release is a fake getter, the data folder a tmp."""
 
@@ -538,3 +538,35 @@ def test_the_index_is_never_refused_for_a_version(server, token):
     res = _get(f"/static/screensaver/roku/city.json?v={V2}", token)
     assert res.status_code == 200 and res.get_json()["version"] == V1
     res.close()
+
+
+def test_startup_retries_after_ci_publishes_without_another_request(server, monkeypatch, caplog):
+    _write_pack(server["data"], V2)
+    fake = Release({})
+    monkeypatch.setattr(rp, "_http_get", fake)
+    pauses = []
+
+    def publish(delay):
+        assert not pauses, "expected just one retry"
+        pauses.append(delay)
+        assert rp.read_manifest(server["data"])["version"] == V2
+        rp._state["failed_at"] -= delay
+        fake.assets.update(_release(V1))
+
+    with caplog.at_level("INFO", logger="soulsync"):
+        rp.refresh_until_ready(pause=publish)
+    assert pauses == [rp.RETRY_AFTER_S]
+    assert rp.read_manifest(server["data"])["version"] == V1
+    assert f"requested={V1} serving={V2}" in caplog.text
+    assert "unavailable" in caplog.text
+    assert f"{V1} ready" in caplog.text
+
+
+def test_missing_release_does_not_block_a_different_version(server, monkeypatch):
+    fake = Release(_release(V2))
+    monkeypatch.setattr(rp, "_http_get", fake)
+    rp.locate("city.json", version=V1)
+    _wait_idle()
+    rp.locate("city.json", version=V2)
+    _wait_idle()
+    assert rp.read_manifest(server["data"])["version"] == V2

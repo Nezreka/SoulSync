@@ -4319,7 +4319,7 @@ def screensaver_roku_pack(rel):
     """Soul City's pack for the TV apps (the Roku app, the Shield's native
     saver): the art they draw it with, at stable urls. The Docker image has it
     built in; a source install downloads the one CI built for its own source,
-    in the background, the first time an app asks (core/screensaver/roku_pack.py).
+    in the background at startup or on demand (core/screensaver/roku_pack.py).
     Until it's in, every file answers 503 with what's happening"""
     from core.screensaver import roku_pack
     folder, state = roku_pack.locate(rel)
@@ -28433,6 +28433,12 @@ def start_runtime_services():
             return
 
         logger.info("Starting SoulSync runtime services...")
+
+        # CI may publish the matching pack several minutes after an update.
+        # Never block startup or depend on a TV reconnecting to retry.
+        from core.screensaver import roku_pack
+        threading.Thread(target=roku_pack.refresh_until_ready, daemon=True,
+                         name='city-pack-refresh').start()
 
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:
