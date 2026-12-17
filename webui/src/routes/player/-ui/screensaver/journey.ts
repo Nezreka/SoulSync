@@ -251,12 +251,18 @@ export function beaconSweep(time: number, seed = 0) {
       : 0;
   return { depth, dx, y, targetX, targetY, opacity };
 }
-export function streetFind(width: number, time: number, seed: number, h: HolidayId | null = null) {
+export function streetFind(width: number, time: number, seed: number, h: HolidayId | null = null, second = false) {
   const turn = Math.floor(time / plan.findPeriod);
   const phase = mod(time, plan.findPeriod) - plan.findStart;
-  const id = mod(turn + seed, plan.find.city.length);
-  const travel = Math.min(plan.findDuration * plan.speed, Math.max(0, width - 120));
-  const start = 60 + travel + hash(turn + seed) * Math.max(0, width - 120 - travel);
+  const half = Math.floor(plan.find.city.length / 2);
+  const slot = second ? half + mod(turn + Math.floor(turn / half), half) : mod(turn, half);
+  const id = mod(slot + seed, plan.find.city.length);
+  const travel = Math.min(plan.findDuration * plan.speed, Math.max(0, width - 120) * .68);
+  const room = Math.max(0, width - 120 - travel);
+  // Reserve a clear gap even on narrow portrait screens.
+  const jitter = Math.max(0, Math.min(room * .36, (room - 96) / 2));
+  const start = 60 + travel + (second ? room - jitter : 0)
+    + jitter * hash(turn + seed + (second ? 71 : 0));
   const x = start - phase * plan.speed;
   const location = mod(x + time * plan.speed, spacing);
   const zone = district(Math.floor((x + time * plan.speed) / spacing), h);
@@ -545,6 +551,89 @@ export class Journey {
     c.restore();
   }
 
+  // Painted at the same size in the live scene and the TV sprite bake.
+  treasure(index: number, x: number, y: number, width: number) {
+    const c = this.c;
+    c.save();
+    c.translate(x-width/2,y-width);
+    c.scale(width/40,width/40);
+    c.lineJoin = 'round';
+    c.lineCap = 'round';
+    const brass = '#e5a74e', cream = '#ffebbd', teal = '#419e91', red = '#c54945';
+    const paint = (color: string, d: string) => {
+      const shape = new Path2D(d);
+      c.strokeStyle = '#241932';
+      c.lineWidth = 1.5;
+      c.fillStyle = color;
+      c.fill(shape);
+      c.stroke(shape);
+    };
+    const stud = (u:number,v:number,r:number,color:string) => {
+      this.oval(u,v,r+.8,r+.8,'#302138');
+      this.oval(u,v,r,r,color);
+      this.oval(u-r*.3,v-r*.4,r*.32,r*.25,cream);
+    };
+    switch(index) {
+      case 0:
+        paint(red,'M16 19Q3 22 5 39L18 31H22L35 39Q37 22 24 19Z');
+        paint(cream,'M15 35Q6 16 20 1Q34 16 25 35Z');
+        paint(red,'M14 11Q16 5 20 1L26 11ZM14 31H26L25 36H15Z');
+        stud(20,20,5,'#457491');
+        break;
+      case 1:
+        paint('#c3762b','M10 11H30Q43 34 30 39H10Q-3 34 10 11Z');
+        paint(cream,'M6 21H34V32H6Z');
+        paint(brass,'M8 4H32L36 13Q31 10 29 16T24 14Q19 8 12 15L4 12Z');
+        paint(red,'M7 6H33V10H7Z');
+        stud(20,26,4,brass);
+        this.path('#422a30',2,18,24,18,28,22,24,22,28);
+        break;
+      case 2:
+        for(const u of [9,31]) stud(u,36,3,brass);
+        paint(teal,'M1 27L9 30H31L39 26Q39 35 30 34H8Q2 34 1 27Z');
+        this.path(cream,1.3,14,31,21,31);
+        break;
+      case 3:
+        paint(brass,'M5 19L32 6L36 14L7 23Z');
+        paint('#925136','M18 18L21 17L34 39H30L21 25V39H18V25L9 39H5Z');
+        paint(teal,'M29 7L34 4L39 14L34 17Z');
+        stud(20,19,3,brass);
+        break;
+      case 4:
+        for(const u of [1,17]) {
+          this.path(teal,2,u+8,25,u+6,11,u+11,5);
+          for(let j=0;j<5;j++) this.oval(u+11+4*Math.sin(j*1.26),6+4*Math.cos(j*1.26),2.6,2.6,red);
+          stud(u+11,6,2,cream);
+          c.save(); c.translate(u,0);
+          paint(brass,'M1 16H13V29Q22 29 21 38H2Z');
+          paint(teal,'M1 16H14V20H1ZM2 36H21V39H2Z');
+          c.restore();
+        }
+        break;
+      case 5:
+        this.path('#58323d',2,19,5,19,34);
+        paint(cream,'M17 6V28H3ZM21 11L35 28H21Z');
+        paint(red,'M2 31H38L31 39H10ZM19 4L30 6L19 9Z');
+        this.path(brass,1.5,8,34,33,34);
+        break;
+      case 6:
+        paint(teal,'M15 28L4 18L2 21L16 36M28 20C44 13 42 37 28 33V30C39 32 39 20 28 24Z');
+        paint(teal,'M12 19H31V39H12ZM14 19Q20 1 30 19H27Q21 8 17 19Z');
+        paint(brass,'M1 22L5 15L8 17L3 24Z');
+        stud(21,29,4,brass);
+        break;
+      case 7:
+        paint('#8e483a','M5 26H34V39H5ZM5 25L2 9H29L34 25Z');
+        paint('#64436d','M8 22L6 12H26L29 22Z');
+        paint(brass,'M4 26H35V29H4ZM34 31H39V36H37V33H34Z');
+        stud(19,32,2,brass);
+        this.path(cream,1.6,16,22,16,16,22,14,22,20);
+        this.oval(14,22,2.7,2,cream);
+        this.oval(20,20,2.7,2,cream);
+    }
+    c.restore();
+  }
+
   cyclist(x: number, y: number, phase: number) {
     const c = this.c;
     c.save(); c.translate(x,y);
@@ -628,7 +717,7 @@ export class Journey {
     this.oval(-2, y - 39, 3, 4, hair);
     if (hash(i + 40) > 0.6) this.oval(-5, y - 37, 3, 5, hair);
     this.oval(4, y - 40, 0.65, 0.72, ink);
-    const look = mod(i, 7);
+    const look = mod(i, 12);
     if (look === 0) {
       this.oval(0,y-44,6,3.8,'#d39650');
       this.path('#6b3c38',1.8,-6,y-43,9,y-43);
@@ -643,6 +732,24 @@ export class Journey {
     } else if (look === 4) {
       this.oval(0,y-44,5.4,4.4,coat);
       this.oval(0,y-49,2.1,2.1,'#ebdfb7');
+    }
+    if (look === 5) {
+      this.oval(-3,y-40,2.6,3.4,'#e99452');
+      this.path('#e99452',1.5,-4,y-41,-3,y-46,2,y-46,5,y-42);
+    } else if (look === 6) {
+      this.oval(0,y-44,6,3,'#93434d');
+      this.path('#ecb290',1.4,-7,y-43,8,y-43);
+      this.path(hair,4,-4,y-41,-7,y-36,-8,y-31);
+    } else if (look === 7) {
+      this.oval(-2,y-42,7,6,hair);
+      this.oval(4,y-37,1.4,1.4,'#f6ca7b');
+    } else if (look === 8) {
+      this.path('#e7d7ab',2,-5,y-34,5,y-19);
+      this.box(-2,y-22,10,8,'#9a603d');
+      this.box(-2,y-22,10,3,'#d6a06b');
+    } else if (look === 9) {
+      this.path('#749e99',4,-5,y-34,5,y-34);
+      this.path('#749e99',3,-5,y-34,-13,y-32+Math.sin(walk),-16,y-34);
     }
     if (hash(i + 7) > 0.6) {
       this.path('#382736', 6, -5, y - 29, -6, y - 21);
@@ -1033,15 +1140,17 @@ export class Journey {
     if (bike < w + 50) this.cyclist(bike,969,t*4.3);
     neighbors(this, w, t, weather === 'rain' || weather === 'snow');
     this.probe?.mark('neighbors');
-    const target = streetFind(w, t, this.seed, this.holiday);
-    if (target.visible && this.art.has('curios.png')) {
+    for (const second of [false,true]) {
+      const target = streetFind(w,t,this.seed,this.holiday,second);
+      if (!target.visible || !this.art.has('curios.png')) continue;
       const { x, id, y } = target;
       c.save();
       c.globalAlpha = target.opacity;
       const width = plan.curioSizes[id];
       this.oval(x, y - 1, width * 0.44, 3, '#120c2555');
       if (id < plan.curios.length) this.cutout('curios', plan.curios[id], x, y, width);
-      else this.cutout('keepsakes', plan.keepsakes[id - plan.curios.length + 3], x, y, width);
+      else if (id < 12) this.cutout('keepsakes', plan.keepsakes[id - plan.curios.length + 3], x, y, width);
+      else this.treasure(id - 12,x,y,width);
       c.restore();
     }
     streak(this, w, t);
@@ -1699,7 +1808,10 @@ export class Journey {
     c.fillStyle = '#fff7edce';
     c.font = '400 31px system-ui';
     c.shadowColor = ink;
-    this.shadowedText('Find: ' + plan.find[id][k], 48, w < 920 ? 147 : 76, Math.max(100, w - 100));
+    const clue = id === 'city'
+      ? plan.find.city[target.id] + '  &  ' + plan.find.city[streetFind(w,t,this.seed,this.holiday,true).id]
+      : plan.find[id][k];
+    this.shadowedText('Find: ' + clue, 48, w < 920 ? 147 : 76, Math.max(100, w - 100));
     if (id === 'city') {
       c.restore();
       return;

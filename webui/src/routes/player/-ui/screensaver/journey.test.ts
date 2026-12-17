@@ -221,7 +221,7 @@ it('keeps the city sprite rectangles inside the shipped sheets and every clue dr
     }
   }
   expect(plan.find.city).toHaveLength(plan.curioSizes.length);
-  expect(plan.find.city).toHaveLength(plan.curios.length + plan.keepsakes.length - 3);
+  expect(plan.find.city).toHaveLength(plan.curios.length + plan.keepsakes.length - 3 + 8);
 });
 
 it('keeps rural lamps sparse and aligns the curved heads across district boundaries', () => {
@@ -521,5 +521,21 @@ it('keeps the downtown lamppost outside the theater sign on every lap', () => {
     const lamp = streetLamp(origin / 360 + 3)!;
     expect(lamp.bulb - origin).toBeGreaterThan(1150);
     expect(lamp.bulb - origin).toBeLessThan(1320);
+  }
+});
+
+it('keeps both clues apart and uses every curio before repeating', () => {
+  for (const width of [480, 1280, 1920, 2560]) {
+    const seen = new Set<number>();
+    for (let n = 0; n < plan.find.city.length / 2; n++) {
+      const t = plan.findPeriod * n + plan.findStart + 4;
+      const a = streetFind(width,t,5);
+      const b = streetFind(width,t,5,null,true);
+      expect(a.visible && b.visible).toBe(true);
+      expect(b.x-a.x).toBeGreaterThan(90);
+      seen.add(a.id);
+      seen.add(b.id);
+    }
+    expect(seen.size).toBe(plan.find.city.length);
   }
 });

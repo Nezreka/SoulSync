@@ -267,6 +267,8 @@ def pack_sprites(checkout: Path, out: Path) -> dict:
     # street finds (streetFind()): curios then keepsakes from index 3
     n_curios = len(plan['curios'])
     for k in range(len(plan['find']['city'])):
+        if k >= n_curios + len(plan['keepsakes']) - 3:
+            break  # additional illustrated finds come from pack_actors
         width = plan['curioSizes'][k]
         img = cut(sheet('curios'), plan['curios'][k]) if k < n_curios else cut(sheet('keepsakes'), plan['keepsakes'][k - n_curios + 3])
         rel = f'sprites/find-{k}.png'

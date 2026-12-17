@@ -155,7 +155,7 @@ for (const [li, lane] of plan.lanes.entries()) {
     }
   }
 }
-for (let i=0;i<16;i++) for(let frame=0;frame<8;frame++)
+for (let i=0;i<48;i++) for(let frame=0;frame<8;frame++)
   cuts.push({key:'walk-'+i+'-'+frame, i,frame});
 for (let frame=0;frame<8;frame++) {
   for (const room of ['door','garage']) cuts.push({key:room+'-'+frame,room,frame});
@@ -163,6 +163,7 @@ for (let frame=0;frame<8;frame++) {
   for(const gull of [false,true]) cuts.push({key:(gull?'gull-':'goose-')+frame,frame,bird:true,gull});
 }
 cuts.push({key:'aviator',pilot:true},{key:'jet',jet:true});
+for (let i=0;i<8;i++) cuts.push({key:'find-'+(12+i),treasure:i});
 cuts.push({key:'letterboard',board:true});
 for (const cut of cuts) {
   const {url,ax,ay} = await page.evaluate(cut => {
@@ -173,7 +174,9 @@ for (const cut of cuts) {
     const ax = canvas.width/2, ay = canvas.height - (cut.name ? 76 : 6);
     const c = canvas.getContext('2d');
     const j = new journey.Journey(c,window.J.art,7);
-    if (cut.room) {
+    if (cut.treasure !== undefined) {
+      j.treasure(cut.treasure,ax,ay,plan.curioSizes[12+cut.treasure]);
+    } else if (cut.room) {
       const door = cut.room === 'door';
       canvas.width = door ? 26 : 98;
       canvas.height = 96;

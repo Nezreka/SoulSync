@@ -166,7 +166,15 @@
       "the wind-up dinosaur",
       "the orange robot",
       "the candy thief",
-      "the captain duck"
+      "the captain duck",
+      "the little rocket",
+      "the honey jar",
+      "the skateboard",
+      "the brass telescope",
+      "the flower boots",
+      "the toy sailboat",
+      "the green watering can",
+      "the music box"
     ],
     "sea": [
       "the pearl oyster",
@@ -328,7 +336,7 @@
     [475, 527, 530, 482],
     [1020, 608, 516, 295]
   ],
-  "curioSizes": [24, 58, 27, 33, 39, 46, 34, 39, 33, 29, 34, 31],
+  "curioSizes": [24, 58, 27, 33, 39, 46, 34, 39, 33, 29, 34, 31, 32, 29, 49, 42, 35, 38, 45, 36],
   "flotilla": [
     [16, 4, 606, 420],
     [677, 0, 532, 423],
