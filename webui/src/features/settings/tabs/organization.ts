@@ -75,6 +75,7 @@ export const VALID_VARS = {
     '$discalways',
     '$discnumalways',
     '$cdnum',
+    '$media',
     '$year',
     '$quality',
     '$disambiguation',

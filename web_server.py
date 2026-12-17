@@ -16289,6 +16289,11 @@ def _apply_path_template(template: str, context: dict) -> str:
     _total_discs = int(clean_context.get('total_discs', 1) or 1)
     _disc_number = int(clean_context.get('disc_number', 1) or 1)
     cdnum_value = f"CD{_disc_number:02d}" if _total_discs > 1 else ''
+    # $media: the disc's format, the same rule as core/imports/paths.py
+    from core.imports.paths import media_value
+    _media_raw = media_value(context.get('media'), context.get('media_tag'),
+                             _total_discs, _disc_number)
+    media_value_clean = clean_value(_media_raw) if _media_raw else ''
 
     from core.imports.compilation import is_various_artists_name
 
@@ -16339,11 +16344,13 @@ def _apply_path_template(template: str, context: dict) -> str:
         'disambiguation': clean_context.get('disambiguation', ''),
         # #1536: recording disambiguation, distinct from the album's $disambiguation.
         'track_disambiguation': clean_context.get('track_disambiguation', ''),
+        'media': media_value_clean,
     }
     for var_name, val in _bracket_map.items():
         result = result.replace('${' + var_name + '}', val)
 
     result = result.replace('$disambiguation', clean_context.get('disambiguation', ''))
+    result = result.replace('$media', media_value_clean)
     # Longest prefix first: $albumartisttheletter, $albumartistthe and
     # $albumartistletter before $albumartist
     if uses_the:

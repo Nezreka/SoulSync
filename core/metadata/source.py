@@ -759,7 +759,7 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
                     pass
 
     if pp["release_mbid"] and release_detail:
-        from core.metadata.musicbrainz_tags import release_tags, credit_tags
+        from core.metadata.musicbrainz_tags import release_tags, credit_tags, media_by_disc
         # #2259: When a release has an explicit release-level artist-credit (e.g.
         # "12th Planet" on an EP where track 2 is by "DJ Evol"), ensure album_artist
         # reflects the release artist rather than leaking the track artist into
@@ -807,6 +807,8 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
         album_names = _primary_album_names
         rel_tags = release_tags(release_detail, album_artist_names=album_names or None)
         pp["id_tags"].update(rel_tags)
+        # every disc's format, for $media (the MEDIA tag only names the first)
+        pp["release_media"] = media_by_disc(release_detail)
         if "MUSICBRAINZ_ALBUMCOMMENT" not in rel_tags:
             pp.setdefault("clear_tags", set()).add("MUSICBRAINZ_ALBUMCOMMENT")
         # Recording details must correspond to the final release recording,
@@ -3851,6 +3853,8 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
             try:
                 context["_embedded_id_tags"] = dict(pp.get("id_tags") or {})
                 context["_recording_disambiguation"] = pp.get("recording_disambiguation")
+                # the release's format per disc, disc order ([] with no release)
+                context["_release_media"] = list(pp.get("release_media") or [])
                 isrc_value = (
                     pp.get("isrc") or pp.get("deezer_isrc") or pp.get("tidal_isrc")
                     or pp.get("hifi_isrc") or pp.get("qobuz_isrc")

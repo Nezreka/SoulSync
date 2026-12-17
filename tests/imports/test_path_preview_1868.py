@@ -63,7 +63,7 @@ def _import_destination(saved, root, album_path, disc_label="Disc", quality="FLA
         "album": {"name": "The Beatles", "id": "alb", "release_date": "1968-11-22",
                   "total_tracks": 30, "total_discs": 2, "total_discs_declared": True,
                   "album_type": "album", "artists": [{"name": "The Beatles"}],
-                  "disambiguation": "2009 remaster", "label": "Apple", "explicit": False},
+                  "disambiguation": "2009 remaster", "label": "Apple", "explicit": False, "media": ["CD", "CD"]},
         "track_info": {"name": "Birthday", "id": "t", "track_number": 1, "disc_number": 2,
                        "artists": [{"name": "The Beatles"}], "explicit": False},
         "original_search_result": {"title": "Birthday", "clean_title": "Birthday",
@@ -86,6 +86,10 @@ def _import_destination(saved, root, album_path, disc_label="Disc", quality="FLA
     # hrk_hrk: $quality in a folder
     ("$albumartist/$year. $album. $quality/$track. $title", "Disc"),
     ("$albumartistletter/$albumartist/$album/Disc $discnum/$track - $title", "CD"),
+    ("$albumartist/$album/$media $disc/$track - $title", "Disc"),
+    ("$albumartist/$album/${media} $discnum-$track $title", "Disc"),
+    # $media alone keeps the automatic disc folder
+    ("$albumartist/$album/$media/$track - $title", "Disc"),
 ])
 def test_preview_is_what_the_importer_writes(saved, tmp_path, album_path, disc_label):
     real = _import_destination(saved, tmp_path / "T", album_path, disc_label)
@@ -234,9 +238,20 @@ def test_unknown_scenario_falls_back_to_standard(saved):
     ("$album/$disc-$title", 2, 2, ""),
     ("$album/${discnum} $title", 2, 1, ""),
     ("$album/$cdnum $title", 3, 3, ""),
+    ("$album/$media/$title", 2, 2, "Disc 2"),
+    ("$album/$media $disc/$title", 2, 2, ""),
 ])
 def test_auto_disc_folder(template, total, disc, expected):
     assert auto_disc_folder(template, total, disc, "Disc") == expected
+
+
+def test_multi_disc_preview_shows_the_discs_format(saved):
+    templates = {"album_path": "$albumartist/$album/$media $disc/$track - $title"}
+    out = preview_paths(templates, {"disc_label": "Disc"}, "multidisc")
+    assert out["paths"]["album_path"] == "The Beatles/The Beatles (2009 remaster)/CD 02/01 - Birthday.flac"
+    assert out["disc_label_used"] is False
+    # a single-disc scenario drops the folder, like a $disc one
+    assert preview_paths(templates, {}, "standard")["paths"]["album_path"] == "Daft Punk/Random Access Memories/08 - Get Lucky.flac"
 
 
 def test_preview_module_never_imports_the_database():

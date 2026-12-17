@@ -177,6 +177,35 @@ def release_tags(release, album_artist_names=None):
     return tags
 
 
+def media_by_disc(release):
+    """each disc's format ("CD", '12" Vinyl') in disc order, entry i = disc i+1: "" for a
+    medium with no format, None for a skipped disc, [] with no media."""
+    media = [m for m in (release or {}).get("media") or [] if isinstance(m, dict)]
+    formats = {}
+    for index, medium in enumerate(media):
+        try:
+            disc = int(medium.get("position") or 0)
+        except (TypeError, ValueError):
+            disc = 0
+        formats.setdefault(disc if disc > 0 else index + 1, str(medium.get("format") or "").strip())
+    return [formats.get(disc) for disc in range(1, max(formats, default=0) + 1)]
+
+
+def tagged_media(path):
+    """the file's own MEDIA tag, "" when it has none or can't be read."""
+    try:
+        from mutagen import File as MutagenFile
+
+        from core.metadata import tagfields
+        from core.metadata.common import get_mutagen_symbols
+
+        audio = MutagenFile(path)
+        values = tagfields.read(audio, get_mutagen_symbols(), "media") if audio is not None else []
+        return next((str(v).strip() for v in values if str(v or "").strip()), "")
+    except Exception:  # noqa: BLE001 - an unreadable tag is no tag
+        return ""
+
+
 #: the tags that name one release (one pressing of an album), not the song:
 #: what an edition switch rewrites, and takes out when the new release has
 #: none. ALBUMARTISTSORT and the artist ids follow the credit, not the pressing
