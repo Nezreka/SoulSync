@@ -548,3 +548,125 @@ def test_a_long_abandoned_conversion_ends_with_slots_to_spare(monkeypatch):
     fresh = T.stream(["ffmpeg"])
     assert T._reclaim() == 0 and not fresh.closed
     fresh.close()
+
+
+# ── a GPU decode that fails: the CPU decodes, the GPU still encodes ─────
+# Dec 16 2026: a 4K AV1 file on a GTX 1080 (no AV1 decode) fell back to the
+# whole job on the CPU: 1080p libx264 for the film, 80% of a Ryzen 3700X
+
+def _uhd_av1():
+    # a TV that doesn't play AV1 (a Shield): converted, 4K HEVC on the card
+    return T.plan("av1", "aac", height=2160, hevc=True, codec_facts={"codec": "av1", "bit_depth": 8},
+                  copyable=(("h264", "hevc"), ("aac",)))
+
+
+def test_a_gpu_decode_job_keeps_a_cpu_decoded_twin_at_the_same_size_and_codec():
+    from core.player import hwaccel
+    p = _uhd_av1()
+    job = T.build("ffmpeg", "x.mkv", p, 0, hwaccel.make("nvenc"), duration=12.0)
+    assert job.hw_decode == ("av1", 8) and "-hwaccel" in job.cmd
+    sw = job.sw_cmd
+    assert "-hwaccel" not in sw
+    assert sw[sw.index("-c:v") + 1] == "hevc_nvenc" and "'min(2160,ih)'" in " ".join(sw)
+    assert sw[sw.index("-t") + 1] == "12.000"  # a hero preview's clip stays a clip
+    # the CPU job is still the last resort, and still the clip
+    assert "libx264" in job.cpu_cmd and job.cpu_cmd[job.cpu_cmd.index("-t") + 1] == "12.000"
+    # no GPU decode, nothing to retry with the CPU decoding
+    assert T.build("ffmpeg", "x", p, 0, hwaccel.make("nvenc")).sw_cmd is not None
+    assert T.build("ffmpeg", "x", p.cpu_decoded(), 0, hwaccel.make("nvenc")).sw_cmd is None
+    assert T.build("ffmpeg", "x", p, 0).sw_cmd is None
+
+
+def _decode_job(hw_decode=("av1", 8)):
+    from core.player import hwaccel
+    return T.Job(cmd=["gpu"], enc=hwaccel.as_hevc(hwaccel.make("nvenc")), hw_decode=hw_decode,
+                 cpu_cmd=["cpu"], ffmpeg="ffmpeg", sw_cmd=["sw"])
+
+
+def _popen_with(said, results):
+    """Popen whose GPU run writes ``said`` to stderr; results: argv[0] -> proc maker"""
+    started = []
+
+    def popen(argv, **k):
+        started.append(argv[0])
+        if argv[0] == "gpu" and said:
+            k["stderr"].write(said.encode())
+            k["stderr"].flush()
+        return results.get(argv[0], lambda: FakeProc([b"ok"]))()
+
+    return popen, started
+
+
+def test_a_refused_gpu_decode_retries_with_the_cpu_decoding_and_the_gpu_encoding(monkeypatch):
+    from core.player import hwaccel
+    marked = []
+    monkeypatch.setattr(T, "_slots", __import__("threading").BoundedSemaphore(1))
+    monkeypatch.setattr(T, "_owners", {})
+    popen, started = _popen_with("[av1 @ 0x1] Your platform doesn't support hardware accelerated AV1 decoding.",
+                                 {"gpu": DeadProc, "sw": lambda: FakeProc([b"sw-bytes"])})
+    monkeypatch.setattr(T.subprocess, "Popen", popen)
+    monkeypatch.setattr(hwaccel, "mark_failed",
+                        lambda ff, enc, dec, reason, tester=None: marked.append((enc.name, dec)) or "decode marked")
+    run = T.stream(_decode_job(), owner="1:tv", preview=True)
+    assert next(run) == b"sw-bytes"
+    assert started == ["gpu", "sw"] and marked == [("hevc_nvenc", ("av1", 8))]
+    assert T.running("1:tv") == {"encoder": "NVIDIA GPU", "hw_decode": False, "fell_back": "decode marked"}
+    assert run.preview is True
+    run.close()
+    T.stream(["x"]).close()  # the one slot is free again
+
+
+def test_a_failed_encoder_goes_straight_to_the_cpu(monkeypatch):
+    from core.player import hwaccel
+    marked = []
+    monkeypatch.setattr(T, "_slots", __import__("threading").BoundedSemaphore(1))
+    monkeypatch.setattr(T, "_owners", {})
+    popen, started = _popen_with("[hevc_nvenc @ 0x1] OpenEncodeSessionEx failed: out of memory",
+                                 {"gpu": DeadProc, "cpu": lambda: FakeProc([b"cpu-bytes"])})
+    monkeypatch.setattr(T.subprocess, "Popen", popen)
+    monkeypatch.setattr(hwaccel, "mark_failed",
+                        lambda ff, enc, dec, reason, tester=None: marked.append(dec) or "encoder marked")
+    run = T.stream(_decode_job(), owner="1:tv")
+    assert b"".join(run) == b"cpu-bytes"
+    assert started == ["gpu", "cpu"] and marked == [None]
+
+
+def test_a_cpu_decoded_retry_that_fails_too_ends_on_the_cpu(monkeypatch):
+    from core.player import hwaccel
+    marked = []
+    monkeypatch.setattr(T, "_slots", __import__("threading").BoundedSemaphore(1))
+    monkeypatch.setattr(T, "_owners", {})
+    popen, started = _popen_with("Hardware is lacking required capabilities",
+                                 {"gpu": DeadProc, "sw": DeadProc, "cpu": lambda: FakeProc([b"cpu-bytes"])})
+    monkeypatch.setattr(T.subprocess, "Popen", popen)
+    monkeypatch.setattr(hwaccel, "mark_failed",
+                        lambda ff, enc, dec, reason, tester=None: marked.append(dec) or "encoder marked")
+    run = T.stream(_decode_job(), owner="1:tv")
+    assert next(run) == b"cpu-bytes"
+    assert started == ["gpu", "sw", "cpu"] and marked == [None]
+    assert T.running("1:tv")["encoder"] == "CPU"
+    run.close()
+
+
+def test_the_cpu_decoded_retry_keeps_the_4k_pace(monkeypatch):
+    monkeypatch.setattr(T, "_slots", __import__("threading").BoundedSemaphore(1))
+    monkeypatch.setattr(T, "_owners", {})
+    argvs = []
+
+    def popen(argv, **k):
+        argvs.append(list(argv))
+        return DeadProc() if argv[0] == "gpu" else FakeProc([b"sw"])
+
+    monkeypatch.setattr(T.subprocess, "Popen", popen)
+    from core.player import hwaccel
+    monkeypatch.setattr(hwaccel, "mark_failed", lambda *a, **k: "marked")
+    job = _decode_job()
+    job.cmd = ["gpu", "-progress", T.PROGRESS_SLOT]
+    job.sw_cmd = ["sw", "-progress", T.PROGRESS_SLOT]
+    job.pace = "nvenc:av1:sdr:2160"
+    run = T.stream(job)
+    path = run.progress_path
+    assert path and argvs[0][2] == path
+    assert next(run) == b"sw"
+    assert argvs[1] == ["sw", "-progress", path] and run.meter is not None
+    run.close()

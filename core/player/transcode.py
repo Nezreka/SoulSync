@@ -122,6 +122,9 @@ class Plan:
     pace: Optional[str] = None
     # the source's height, when known
     src_height: Optional[int] = None
+    # False: decode on the CPU even where the GPU could (a GPU decode that
+    # failed; the GPU still encodes, the plan is otherwise the same)
+    gpu_decode: bool = True
 
     @property
     def needed(self) -> bool:
@@ -159,6 +162,13 @@ class Plan:
         return replace(self, out_h=1080, out_cap=QUALITIES["1080p"][1], pace=None,
                        quality="1080p" if self.quality in ("original", "2160p") else self.quality,
                        reasons=_video_reason(self, 1080, slow=True) + self.reasons[1:])
+
+    def cpu_decoded(self) -> "Plan":
+        """the same conversion with the picture decoded on the CPU: the retry
+        of a GPU decode that failed, still encoded on the GPU (a 4K HEVC one
+        stays 4K HEVC)"""
+        from dataclasses import replace
+        return replace(self, gpu_decode=False)
 
     def for_h264(self) -> "Plan":
         """the same conversion as H.264 (1080p at most, HDR tone mapped): an
@@ -431,6 +441,9 @@ class Job:
     ffmpeg: str = "ffmpeg"
     # a 4K conversion timed as it starts (core/player/pace), or None
     pace: Optional[str] = None
+    # the same job decoded on the CPU and still encoded on the GPU (same
+    # size, same codec), for a GPU decode that fails: only with hw_decode
+    sw_cmd: Optional[List[str]] = None
 
     @property
     def label(self) -> str:
@@ -444,7 +457,8 @@ def gpu_input(enc: Any, p: Plan, tonemap: bool) -> tuple:
     if p.copy_video:
         return [], False, None
     pre = list(enc.pre)
-    if enc.key == "cpu" or not hwaccel.can_decode(enc.key, p.src_codec, p.src_bit_depth, p.src_pix_fmt):
+    if (enc.key == "cpu" or not p.gpu_decode
+            or not hwaccel.can_decode(enc.key, p.src_codec, p.src_bit_depth, p.src_pix_fmt)):
         return pre, False, None
     # tone mapping, burn-in and deinterlacing still run on the CPU: the GPU decodes, the
     # frames come back for those filters
@@ -504,8 +518,11 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
             "-f", "mp4", "pipe:1"]
     gpu = not p.copy_video and enc.key != "cpu"
     cpu_cmd = build(ffmpeg, source, p, start, hwaccel.CPU, can_tonemap, duration).cmd if gpu else None
+    sw_cmd = (build(ffmpeg, source, p.cpu_decoded(), start, enc, can_tonemap, duration).cmd
+              if gpu and hw_decode else None)
     job_enc = (hwaccel.as_hevc(enc) if p.out_codec == "hevc" else enc) if not p.copy_video else None
-    return Job(cmd, job_enc, hw_decode, cpu_cmd, ffmpeg, pace=p.pace if not p.copy_video else None)
+    return Job(cmd, job_enc, hw_decode, cpu_cmd, ffmpeg, pace=p.pace if not p.copy_video else None,
+               sw_cmd=sw_cmd)
 
 
 def command(ffmpeg: str, source: str, p: Plan, start: float = 0.0,
@@ -531,9 +548,12 @@ class _Run:
     the response ends or the viewer goes away, read or not) kills ffmpeg
     and frees the slot, exactly once.
 
-    a GPU job that ends in an error before PRIME_BYTES came out is run again
-    on the CPU, in the same slot: the viewer sees a slower start, not a
-    dead stream. the GPU is checked and marked (hwaccel.mark_failed)."""
+    a GPU job that ends in an error before PRIME_BYTES came out is run again,
+    in the same slot: the viewer sees a slower start, not a dead stream. a
+    GPU decode that failed goes first to the same job decoded on the CPU and
+    still encoded on the GPU (a 4K HEVC one stays 4K HEVC); an encoder that
+    failed, or that retry failing too, goes to the CPU. the GPU is checked
+    and marked (hwaccel.mark_failed) once a retry works."""
 
     def __init__(self, proc: subprocess.Popen, err_file=None, job: Optional[Job] = None):
         self.proc = proc
@@ -558,6 +578,10 @@ class _Run:
             self.meter = pace.Meter(job.pace)
         self.waited = 0.0
         self._paced_at = 0.0
+        # the GPU decode watch stopped this run (it refused, or wrote nothing)
+        self._decode_stuck = False
+        # (job, reason, (codec, depth) or None): blamed once a retry works
+        self._gpu_failure: Optional[tuple] = None
 
     def __iter__(self):
         return self
@@ -596,8 +620,9 @@ class _Run:
                 stalled = time.monotonic() - began >= hwaccel.DECODE_STALL_SECONDS
                 refused = self.err_file is not None and hwaccel.decode_refused(_err_tail(self.err_file))
                 if stalled or refused:
-                    logger.info("the GPU isn't decoding this stream (%s): retrying on the CPU",
+                    logger.info("the GPU isn't decoding this stream (%s): retrying with the CPU decoding",
                                 "it said it can't" if refused else "no output")
+                    self._decode_stuck = True
                     try:
                         proc.kill()
                     except OSError:
@@ -615,44 +640,81 @@ class _Run:
         return self.proc.poll() not in (0, None)
 
     def _fall_back(self) -> bool:
-        """the GPU run died before anything went out: the CPU's turn. the GPU
-        is only marked once the CPU run works: a file that fails everywhere
-        (a broken file, a muxer that won't take its sound) isn't the GPU's fault"""
+        """the GPU run died before anything went out: the retry's turn. a GPU
+        decode that failed (ffmpeg said so, the watch stopped it, or nothing
+        blames the encoder) runs again decoded on the CPU, still encoded on
+        the GPU at the same size and codec; an encoder that failed, or that
+        retry failing too, runs the whole job on the CPU. the GPU is only
+        marked once a retry works: a file that fails everywhere (a broken
+        file, a muxer that won't take its sound) isn't the GPU's fault"""
         job = self.job
         if not job or not job.cpu_cmd or self.closed:
             return False
+        from dataclasses import replace
+
         from core.player import hwaccel
-        self._gpu_failure = (job, hwaccel._words(_err_tail(self.err_file).encode())
-                             if self.err_file is not None else "")
+        err = _err_tail(self.err_file) if self.err_file is not None else ""
+        reason = hwaccel._words(err.encode())
+        by_encoder = not hwaccel.decode_refused(err) and hwaccel.encoder_failed(err, job.enc)
+        decode = bool(job.hw_decode) and (getattr(self, "_decode_stuck", False) or not by_encoder)
+        if decode and job.sw_cmd:
+            argv, path = self._progress_argv(job.sw_cmd)
+            nxt: Optional[Job] = replace(job, cmd=job.sw_cmd, hw_decode=None, sw_cmd=None)
+            codec = str(job.hw_decode[0]).upper()
+            used = {"encoder": job.label, "hw_decode": False,
+                    "fell_back": f"the GPU couldn't decode {codec}, so the CPU decodes and the GPU still encodes"}
+            what = "the CPU decoding"
+        else:
+            argv, path, nxt = job.cpu_cmd, None, None
+            used = {"encoder": "CPU", "hw_decode": False, "fell_back": "the GPU failed, so the CPU took over"}
+            what = "the CPU"
         import tempfile
         err_file = tempfile.TemporaryFile()
         try:
-            proc = subprocess.Popen(job.cpu_cmd, stdout=subprocess.PIPE, stderr=err_file,  # noqa: S603 - our own argv
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err_file,  # noqa: S603 - our own argv
                                     stdin=subprocess.DEVNULL, bufsize=0)
-        except Exception:  # noqa: BLE001 - no CPU run either: the stream ends
+        except Exception:  # noqa: BLE001 - no retry either: the stream ends
             err_file.close()
-            logger.exception("couldn't start the CPU retry")
+            logger.exception("couldn't start the retry on %s", what)
             return False
+        # a decode failure is the decoder's (once the retry works); anything
+        # else, or the CPU-decoded retry failing too, is the encoder's
+        self._gpu_failure = (job, reason, job.hw_decode if decode else None)
         if self.err_file is not None:
             try:
                 self.err_file.close()
             except OSError:
                 pass
-        self.proc, self.err_file, self.job = proc, err_file, None
-        self.meter = None  # the CPU retry is H.264 at 1080p: nothing to time
-        self.used = {"encoder": "CPU", "hw_decode": False, "fell_back": "the GPU failed, so the CPU took over"}
+        self.proc, self.err_file, self.job = proc, err_file, nxt
+        self._decode_stuck = False
+        if nxt is None:
+            self.meter = None  # the CPU retry is H.264 at 1080p: nothing to time
+            _drop_file(self.progress_path)
+            self.progress_path = None
+        else:
+            self.progress_path = path  # the same 4K conversion, timed the same way
+        self.used = used
         return True
 
+    def _progress_argv(self, argv: List[str]) -> tuple:
+        """(argv, path) for a retry: a timed one reports to this run's
+        -progress file (one is made when there's none yet)"""
+        if PROGRESS_SLOT not in argv:
+            return argv, self.progress_path
+        if self.progress_path:
+            return [self.progress_path if a == PROGRESS_SLOT else a for a in argv], self.progress_path
+        return _progress_file(list(argv))
+
     def _blame_gpu(self) -> None:
-        """the CPU run worked where the GPU's didn't: now the GPU is checked and marked"""
+        """a retry worked where the GPU's run didn't: now the GPU is checked and marked"""
         failed = getattr(self, "_gpu_failure", None)
         if not failed:
             return
         self._gpu_failure = None
         from core.player import hwaccel
-        job, reason = failed
+        job, reason, decoded = failed
         try:
-            self.used["fell_back"] = hwaccel.mark_failed(job.ffmpeg, hwaccel.enc_for(job.enc), job.hw_decode, reason)
+            self.used["fell_back"] = hwaccel.mark_failed(job.ffmpeg, hwaccel.enc_for(job.enc), decoded, reason)
         except Exception:  # noqa: BLE001 - marking never breaks the stream
             logger.debug("couldn't mark the GPU", exc_info=True)
 
@@ -661,11 +723,14 @@ class _Run:
             raise StopIteration
         if not self.primed:
             data = self._prime()
-            if (len(data) < PRIME_BYTES and self.job is not None and self.job.cpu_cmd
+            retried = False
+            # at most twice: the CPU decoding for the GPU encoder, then the CPU
+            while (len(data) < PRIME_BYTES and self.job is not None and self.job.cpu_cmd
                     and self._failed() and self._fall_back()):
+                retried = True
                 data = self._prime()
-                if data and not (len(data) < PRIME_BYTES and self._failed()):
-                    self._blame_gpu()
+            if retried and data and not (len(data) < PRIME_BYTES and self._failed()):
+                self._blame_gpu()
             self.primed = True
             if data:
                 self.last_read = time.monotonic()

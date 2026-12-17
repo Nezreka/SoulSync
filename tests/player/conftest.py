@@ -39,3 +39,19 @@ def _no_real_hevc_probe(monkeypatch):
     monkeypatch.setattr(PS, "_hevc_encoder", lambda: (False, False, None))
     monkeypatch.setattr(pace, "_memory", {})
     monkeypatch.setattr(pace, "_save", lambda data: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_kept_gpu_decode_failures(monkeypatch):
+    """a GPU decode that failed is kept in the config across restarts
+    (hwaccel.DECODE_CONFIG_KEY): in a test it's kept in a list, read fresh,
+    and the card is never asked its name (nvidia-smi on a dev box)"""
+    from core.player import hwaccel
+    kept: list = []
+    monkeypatch.setattr(hwaccel, "_store_load", lambda: [dict(e) for e in kept])
+    monkeypatch.setattr(hwaccel, "_store_save", lambda entries: kept.__setitem__(slice(None), entries))
+    monkeypatch.setattr(hwaccel, "gpu_id", lambda key, device="": "test-gpu")
+    monkeypatch.setattr(hwaccel, "_decode_loaded", False)
+    monkeypatch.setattr(hwaccel, "_decode_broken", {})
+    monkeypatch.setattr(hwaccel, "_gpu_ids", {})
+    return kept

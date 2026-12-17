@@ -447,9 +447,11 @@ atexit.register(close_all)
 
 
 # casts that can't copy their picture after all (keyframes too far apart),
-# casts whose GPU failed, and 4K casts that couldn't keep up: their next
-# session converts / runs on the CPU / runs at 1080p
+# casts whose GPU decode failed, casts whose GPU failed, and 4K casts that
+# couldn't keep up: their next session converts / decodes on the CPU and
+# still encodes on the GPU / runs on the CPU / runs at 1080p
 _no_copy: set = set()
+_cpu_decode: set = set()
 _cpu_only: set = set()
 _slow: set = set()
 _start_locks: Dict[str, threading.Lock] = {}
@@ -520,6 +522,8 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
                         reasons=list(plan.reasons) + ["keyframes too far apart to copy"])
     if session_key in _cpu_only:
         enc = hwaccel.CPU
+    elif session_key in _cpu_decode:
+        p = p.cpu_decoded()  # same size and codec, the GPU still encodes
     if p.out_codec == "hevc" and hwaccel.enc_for(enc).key not in hwaccel.HEVC:
         p = p.for_h264()
     out_dir = tempfile.mkdtemp(prefix="ss_cast_hls_")
@@ -644,14 +648,17 @@ def get_segment_bytes(
 
     two things restart it: a copied picture whose segment starts outside its
     6 seconds (a long gap between keyframes: the rest is converted), and a
-    GPU that fails before its first segment (the rest runs on the CPU, and
-    the GPU is checked and marked)."""
+    GPU that fails before its first segment (a GPU decode that failed runs
+    again decoded on the CPU, still encoded on the GPU; an encoder that
+    failed, or that retry failing too, runs on the CPU; the GPU is checked
+    and marked once a retry works)."""
     from core.player import hwaccel
     # a GPU failure is only blamed on the GPU once the CPU session works
     pending_mark = None
     if session_key in _slow:
         plan = plan.stepped_down()
-    for _attempt in range(3):
+    stuck = False
+    for _attempt in range(4):
         sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0,
                             preview_end_seg)
         target = sess.seg_path(seg_idx)
@@ -681,7 +688,7 @@ def get_segment_bytes(
                 # so instead of stopping: off to the CPU now, not a 504
                 checked_at = time.monotonic()
                 if _gpu_decode_stuck(sess, began):
-                    outcome = "gpu_failed"
+                    outcome, stuck = "gpu_failed", True
                     break
                 if sess.too_slow():
                     outcome = "too_slow"
@@ -707,9 +714,17 @@ def get_segment_bytes(
             plan = plan.stepped_down()
             continue
         if outcome == "gpu_failed":
-            reason = hwaccel._words(sess.read_stderr_tail(2000).encode())
-            pending_mark = (sess.enc, sess.hw_decode, reason)
-            _remember(_cpu_only, session_key)
+            err = sess.read_stderr_tail(2000)
+            reason = hwaccel._words(err.encode())
+            by_encoder = not hwaccel.decode_refused(err) and hwaccel.encoder_failed(err, sess.enc)
+            if sess.hw_decode is not None and (stuck or not by_encoder):
+                # the GPU couldn't decode it: the CPU decodes, the GPU still encodes
+                pending_mark = (sess.enc, sess.hw_decode, reason)
+                _remember(_cpu_decode, session_key)
+            else:
+                pending_mark = (sess.enc, None, reason)
+                _remember(_cpu_only, session_key)
+            stuck = False
             _drop(sess)
             continue
         if outcome == "ended":

@@ -15,7 +15,9 @@ how a backend is picked:
     until the admin tests again or changes the setting. that job retries on
     the CPU, so the viewer only sees a slower start
   * a decode the GPU refused (10-bit h264 on NVIDIA, say) is remembered per
-    codec: those files decode on the CPU and still encode on the GPU
+    codec: those files decode on the CPU and still encode on the GPU. kept
+    across restarts for that card (a new card gets its own go), until the
+    admin tests again or changes the setting
 
 the argument builders are plain functions, tested without ffmpeg.
 """
@@ -226,6 +228,7 @@ def can_decode(key: str, codec: Optional[str], bit_depth: Optional[int], pix_fmt
         return False
     if pix_fmt and ("422" in pix_fmt or "444" in pix_fmt):
         return False
+    _load_decode_broken()
     with _lock:
         return (key, str(codec).lower(), bit_depth or 8) not in _decode_broken
 
@@ -334,11 +337,95 @@ _last_fallback: Optional[Dict[str, Any]] = None
 # HEVC per encoder (backend, card, options): {works, ten_bit, reason}
 _hevc: Dict[Tuple[str, str, Tuple[str, ...]], Dict[str, Any]] = {}
 
+# a decode the GPU refused, kept across restarts: before, every restart
+# forgot it and the next 4K AV1 play on a GTX 1080 failed on the card first
+# (Dec 16 2026). each entry names the card, so a new card gets its own go
+DECODE_CONFIG_KEY = "player.gpu_decode_cpu"
+_decode_loaded = False
+# backend + device -> the card's name (or PCI ids), asked once
+_gpu_ids: Dict[Tuple[str, str], str] = {}
+
+
+def _store_load() -> List[Dict[str, Any]]:
+    try:
+        from core.settings import config_manager
+        raw = config_manager.get(DECODE_CONFIG_KEY, []) or []
+        return [e for e in raw if isinstance(e, dict)] if isinstance(raw, list) else []
+    except Exception:  # noqa: BLE001 - nothing kept: the GPU gets another go
+        return []
+
+
+def _store_save(entries: List[Dict[str, Any]]) -> None:
+    try:
+        from core.settings import config_manager
+        config_manager.set(DECODE_CONFIG_KEY, entries)
+    except Exception:  # noqa: BLE001 - kept in memory until the restart
+        logger.debug("couldn't keep the GPU decode failures", exc_info=True)
+
+
+def gpu_id(key: str, device: str = "") -> str:
+    """which card a backend runs on: NVIDIA's name from nvidia-smi, the PCI
+    vendor:device of a VA-API or Quick Sync render node. "" when it can't
+    tell (then the backend alone is the card)"""
+    k = (key, device or "")
+    with _lock:
+        if k in _gpu_ids:
+            return _gpu_ids[k]
+    ident = ""
+    try:
+        if key == "nvenc":
+            out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],  # noqa: S603, S607
+                                 capture_output=True, text=True, errors="replace", timeout=10).stdout
+            ident = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+        elif key in ("vaapi", "qsv") and sys.platform.startswith("linux"):
+            node = os.path.basename(device or DEFAULT_RENDER)
+            base = f"/sys/class/drm/{node}/device"
+            with open(f"{base}/vendor", encoding="ascii") as v, open(f"{base}/device", encoding="ascii") as d:
+                ident = f"{v.read().strip()}:{d.read().strip()}"
+    except Exception:  # noqa: BLE001 - can't tell which card: the backend stands for it
+        ident = ""
+    with _lock:
+        _gpu_ids[k] = ident
+    return ident
+
+
+def _load_decode_broken() -> None:
+    """the decode failures kept for the cards in this box, read once"""
+    global _decode_loaded
+    with _lock:
+        if _decode_loaded:
+            return
+        _decode_loaded = True
+    entries = _store_load()
+    keep = {}
+    for e in entries:
+        try:
+            key, codec, depth = str(e["key"]), str(e["codec"]).lower(), int(e.get("bit_depth") or 8)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if str(e.get("gpu") or "") != gpu_id(key, str(e.get("device") or "")):
+            continue  # another card: it gets its own go
+        keep[(key, codec, depth)] = str(e.get("reason") or "")
+    if keep:
+        with _lock:
+            for k, r in keep.items():
+                _decode_broken.setdefault(k, r)
+        logger.info("decoding on the CPU, from before the restart: %s",
+                    ", ".join(f"{d}-bit {c.upper()} on {k}" for k, c, d in keep))
+
+
+def _keep_decode_broken(enc: Enc, codec: str, depth: int, reason: str) -> None:
+    entry = {"key": enc.key, "device": enc.device or "", "gpu": gpu_id(enc.key, enc.device),
+             "codec": codec, "bit_depth": depth, "reason": reason, "at": int(time.time())}
+    same = ("key", "device", "gpu", "codec", "bit_depth")
+    entries = [e for e in _store_load() if any(e.get(f) != entry[f] for f in same)]
+    _store_save(entries + [entry])
+
 
 def forget() -> None:
     """a setting changed or the admin pressed test: find the GPU again, and
-    give anything marked broken another go"""
-    global _checked, _chosen, _last_fallback
+    give anything marked broken another go (the kept decode failures too)"""
+    global _checked, _chosen, _last_fallback, _decode_loaded
     with _lock:
         _checked = False
         _chosen = None
@@ -346,7 +433,11 @@ def forget() -> None:
         _broken.clear()
         _decode_broken.clear()
         _hevc.clear()
+        _gpu_ids.clear()
         _last_fallback = None
+        _decode_loaded = True
+    if _store_load():
+        _store_save([])
 
 
 def render_devices() -> List[str]:
@@ -499,6 +590,31 @@ def decode_refused(stderr_text: str) -> bool:
     return any(phrase in text for phrase in _DECODE_REFUSED)
 
 
+# what ffmpeg says when the encoder, not the decoder, let a job down
+_ENCODER_FAILED = (
+    "error while opening encoder",
+    "could not open encoder",
+    "openencodesessionex failed",
+    "no capable devices found",
+    "cannot load libnvidia-encode",
+    "cannot load nvencodeapi",
+    "error initializing output stream",
+    "error submitting video frame to the encoder",
+    "error encoding",
+)
+
+
+def encoder_failed(stderr_text: str, enc: Any = None) -> bool:
+    """ffmpeg's words blame the encoder (by name, or how it says it can't
+    open or feed one). a GPU decode that failed is retried with the CPU
+    decoding and the GPU still encoding; this one goes straight to the CPU"""
+    text = (stderr_text or "").lower()
+    if any(phrase in text for phrase in _ENCODER_FAILED):
+        return True
+    name = enc_for(enc).name.lower() if enc is not None else ""
+    return bool(name) and name != "libx264" and f"[{name} @" in text
+
+
 def mark_failed(ffmpeg: str, enc: Enc, decoded: Optional[Tuple[str, int]], reason: str,
                 tester=None) -> str:
     """a GPU job failed before it wrote anything. a GPU decode that failed is
@@ -509,10 +625,13 @@ def mark_failed(ffmpeg: str, enc: Enc, decoded: Optional[Tuple[str, int]], reaso
     reason = (reason or "ffmpeg stopped without saying why")[:300]
     if decoded is not None:
         codec, depth = decoded
+        _load_decode_broken()  # a later load mustn't undo this one
         with _lock:
             _decode_broken[(enc.key, codec, depth)] = reason
-            what = f"{enc.label} couldn't decode {depth}-bit {codec.upper()}; those decode on the CPU now"
+            what = (f"{enc.label} couldn't decode {depth}-bit {codec.upper()}: the CPU decodes those "
+                    "and the GPU still encodes")
             _last_fallback = {"at": time.time(), "backend": enc.key, "what": what, "reason": reason}
+        _keep_decode_broken(enc, codec, depth, reason)
         logger.warning("%s: %s", what, reason)
         return what
     if enc.name in HEVC.values():
@@ -547,6 +666,7 @@ def status(ffmpeg: Optional[str]) -> Dict[str, Any]:
     """what settings shows: the setting, what's in use, what was tried"""
     conf = settings()
     enc = detect(ffmpeg) if ffmpeg else CPU
+    _load_decode_broken()
     with _lock:
         return {
             **conf,
