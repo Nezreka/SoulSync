@@ -149,6 +149,21 @@ export function festival(
   c.restore();
 }
 
+// Right-facing pedestrians must overtake the moving camera. Keep companions
+// at fixed world offsets when they turn, instead of swapping sides.
+export function sidewalkMotion(t: number, phase: number, extent: number, pace: number) {
+  const distance = mod(t * pace + phase, 2 * extent);
+  return {
+    offset: Math.min(distance, 2 * extent - distance),
+    facing: distance < extent ? 1 : -1,
+  };
+}
+
+export function gullFacing(angle: number) {
+  // Differentiate the orbit in screen space, including camera travel.
+  return 490 * 0.14 * Math.cos(angle) > plan.speed ? 1 : -1;
+}
+
 // Draw a complete street between districts. All coordinates are relative to
 // the start of its 60 seconds, including the overlap behind adjoining scenery.
 export function greenway(j: Journey, x: number, w: number, i: number, t: number) {
@@ -164,13 +179,13 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
   const ripple = (u: number, y: number, width: number) => j.shimmer(u, y, width, 15);
   const smoke = (u: number, y: number) => j.chimney(u, y, id + 15, 0.8);
   const walkers = (u: number, seed: number) => {
-    const span = mod(t * 21 + seed * 8, 830);
-    const pos = u + Math.min(span, 830 - span);
+    const pace = plan.speed + 10;
+    const { offset, facing } = sidewalkMotion(t, seed * 8, 415, pace);
     c.save();
-    c.translate(pos, 0);
-    if (span > 415) c.scale(-1, 1);
-    j.person(0, 958, seed, 21);
-    j.person(-23, 957, seed + 4, 21);
+    c.translate(u + offset, 0);
+    c.scale(facing, 1);
+    j.person(0, 958, seed, pace);
+    j.person(-23 * facing, 957, seed + 4, pace);
     c.restore();
   };
   // The artwork has transparent margins. Run the bank under every cutout.
@@ -200,13 +215,16 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       walkers(117, i);
       break;
     case 1: // Playground, dunes, then the lighthouse approach.
-      j.cutout('greenways', plan.greenways[1], 758 + drift, 944, 1740);
-      j.cutout('waysides', plan.waysides[0], 503, 949, 1090);
-      j.cutout('landings', plan.landings[0], 1515, 948, 1190);
+      // The shelter belt, playground and dunes have 15, 13 and 6 transparent
+      // source rows below the ground. Sink the paint just behind the curb.
+      j.cutout('greenways', plan.greenways[1], 758 + drift, snowy('greenways') ? 944 : 964, 1740);
+      j.cutout('waysides', plan.waysides[0], 503, snowy('waysides') ? 949 : 965, 1090);
+      j.cutout('landings', plan.landings[0], 1515, snowy('landings') ? 948 : 961, 1190);
       j.cutout('promenade', plan.promenade[1], 949, 949, 159);
-      light(1505, 693);
-      light(1277, 847);
-      ripple(1914, 922, 214);
+      const drop = snowy('landings') ? 0 : 13;
+      light(1505, 693 + drop);
+      light(1277, 847 + drop);
+      ripple(1914, 922 + drop, 214);
       for (let n = 0; n < 15; n++) {
         const age = mod(t * 0.11 + noise(n), 1);
         j.oval(65 + n * 55 + 11 * Math.cos(age * 10), 888 - 66 * age, 2, 1.3, '#ffce6b8c');
@@ -264,7 +282,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
           v = 482 + 48 * Math.cos(a * 2) + n * 24;
         c.save();
         c.translate(u, v);
-        if (Math.cos(a) < 0) c.scale(-1, 1);
+        c.scale(gullFacing(a), 1);
         bird(j, 0, 0, t * 9 + n * 1.2, 53, true);
         c.restore();
       }

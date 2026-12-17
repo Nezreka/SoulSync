@@ -127,7 +127,8 @@ function procession(j: Journey, x: number, w: number, id: number, t: number) {
   const c = j.c;
   for (let i = 0; i < 9; i++) {
     const direction = i % 3 === 0 ? -1 : 1;
-    const stride = t * (i % 2 ? 36 : 46) + i * 907;
+    const pace = id === 3 ? plan.speed + (i % 2 ? 9 : 15) : i % 2 ? 36 : 46;
+    const stride = t * pace + i * 907;
     const cycle = mod(stride, 8400);
     const u =
       id === 0
@@ -156,7 +157,13 @@ function procession(j: Journey, x: number, w: number, id: number, t: number) {
       j.glow(0, -25, 65, '#c2fafe70');
       j.cutout('revelers', [285, 893, 270, 278], 0, 0, 64);
       c.restore();
-    } else if (id === 3) j.person(u, y, i);
+    } else if (id === 3) {
+      c.save();
+      c.translate(u, y);
+      c.scale(direction, 1);
+      j.person(0, 0, i, pace);
+      c.restore();
+    }
   }
   if (id === 2) {
     for (const base of [-790, 1380, 2930, 4780]) {
