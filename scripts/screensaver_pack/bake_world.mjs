@@ -345,7 +345,17 @@ for (let k = 0; k < tiles; k++) {
       const banks=S.journey.lightBanks(c.canvas,[0,0,w,1080],360,360);
       banks.forEach((bank,i)=>{
         if(!bank)return;
-        bank.getContext('2d').clearRect(0,316,360,44);
+        const mask = bank.getContext('2d');
+        mask.clearRect(0,316,360,44);
+        // Downtown glass is animated separately. Never sample shop lettering,
+        // including the marquee where it crosses a tile boundary.
+        for (const {matrix:m,args:[name,img]} of rooms) {
+          if (!['palace','shops','corner'].includes(name)) continue;
+          const top = Math.floor(m.f / 3) - 1;
+          const left = Math.floor(m.e / 3) - 1;
+          mask.clearRect(left, top, Math.ceil(m.a * plan.referenceWidth / 3) + 3,
+            Math.ceil(m.d * plan.referenceWidth * img.height / img.width / 3) + 3);
+        }
         panels.push({key:'emit-'+tileKey+'-'+i,url:bank.toDataURL()});
       });
       if(streams.length){

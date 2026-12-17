@@ -460,10 +460,12 @@ export function lightBanks(source: CanvasImageSource, rect: number[], width: num
   });
 }
 
+// Downtown has individually mapped panes. Sampling the whole facade would switch
+// individual letters on shop signs and double-light the painted windows.
 const litScenery = new Set(['terraces','waysides','landings','greenways','parks','promenade',
   'railway','flotilla','towers','light','harbor','quay','shore','headland','cove','verges',
   'tunnel','northline','snowbank','markets','festive-gates','warehouse','snowline',
-  'palace','shops','corner','homes','porches','estate','barn','orchard']);
+  'homes','porches','estate','barn','orchard']);
 
 export class Journey {
   private lightCache = new WeakMap<CanvasImageSource,Map<string,ReturnType<typeof lightBanks>>>();
@@ -1378,19 +1380,15 @@ export class Journey {
         this.path('#744632',0,sway-4,y+9,sway,y+5,sway+4,y+9);
         this.oval(sway,y+9,2,1,'#fff2bf');
       }
-      const p = mod(beat,15+i%4)/7;
-      if (p < 1) {
-        c.translate(x-8+(w+16)*(i%2?p:1-p),y+h+1);
-        c.scale(h/42,h/42);
-        c.globalAlpha *= .77;
-        this.person(0,0,phase,18);
-      } else if (i%2 === 0) {
-        // A seated reader glances up, then turns a page.
-        const nod = wave(beat*1.7);
-        const u = x+w*.36;
-        this.oval(u,y+h-4,5,8,'#483240');
-        this.oval(u+nod,y+h-14+nod*2,3.6,4.1,'#57353a');
-        this.path('#e0bc84',1.3,u+3,y+h-6,u+7,y+h-8,u+11-4*wave(beat*3),y+h-11);
+      // Keep the painted patrons and door frames intact. A soft shadow passes
+      // behind the counter, at a fixed scale independent of display height.
+      const p = mod(beat, 24 + i % 5) / 4;
+      if (p < 1 && w >= 24) {
+        const xPos = x + w * (.2 + .6 * (i % 2 ? p : 1 - p));
+        const base = y + h * .84;
+        c.globalAlpha *= .38 * Math.sin(Math.PI * p);
+        this.oval(xPos, base - 9 + .35 * Math.sin(p * 19), 1.6, 2, '#392839');
+        this.oval(xPos, base - 3.8, 3, 4, '#392839');
       }
       c.restore();
     });
@@ -1536,9 +1534,16 @@ export class Journey {
         c.restore();
       }
       if (h < 8 || tv) return;
+      const downtown = Object.hasOwn(storefronts, name);
       if (crossing <= 0 || crossing >= 1) {
         c.save();
         c.beginPath(); c.rect(u,v,w,h); c.clip();
+        if (downtown) {
+          // Existing artwork already includes table lamps and seated guests.
+          this.glow(u + w / 2, v + h * .68, h * .45, '#ffcb7333');
+          c.restore();
+          return;
+        }
         const motion = t * .93 + key + i*37;
         const px = u+w*(.5+.16*Math.sin(motion*.37));
         if (i % 3 === 0) {
@@ -1565,10 +1570,11 @@ export class Journey {
       c.clip();
       const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
       const stride = crossing * (w / h + 0.6) * 8;
-      c.translate(cx, v + h * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)));
-      c.scale(h * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), h);
+      const size = downtown ? Math.min(11, h * .6) : h;
+      c.translate(cx, v + (h - size) * .82 + size * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)));
+      c.scale(size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
       c.fillStyle = '#271e32';
-      c.globalAlpha *= 0.8;
+      c.globalAlpha *= downtown ? .5 : .8;
       // A single filled profile keeps head, shoulders and swinging arm at the same opacity.
       const swing = 0.17 * Math.sin(stride);
       c.beginPath();
