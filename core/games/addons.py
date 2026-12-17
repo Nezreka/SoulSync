@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -16,6 +17,30 @@ log = logging.getLogger(__name__)
 # a slow package installer should not hold up another console or title
 _locks = [threading.RLock() for _ in range(64)]
 _TYPES = {"update": "000B0000", "dlc": "00000002"}
+# how long a launch waits for an add-on install before starting without it
+LAUNCH_WAIT_S = 20.0
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+
+
+def _is_link(path):
+    """a symlink or a windows junction. Path.is_junction is python 3.12+ and
+    docker runs 3.11, so read the reparse tag ourselves"""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _unlink(path):
+    """drop a link itself, never what it points at"""
+    if not _is_link(path):
+        raise ValueError("not a link")
+    try:
+        os.unlink(path)
+    except (IsADirectoryError, PermissionError):
+        # a junction or a windows directory symlink: rmdir drops the reparse point only
+        os.rmdir(path)
 
 
 def base_scanned(db, system, game_id, path):
@@ -195,7 +220,7 @@ def _build(root, selected, cores, settings):
         (stage / "installed.json").write_text(json.dumps(list(map(_identity, selected))), encoding="utf8")
         old = work / "old"
         if root.exists():
-            if not (root / "installed.json").is_file() or root.is_symlink():
+            if _is_link(root) or not (root / "installed.json").is_file():
                 raise ValueError("The shared folder contains unmanaged files. Choose a clean store.")
             root.rename(old)
         try:
@@ -209,15 +234,12 @@ def _build(root, selected, cores, settings):
 def _attach(src, dest, token):
     dest.parent.mkdir(parents=True, exist_ok=True)
     marker = dest.with_name("." + dest.name + ".soulsync")
-    if dest.is_symlink() or getattr(dest, "is_junction", lambda: False)():
+    if _is_link(dest):
         if dest.resolve() != src.resolve():
             raise ValueError("Existing emulator link belongs to another installation.")
         if src.exists():
             return
-        if dest.is_symlink():
-            dest.unlink()
-        else:
-            dest.rmdir()
+        _unlink(dest)
     elif dest.exists():
         if not marker.exists():
             if dest.is_dir() and not any(dest.iterdir()):
@@ -267,8 +289,53 @@ def _mount(root, rows, selected, system_dir):
 
 
 def install(db, saves, game_id, cores, settings, *, system_dir=None, addon_id=None, remove=False):
-    if system_dir is not None and not _rows(db, game_id):
+    """an administrator's change (raises on failure), or with ``system_dir`` a
+    launch: that never raises and never waits on an install for long"""
+    if system_dir is not None:
+        return _launch(db, saves, game_id, cores, settings, Path(system_dir))
+    return _apply(db, saves, game_id, cores, settings, addon_id=addon_id, remove=remove)
+
+
+def _record(db, game_id, error):
+    with db.connect() as conn:
+        conn.execute("UPDATE game_addons SET error=? WHERE game_id=?", (error, game_id))
+        conn.commit()
+
+
+def _launch_build(db, saves, game_id, cores, settings):
+    try:
+        _apply(db, saves, game_id, cores, settings, launch=True)
+    except Exception:
+        log.exception("add-on install for game %s failed", game_id)
+
+
+def _launch(db, saves, game_id, cores, settings, system_dir, wait=None):
+    if not _rows(db, game_id):
         return
+    # a pkg install runs RPCS3 and a DLC copy can be gigabytes: past the wait
+    # it finishes in the background and the game starts with what's installed
+    worker = threading.Thread(
+        target=_launch_build, args=(db, saves, game_id, cores, settings), daemon=True, name=f"game-addons-{game_id}"
+    )
+    worker.start()
+    worker.join(LAUNCH_WAIT_S if wait is None else wait)
+    lock = _locks[game_id % len(_locks)]
+    if worker.is_alive() or not lock.acquire(blocking=False):
+        log.warning("add-ons for game %s are still installing, starting without the newest", game_id)
+        return
+    try:
+        rows = _rows(db, game_id)
+        root = _root(saves, rows[0])
+        installed = _manifest(root)
+        _mount(root, rows, [r for r in rows if _identity(r) in installed], system_dir)
+    except Exception as exc:
+        log.warning("add-on mount failed for game %s: %s", game_id, exc)
+        _record(db, game_id, str(exc) if isinstance(exc, ValueError) else "Installation failed. Check server logs and disk access.")
+    finally:
+        lock.release()
+
+
+def _apply(db, saves, game_id, cores, settings, *, addon_id=None, remove=False, launch=False):
     with _locks[game_id % len(_locks)]:
         rows = _rows(db, game_id)
         if addon_id is not None and not any(r["id"] == addon_id for r in rows):
@@ -279,13 +346,13 @@ def install(db, saves, game_id, cores, settings, *, system_dir=None, addon_id=No
         if any(_root(saves, r) != root for r in rows):
             raise ValueError("Conflicting title IDs.")
         installed = _manifest(root)
-        if system_dir is None:
+        if not launch:
             with db.connect() as conn:
                 conn.execute("UPDATE game_addons SET enabled=? WHERE game_id=? AND (? IS NULL OR id=?)", (int(not remove), game_id, addon_id, addon_id))
                 conn.commit()
             rows = _rows(db, game_id)
         selected = [r for r in rows if r["enabled"]]
-        if system_dir is None and addon_id is not None:
+        if addon_id is not None:
             requested = next(r for r in rows if r["id"] == addon_id)
             selected = [
                 r
@@ -306,15 +373,11 @@ def install(db, saves, game_id, cores, settings, *, system_dir=None, addon_id=No
         try:
             if installed != list(map(_identity, selected)) or any(not _target(root, r).exists() for r in selected):
                 _build(root, selected, cores, settings)
-            if system_dir is not None:
-                _mount(root, rows, selected, Path(system_dir))
         except Exception as exc:
             log.warning("add-on installation failed for game %s: %s", game_id, exc)
             error = str(exc) if isinstance(exc, ValueError) else "Installation failed. Check server logs and disk access."
-        with db.connect() as conn:
-            conn.execute("UPDATE game_addons SET error=? WHERE game_id=?", (error, game_id))
-            conn.commit()
-        if error and system_dir is None:
+        _record(db, game_id, error)
+        if error and not launch:
             raise ValueError(error)
 
 

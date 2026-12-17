@@ -1,4 +1,5 @@
 import os
+import shutil
 import struct
 from pathlib import Path
 
@@ -251,3 +252,154 @@ def test_addon_title_and_sequel_guard():
         candidate = GameSearchCandidate("torrent", title, "ref", ps3_category=True)
         ranked = evaluate_and_rank_candidates([candidate], game_name="Quest 2", system_code="ps3", addon_title="BLUS30443")
         assert not ranked[0].accepted
+
+
+def _link(path):
+    return addons._is_link(path)
+
+
+def _ps3_dlc(path, cid="UP0001-BLUS30443_00-DLCPACK000000001"):
+    pkg(path, patch=False)
+    path.write_bytes(path.read_bytes().replace(CID.encode(), cid.encode()))
+    (path.parent / (cid + ".rap")).write_bytes(bytes(16))
+    return path
+
+
+def _fake_rpcs3(work, row, *_):
+    game = work / "rpcs3/dev_hdd0/game" / row["title_id"]
+    game.mkdir(parents=True, exist_ok=True)
+    (game / f"{row['kind']}-{row['version']}").write_text(row["content_id"])
+    return game
+
+
+def test_real_links_never_reach_the_shared_store(library, tmp_path, monkeypatch):
+    """real junctions on windows, symlinks elsewhere: removing a DLC, relaunching
+    and deleting a whole profile folder unlink, never recurse into the store"""
+    db = library.db
+    xbox = game(db)
+    ps3 = game(db, "ps3", "BLUS30443")
+    monkeypatch.setattr(addons, "_install_ps3", _fake_rpcs3)
+    src = tmp_path / "src"
+    src.mkdir()
+    addons.register(db, stfs(src / "tu", kind=0xB0000, version=2), "xbox360")
+    addons.register(db, stfs(src / "map", version=3), "xbox360")
+    addons.register(db, pkg(src / "patch.pkg"), "ps3")
+    addons.register(db, _ps3_dlc(src / "dlc.pkg"), "ps3")
+    saves = tmp_path / "saves"
+    profiles = [saves / "systems" / f"profile_{n}" for n in (1, 2)]
+    for n, profile in enumerate(profiles):
+        xsave = profile / "xbox360/Xenia-Edge/content/0000000000000000/4D5307E6/00000001/save"
+        psave = profile / "ps3/rpcs3/dev_hdd0/home/00000001/savedata/BLUS30443-SAVE/SAVE.DAT"
+        for f in (xsave, psave):
+            f.parent.mkdir(parents=True)
+            f.write_text(str(n))
+        addons.install(db, saves, xbox, None, None, system_dir=profile / "xbox360")
+        addons.install(db, saves, ps3, None, None, system_dir=profile / "ps3")
+    store = saves / "addons"
+    before = sorted(p.relative_to(store) for p in store.rglob("*"))
+    for profile in profiles:
+        title = profile / "xbox360/Xenia-Edge/content/0000000000000000/4D5307E6"
+        # only the update and DLC folders are links, never the title folder or saves
+        assert not _link(title) and not _link(title / "00000001")
+        assert _link(title / "000B0000") and _link(title / "00000002")
+        disk = profile / "ps3/rpcs3/dev_hdd0"
+        assert not _link(disk / "game") and _link(disk / "game/BLUS30443")
+        assert not _link(disk / "home/00000001") and not _link(disk / "home/00000001/savedata")
+        assert (disk / "game/BLUS30443/dlc-01.05").is_file()
+        assert (disk / "home/00000001/exdata/UP0001-BLUS30443_00-DLCPACK000000001.rap").is_file()
+
+    # remove the DLC on both consoles, relaunch profile 1 only
+    for gid in (xbox, ps3):
+        aid = next(a["id"] for a in addons.listing(db, saves, gid)["items"] if a["kind"] == "dlc")
+        addons.install(db, saves, gid, None, None, addon_id=aid, remove=True)
+        addons.install(db, saves, gid, None, None, system_dir=profiles[0] / ("xbox360" if gid == xbox else "ps3"))
+    one = profiles[0] / "xbox360/Xenia-Edge/content/0000000000000000/4D5307E6"
+    assert not os.path.lexists(one / "00000002") and _link(one / "000B0000")
+    assert not (profiles[0] / "ps3/rpcs3/dev_hdd0/game/BLUS30443/dlc-01.05").exists()
+    assert (profiles[0] / "ps3/rpcs3/dev_hdd0/game/BLUS30443/update-01.05").is_file()
+    # saves and library files are untouched
+    for n, profile in enumerate(profiles):
+        assert (profile / "xbox360/Xenia-Edge/content/0000000000000000/4D5307E6/00000001/save").read_text() == str(n)
+        assert (profile / "ps3/rpcs3/dev_hdd0/home/00000001/savedata/BLUS30443-SAVE/SAVE.DAT").read_text() == str(n)
+    assert all((src / f).is_file() for f in ("tu", "map", "patch.pkg", "dlc.pkg"))
+
+    # a profile cleanup that deletes its whole folder never empties the store
+    after = sorted(p.relative_to(store) for p in store.rglob("*"))
+    assert after and after != before
+    shutil.rmtree(profiles[0])
+    assert sorted(p.relative_to(store) for p in store.rglob("*")) == after
+    assert (profiles[1] / "xbox360/Xenia-Edge/content/0000000000000000/4D5307E6/000B0000").is_dir()
+    assert any((profiles[1] / "xbox360/Xenia-Edge/content/0000000000000000/4D5307E6/000B0000").iterdir())
+
+    # unlinking a link leaves its target; a real folder is refused
+    link = profiles[1] / "xbox360/Xenia-Edge/content/0000000000000000/4D5307E6/000B0000"
+    target = link.resolve()
+    addons._unlink(link)
+    assert not os.path.lexists(link) and any(target.iterdir())
+    with pytest.raises(ValueError):
+        addons._unlink(target)
+
+
+def test_a_link_to_somewhere_else_is_left_alone(tmp_path):
+    other = tmp_path / "other"
+    (other / "keep").mkdir(parents=True)
+    (other / "keep/file").write_text("x")
+    dest = tmp_path / "profile/000B0000"
+    dest.parent.mkdir()
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(other / "keep"), str(dest))
+    else:
+        dest.symlink_to(other / "keep", target_is_directory=True)
+    store = tmp_path / "store/000B0000"
+    store.mkdir(parents=True)
+    with pytest.raises(ValueError):
+        addons._attach(store, dest, "t")
+    assert _link(dest) and (other / "keep/file").read_text() == "x"
+
+
+def test_pkg_is_never_allowed_in_a_game_search():
+    candidate = GameSearchCandidate("torrent", "Quest BLUS30443.pkg", "ref", ps3_category=True)
+    ranked = evaluate_and_rank_candidates([candidate], game_name="Quest", system_code="ps3")
+    assert not ranked[0].accepted and ranked[0].reject_reason == "unsafe executable file extension"
+
+
+def test_launch_never_waits_on_a_slow_install(library, tmp_path, monkeypatch):
+    import threading
+    import time
+
+    db = library.db
+    gid = game(db, "ps3", "BLUS30443")
+    addons.register(db, pkg(tmp_path / "patch.pkg"), "ps3")
+    release = threading.Event()
+
+    def slow(work, row, *_):
+        release.wait(10)
+        return _fake_rpcs3(work, row)
+
+    monkeypatch.setattr(addons, "_install_ps3", slow)
+    monkeypatch.setattr(addons, "LAUNCH_WAIT_S", 0.2)
+    profile = tmp_path / "profile"
+    started = time.monotonic()
+    addons.install(db, tmp_path / "saves", gid, None, None, system_dir=profile)
+    assert time.monotonic() - started < 3
+    assert not (profile / "rpcs3/dev_hdd0/game/BLUS30443").exists()
+    release.set()
+    end = time.monotonic() + 10
+    while not addons.listing(db, tmp_path / "saves", gid)["update_version"] and time.monotonic() < end:
+        time.sleep(0.05)
+    addons.install(db, tmp_path / "saves", gid, None, None, system_dir=profile)
+    assert (profile / "rpcs3/dev_hdd0/game/BLUS30443/update-01.05").is_file()
+
+
+def test_launch_wiring_swallows_addon_failures():
+    import inspect
+    import re
+
+    from core.games.sessions import GamesSessionManager
+
+    src = inspect.getsource(GamesSessionManager)
+    assert re.search(
+        r"\n(\s+)try:\n\s+base_scanned\([^\n]*\)\n\s+install\([^\n]*system_dir=staging_dir\)\n\1except Exception:", src
+    ), "a failed add-on install must not stop a launch"

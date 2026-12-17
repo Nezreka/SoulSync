@@ -2127,7 +2127,12 @@ class GamesLibrary:
         )
         from core.games.addons import listing
 
-        addons = listing(self.db, self.saves.saves_dir, first)
+        try:
+            addons = listing(self.db, self.saves.saves_dir, first)
+        except (ValueError, OSError):
+            # an add-on row must never break the game page
+            logger.warning("add-on summary unavailable for game %s", first, exc_info=True)
+            addons = {"update_version": None, "dlc_count": 0}
         art = _first_of(self.db.list_art) or []
         return {
             **game,

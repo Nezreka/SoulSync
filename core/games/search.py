@@ -667,7 +667,8 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
-        allow_pkg = system_code == "ps3" and cand.ps3_category
+        # a pkg is only ever a PS3 update or DLC: never in a game search
+        allow_pkg = bool(addon_title) and system_code == "ps3" and cand.ps3_category
         if any(is_unsafe_filename(name) and not (allow_pkg and _ext_of(name) == ".pkg")
                for name in (cand.filename, cand.release_title)):
             cand.accepted = False

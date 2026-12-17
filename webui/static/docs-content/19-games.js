@@ -23,7 +23,7 @@ Otherwise they're consoles like any other: **Browse by console** on Search and t
 
 Scan the base game first or import the packages now and scan the game later. Match the exact console title ID, including the region. Keep the PS3 license named after the package content ID beside the PKG or in licenses or exdata. Xbox 360 accepts title updates and DLC in STFS containers. Save files and profiles are excluded.
 
-On the game page, open Updates & DLC. Administrators can search configured download sources, install a package or remove it from shared storage. Original library files stay in place. Save and exit before changing packages. The next launch connects the profile to shared game data and keeps its saves separate. If installation fails, check the package message on the game page.
+On the game page, open Updates & DLC. Administrators can search configured download sources, install a package or remove it from shared storage. Original library files stay in place. Save and exit before changing packages. The next launch connects the profile to shared game data and keeps its saves separate. A launch waits up to 20 seconds for a new package to install. A longer install keeps going in the background and the game starts with what's already there. If installation fails, the game still starts; check the package message on the game page.
 
 Original Xbox expansions distributed on disc are separate games. Installing Xbox Live content inside the original Xbox virtual disk is left for a future release.
 
