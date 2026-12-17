@@ -521,4 +521,139 @@ describe('the unified downloads page', () => {
     });
     await waitFor(() => expect(hits).toContain('clear 7'));
   });
+
+  it("shows the paused breaker and each wish's attempts, with resume and reset", async () => {
+    const hits: string[] = [];
+    let paused = true;
+    const counts = {
+      total: 0,
+      active: 0,
+      queued: 0,
+      downloading: 0,
+      extracting: 0,
+      verifying: 0,
+      completed: 0,
+      failed: 0,
+      hash_failed: 0,
+      set_extractions: 0,
+      verifications_passed: 0,
+      verifications_failed: 0,
+    };
+    server.use(
+      http.get('/api/games/downloads', () =>
+        HttpResponse.json({
+          downloads: [],
+          jobs: [],
+          counts,
+          guard: {
+            paused,
+            reason: paused
+              ? '31 game downloads started in 10 minutes, more than the 30 limit.'
+              : null,
+            paused_at: null,
+            limit: 30,
+            window_min: 10,
+            recent_grabs: 31,
+          },
+          wishes: [
+            {
+              wishlist_id: 34,
+              game_id: 31254,
+              game_name: 'Legend of Zelda, The (Europe) (Rev 1) (Virtual Console)',
+              system: 'nes',
+              status: 'not_found',
+              monitored: true,
+              attempts: 8,
+              budget: 8,
+              search_misses: 0,
+              stopped_reason: 'Stopped after 8 downloads: none verified as this game.',
+              stopped_at: '2026-12-17T10:00:00Z',
+              last_result: null,
+              last_searched_at: null,
+              blocked_count: 2,
+              active_count: 1,
+            },
+          ],
+        }),
+      ),
+      http.post('/api/games/downloads/resume', () => {
+        hits.push('resume');
+        paused = false;
+        return HttpResponse.json({ paused: false });
+      }),
+      http.get('/api/games/downloads/wishes/34/blocklist', () =>
+        HttpResponse.json({
+          entries: [
+            {
+              id: 1,
+              kind: 'ref',
+              label: 'The Legend of Zelda.nes',
+              reason: 'Rejected',
+              created_at: null,
+            },
+            { id: 2, kind: 'peer', label: 'gtdave', reason: '3 failures', created_at: null },
+          ],
+        }),
+      ),
+      http.post('/api/games/downloads/wishes/34/reset', async ({ request }) => {
+        const body = (await request.json()) as { clear_blocklist?: boolean };
+        hits.push(body.clear_blocklist ? 'clear-blocklist' : 'reset');
+        return HttpResponse.json({
+          wishlist_id: 34,
+          status: 'wanted',
+          blocklist_cleared: Boolean(body.clear_blocklist),
+        });
+      }),
+      http.post('/api/games/downloads/wishes/34/loop-cleanup', () => {
+        hits.push('cleanup');
+        return HttpResponse.json({
+          wishlist_id: 34,
+          game_name: 'Zelda',
+          active: 1,
+          cancelled: 1,
+          downloads: 9,
+          rewritten: [{ file: 'nes/Zelda.nes', times: 290 }],
+          duplicates: [],
+          slskd_leftovers: [],
+          slskd_leftover_bytes: 0,
+        });
+      }),
+    );
+    window.showConfirmDialog = vi.fn(() => Promise.resolve(true));
+    renderRoute('/active-downloads?media=games');
+    expect(await screen.findByText('Game downloads are paused.')).toBeInTheDocument();
+    await act(async () => {
+      screen.getByRole('button', { name: 'Resume downloads' }).click();
+    });
+    await waitFor(() => expect(hits).toContain('resume'));
+    await waitFor(() => expect(screen.queryByText('Game downloads are paused.')).toBeNull());
+
+    const tab = await screen.findByRole('tab', { name: /Wish attempts/ });
+    await act(async () => {
+      tab.click();
+    });
+    expect(await screen.findByText(/8 of 8 downloads used/)).toBeInTheDocument();
+    expect(screen.getByText(/Stopped after 8 downloads/)).toBeInTheDocument();
+    await act(async () => {
+      screen.getByRole('button', { name: 'Blocklist' }).click();
+    });
+    expect(await screen.findByText('gtdave')).toBeInTheDocument();
+    await act(async () => {
+      screen.getByRole('button', { name: 'Reset attempts' }).click();
+    });
+    await waitFor(() => expect(hits).toContain('reset'));
+    await act(async () => {
+      screen.getByRole('button', { name: 'Clear blocklist' }).click();
+    });
+    await waitFor(() => expect(hits).toContain('clear-blocklist'));
+    await act(async () => {
+      screen.getByRole('button', { name: 'Stop its downloads' }).click();
+    });
+    await waitFor(() => expect(hits).toContain('cleanup'));
+    expect(window.showConfirmDialog).toHaveBeenCalled();
+    expect(
+      await screen.findByText(/written more than once \(nes\/Zelda\.nes: 290 times\)/),
+    ).toBeInTheDocument();
+    Reflect.deleteProperty(window, 'showConfirmDialog');
+  }, 30_000);
 });

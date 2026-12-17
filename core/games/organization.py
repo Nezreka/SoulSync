@@ -393,6 +393,16 @@ def file_verified_rom(
             unchecked=result.unchecked,
         )
 
+    if dest.exists() and replace_existing and expected_hashes is not None:
+        # an upgrade that lands on the very same bytes: nothing to replace
+        with dest.open("rb") as existing:
+            same = hash_stream(existing)
+        if (same.sha1, same.size) == (expected_hashes.sha1, expected_hashes.size):
+            _record_all_owned(dest)
+            if result.game_id is not None:
+                maybe_write_multidisc_m3u(db, result.game_id)
+            return dest, True
+
     if dest.exists() and not replace_existing:
         if expected_hashes is not None:
             with dest.open("rb") as existing:

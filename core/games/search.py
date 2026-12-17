@@ -62,6 +62,12 @@ _SET_PACK_RE = re.compile(
 _SOFT_BUNDLE_RE = re.compile(r"(?i)\b(?:collection|bundle|pack)\b")
 
 _BAD_DUMP_TITLE_RE = re.compile(r"\[(?:b\d*|h[^\]]*|t\d*|T[+-][^\]]*)\]", re.IGNORECASE)
+# a fan patch of the game ("The Legend of Zelda [Relocalized] (North America)"):
+# never in a DAT, so it can never verify
+_FAN_PATCH_RE = re.compile(
+    r"[\[(][^\])]*\b(?:relocali[sz]ed|hack(?:ed)?|translat(?:ed|ion)|fan[\s_-]*patch|patched)\b[^\])]*[\])]",
+    re.IGNORECASE,
+)
 _CHD_HINT_RE = re.compile(r"(?i)(?:\.chd\b|\bchd\b)")
 _ISO_HINT_RE = re.compile(r"(?i)(?:\.(?:iso|bin|cue|img|gdi|gcm|pbp|ccd|ecm|mdf|mds)\b|\b(?:iso|bin/cue|bin\+cue|pbp)\b)")
 _RVZ_HINT_RE = re.compile(r"(?i)(?:\.rvz\b|\brvz\b)")
@@ -311,10 +317,20 @@ def _strip_brackets_and_ext(text: str) -> str:
     return s
 
 
+def _unmoved_title(game_name: str) -> str:
+    """the wanted title as a release says it: a DAT's moved article back in
+    front ("Legend of Zelda, The" is "The Legend of Zelda"). a wish for NES
+    Zelda took "Link no Bouken - The Legend of Zelda 2": the sequel checks
+    looked for "legend of zelda the" and never found it"""
+    title = _strip_brackets_and_ext(clean_game_title(game_name)).strip()
+    m = re.match(r"^(.*?),\s*(the|a|an)$", title, re.IGNORECASE)
+    return f"{m.group(2)} {m.group(1)}" if m else title
+
+
 def _has_wrong_sequel(release_title: str, game_name: str) -> bool:
     """True when release is clearly a DIFFERENT sequel (e.g. 'Twisted Metal 2' or
     'Twisted Metal Black' when the user asked for 'Twisted Metal')."""
-    wanted_clean = _strip_brackets_and_ext(clean_game_title(game_name))
+    wanted_clean = _unmoved_title(game_name)
     rel_clean = _strip_brackets_and_ext(release_title)
 
     # lower first: [a-z0-9] on the raw title cut "Halo" to "alo" and "PS2" to a
@@ -389,7 +405,7 @@ def _extra_sequel(release_title: str, game_name: str) -> bool:
     carries one right after the wanted words ("Twisted Metal III", "Twisted
     Metal 4"): a later game in the series. a wish for the first game kept
     grabbing Twisted Metal III, every word of the wanted title was there"""
-    wanted_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(clean_game_title(game_name)).lower())
+    wanted_words = re.findall(r"[a-z0-9]+", _unmoved_title(game_name).lower())
     if not wanted_words or any(_sequel_value(w) is not None for w in wanted_words[1:]):
         return False
     rel_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(release_title).lower())
@@ -414,9 +430,31 @@ _PC_RELEASE_RE = re.compile(
     r"\bdodi\b|\bgog\b|\bsteam(?:rip)?\b|\belamigos\b|[-.](?:codex|skidrow|plaza|cpy|empress)\b|\.exe\b|"
     # a store build's tells: a dated version, its DLCs, a build number
     # ("Resident Evil 4 (v2026.02.03 & All DLCs)" is the PC remake)
-    r"\bv\d{4}[.-]\d{1,2}[.-]\d{1,2}\b|\ball\s+dlcs?\b|\+\s*\d*\s*dlcs?\b|\bbuild\s*\d{5,}\b",
+    r"\bv\d{4}[.-]\d{1,2}[.-]\d{1,2}\b|\ball\s+dlcs?\b|\+\s*\d*\s*dlcs?\b|\bbuild\s*\d{5,}\b|"
+    # a PS3 wish took "Final Fantasy X HD Remaster PC game with JAP voice
+    # ^^nosTEAM^^" and "Grand Theft Auto IV Complete Edition v.1.0.7.0/1.1.2.0"
+    # (Dec 17): said in words, a scene group, a four-part patch version
+    r"\bpc[\s_-]*(?:game|version|edition|release|dvd|port|repack)s?\b|\bfor\s+(?:pc|windows)\b|"
+    r"\b(?:razor1911|reloaded|prophet|hoodlum|tinyiso|darksiders|kaos|xatab|nosteam|tenoke|rune|"
+    r"flt|cpy|empress|fairlight|deviance|vitality|bat|simplex|chronos|doge|i[_-]?know|gog|codex)\b|"
+    r"\bv\.?\s?\d{1,3}\.\d{1,3}\.\d{1,4}\.\d{1,4}\b",
     re.IGNORECASE,
 )
+# a bare "PC" names the platform ("Halo PC", "Games\\PC\\..."): never a console
+# game. PC Engine / PC-FX / PC-98 are consoles of their own, so they're spared
+_BARE_PC_RE = re.compile(r"(?<![a-z0-9])pc(?![a-z0-9])(?![\s_-]*(?:engine|fx|-?\d{2}\b|cd))", re.IGNORECASE)
+_PC_FAMILY_SYSTEMS = frozenset({"pce", "pcfx", "pc88", "pc98", "pcecd", "dos", "pc", "windows", "scummvm"})
+# multiplatform consoles that share every title with the PC version: a release
+# for one must say so (a PS3 / BLUS code, "Xbox 360") or carry the Redump name
+_MARKER_REQUIRED = frozenset({"ps3", "ps4", "ps5", "xbox360", "xbox-one"})
+
+
+def _is_pc_release(text: str | None, system_code: str) -> bool:
+    """a PC game or a PC scene/repack release, for a console wish"""
+    raw = text or ""
+    if _canonical_sys(system_code) in _PC_FAMILY_SYSTEMS:
+        return False
+    return bool(_PC_RELEASE_RE.search(raw) or _BARE_PC_RE.search(raw))
 
 
 _DISC_NO_RE = re.compile(r"\b(?:disc|disk|cd)\s*[-_ ]?(\d{1,2})\b", re.IGNORECASE)
@@ -505,21 +543,57 @@ _DISC_MAX_BYTES = {
 }
 
 
-def _is_canonical_name(cand: GameSearchCandidate, game_name: str) -> bool:
-    """the file (or release) is named like a DAT entry of this game: its title
-    then only (tags) - "Alpha Quest (Europe)", "Twisted Metal 2 (USA) (Rev 1)".
-    Any region of the game counts (a verified copy of another region is filed
-    under that entry); the region preference orders them"""
+def _canonical_stem(cand: GameSearchCandidate, game_name: str) -> str | None:
+    """the file (or release) name when it's named like a DAT entry of this
+    game: its title then only (tags) - "Alpha Quest (Europe)", "Twisted Metal
+    2 (USA) (Rev 1)". None when it isn't"""
     title = _strip_brackets_and_ext(clean_game_title(game_name)).strip()
     if not title:
-        return False
-    pat = re.compile(rf"^{re.escape(title)}(?:\s*\([^()]+\))+$", re.IGNORECASE)
+        return None
+    titles = {title}
+    # a DAT's moved article: "Legend of Zelda, The (USA)" is how the file is named
+    m = re.match(r"^(the|a|an)\s+(.+)$", title, re.IGNORECASE)
+    if m:
+        titles.add(f"{m.group(2)}, {m.group(1)}")
+    pats = [re.compile(rf"^{re.escape(t)}(?:\s*\([^()]+\))+$", re.IGNORECASE) for t in titles]
     for raw in (cand.filename or "", cand.release_title or ""):
         base = re.split(r"[\\/]", raw)[-1].strip()
         stem = re.sub(r"\.(?:chd|iso|bin|cue|rvz|gdi|cso|pbp|zip|7z|rar|[a-z0-9]{2,4})$", "", base, flags=re.IGNORECASE)
-        if pat.match(stem.strip()):
-            return True
-    return False
+        if any(p.match(stem.strip()) for p in pats):
+            return stem.strip()
+    return None
+
+
+def _is_canonical_name(cand: GameSearchCandidate, game_name: str) -> bool:
+    """named like a DAT entry of this game. Any region of the game counts (a
+    verified copy of another region is filed under that entry); the region
+    preference orders them"""
+    return _canonical_stem(cand, game_name) is not None
+
+
+def _variant_verdict(cand: GameSearchCandidate, game_name: str, game_region: str | None,
+                     prefs: list[str]) -> str | None:
+    """how a DAT-named candidate stands to the wanted catalog entry: "exact"
+    (its edition and a region of it), "region" (the same edition, another
+    region you'd take), or why it's refused. None when either name says
+    nothing (an IGDB wish has no tags; a file named its own way is left to
+    the checksum)"""
+    from core.games.acq_guard import has_tags, name_tags, variant_label
+
+    if not has_tags(game_name):
+        return None
+    stem = _canonical_stem(cand, game_name)
+    if stem is None or not has_tags(stem):
+        return None
+    want_regions, want_edition = name_tags(game_name)
+    got_regions, got_edition = name_tags(stem)
+    if got_edition != want_edition:
+        return f"another edition of the game {variant_label(stem)}, not {variant_label(game_name)}"
+    if not want_regions or not got_regions or (want_regions & got_regions):
+        return "exact"
+    if not prefs or any(r in prefs for r in got_regions):
+        return "region"
+    return f"another region {variant_label(stem)}, not one you take"
 
 
 def _not_a_disc_image(cand: GameSearchCandidate, system_code: str) -> str | None:
@@ -682,7 +756,9 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
-        if _BAD_DUMP_TITLE_RE.search(cand.release_title) or _BAD_DUMP_TITLE_RE.search(cand.filename or ""):
+        if (_BAD_DUMP_TITLE_RE.search(cand.release_title) or _BAD_DUMP_TITLE_RE.search(cand.filename or "")
+                or ((_FAN_PATCH_RE.search(cand.release_title) or _FAN_PATCH_RE.search(cand.filename or ""))
+                    and not _FAN_PATCH_RE.search(game_name or ""))):
             cand.accepted = False
             cand.reject_reason = "title carries bad-dump, hack, trainer, or translation tag"
             deduped.append(cand)
@@ -698,7 +774,7 @@ def evaluate_and_rank_candidates(
             continue
 
         if not cand.is_set_pack and (
-            _PC_RELEASE_RE.search(cand.release_title) or _PC_RELEASE_RE.search(cand.filename or "")
+            _is_pc_release(cand.release_title, system_code) or _is_pc_release(cand.filename, system_code)
         ):
             cand.accepted = False
             cand.reject_reason = f"a PC release, not {system_code.upper()}"
@@ -724,6 +800,30 @@ def evaluate_and_rank_candidates(
                 continue
             match_title = re.sub(re.escape(addon_title), " ", match_title, flags=re.I)
             match_title = re.sub(r"(?i)\b(?:v?\d+\.\d+(?:\.\d+)*|tu\d+|dlc|update|patch)\b", " ", match_title)
+        if (
+            _canonical_sys(system_code) in _MARKER_REQUIRED
+            and not cand.is_set_pack
+            and not addon_title
+            and not _confirms_target_platform(cand.release_title, cand.filename, system_code)
+            and not _is_canonical_name(cand, game_name)
+        ):
+            cand.accepted = False
+            cand.reject_reason = (f"doesn't say it's {system_code.upper()} (no console tag or disc code), "
+                                  "and the same title ships for PC")
+            deduped.append(cand)
+            continue
+
+        # another edition of the wanted catalog entry ("Legend of Zelda, The
+        # (USA) (Rev A)" for "(Europe) (Rev 1) (Virtual Console)"): it can
+        # never verify as the wanted one, so it's never grabbed for it. one
+        # named only by region is let through when you'd take that region
+        variant = None if (cand.is_set_pack or addon_title) else _variant_verdict(cand, game_name, game_region, prefs)
+        if variant is not None and variant != "exact" and variant != "region":
+            cand.accepted = False
+            cand.reject_reason = variant
+            deduped.append(cand)
+            continue
+
         if disc and not cand.is_set_pack and not addon_title:
             why = _not_a_disc_image(cand, system_code)
             if why:

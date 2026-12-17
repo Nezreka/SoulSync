@@ -283,6 +283,9 @@ export interface GamesWishlistItem {
   active_download: boolean;
   last_searched_at: string | null;
   last_result: string | null;
+  /** downloads started against its budget, and why it stopped */
+  attempts?: number;
+  stopped_reason?: string | null;
   added_at: string;
   updated_at: string;
   boxart_url: string | null;
@@ -410,10 +413,67 @@ export interface GamesDownloadCounts {
   verifications_failed: number;
 }
 
+/** the breaker: too many downloads started too fast pauses every games
+ * download until you resume them (core/games/acq_guard.py) */
+export interface GamesDownloadsGuard {
+  paused: boolean;
+  reason: string | null;
+  paused_at: number | null;
+  limit: number;
+  window_min: number;
+  recent_grabs: number;
+}
+
+/** one wish's attempts: downloads started against its budget, why it
+ * stopped, what it blocked */
+export interface GamesWishAttempts {
+  wishlist_id: number;
+  game_id: number;
+  game_name: string;
+  system: string;
+  status: string;
+  monitored: boolean;
+  attempts: number;
+  budget: number;
+  search_misses: number;
+  stopped_reason: string | null;
+  stopped_at: string | null;
+  last_result: string | null;
+  last_searched_at: string | null;
+  blocked_count: number;
+  active_count: number;
+}
+
+/** what failed for one wish, never tried for it again: a file, a checksum,
+ * or a Soulseek peer */
+export interface GamesWishBlock {
+  id: number;
+  kind: 'ref' | 'sha1' | 'peer';
+  label: string;
+  reason: string;
+  created_at: string | null;
+}
+
+/** what a download loop left (the cleanup only stops downloads; it reports
+ * files and touches none) */
+export interface GamesLoopCleanupReport {
+  wishlist_id: number;
+  game_name: string | null;
+  active: number;
+  cancelled: number;
+  downloads: number;
+  rewritten: Array<{ file: string; times: number }>;
+  duplicates: Array<{ sha1: string; files: string[] }>;
+  slskd_leftovers: Array<{ file: string; size: number }>;
+  slskd_leftover_bytes: number;
+}
+
 export interface GamesDownloadsResponse {
   downloads: GamesDownloadItem[];
   jobs: GamesDownloadJob[];
   counts: GamesDownloadCounts;
+  guard?: GamesDownloadsGuard;
+  wishes?: GamesWishAttempts[];
 }
 
 export interface GamesWatchRuleConfig {

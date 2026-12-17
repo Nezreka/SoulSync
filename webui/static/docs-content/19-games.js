@@ -60,7 +60,19 @@ Of what's left, a file **named exactly like a catalog entry** ranks first (prope
 
 ## The check before filing
 
-Every download is hashed and compared with the catalog. If it matches the game you wanted, it is filed. If it matches **another region or revision of the same game**, it is filed as that one and your wish counts as done. If it matches nothing, or another game, it is refused, and SoulSync tries the next release.
+Every download is hashed and compared with the catalog. If it matches the game you wanted, it is filed. If it matches **the same release in another region** you take (your region order), it is filed as that one and your wish counts as done. If it matches **another edition** of the game (another revision, a Virtual Console or collection release), it's filed only if that edition is on your wishlist itself; for this wish it's a miss either way. If it matches nothing, or another game, it is refused, and SoulSync tries the next release. A refused Soulseek download's file is removed from the Soulseek downloads folder (only the file that download created), and a copy identical to one you already own is never written again.
+
+Search knows editions too: a wish for **Legend of Zelda, The (Europe) (Rev 1) (Virtual Console)** takes that entry, or the same Virtual Console release in a region you take, and refuses **(USA) (Rev A)** or a **GameCube Edition**. A PC release (**PC game**, scene groups like Razor1911 or CODEX, FitGirl, GOG, a **v1.0.7.0** version, a setup \`.exe\`) is never taken for a console, and a PS3, PS4, PS5, Xbox 360 or Xbox One release has to say which console it's for, or carry the catalog's own name.
+
+## Limits on every wish
+
+Each wish gets **8 downloads** to find a copy that verifies. Every file that fails for it (a wrong edition, a bad checksum, a peer that refused) is never grabbed for it again, with the checksum it had kept beside it, and a Soulseek peer that fails it 3 times is skipped. One wish has one download at a time, and once its game is filed, its other downloads stop. A wish that uses all 8 stops and says why, with a notification.
+
+If more than **30** game downloads start within 10 minutes, something is looping: every game download is paused, the bell says so, and the Downloads page shows **Resume downloads**.
+
+A wish nothing turns up for searches less often: after two empty searches, each one doubles its wait, up to a week. An upgrade (an ISO that could be a CHD) waits the same way.
+
+**Downloads → Games → Wish attempts** lists every wish that has tried something: downloads used, why it stopped, and its blocklist. **Reset attempts** gives it 8 more, **Clear blocklist** lets everything it blocked be tried again, and **Stop its downloads** cancels the wish's queued and active downloads, then lists what they left: library files written more than once, copies under two names, and its files still in the Soulseek folder. It deletes nothing. **Search now** on the wishlist also starts a stopped wish again.
 
 ## When a download stalls
 

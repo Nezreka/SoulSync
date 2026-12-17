@@ -2152,6 +2152,19 @@
     color: var(--fg-a65);
 }
 
+/* the games breaker paused every download (core/games/acq_guard.py) */
+.dlc-callout-warn {
+    align-items: center;
+    margin: 0 0 14px;
+    background: rgba(var(--warning-rgb), 0.08);
+    border-color: rgba(var(--warning-rgb), 0.3);
+    color: var(--warning);
+}
+
+.dlc-callout-warn > div {
+    flex: 1;
+}
+
 .dlc-loading,
 .dlc-empty-line {
     padding: 22px 4px;

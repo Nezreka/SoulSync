@@ -17,6 +17,17 @@
   POST   /api/games/downloads/clear-failed        -> clear failed/hash_failed/cancelled rows
   POST   /api/games/downloads/poll                -> poll active downloads now
   POST   /api/games/downloads/seeding/sweep       -> run torrent seeding sweep now
+  POST   /api/games/downloads/resume              -> resume games downloads after the breaker
+                                                     paused them
+  GET    /api/games/downloads/wishes/<id>/blocklist -> what failed for one wish (files, checksums,
+                                                     peers), never tried for it again
+  POST   /api/games/downloads/wishes/<id>/reset   -> a fresh attempt budget for a wish
+                                                     ({"clear_blocklist": true} empties its blocklist)
+  POST   /api/games/downloads/wishes/<id>/loop-cleanup -> stop a wish's queued/active downloads and
+                                                     report what a download loop left (library files
+                                                     written more than once, duplicate copies, its
+                                                     files in slskd's folder); touches no file.
+                                                     {"cancel": false} only reports
 
 Security/projection contract: server filesystem paths (``dest_path``),
 raw indexer URLs (``download_url`` which may carry API keys), and raw
@@ -122,6 +133,48 @@ def public_download(dl: dict, rules=None, now: float | None = None) -> dict:
     }
 
 
+def public_wish_attempts(row: dict, budget: int) -> dict:
+    """one wish's attempts on the Downloads page"""
+    return {
+        "wishlist_id": row.get("wishlist_id"),
+        "game_id": row.get("game_id"),
+        "game_name": row.get("game_name"),
+        "system": row.get("system"),
+        "status": row.get("status"),
+        "monitored": bool(row.get("monitored")),
+        "attempts": int(row.get("grab_count") or 0),
+        "budget": int(budget),
+        "search_misses": int(row.get("search_misses") or 0),
+        "stopped_reason": row.get("stopped_reason"),
+        "stopped_at": row.get("stopped_at"),
+        "last_result": row.get("last_result"),
+        "last_searched_at": row.get("last_searched_at"),
+        "blocked_count": int(row.get("blocked_count") or 0),
+        "active_count": int(row.get("active_count") or 0),
+    }
+
+
+def public_wish_block(row: dict) -> dict:
+    """one entry of a wish's blocklist: a file (by its release name), a
+    checksum, or a Soulseek peer"""
+    entry = str(row.get("entry") or "")
+    kind = str(row.get("kind") or entry.split(":", 1)[0])
+    value = entry.split(":", 1)[1] if ":" in entry else entry
+    if kind == "ref":
+        label = row.get("release_title") or value.replace("\\", "/").rsplit("/", 1)[-1]
+    elif kind == "sha1":
+        label = f"checksum {value[:12]}"
+    else:
+        label = value
+    return {
+        "id": row.get("id"),
+        "kind": kind,
+        "label": label,
+        "reason": row.get("reason") or "",
+        "created_at": row.get("created_at"),
+    }
+
+
 def public_job(job: dict) -> dict:
     """Whitelisted public projection of one ``game_download_jobs`` row."""
     stats = None
@@ -175,10 +228,21 @@ def register_routes(bp):
 
             ensure_started(wake=False)  # read-only poll: ensure alive without interrupting idle sleep (#1905)
         rules = library.settings.stall_rules()
+        guard = library.downloads_guard()
         return jsonify({
             "downloads": [public_download(d, rules) for d in overview["downloads"]],
             "jobs": [public_job(j) for j in overview["jobs"]],
             "counts": overview["counts"],
+            # the breaker and every wish's attempts (core/games/acq_guard.py)
+            "guard": {
+                "paused": guard["paused"],
+                "reason": guard["reason"],
+                "paused_at": guard["paused_at"],
+                "limit": guard["limit"],
+                "window_min": guard["window_min"],
+                "recent_grabs": guard["recent_grabs"],
+            },
+            "wishes": [public_wish_attempts(w, guard["wish_budget"]) for w in guard["wishes"]],
         })
 
     @bp.route("/downloads/<int:download_id>/retry", methods=["POST"])
@@ -351,3 +415,65 @@ def register_routes(bp):
             logger.exception("games seeding sweep failed")
             return jsonify({"error": "seeding sweep failed"}), 500
         return jsonify(summary)
+
+    @bp.route("/downloads/resume", methods=["POST"])
+    @admin_only
+    def games_downloads_resume():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        library.resume_downloads()
+        return jsonify({"paused": False})
+
+    @bp.route("/downloads/wishes/<int:wishlist_id>/blocklist", methods=["GET"])
+    @admin_only
+    def games_wish_blocklist(wishlist_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        if library.db.get_wishlist_item(wishlist_id) is None:
+            return jsonify({"error": "wishlist item not found"}), 404
+        return jsonify({"entries": [public_wish_block(r) for r in library.wish_blocklist(wishlist_id)]})
+
+    @bp.route("/downloads/wishes/<int:wishlist_id>/reset", methods=["POST"])
+    @admin_only
+    def games_wish_reset(wishlist_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body = request.get_json(silent=True) or {}
+        clear = bool(body.get("clear_blocklist")) if isinstance(body, dict) else False
+        item = library.reset_wish(wishlist_id, clear_blocklist=clear)
+        if item is None:
+            return jsonify({"error": "wishlist item not found"}), 404
+        return jsonify({"wishlist_id": wishlist_id, "status": item.get("status"),
+                        "blocklist_cleared": clear})
+
+    @bp.route("/downloads/wishes/<int:wishlist_id>/loop-cleanup", methods=["POST"])
+    @admin_only
+    def games_wish_loop_cleanup(wishlist_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body = request.get_json(silent=True) or {}
+        cancel = bool(body.get("cancel", True)) if isinstance(body, dict) else True
+        try:
+            report = library.wish_loop_cleanup(wishlist_id, cancel=cancel)
+        except Exception:
+            logger.exception("games loop cleanup failed for wish %s", wishlist_id)
+            return jsonify({"error": "cleanup failed"}), 500
+        if report is None:
+            return jsonify({"error": "wishlist item not found"}), 404
+        return jsonify(report)

@@ -1645,6 +1645,119 @@ class GamesLibrary:
     def allow_release_again(self, download_id: int) -> bool:
         return self.acquisition.allow_release_again(download_id)
 
+    # ── the guards (core/games/acq_guard.py) ────────────────────────────
+    def downloads_guard(self) -> dict:
+        """the breaker's state and every wish's attempts, for the Downloads page"""
+        from core.games import acq_guard as guard
+
+        state = guard.breaker_state(self.db)
+        return {
+            "paused": bool(state),
+            "reason": (state or {}).get("reason"),
+            "paused_at": (state or {}).get("paused_at"),
+            "limit": guard.BREAKER_MAX_GRABS,
+            "window_min": guard.BREAKER_WINDOW_MIN,
+            "recent_grabs": self.db.grabs_since(guard.BREAKER_WINDOW_MIN * 60),
+            "wish_budget": guard.WISH_ATTEMPT_BUDGET,
+            "wishes": self.db.wish_attempts_overview(),
+        }
+
+    def resume_downloads(self) -> None:
+        self.acquisition.resume_downloads()
+
+    def reset_wish(self, wishlist_id: int, *, clear_blocklist: bool = False) -> dict | None:
+        return self.acquisition.reset_wish(wishlist_id, clear_blocklist=clear_blocklist)
+
+    def wish_blocklist(self, wishlist_id: int) -> list[dict]:
+        return self.db.wish_blocklist(wishlist_id)
+
+    def wish_loop_cleanup(self, wishlist_id: int, *, cancel: bool = True) -> dict | None:
+        """the one-off tidy after a download loop (Dec 17's Zelda): stop the
+        wish's queued and active downloads, and report what the loop left,
+        touching no file: library files written more than once, copies of one
+        file under two names, and the wish's files still in slskd's folder"""
+        import os
+
+        from collections import Counter, defaultdict
+
+        wish = self.db.get_wishlist_item(wishlist_id)
+        if wish is None:
+            return None
+        active = self.db.active_downloads_for_wish(wishlist_id)
+        cancelled = (self.acquisition._cancel_wish_downloads(wishlist_id, "Stopped by the loop cleanup")
+                     if cancel else 0)
+        if cancel:
+            self.db.update_wishlist_item(wishlist_id, {
+                "status": "fulfilled" if wish.get("owned") else "not_found",
+                "last_result": "Its downloads were stopped by the loop cleanup",
+            })
+        game_ids = [int(wish["game_id"]), *self.acquisition._title_siblings(int(wish["game_id"]))]
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT d.dest_path, d.game_id, d.username, d.filename, d.status, g.name AS game_name "
+                "FROM game_downloads d JOIN games g ON g.id = d.game_id WHERE d.wishlist_id = ?",
+                (int(wishlist_id),),
+            ).fetchall()
+            ph = ",".join("?" for _ in game_ids)
+            owned = conn.execute(
+                "SELECT o.path, o.sha1, r.game_id FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id "
+                f"WHERE r.game_id IN ({ph})",
+                game_ids,
+            ).fetchall()
+        root = str(self.settings.library_folder or "")
+
+        def shown(path: str) -> str:
+            # a path under the library as it reads from there, never the server's own
+            norm = str(path).replace("\\", "/")
+            base = root.replace("\\", "/").rstrip("/")
+            return norm[len(base) + 1:] if base and norm.lower().startswith(base.lower() + "/") else Path(norm).name
+
+        filed = Counter(str(r["dest_path"]) for r in rows if r["status"] == "completed" and r["dest_path"])
+        rewritten = [{"file": shown(p), "times": n} for p, n in filed.most_common() if n > 1]
+        by_sha: dict[str, set[str]] = defaultdict(set)
+        for r in owned:
+            if r["sha1"] and r["path"]:
+                by_sha[str(r["sha1"]).lower()].add(str(r["path"]))
+        duplicates = [{"sha1": sha, "files": sorted(shown(p) for p in paths)}
+                      for sha, paths in by_sha.items() if len(paths) > 1]
+
+        leftovers: list[dict] = []
+        slskd = self.acquisition._slskd_dir()
+        names = {str(r["filename"]).replace("\\", "/").rsplit("/", 1)[-1] for r in rows if r["filename"]}
+        stems = {n.rsplit(".", 1)[0].lower(): ("." + n.rsplit(".", 1)[1].lower() if "." in n else "") for n in names}
+        if slskd is not None and stems:
+            # slskd names a second copy of a file "<name>_<ticks>.<ext>"
+            copy_re = re.compile(r"^(?P<stem>.+?)(?:_\d{8,})?(?P<ext>\.[^.]+)?$")
+            try:
+                for dirpath, _dirs, files in os.walk(slskd):
+                    for fn in files:
+                        m = copy_re.match(fn)
+                        if not m:
+                            continue
+                        stem = m.group("stem").lower()
+                        if stem in stems and (m.group("ext") or "").lower() == stems[stem]:
+                            full = Path(dirpath) / fn
+                            try:
+                                size = full.stat().st_size
+                            except OSError:
+                                size = 0
+                            leftovers.append({"file": str(full.relative_to(slskd)).replace("\\", "/"),
+                                              "size": size})
+            except OSError:
+                logger.warning("loop cleanup: couldn't read the slskd folder", exc_info=True)
+        leftovers.sort(key=lambda x: x["file"])
+        return {
+            "wishlist_id": int(wishlist_id),
+            "game_name": wish.get("game_name"),
+            "active": len(active),
+            "cancelled": cancelled,
+            "downloads": len(rows),
+            "rewritten": rewritten,
+            "duplicates": duplicates,
+            "slskd_leftovers": leftovers,
+            "slskd_leftover_bytes": sum(x["size"] for x in leftovers),
+        }
+
     def clear_game_blocklist(self, game_id: int) -> int:
         return self.acquisition.clear_game_blocklist(game_id)
 

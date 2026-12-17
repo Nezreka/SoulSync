@@ -51,6 +51,9 @@ def _public_wishlist_item(item: dict) -> dict:
         "active_download": bool(item.get("active_download")),
         "last_searched_at": item.get("last_searched_at"),
         "last_result": item.get("last_result"),
+        # its attempt budget and why it stopped, when it did (core/games/acq_guard.py)
+        "attempts": int(item.get("grab_count") or 0),
+        "stopped_reason": item.get("stopped_reason"),
         "added_at": item.get("added_at"),
         "updated_at": item.get("updated_at"),
         "boxart_url": art_url(item.get("boxart_path")) or item.get("cover_url"),

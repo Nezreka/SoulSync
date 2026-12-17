@@ -146,7 +146,16 @@ CREATE TABLE IF NOT EXISTS game_wishlist (
     last_searched_at  TEXT,
     last_result       TEXT,
     added_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- the attempt cap counts a wish's stalled releases from here
+    stall_floor_id    INTEGER NOT NULL DEFAULT 0,
+    -- downloads started for the wish since its attempts were last reset
+    -- (core/games/acq_guard.py: the budget), searches in a row that found
+    -- nothing (the doubling wait), and why it stopped, when it did
+    grab_count        INTEGER NOT NULL DEFAULT 0,
+    search_misses     INTEGER NOT NULL DEFAULT 0,
+    stopped_reason    TEXT,
+    stopped_at        TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_wishlist_status ON game_wishlist (status);
@@ -229,6 +238,23 @@ CREATE TABLE IF NOT EXISTS game_downloads (
 CREATE INDEX IF NOT EXISTS idx_game_downloads_status ON game_downloads (status);
 CREATE INDEX IF NOT EXISTS idx_game_downloads_game ON game_downloads (game_id);
 CREATE INDEX IF NOT EXISTS idx_game_downloads_seeding ON game_downloads (seeding_status);
+CREATE INDEX IF NOT EXISTS idx_game_downloads_wish ON game_downloads (wishlist_id);
+CREATE INDEX IF NOT EXISTS idx_game_downloads_created ON game_downloads (created_at);
+
+-- What failed for one wish, never tried for it again (core/games/acq_guard.py):
+-- entry is 'ref:<candidate ref_key>', 'sha1:<file checksum>' or 'peer:<soulseek
+-- user>'. it survives Clear failed and restarts; Reset on the wish clears it.
+CREATE TABLE IF NOT EXISTS game_wish_blocklist (
+    id            INTEGER PRIMARY KEY,
+    wishlist_id   INTEGER NOT NULL REFERENCES game_wishlist(id) ON DELETE CASCADE,
+    entry         TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    reason        TEXT,
+    release_title TEXT,
+    download_id   INTEGER,
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (wishlist_id, entry)
+);
 
 -- Games-specific Downloads surface job records (docs/design-games.md §4):
 --   job_type = 'set_extraction'    -> cartridge full-set selective extraction

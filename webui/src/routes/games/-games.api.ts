@@ -28,6 +28,7 @@ import type {
   GamesImportReport,
   GamesImportScanPreview,
   GamesLibraryPage,
+  GamesLoopCleanupReport,
   GamesLrps2Spike,
   GamesSavesResponse,
   GamesSearchResponse,
@@ -40,6 +41,7 @@ import type {
   GamesWatchGlobalConfig,
   GamesWatchItem,
   GamesWatchRuleConfig,
+  GamesWishBlock,
   GamesWishlistItem,
   GamesWishlistResponse,
 } from './-games.types';
@@ -505,6 +507,38 @@ export async function fetchGamesBlockedReleases(
 /** every release of a game given up on as stalled may be grabbed again */
 export async function clearGamesBlocklist(gameId: number): Promise<{ cleared: number }> {
   return readJson(apiClient.post('games/downloads/blocklist/clear', { json: { game_id: gameId } }));
+}
+
+/** resume games downloads after the breaker paused them */
+export async function resumeGamesDownloads(): Promise<{ paused: boolean }> {
+  return readJson(apiClient.post('games/downloads/resume', { json: {} }));
+}
+
+/** what failed for one wish: files, checksums and peers never tried for it again */
+export async function fetchGamesWishBlocklist(
+  wishlistId: number,
+): Promise<{ entries: GamesWishBlock[] }> {
+  return readJson(apiClient.get(`games/downloads/wishes/${wishlistId}/blocklist`));
+}
+
+/** a fresh attempt budget for a wish; clearBlocklist empties its blocklist too */
+export async function resetGamesWish(
+  wishlistId: number,
+  opts: { clearBlocklist?: boolean } = {},
+): Promise<{ wishlist_id: number; status: string; blocklist_cleared: boolean }> {
+  return readJson(
+    apiClient.post(`games/downloads/wishes/${wishlistId}/reset`, {
+      json: opts.clearBlocklist ? { clear_blocklist: true } : {},
+    }),
+  );
+}
+
+/** stop a wish's queued and active downloads and report what a download loop
+ * left behind (touches no file) */
+export async function cleanupGamesWishLoop(wishlistId: number): Promise<GamesLoopCleanupReport> {
+  return readJson(
+    apiClient.post(`games/downloads/wishes/${wishlistId}/loop-cleanup`, { json: {} }),
+  );
 }
 
 /** "Keep waiting": don't give up on this download as stalled for a while */

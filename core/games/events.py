@@ -23,6 +23,10 @@ logger = get_logger("games_events")
 _BELL = {
     "games_download_verified": ("Game downloaded", "{title}{system}: verified and filed"),
     "games_download_failed": ("Game download failed", "{title}{system}: {reason}"),
+    # the guards (core/games/acq_guard.py): a wish out of attempts, and the
+    # breaker pausing every games download
+    "games_wish_stopped": ("Game wish stopped", "{title}{system}: {reason}"),
+    "games_downloads_paused": ("Game downloads paused", "{reason}"),
 }
 
 

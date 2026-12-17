@@ -15,6 +15,9 @@ import type {
   GamesBlockedRelease,
   GamesDownloadItem,
   GamesDownloadJob,
+  GamesDownloadsGuard,
+  GamesLoopCleanupReport,
+  GamesWishAttempts,
 } from '@/routes/games/-games.types';
 
 import { appURL } from '@/platform/url-base';
@@ -23,11 +26,15 @@ import {
   clearFailedGamesDownloads,
   deleteGamesDownload,
   allowGamesReleaseAgain,
+  cleanupGamesWishLoop,
   clearGamesBlocklist,
   fetchGamesBlockedReleases,
   fetchGamesDownloads,
+  fetchGamesWishBlocklist,
   keepWaitingGamesDownload,
   pollGamesDownloads,
+  resetGamesWish,
+  resumeGamesDownloads,
   retryGamesDownload,
   sweepGamesSeeding,
 } from '@/routes/games/-games.api';
@@ -61,7 +68,170 @@ import {
   copyText,
 } from './dl-parts';
 
-type GdlView = 'downloads' | 'set_extractions' | 'hash_verification' | 'blocked' | 'clients';
+type GdlView =
+  | 'downloads'
+  | 'set_extractions'
+  | 'hash_verification'
+  | 'blocked'
+  | 'wishes'
+  | 'clients';
+
+/** the breaker tripped: every games download is paused until you resume */
+function PausedCallout({
+  guard,
+  onResume,
+  busy,
+}: {
+  guard: GamesDownloadsGuard;
+  onResume: () => void;
+  busy: boolean;
+}) {
+  return (
+    <div className="dlc-callout dlc-callout-warn" data-gdl-paused>
+      {DlIcon.bang}
+      <div>
+        <b>Game downloads are paused.</b>
+        <p>{guard.reason || 'Too many downloads started too fast.'}</p>
+      </div>
+      <DlButton primary onClick={onResume} disabled={busy}>
+        Resume downloads
+      </DlButton>
+    </div>
+  );
+}
+
+/** what the loop cleanup found: it stops downloads and touches no file */
+function cleanupLine(report: GamesLoopCleanupReport): string {
+  const parts = [`Stopped ${report.cancelled} download${report.cancelled === 1 ? '' : 's'}.`];
+  if (report.rewritten.length) {
+    const worst = report.rewritten[0];
+    parts.push(
+      `${report.rewritten.length} library file${report.rewritten.length === 1 ? ' was' : 's were'} written more than once (${worst.file}: ${worst.times} times).`,
+    );
+  }
+  if (report.duplicates.length) {
+    parts.push(
+      `${report.duplicates.length} file${report.duplicates.length === 1 ? ' is' : 's are'} in the library twice under different names.`,
+    );
+  }
+  if (report.slskd_leftovers.length) {
+    parts.push(
+      `${report.slskd_leftovers.length} of its file${report.slskd_leftovers.length === 1 ? ' is' : 's are'} still in the Soulseek downloads folder (${formatBytes(report.slskd_leftover_bytes)}).`,
+    );
+  }
+  if (parts.length === 1) parts.push('Nothing else to tidy.');
+  return parts.join(' ');
+}
+
+/** one wish's blocklist: what failed for it, never tried for it again */
+function WishBlocklist({ wishlistId }: { wishlistId: number }) {
+  const q = useQuery({
+    queryKey: ['games', 'downloads', 'wish-blocklist', wishlistId],
+    queryFn: () => fetchGamesWishBlocklist(wishlistId),
+  });
+  if (q.isPending) return <div className="dlc-loading">Loading its blocklist…</div>;
+  const entries = q.data?.entries ?? [];
+  if (!entries.length) return <div className="dlc-empty-line">Nothing blocked for this wish.</div>;
+  const kindLabel = (kind: string) =>
+    kind === 'peer' ? 'Peer' : kind === 'sha1' ? 'Checksum' : 'File';
+  return (
+    <div className="dlc-list" data-gdl-wish-blocklist={wishlistId}>
+      {entries.map((e) => (
+        <div className="dlc-row dlc-row-failed" key={e.id}>
+          <div className="dlc-main">
+            <div className="dlc-title">{e.label}</div>
+            <div className="dlc-sub">{e.reason || 'Failed for this wish'}</div>
+          </div>
+          <div className="dlc-meta">
+            <span className="dlc-tags">
+              <span className="dlc-tag dlc-tag-lang">{kindLabel(e.kind)}</span>
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** every wish's attempts against its budget, why it stopped, and its blocklist */
+function WishAttemptsList({
+  wishes,
+  onReset,
+  onClearBlocklist,
+  onCleanup,
+  reports,
+}: {
+  wishes: GamesWishAttempts[];
+  onReset: (id: number) => void;
+  onClearBlocklist: (id: number) => void;
+  onCleanup: (w: GamesWishAttempts) => void;
+  reports: Record<number, GamesLoopCleanupReport>;
+}) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <div className="dlc-list" data-gdl-wishes>
+      {wishes.map((w) => {
+        const isOpen = open === w.wishlist_id;
+        const report = reports[w.wishlist_id];
+        return (
+          <div key={w.wishlist_id}>
+            <div
+              className={`dlc-row${w.stopped_reason ? ' dlc-row-failed' : ''}`}
+              data-gdl-wish={w.wishlist_id}
+            >
+              <div className="dlc-main">
+                <div className="dlc-title">{w.game_name}</div>
+                <div className="dlc-sub">
+                  {w.attempts} of {w.budget} downloads used · {(w.system || '').toUpperCase()}
+                  {w.stopped_reason
+                    ? ` · ${w.stopped_reason}`
+                    : w.last_result
+                      ? ` · ${w.last_result}`
+                      : ''}
+                </div>
+              </div>
+              <div className="dlc-meta">
+                <span className="dlc-tags">
+                  {w.blocked_count ? (
+                    <span className="dlc-tag dlc-tag-lang">{w.blocked_count} blocked</span>
+                  ) : null}
+                  {w.active_count ? (
+                    <span className="dlc-tag dlc-tag-lang">{w.active_count} active</span>
+                  ) : null}
+                </span>
+              </div>
+              <div className="dlc-acts">
+                {w.blocked_count ? (
+                  <DlButton onClick={() => setOpen(isOpen ? null : w.wishlist_id)}>
+                    {isOpen ? 'Hide blocklist' : 'Blocklist'}
+                  </DlButton>
+                ) : null}
+                <DlButton
+                  primary={Boolean(w.stopped_reason)}
+                  onClick={() => onReset(w.wishlist_id)}
+                >
+                  Reset attempts
+                </DlButton>
+                {w.blocked_count ? (
+                  <DlButton onClick={() => onClearBlocklist(w.wishlist_id)}>
+                    Clear blocklist
+                  </DlButton>
+                ) : null}
+                {w.active_count ? (
+                  <DlButton danger onClick={() => onCleanup(w)}>
+                    Stop its downloads
+                  </DlButton>
+                ) : null}
+              </div>
+            </div>
+            {report ? <div className="dlc-empty-line">{cleanupLine(report)}</div> : null}
+            {isOpen ? <WishBlocklist wishlistId={w.wishlist_id} /> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 /** releases blocklisted for a game, grouped by game: each can be let back in,
  * or all of a game's at once. still here after Clear failed */
@@ -1084,6 +1254,55 @@ export function GamesDownloadsView() {
     },
   });
 
+  const resumeMut = useMutation({
+    mutationFn: () => resumeGamesDownloads(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.('Game downloads resumed.', 'success');
+    },
+  });
+
+  const resetWishMut = useMutation({
+    mutationFn: (v: { id: number; clearBlocklist: boolean }) =>
+      resetGamesWish(v.id, { clearBlocklist: v.clearBlocklist }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        res.blocklist_cleared
+          ? 'Blocklist cleared. Everything it had blocked can be tried again.'
+          : 'Attempts reset. It is searched again on the next wishlist run.',
+        'success',
+      );
+    },
+  });
+
+  const [cleanupReports, setCleanupReports] = useState<Record<number, GamesLoopCleanupReport>>({});
+  const cleanupMut = useMutation({
+    mutationFn: (id: number) => cleanupGamesWishLoop(id),
+    onSuccess: (report) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      setCleanupReports((prev) => ({ ...prev, [report.wishlist_id]: report }));
+    },
+  });
+
+  const confirmCleanup = (w: GamesWishAttempts) => {
+    const options = {
+      title: `Stop every download of ${w.game_name}?`,
+      message:
+        'Its queued and active downloads are cancelled. SoulSync then lists what they left behind: library files written more than once, copies under two names, and its files still in the Soulseek downloads folder. No file is deleted.',
+      confirmText: 'Stop its downloads',
+      cancelText: 'Keep them',
+      destructive: true,
+    };
+    const ask =
+      typeof window.showConfirmDialog === 'function'
+        ? window.showConfirmDialog(options)
+        : Promise.resolve(window.confirm(options.message));
+    void ask.then((ok) => {
+      if (ok) cleanupMut.mutate(w.wishlist_id);
+    });
+  };
+
   const blockedQuery = useQuery({
     queryKey: ['games', 'downloads', 'blocklist'],
     queryFn: () => fetchGamesBlockedReleases(),
@@ -1141,6 +1360,9 @@ export function GamesDownloadsView() {
   });
 
   const downloads = data?.downloads ?? [];
+  const wishes = data?.wishes ?? [];
+  const guard = data?.guard;
+  const stoppedWishes = wishes.filter((w) => w.stopped_reason).length;
   const allJobs = data?.jobs ?? [];
   const setJobs = useMemo(() => allJobs.filter((j) => j.job_type === 'set_extraction'), [allJobs]);
   const hashJobs = useMemo(
@@ -1161,11 +1383,12 @@ export function GamesDownloadsView() {
       badge: counts?.verifications_failed || null,
     },
     { value: 'blocked', label: 'Blocked releases', badge: blocked.length || null },
+    { value: 'wishes', label: 'Wish attempts', badge: stoppedWishes || null },
     { value: 'clients', label: 'Clients' },
   ];
 
   const chips: DlHeaderChip[] | null = useMemo(() => {
-    if (view === 'clients' || view === 'blocked') return null;
+    if (view === 'clients' || view === 'blocked' || view === 'wishes') return null;
     if (view === 'downloads') {
       return [
         { value: 'all', label: 'All', count: downloads.length },
@@ -1319,6 +1542,14 @@ export function GamesDownloadsView() {
             quiet={quiet}
           />
 
+          {guard?.paused && view !== 'clients' ? (
+            <PausedCallout
+              guard={guard}
+              onResume={() => resumeMut.mutate()}
+              busy={resumeMut.isPending}
+            />
+          ) : null}
+
           {view === 'clients' ? (
             <AdlClientsTab />
           ) : (
@@ -1404,6 +1635,26 @@ export function GamesDownloadsView() {
                       />
                     ))}
                   </div>
+                )
+              ) : view === 'wishes' ? (
+                wishes.length === 0 ? (
+                  <div className="adl-empty vdpg-empty">
+                    <div className="vdpg-empty-ic">✅</div>
+                    <div className="vdpg-empty-t">No wish has tried anything yet</div>
+                    <div className="vdpg-empty-s">
+                      Each wish gets a few downloads to find a copy that verifies. One that uses
+                      them all stops here until you reset it, and anything that failed for it is
+                      never tried for it again.
+                    </div>
+                  </div>
+                ) : (
+                  <WishAttemptsList
+                    wishes={wishes}
+                    reports={cleanupReports}
+                    onReset={(id) => resetWishMut.mutate({ id, clearBlocklist: false })}
+                    onClearBlocklist={(id) => resetWishMut.mutate({ id, clearBlocklist: true })}
+                    onCleanup={confirmCleanup}
+                  />
                 )
               ) : view === 'blocked' ? (
                 blocked.length === 0 ? (

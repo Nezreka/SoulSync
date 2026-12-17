@@ -72,7 +72,11 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      skipped_by_user (a "Try another release" skip, not a stall), and
 #      game_wishlist.stall_floor_id (the attempt cap counts a wish's stalled
 #      releases since it last waited for a new one).
-SCHEMA_VERSION = 18
+# v18: game add-ons (codex).
+# v19: game_wishlist.grab_count / search_misses / stopped_reason / stopped_at
+#      and game_wish_blocklist (a wish's attempt budget, its search wait and
+#      what failed for it, never tried again: the Dec 17 Zelda loop).
+SCHEMA_VERSION = 19
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -251,6 +255,17 @@ class GamesDatabase:
             conn.execute(
                 "ALTER TABLE game_wishlist ADD COLUMN stall_floor_id INTEGER NOT NULL DEFAULT 0"
             )
+        # v18: the wish's attempt budget, its doubling search wait and why it
+        # stopped (core/games/acq_guard.py)
+        for col, ddl in (
+            ("grab_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("search_misses", "INTEGER NOT NULL DEFAULT 0"),
+            ("stopped_reason", "TEXT"),
+            ("stopped_at", "TEXT"),
+        ):
+            if col not in wish_cols:
+                conn.execute(f"ALTER TABLE game_wishlist ADD COLUMN {col} {ddl}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_game_downloads_ref ON game_downloads (ref_key)")
         game_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(games)").fetchall()
@@ -1209,6 +1224,125 @@ class GamesDatabase:
                 out.add(f"soulseek:{r['username']}:{r['filename']}")
         return out
 
+    # ── what stops a wish grabbing forever (core/games/acq_guard.py) ────
+    def wish_block(self, wishlist_id: int, entry: str, kind: str, *, reason: str | None = None,
+                   release_title: str | None = None, download_id: int | None = None) -> bool:
+        """add one entry to a wish's blocklist: True when it's new"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO game_wish_blocklist "
+                "(wishlist_id, entry, kind, reason, release_title, download_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (int(wishlist_id), str(entry), str(kind), reason, release_title,
+                 int(download_id) if download_id is not None else None),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def wish_blocked_entries(self, wishlist_id: int) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT entry FROM game_wish_blocklist WHERE wishlist_id = ?", (int(wishlist_id),)
+            ).fetchall()
+        return {str(r["entry"]) for r in rows}
+
+    def wish_blocklist(self, wishlist_id: int | None = None) -> list[dict]:
+        """a wish's blocklist (every wish's when None), newest first"""
+        sql = ("SELECT b.id, b.wishlist_id, b.entry, b.kind, b.reason, b.release_title, b.download_id, "
+               "b.created_at, w.game_id FROM game_wish_blocklist b "
+               "JOIN game_wishlist w ON w.id = b.wishlist_id")
+        args: tuple = ()
+        if wishlist_id is not None:
+            sql += " WHERE b.wishlist_id = ?"
+            args = (int(wishlist_id),)
+        with self.connect() as conn:
+            rows = conn.execute(sql + " ORDER BY b.id DESC", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def clear_wish_blocklist(self, wishlist_id: int) -> int:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM game_wish_blocklist WHERE wishlist_id = ?", (int(wishlist_id),))
+            conn.commit()
+            return int(cur.rowcount)
+
+    def wish_peer_failures(self, wishlist_id: int, username: str) -> int:
+        """files from one Soulseek peer that failed for a wish"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_wish_blocklist b JOIN game_downloads d ON d.id = b.download_id "
+                "WHERE b.wishlist_id = ? AND b.kind = 'ref' AND d.source = 'soulseek' "
+                "AND lower(d.username) = lower(?)",
+                (int(wishlist_id), str(username)),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def count_wish_grab(self, wishlist_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE game_wishlist SET grab_count = grab_count + 1 WHERE id = ?",
+                         (int(wishlist_id),))
+            conn.commit()
+
+    def reset_wish_attempts(self, wishlist_id: int) -> dict | None:
+        """a fresh budget: the count, the search wait and the stop go"""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE game_wishlist SET grab_count = 0, search_misses = 0, stopped_reason = NULL, "
+                "stopped_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (int(wishlist_id),),
+            )
+            conn.commit()
+        return self.get_wishlist_item(wishlist_id)
+
+    def grabs_since(self, seconds: float) -> int:
+        """game downloads started in the last ``seconds`` (the breaker's count).
+        created_at is SQLite's CURRENT_TIMESTAMP text, compared as text on its index"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_downloads WHERE created_at >= datetime('now', ?)",
+                (f"-{int(seconds)} seconds",),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def ref_in_flight(self, ref_key: str) -> bool:
+        """a download of this exact file or release is already active"""
+        if not ref_key:
+            return False
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM game_downloads WHERE ref_key = ? "
+                "AND status IN ('queued', 'downloading', 'extracting', 'verifying') LIMIT 1",
+                (str(ref_key),),
+            ).fetchone()
+        return row is not None
+
+    def active_downloads_for_wish(self, wishlist_id: int) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, game_id, source, username, filename, client_ref, client_id, adopted, status "
+                "FROM game_downloads WHERE wishlist_id = ? "
+                "AND status IN ('queued', 'downloading', 'extracting', 'verifying') ORDER BY id",
+                (int(wishlist_id),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def wish_attempts_overview(self) -> list[dict]:
+        """every wish that has started a download, stopped, or blocked
+        something: its attempts, why it stopped and what it blocked"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT w.id AS wishlist_id, w.game_id, w.status, w.monitored, w.grab_count, w.search_misses, "
+                "w.stopped_reason, w.stopped_at, w.last_result, w.last_searched_at, "
+                "COALESCE(g.disc_set, g.name) AS game_name, s.code AS system, "
+                "(SELECT COUNT(*) FROM game_wish_blocklist b WHERE b.wishlist_id = w.id) AS blocked_count, "
+                "(SELECT COUNT(*) FROM game_downloads d WHERE d.wishlist_id = w.id "
+                " AND d.status IN ('queued', 'downloading', 'extracting', 'verifying')) AS active_count "
+                "FROM game_wishlist w JOIN games g ON g.id = w.game_id "
+                "JOIN game_systems s ON s.id = g.system_id "
+                "WHERE w.grab_count > 0 OR w.stopped_reason IS NOT NULL OR w.search_misses > 0 "
+                "OR EXISTS (SELECT 1 FROM game_wish_blocklist b WHERE b.wishlist_id = w.id) "
+                "ORDER BY (w.stopped_reason IS NULL), w.updated_at DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     # ── stuck downloads (core/games/stall.py) ───────────────────────────
     def update_active_download(self, download_id: int, fields: dict) -> bool:
         """update a download only while it's still queued or downloading: the
@@ -1879,6 +2013,7 @@ _METADATA_BOOKKEEPING_COLUMNS = frozenset({
 _WISHLIST_COLUMNS = frozenset({
     "region_preference", "monitored", "upgrade_policy",
     "status", "last_searched_at", "last_result",
+    "search_misses", "stopped_reason", "stopped_at",
 })
 
 _DOWNLOAD_COLUMNS = frozenset({
@@ -1896,6 +2031,7 @@ _DOWNLOAD_COLUMNS = frozenset({
 _WISHLIST_SELECT_SQL = (
     "SELECT w.id, w.game_id, w.region_preference, w.monitored, w.upgrade_policy, "
     "w.status, w.last_searched_at, w.last_result, w.added_at, w.updated_at, "
+    "w.grab_count, w.search_misses, w.stopped_reason, w.stopped_at, "
     # a disc set's wish is the game's: its name, and how many of its discs are in
     "COALESCE(g.disc_set, g.name) AS game_name, g.region AS region, g.revision AS revision, "
     f"{_DISCS_TOTAL_SQL} AS disc_count, {_DISCS_OWNED_SQL} AS discs_owned, "
