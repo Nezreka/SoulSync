@@ -36,6 +36,9 @@ OPTED_IN = {
     # the player's playback (core/player/playable.py): a music app plays
     # tracks through these, as its profile
     "player_stream.playable": A.PLAYBACK,
+    # the tv home's hero preview: which clip a resting card plays
+    "player_video_playlists_api.player_hero_preview": A.PLAYBACK,
+    "player_video_playlists_api.player_hero_preview_youtube": A.PLAYBACK,
     "player_stream.stream": A.PLAYBACK,
     "player_stream.transcode": A.PLAYBACK,
     "player_stream.transcode_start": A.PLAYBACK,
