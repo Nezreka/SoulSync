@@ -1837,6 +1837,12 @@ def album_process(runtime: ImportRouteRuntime, data: Dict[str, Any]) -> tuple[Di
                 runtime.logger.error("Import processing error: %s", err_msg)
                 _record_disposition(track_name, file_name, "error", str(proc_err))
 
+        # a track whose musicbrainz lookup failed has no release id while the
+        # rest of the album has one: navidrome splits it (jojo5568)
+        if landed:
+            from core.album_consistency import fill_album_release_ids
+            fill_album_release_ids(landed, '[Import]')
+
         if runtime.add_activity_item:
             runtime.add_activity_item("", "Album Imported", _import_summary_text(
                 album_name, artist_name, summary, len(matches)), "Now")

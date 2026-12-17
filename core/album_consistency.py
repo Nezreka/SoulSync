@@ -6,6 +6,7 @@ on every file so they're consistent. Prevents media server album splits.
 import os
 import re
 import threading
+from collections import Counter
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
@@ -768,6 +769,148 @@ def adopt_sibling_tags_for_loose_tracks(file_infos, file_lock_fn=None) -> Dict[s
         logger.info(f"[Album Consistency] {result['written']}/{len(file_infos)} loose track(s) joined the "
                     f"album already on disk; existing tracks untouched")
     return result
+
+
+def _album_files_in_folders(paths) -> List[str]:
+    """every audio file in the folders the given files sit in, theirs included."""
+    found = []
+    seen = set()
+    for folder in sorted({os.path.dirname(os.path.normpath(p)) for p in paths if p}):
+        try:
+            entries = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in entries:
+            full = os.path.normpath(os.path.join(folder, name))
+            if full not in seen and os.path.splitext(name)[1].lower() in _AUDIO_EXTS and os.path.isfile(full):
+                seen.add(full)
+                found.append(full)
+    return found
+
+
+def fill_missing_album_ids(target_paths, donor_paths=None, file_lock_fn=None) -> Dict[str, Any]:
+    """give the tracks of an album that came out with NO musicbrainz release id
+    the album-level tags their own album's other tracks already carry.
+
+    jojo5568: an imported album now and then had every track but one or two
+    (usually 01) tagged with the release id, and navidrome showed the album
+    twice. each track looks its release up on its own while it is tagged
+    (core/metadata/source.py, _process_musicbrainz_source). the first track
+    of an album is the one that asks musicbrainz, the rest read the answer it
+    cached. musicbrainz answers 503 all the time, and a failed lookup is not
+    cached, so the first track (or the first few) was written with no release
+    id and the next track's retry found it. nothing went back to the first
+    one: auto-import has no album pass at all, and the download batch's pass
+    asks musicbrainz again, so it fails in exactly the conditions that caused
+    the gap.
+
+    this needs no network: the answer is in the album's other files.
+
+    - ``target_paths``: the files that may be filled. only a target with no
+      release id at all is written; a different id is another edition and is
+      left alone
+    - ``donor_paths``: the album's files to read the answer from. default:
+      every audio file in the targets' folders (the targets themselves too:
+      one that has an id is a donor, one without never votes)
+    - a donor counts only when its album tag folds equal to the target's
+    - the donors must agree on ONE release id, or nothing is written
+    - only album-level fields (_ALBUM_LEVEL_TAGS) are written, never title,
+      artist, track number or a track-level id. a pinned or hand-tagged file
+      is skipped and a protected field is never written (_native_tag_policy)
+    """
+    targets = [os.path.normpath(str(p)) for p in (target_paths or []) if p]
+    result = {'written': 0, 'ambiguous': 0, 'no_donor': 0, 'gated': 0, 'errors': 0,
+              'total_files': len(targets), 'release_mbids': []}
+    if not targets:
+        return result
+
+    if donor_paths is None:
+        groups = {}
+        for path in targets:
+            groups.setdefault(os.path.dirname(path), []).append(path)
+        plan = [(members, _album_files_in_folders(members)) for members in groups.values()]
+    else:
+        donors = [os.path.normpath(str(p)) for p in donor_paths if p]
+        plan = [(targets, list(dict.fromkeys(donors + targets)))]
+
+    def _read(path):
+        try:
+            audio = MutagenFile(path, easy=False)
+        except Exception:
+            return None
+        if audio is None:
+            return None
+        return audio, _read_tag_from_file(audio, 'MUSICBRAINZ_RELEASE_ID'), _read_standard_tag(audio, 'album')
+
+    for members, pool in plan:
+        donors = []
+        for path in pool:
+            read = _read(path)
+            if read and read[1]:
+                donors.append((path, read[0], read[1], _fold_title(read[2])))
+        for path in members:
+            read = _read(path)
+            if read is None or read[1]:
+                continue  # unreadable, or it has a release id of its own
+            own_album = _fold_title(read[2])
+            if not own_album:
+                result['gated'] += 1
+                continue
+            same = [d for d in donors if d[3] == own_album and d[0] != path]
+            if not same:
+                result['no_donor'] += 1
+                continue
+            releases = {d[2] for d in same}
+            if len(releases) != 1:
+                logger.info(f"[Album Consistency] {os.path.basename(path)} has no release id and its album's "
+                            f"tracks carry {len(releases)} different ones; left alone")
+                result['ambiguous'] += 1
+                continue
+            release = next(iter(releases))
+            fill = {}
+            for key in _ALBUM_LEVEL_TAGS:
+                votes = Counter(v for v in (_read_tag_from_file(d[1], key) for d in same) if v)
+                if votes:
+                    fill[key] = votes.most_common(1)[0][0]
+            fill['MUSICBRAINZ_RELEASE_ID'] = release
+            try:
+                lock = file_lock_fn(path) if file_lock_fn else _DummyLock()
+                with lock:
+                    audio = MutagenFile(path, easy=False)
+                    if audio is None or _read_tag_from_file(audio, 'MUSICBRAINZ_RELEASE_ID'):
+                        continue  # written by someone else since it was read
+                    skip, protected = _native_tag_policy(path)
+                    if skip:
+                        continue
+                    for key, value in fill.items():
+                        if key not in protected:
+                            _write_tag_to_file(audio, key, value)
+                    _atomic_save(audio)
+                    if not _read_tag_from_file(MutagenFile(path, easy=False), 'MUSICBRAINZ_RELEASE_ID'):
+                        continue  # the release id tag is switched off in settings
+                result['written'] += 1
+                if release not in result['release_mbids']:
+                    result['release_mbids'].append(release)
+            except Exception as e:
+                logger.error(f"Error filling album tags for {path}: {e}")
+                result['errors'] += 1
+    return result
+
+
+def fill_album_release_ids(paths, tag: str = '[Album Consistency]') -> Dict[str, Any]:
+    """fill_missing_album_ids for an import that just finished: the files it
+    wrote, the file lock every tag writer shares, and never an exception (the
+    files are imported already; this only evens out their album tags)."""
+    try:
+        from core.metadata.common import get_file_lock
+        outcome = fill_missing_album_ids([p for p in paths or [] if p], file_lock_fn=get_file_lock)
+        if outcome.get('written'):
+            logger.info(f"{tag} {outcome['written']} track(s) had no MusicBrainz release id; "
+                        f"gave them the one the rest of their album carries")
+        return outcome
+    except Exception as e:  # noqa: BLE001 - never fails the import it follows
+        logger.error(f"{tag} Release id fill failed (non-fatal): {e}")
+        return {}
 
 
 def _album_track_count(total_tracks, file_infos) -> int:
