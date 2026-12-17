@@ -119,6 +119,22 @@ const storefronts: Record<string, number[][]> = {
   shops: [[36,233,42,33],[111,233,33,33],[177,233,48,31],[258,233,42,31],[324,221,40,43],[401,221,34,43],[465,236,44,30],[547,236,37,30],[616,230,23,34],[685,230,23,34],[771,231,48,34],[829,231,19,34]],
   corner: [[22,213,46,45],[234,213,25,45],[379,230,46,30],[461,230,41,30],[545,222,26,39],[681,222,21,39],[745,225,31,37],[815,225,32,37]],
 };
+const extraRooms: Record<string, number[][]> = {
+  palace: [[45,116,12,25],[21,157,11,25],[45,157,11,25],[72,157,11,25],[110,74,8,20],[130,74,8,20],[171,74,8,20],[130,111,8,18],[150,111,8,18],[171,111,8,18],[130,145,8,17],[150,145,8,17],[228,114,9,18],[249,114,9,18],[206,146,8,18],[228,146,9,18],[249,146,9,18],[271,146,8,18],[517,80,10,23],[542,80,10,23],[568,80,10,23],[491,121,11,22],[517,121,10,22],[568,121,10,22],[491,162,10,22],[543,162,10,22],[568,162,10,22],[596,118,8,18],[612,118,8,18],[596,151,8,17],[653,88,8,15],[670,88,8,15],[708,88,8,15],[653,118,8,17],[670,118,8,17],[690,118,8,17],[726,118,8,17],[713,158,10,26],[736,158,10,26],[760,158,10,26],[822,111,12,25],[795,155,11,22],[848,155,11,22]],
+  shops: [[78,91,15,30],[78,146,15,29],[125,146,15,29],[276,105,15,28],[184,154,15,28],[231,154,14,28],[417,87,14,26],[331,142,14,28],[374,142,14,28],[518,109,15,26],[474,158,15,25],[562,158,15,25],[650,102,14,26],[617,152,15,28],[650,152,14,28],[690,152,14,28],[826,99,15,28],[744,150,15,28],[781,150,15,28]],
+  corner: [[24,80,41,29],[179,76,18,29],[234,80,22,29],[24,139,41,29],[103,139,18,29],[143,139,17,29],[234,139,22,29],[293,60,10,16],[336,60,10,16],[289,156,17,29],[334,156,17,29],[337,215,14,33],[432,139,19,28],[612,76,23,39],[550,132,23,34],[674,132,23,34],[785,138,17,25],[823,81,24,25],[823,138,24,25]],
+  homes: [[312,124,14,24],[357,124,14,24]],
+  porches: [[202,181,14,32],[390,154,33,9],[611,222,46,15]],
+};
+const entrances: Record<string, number[][]> = {
+  homes: [[100,183,11,31],[532,179,15,36],[762,180,13,34]],
+  estate: [[153,177,14,39],[459,177,13,39],[741,177,13,39]],
+  porches: [[164,187,15,40],[401,188,16,38],[696,175,15,39]],
+};
+const garages: Record<string, number[][]> = {
+  homes: [[574,184,41,44],[803,185,45,43]],
+  porches: [[760,205,80,42]],
+};
 const facadeFeet: Record<string,number> = {palace:633,shops:699,corner:701,homes:568,estate:595,porches:625};
 
 export function streetLamp(k: number, h: HolidayId | null = null) {
@@ -1295,10 +1311,78 @@ export class Journey {
     this.c.restore();
   }
 
+  private porchActivity(name: string, key: number) {
+    const c = this.c;
+    c.save();
+    c.scale(640/880,640/880);
+    const t = this.time;
+    entrances[name].forEach(([x,y,w,h],i) => {
+      const phase = mod(t+key*7+i*13,41);
+      const open = ease(Math.min(phase,7-phase)/1.3);
+      if (open <= 0) return;
+      c.save();
+      c.beginPath(); c.rect(x,y,w,h); c.clip();
+      this.box(x,y,w,h,this.wash(y,y+h,'#e89c58','#ffe5ad','#84503f'));
+      const head = x+w*(.1+.46*open), height = y+h*(i===1?.58:.34)+Math.sin(t*2)*.55;
+      this.oval(head,height+15,6,12,['#315367','#813747','#4d6044'][i]);
+      this.oval(head,height,3.6,4.6,['#a26040','#ebaf7a','#bd8055'][i]);
+      this.oval(head-.6,height-3,4.3,2.9,['#32232b','#863d24','#cbc0af'][i]);
+      this.oval(head+1.7,height,.52,.65,'#331d2a');
+      this.path('#b5754e',1.7,head+2,height+10,head+5,height+7,head+5+1.7*Math.sin(6*t),height+2);
+      this.box(x,y,w*(1-.77*open),h,'#493034');
+      this.box(x+w*(1-.77*open)-1,y,1,h,'#905945');
+      c.restore();
+      this.glow(x+w*.5,y+h,w*1.25,'#ffd07c44');
+    });
+    garages[name]?.forEach(([x,y,w,h],i) => {
+      const phase = mod(t+key*11+i*24,53);
+      const lift = ease(Math.min(phase,20-phase)/4);
+      if (lift <= 0) return;
+      c.save();
+      c.beginPath(); c.rect(x,y+h*(1-lift),w,h*lift); c.clip();
+      this.box(x,y,w,h,this.wash(y,y+h,'#241d35','#774758','#372638'));
+      c.translate(x+w/2,y+h);
+      c.scale(Math.min(1,w/48),1);
+      if (name==='porches') {
+        for (const side of [-1,1]) {
+          this.box(side*25-6,-27,12,27,'#1e192b');
+          for (const v of [-19,-7]) this.oval(side*25,v,4.5,4.5,'#544055');
+        }
+        const beat = Math.sin(t*6);
+        this.oval(0,-19,8,10,'#476895');
+        this.oval(0,-30+beat,5,5,'#af7056');
+        this.oval(-1,-33+beat,6,4,'#251d29');
+        for (const d of [-1,1]) {
+          this.path('#eabc88',1,d*5,-20,d*14,-23+d*beat*6);
+          this.path('#b87939',1,d*14,-1,d*14,-16);
+          this.oval(d*14,-16,6,1.6,'#dbb46c');
+        }
+        this.oval(0,-9,9,9,'#aa513c');
+        this.oval(0,-9,7,7,'#302637');
+        this.glow(0,-30,19,'#9d7aff55');
+      } else {
+        this.box(-19,-30,38,3,'#71432f');
+        for(let k=0;k<5;k++) this.box(-17+k*7,-36,4,6,k%2?'#bf8655':'#618981');
+        for(const d of [-12,12]) {
+          this.oval(d,-10,9,9,'#aca489');
+          this.oval(d,-10,7.6,7.6,'#34283b');
+        }
+        this.path(i?'#e7ac4d':'#6bb8aa',1.7,-12,-10,-5,-22,1,-10,-12,-10,10,-21,12,-10);
+        this.path('#ccc0a6',1.5,10,-21,8,-26,13,-26);
+        this.path('#241d27',2.6,-9,-22,-3,-22);
+        this.glow(-9,-28,19,'#ffb85b66');
+      }
+      c.restore();
+      this.box(x,y+h*(1-lift),w,1.3,'#c49175');
+    });
+    c.restore();
+  }
+
   windows(img: HTMLImageElement, name: string, rooms: number[][], key: number, ratio: number) {
     const c = this.c,
       t = this.time,
       alpha = c.globalAlpha;
+    if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name,key);
     rooms.forEach(([u, v, w, h], i) => {
       const { light, crossing, arrival } = roomLife(t, key + i * 71);
       // Tint the glass only. The lit state reveals the actual painted room.
@@ -1481,6 +1565,7 @@ export class Journey {
       ? plan.rooms[name as keyof typeof plan.rooms]
       : [];
     if (name === 'homes' && !this.holiday) this.homeLife(key);
+    const extra = extraRooms[name]?.map(rect => rect.map(v => v * 640 / 880)) ?? [];
     if (name === 'palace') {
       c.save();
       c.scale(640/880,640/880);
@@ -1495,7 +1580,7 @@ export class Journey {
       for(const u of [612,643,672]) this.glow(u,188,31,'#ef42fe60');
       c.restore();
     }
-    this.interiorLayer(name,img,rooms,key);
+    this.interiorLayer(name,img,rooms.concat(extra),key);
     // Evergreen swags follow the actual window frames, even when the
     // lights inside the room are switched off.
     if (this.holiday && name !== 'towers') {
