@@ -133,6 +133,8 @@ Click the sidebar player to open the **Now Playing modal** — a full-screen exp
 ![Now Playing view with large album art and ambient glow](player-nowplaying.jpg)
 
 **When a video ends with nothing after it**, the player goes back to its page after 10 seconds: an episode to its show, on that season with the episode picked out; a movie to its page; a YouTube video to its channel, on that video. The end screen says where it's going ("Back to Lost in 7"). Press any key, click or tap in that time and it stays on the end screen, so **Watch again** and the stars are still there. A video with no page (a home video, a YouTube video with no channel) just closes and leaves you where you played it. Something queued, or the next episode with autoplay on, plays as before, and the Live Guide never stops. Back from the page goes where you were before you pressed play. It works the same in the web player, the Android phone and TV app, and on Roku.
+
+**Watched or unwatched, at any level.** The **⋯** menu (or a right-click or long press on a card) marks a film, an episode, a season, a whole show, a YouTube video, an audiobook, a podcast episode or a whole podcast, or a home video watched or unwatched; a YouTube channel's page marks all its videos. The label follows the check: something watched offers **Mark unwatched**, and a show part way through offers both. Either way it starts from the beginning next time and leaves Continue Watching, and the resume point on your Plex or Jellyfin account goes too. The phone, TV and Roku apps have the same marks.
 `
         },
         {

@@ -52,6 +52,14 @@ def mark(item_type: str, item_id, *, watched: bool = True, spawn: Optional[Calla
     from api.video import get_video_db
     db = get_video_db()
     flag = bool(watched)
+    # the library's own state (and its resume point) changes now, before the
+    # answer goes back: the server push is slow, and the page that asks again
+    # straight after read the old offset and resumed there. the thread does
+    # it again with the push (it's idempotent)
+    try:
+        db.set_watch_state(kind, vid, flag, watcher=watcher.rows)
+    except Exception:  # noqa: BLE001 - the thread still has its go
+        logger.debug("player: local watched=%s for %s %s failed", flag, kind, vid, exc_info=True)
 
     def run():
         from core.video import metadata as med
@@ -69,6 +77,39 @@ def mark(item_type: str, item_id, *, watched: bool = True, spawn: Optional[Calla
 
     (spawn or _spawn)(run)
     return True
+
+
+def reset_places(player_db, profile_id: Optional[int], item_type: str, item_id, watched: bool,
+                 video_db=None) -> int:
+    """the player's own rows for a watched toggle on a movie, episode, season
+    or show: watched finishes them (the place goes to the end, so the next
+    play starts over and continue watching drops it), unwatched drops them
+    (starts at 0, not finished). a season or show does each of its episodes.
+    both toggle routes call this, so they agree. returns how many rows"""
+    from core.player import progress
+    if profile_id is None or player_db is None:
+        return 0
+    kind = KINDS.get(str(item_type or ""))
+    if not kind:
+        return 0
+    if kind in ("movie", "episode"):
+        return progress.mark_many(player_db, int(profile_id), kind, [str(item_id)], bool(watched))
+    try:
+        sid = int(item_id)
+    except (TypeError, ValueError):
+        return 0
+    if video_db is None:
+        from api.video import get_video_db
+        video_db = get_video_db()
+    col = "show_id" if kind == "show" else "season_id"
+    conn = video_db._get_connection()
+    try:
+        eps = [str(r[0]) for r in conn.execute(f"SELECT id FROM episodes WHERE {col} = ?", (sid,))]  # noqa: S608
+    finally:
+        conn.close()
+    if not eps:
+        return 0
+    return progress.mark_many(player_db, int(profile_id), "episode", eps, bool(watched))
 
 
 def sync_progress(

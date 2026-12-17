@@ -158,6 +158,7 @@ export function ClipCard({
             target={() => ({
               kind: 'other',
               id: String(video.id),
+              watched: !!video.progress.watched,
               title: video.title,
               onPlay,
               download: { type: 'home', id: String(video.id) },
