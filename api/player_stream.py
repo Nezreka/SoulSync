@@ -761,7 +761,7 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
-    if item_type in VIDEO_TYPES and source.mode == "file":
+    if item_type in VIDEO_TYPES and source.mode == "file" and not _is_preview():
         _note_served(None, item_type, item_id)
     return _send_source(item_type, source)
 
@@ -1246,7 +1246,7 @@ def token_stream(item_type, item_id):
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
-    if item_type in VIDEO_TYPES and source.mode == "file":
+    if item_type in VIDEO_TYPES and source.mode == "file" and not _is_preview():
         _note_served(pid, item_type, item_id)
     return _send_source(item_type, source)
 
@@ -1269,6 +1269,12 @@ def transcode(item_type, item_id):
     except Refused as e:
         return _refused(e)
     return _send_transcode(item_type, item_id, source)
+
+
+def _is_preview() -> bool:
+    """?preview=1: the tv home's muted hero clip (core/player/hero_preview.py).
+    it isn't someone watching, so Server Activity doesn't list it"""
+    return request.args.get("preview") == "1"
 
 
 def _note_served(pid, item_type, item_id, *, plan=None, quality="original"):

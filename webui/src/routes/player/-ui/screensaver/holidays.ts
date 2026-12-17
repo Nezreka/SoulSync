@@ -14,19 +14,22 @@ interface HolidayDef {
   ranges: [number, number][];
 }
 
+// each holiday runs about two weeks with the day in the middle (Boulder,
+// Dec 16). christmas and new year would overlap, so christmas keeps
+// dec 18-28 and the new year fireworks take dec 29-jan 4. the shield
+// (CityLogic.season) and the roku (cySeason) use these same windows
 export const HOLIDAYS: HolidayDef[] = [
   // the christmas stretch: the sleigh flies, the street wears its
   // lights, snow falls whether the weather set up or not
-  { id: 'christmas', ranges: [[1218, 1226]] },
+  { id: 'christmas', ranges: [[1218, 1228]] },
   // halloween: an orange moon, bats, a greener sea
-  { id: 'halloween', ranges: [[1029, 1031]] },
+  { id: 'halloween', ranges: [[1024, 1107]] },
   // fireworks nights: new year and the fourth of july
   {
     id: 'fireworks',
     ranges: [
-      [1231, 1231],
-      [101, 101],
-      [704, 704],
+      [1229, 104],
+      [627, 711],
     ],
   },
 ];
@@ -40,9 +43,17 @@ function inRange(md: number, [start, end]: [number, number]): boolean {
 
 /** the holiday a local date falls in, or null on an ordinary day */
 export function holidayFor(date: Date): HolidayId | null {
-  // US Thanksgiving is the fourth Thursday of November.
+  // US Thanksgiving is the fourth Thursday of November: the week before
+  // it through the week after
   const md = mdOf(date);
-  if (md >= 1122 && md <= 1128 && date.getDay() === 4) return 'thanksgiving';
+  if (md >= 1101 && md <= 1231) {
+    const first = new Date(date.getFullYear(), 10, 1).getDay();
+    const day = 1 + ((4 - first + 7) % 7) + 21;
+    const at = new Date(date.getFullYear(), 10, day);
+    const today = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const off = Math.round((today.getTime() - at.getTime()) / 86400000);
+    if (off >= -7 && off <= 7) return 'thanksgiving';
+  }
   for (const h of HOLIDAYS) {
     if (h.ranges.some((r) => inRange(md, r))) return h.id;
   }

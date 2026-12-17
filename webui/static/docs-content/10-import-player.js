@@ -295,6 +295,25 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 `
         },
         {
+            id: 'player-home-previews',
+            title: 'Home previews on the TV',
+            lede: 'Rest on a title on the TV home and a muted clip plays where its art is.',
+            body: `
+On the Android TV app and on Roku, rest on a movie, show or episode on home for a second and a half and a muted clip starts in the big picture at the top. Which clip depends on where you are:
+
+- **Part way in** (30 seconds or more): the 30 seconds before where you stopped. Press **Play** on the remote and it carries on from the moment on screen, with sound.
+- **A show on an episode you haven't started**: the last 30 seconds of the episode you watched before it, marked **Previously** (it stops where the credits start when the server knows them). **Play** starts the next episode from the top.
+- **Anything else**: its trailer, when it has one. **Play** starts it from the beginning.
+- **No trailer**: the picture stays. It never plays a random scene from something you haven't seen.
+
+The clip stops the moment you move, open the menu, open something else or leave the app, and fades back to the picture. A clip that played to its end doesn't play again until you move away and back.
+
+Clips play the file as it is. One that would need converting is skipped (the picture stays), so a preview never starts a conversion on the server. On Roku that means fewer clips until you have played something once, which tells the server what the Roku can play. Previews don't show in Server Activity.
+
+**Player settings, Home previews** turns them off. The Android TV app plays them on Wi-Fi and wired connections only, unless you pick **Always**; on Roku it's on or off. The phone app doesn't have them yet.
+`
+        },
+        {
             id: 'player-favorite-channels',
             title: 'Favorite Channels on Home',
             lede: 'What is on the guide channels you starred, right under On Live TV right now.',

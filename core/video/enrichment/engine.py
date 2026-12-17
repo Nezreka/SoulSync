@@ -403,6 +403,31 @@ class VideoEnrichmentEngine:
             self._backfill_ratings("movie", movie_id)
         return {"ok": True}
 
+    def item_trailer(self, kind, item_id) -> str | None:
+        """a library title's tmdb trailer key, off the same cached extras the
+        detail page reads (one tmdb call per title per half hour). None
+        without tmdb, a match or a trailer. the tv home's hero preview
+        (core/player/hero_preview.py) asks this on every rest"""
+        w = self.workers.get("tmdb")
+        if not w or not w.enabled:
+            return None
+        info = (self.db.movie_match_info(item_id) if kind == "movie"
+                else self.db.show_match_info(item_id))
+        if not info or not info.get("tmdb_id"):
+            return None
+        key = ("extras", kind, info["tmdb_id"], self._region())
+        cached = self._cache_get(key)
+        if cached is None:
+            try:
+                cached = w.client.extras(kind, info["tmdb_id"], region=key[3]) or {}
+                self._cache_put(key, cached)
+            except Exception:
+                logger.exception("item_trailer failed for %s %s", kind, item_id)
+                return None
+        trailer = cached.get("trailer") if isinstance(cached, dict) else None
+        k = trailer.get("key") if isinstance(trailer, dict) else None
+        return str(k) if k else None
+
     def item_extras(self, kind, item_id, watcher=None) -> dict:
         """Live TMDB extras (trailer / where-to-watch / similar) for the detail
         page. Not cached — fetched per view so providers stay current. For an
