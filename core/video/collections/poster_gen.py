@@ -52,7 +52,8 @@ _GRADIENTS = [
 def posters_root() -> Path:
     """The generated-poster directory beside the video DB (same persisted
     volume the overlay asset store uses)."""
-    db = os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
+    from core.data_dir import video_db_path
+    db = video_db_path()
     return Path(db).resolve().parent / "video_poster_assets" / "collections"
 
 

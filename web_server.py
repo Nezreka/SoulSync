@@ -43,6 +43,13 @@ from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
 
+# files an older version kept in the app folder's database/ (the video and
+# audiobook databases, the encryption key, their backups) move into the data
+# folder before anything opens them: an update replaces the app folder on a
+# native install (core/data_dir.py)
+from core.data_dir import run_startup_migration as _run_data_migration
+_data_migration = _run_data_migration()
+
 # a full restore uploaded on the Backups page is swapped in here, before
 # the settings open the music database (core/backup_bundle_boot.py)
 from core.backup_bundle_boot import apply_staged_bundle as _apply_staged_bundle
@@ -57,6 +64,10 @@ _log_level = config_manager.get('logging.level', 'INFO')
 _log_path = app_log_path(config_manager.get('logging.path', 'logs/app.log'))
 _log_dir = Path(_log_path).parent
 logger = setup_logging(_log_level, _log_path)
+if _data_migration and (_data_migration["moved"] or _data_migration["conflicts"] or _data_migration["errors"]):
+    logger.warning("data folder: moved %d, conflicts %d, errors %d (details above and in System Health): %s",
+                   len(_data_migration["moved"]), len(_data_migration["conflicts"]),
+                   len(_data_migration["errors"]), _data_migration)
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
@@ -320,6 +331,15 @@ app = Flask(
     template_folder=os.path.join(base_dir, 'webui'),
     static_folder=os.path.join(base_dir, 'webui', 'static')
 )
+
+
+from core.data_dir import LegacyDataNotMoved as _LegacyDataNotMoved
+
+
+@app.errorhandler(_LegacyDataNotMoved)
+def _legacy_data_not_moved(err):
+    # a side whose database is still in the app folder: say where, never 500
+    return jsonify({"error": str(err), "code": "data_not_moved"}), 503
 
 # The catalogs go into the document as window.__I18N__, and the bundle is the one
 # place where unescaped UTF-8 is worth it — escaped Cyrillic tripled the payload.

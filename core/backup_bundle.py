@@ -44,6 +44,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from core import backup_bundle_boot as boot
 from core import db_integrity as dbi
+from core.data_dir import audiobook_db_path, video_db_path
 from utils.logging_config import get_logger
 
 logger = get_logger("backup.bundle")
@@ -99,26 +100,15 @@ def _base_dir() -> str:
 def database_paths() -> Dict[str, str]:
     """where each database lives on this install, made yet or not"""
     out = {"music": music_db_path(),
-           "video": os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")}
+           "video": video_db_path()}
     try:
         from database.player_database import default_path
         out["player"] = str(default_path())
     except Exception:  # noqa: BLE001
         logger.debug("no player database path", exc_info=True)
-    # same rule as the companions: the default audiobook path only counts
-    # when it is beside the music database (a test's music database must not
-    # reach back to the one in the working folder)
-    books = os.environ.get("AUDIOBOOK_DATABASE_PATH")
-    if not books:
-        try:
-            from core.audiobook_database import DEFAULT_DB_PATH
-            beside = (os.path.dirname(os.path.abspath(DEFAULT_DB_PATH))
-                      == os.path.dirname(os.path.abspath(music_db_path())))
-            books = DEFAULT_DB_PATH if beside else None
-        except Exception:  # noqa: BLE001
-            books = None
-    if books:
-        out["audiobooks"] = books
+    # beside the music database unless its variable says otherwise (it used
+    # to default to the working folder's database/, core/data_dir.py)
+    out["audiobooks"] = audiobook_db_path()
     return out
 
 

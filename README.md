@@ -1080,6 +1080,16 @@ gunicorn -c gunicorn.conf.py wsgi:application
 > [!WARNING]
 > After every `git pull`, rebuild the web UI (`cd webui && npm ci && npm run build`) before restarting. If `webui/static/dist/.vite/manifest.json` is missing or stale, pages won't load correctly.
 
+#### Where your data lives
+
+Everything SoulSync keeps goes in one data folder: the folder `DATABASE_PATH` points into. Unset, that's `database/` in the app folder, which is fine for a `git pull` install. If your updates replace the app folder (a Proxmox script, an unpacked release), set `DATABASE_PATH` to a file outside it, e.g. `/opt/soulsync/data/music_library.db`.
+
+That folder holds `music_library.db`, `video_library.db`, `audiobooks.db`, `games_library.db`, `player.db`, `.encryption_key` (every saved login is encrypted with it), `server_key`, `api_call_history.json`, `player-cache/`, and every automatic backup (`*.backup_*`). `VIDEO_DATABASE_PATH`, `AUDIOBOOK_DATABASE_PATH`, `GAMES_DATABASE_PATH` and `PLAYER_DATABASE_PATH` still move one database somewhere else. Two folders outside it are worth keeping too: `config/` (game saves, emulator cores) and `storage/` (profile pictures, playlist covers).
+
+Before 3.7.4 the video and audiobook databases, the encryption key and a few other files stayed in the app folder's `database/` even with `DATABASE_PATH` set elsewhere, so an update that replaced the app folder took them with it. 3.7.4 moves anything an older version left there into the data folder when it starts: each database is copied, checked and put in place, and the old file is renamed `<name>.migrated`. It never overwrites a file the data folder already has (System Health names both copies), and it won't start a side with an empty database while one with data is still in the old place (System Health says which file to restore).
+
+**Lost your video library on an update?** If you have the old `database/` folder (a snapshot, a backup), stop SoulSync, copy `video_library.db` (and its `-wal` file if there is one), `audiobooks.db`, `.encryption_key` and the `*.backup_*` files into the data folder over the empty ones, then start it. Or drop them back into the app folder's `database/` with no copy in the data folder, and SoulSync moves them on start.
+
 For YouTube streaming and music videos on bare metal you also need:
 
 - **Deno**: yt-dlp needs a JavaScript runtime (`winget install DenoLand.Deno`, or see [deno.com](https://docs.deno.com/runtime/)).

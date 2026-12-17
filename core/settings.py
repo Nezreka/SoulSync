@@ -165,6 +165,21 @@ class ConfigManager:
                 logger.info(f"Moved encryption key to {key_file}")
             except Exception:
                 key_file = old_key_file  # Fall back to old location
+        if not key_file.exists():
+            # never make a new key while the old one sits in the app folder
+            # (core/data_dir.py moves it at start; if that failed, read it
+            # where it is): a new key leaves every saved login unreadable
+            try:
+                from core.data_dir import legacy_dirs
+                for d in legacy_dirs():
+                    candidate = Path(d) / ".encryption_key"
+                    if candidate.is_file() and candidate.stat().st_size > 0:
+                        logger.error(f"Encryption key is not in the data folder ({key_file}); using {candidate}. "
+                                     "Move it into the data folder: an update can delete the app folder.")
+                        key_file = candidate
+                        break
+            except Exception as e:
+                logger.debug(f"legacy key lookup failed: {e}")
         if key_file.exists():
             with open(key_file, 'rb') as f:
                 key = f.read()

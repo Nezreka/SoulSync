@@ -1024,7 +1024,12 @@ class VideoDatabase:
         # Honour the env override (Docker mounts) the same way music does, but
         # under a DISTINCT variable so the two databases never collide.
         if database_path is None or database_path == _DEFAULT_DB_PATH:
-            database_path = os.environ.get("VIDEO_DATABASE_PATH", _DEFAULT_DB_PATH)
+            # beside the music database unless VIDEO_DATABASE_PATH says
+            # otherwise; never made empty while the real one sits in the app
+            # folder (core/data_dir.py)
+            from core.data_dir import refuse_fresh_db, video_db_path
+            database_path = video_db_path()
+            refuse_fresh_db("video", database_path)
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_once()

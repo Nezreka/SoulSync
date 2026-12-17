@@ -40,12 +40,14 @@ DEFAULT_DB_PATH = os.path.join("database", "audiobooks.db")
 def resolve_db_path(db_path: Optional[str] = None) -> str:
     """The file to open: an explicit path, else AUDIOBOOK_DATABASE_PATH.
 
-    Same rule as video_library.db. In Docker, database/ is inside the image,
-    so without the env override every container recreate wiped the wishlist,
-    download history and watchlist. The Dockerfile points it at /app/data.
+    Same rule as video_library.db: unset, it sits beside the music database
+    (core/data_dir.py). It used to default to database/ under the working
+    folder: inside the image in Docker, the app folder on a native install,
+    and an update or recreate wiped the wishlist, history and watchlist.
     """
     if db_path is None or db_path == DEFAULT_DB_PATH:
-        return os.environ.get("AUDIOBOOK_DATABASE_PATH") or DEFAULT_DB_PATH
+        from core.data_dir import audiobook_db_path
+        return audiobook_db_path()
     return db_path
 
 # Wishlist row states.
@@ -212,6 +214,9 @@ class AudiobookDatabase:
 
     def __init__(self, db_path: str = DEFAULT_DB_PATH) -> None:
         self.db_path = resolve_db_path(db_path)
+        if db_path is None or db_path == DEFAULT_DB_PATH:
+            from core.data_dir import refuse_fresh_db
+            refuse_fresh_db("audiobooks", self.db_path)
         self._local = threading.local()
         # every thread's connection, so a restore can close them all (#2783
         # review L2); a thread whose connection was closed opens a new one

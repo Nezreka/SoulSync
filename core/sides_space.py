@@ -63,7 +63,8 @@ def _db_files(db_path: str) -> List[Path]:
 # ── where each side's things are ─────────────────────────────────────────────
 
 def _video_db_path() -> str:
-    return os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
+    from core.data_dir import video_db_path
+    return video_db_path()
 
 
 def _games_db_path() -> str:

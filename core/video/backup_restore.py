@@ -28,7 +28,8 @@ from utils.logging_config import get_logger
 logger = get_logger("video.backup_restore")
 
 def _db_path() -> str:
-    return os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
+    from core.data_dir import video_db_path
+    return video_db_path()
 
 
 def _pending_path(db_path: Optional[str] = None) -> str:

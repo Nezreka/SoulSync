@@ -75,6 +75,13 @@ for _var, _mark in (('SOULSYNC_PLAYLIST_COVER_DIR', 'soulsync-test-covers-'),
     if _XDIST_WORKER and _mark in _os.environ.get(_var, ''):
         _os.environ.pop(_var, None)
 
+# the app folder's database/ is where an older version kept its data, and
+# core/data_dir.py moves what it finds there into the data folder at start
+# (and refuses to make a database empty while one sits there). in a checkout
+# that folder may be a developer's LIVE data, and the suite's data folder is a
+# temp dir: no old places at all, ever. tests of the move set their own.
+_os.environ['SOULSYNC_LEGACY_DATA_DIRS'] = ''
+
 if not _os.environ.get('SOULSYNC_TEST_DB_READY'):
     _TEST_DB_DIR = _tempfile.mkdtemp(prefix='soulsync-testdb-')
     _os.environ['DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_music_library.db')

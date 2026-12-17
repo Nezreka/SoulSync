@@ -1,11 +1,11 @@
 """Zero-download Retro Commercial Breaks engine for Live Guide channels.
 
 Sources short (12s-95s) retro TV commercials from:
-1. Optional local folder (`SOULSYNC_COMMERCIALS_DIR` or `database/commercials/`).
+1. Optional local folder (`SOULSYNC_COMMERCIALS_DIR` or `<data folder>/commercials/`).
 2. Internet Archive (`archive.org`) public collections (`classic_tv_commercials`,
    `television_commercials`, `prelinger`) via their public JSON search & metadata
    APIs — cached lazily in a bounded local rolling cache
-   (`database/player-cache/commercials/`, max 500 MB) so breaks play instantly
+   (`<data folder>/player-cache/commercials/`, max 500 MB) so breaks play instantly
    and direct-play on Chromecast without CORS or SSL issues.
 
 SoulSync never bundles or redistributes third-party commercial files in the repo;
@@ -126,7 +126,8 @@ _loaded = False
 
 
 def cache_dir() -> Path:
-    base = os.environ.get("SOULSYNC_DATA_DIR") or "database"
+    from core.data_dir import data_dir
+    base = os.environ.get("SOULSYNC_DATA_DIR") or data_dir()
     d = Path(base) / "player-cache" / "commercials"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -138,7 +139,8 @@ def local_dir() -> Optional[Path]:
         p = Path(env)
         if p.is_dir():
             return p
-    default_p = Path(os.environ.get("SOULSYNC_DATA_DIR") or "database") / "commercials"
+    from core.data_dir import data_dir
+    default_p = Path(os.environ.get("SOULSYNC_DATA_DIR") or data_dir()) / "commercials"
     return default_p if default_p.is_dir() else None
 
 

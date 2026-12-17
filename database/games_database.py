@@ -106,21 +106,16 @@ def _stamp_dat_synced(conn: sqlite3.Connection, system_id: int) -> None:
 def default_path() -> str:
     """Where the games db lives when nobody passed a path.
 
-    GAMES_DATABASE_PATH wins. Otherwise a games db already at the old
-    default keeps being used, and a new one goes beside the music db
-    (DATABASE_PATH), like player.db does. In Docker that is the /app/data
-    volume: the old default, /app/database, is inside the image, where the
-    app can't write and nothing survives a recreate (#2708).
+    GAMES_DATABASE_PATH wins, else beside the music db (DATABASE_PATH), like
+    player.db. In Docker that is the /app/data volume: the old default,
+    /app/database, is inside the image, where the app can't write and nothing
+    survives a recreate (#2708). One still at the old default is moved at
+    start (core/data_dir.py), never used where it is: on a native install
+    that folder is the app folder, which an update replaces.
     """
-    explicit = os.environ.get("GAMES_DATABASE_PATH")
-    if explicit:
-        return explicit
-    if Path(_DEFAULT_DB_PATH).exists():
-        return _DEFAULT_DB_PATH
-    music = os.environ.get("DATABASE_PATH")
-    if music:
-        return str(Path(music).parent / "games_library.db")
-    return _DEFAULT_DB_PATH
+    from core.data_dir import games_db_path
+
+    return games_db_path()
 
 
 class GamesDatabase:
@@ -131,7 +126,9 @@ class GamesDatabase:
         # sides do, but under a DISTINCT variable so the databases never
         # collide.
         if database_path is None or database_path == _DEFAULT_DB_PATH:
+            from core.data_dir import refuse_fresh_db
             database_path = default_path()
+            refuse_fresh_db("games", database_path)
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_once()

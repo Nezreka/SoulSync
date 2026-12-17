@@ -817,6 +817,18 @@ def check_setup() -> List[dict]:
     return out
 
 
+def check_data_folder() -> List[dict]:
+    """files an older version left in the app folder: one that couldn't be
+    moved, two copies that differ, a database refused because its data was
+    still in the old place (core/data_dir.py). an update replaces the app
+    folder on a native install, so each is data waiting to be lost."""
+    from core import data_dir
+    out = []
+    for it in data_dir.issues():
+        out.append(finding(it["id"], it["severity"], "paths", it["title"], it["detail"]))
+    return out
+
+
 def check_updates() -> List[dict]:
     fn = _p("update_info")
     if fn is None:
@@ -847,6 +859,7 @@ def _plan() -> List[tuple]:
         ("secondary_library", "the secondary library", check_secondary_library, 6.0),
         ("disk", "free disk space", check_disk, 4.0),
         ("storage", "storage checks", check_storage, 8.0),
+        ("data_folder", "the data folder", check_data_folder, 2.0),
         ("video", "the video side", check_video, 5.0),
         ("games", "the games side", check_games, 5.0),
         ("workers", "enrichment workers", check_workers, 2.0),

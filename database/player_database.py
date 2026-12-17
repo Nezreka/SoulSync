@@ -34,16 +34,18 @@ TABLES_WITH_PROFILES = ("watch_progress", "player_favorite_channels", "player_ho
 
 
 def default_path() -> str:
-    explicit = os.environ.get("PLAYER_DATABASE_PATH")
-    if explicit:
-        return explicit
-    music = os.environ.get("DATABASE_PATH", "database/music_library.db")
-    return str(Path(music).parent / "player.db")
+    from core.data_dir import player_db_path
+
+    return player_db_path()
 
 
 class PlayerDatabase:
     def __init__(self, database_path: Optional[str] = None):
-        self.database_path = Path(database_path or default_path())
+        if not database_path:
+            from core.data_dir import refuse_fresh_db
+            database_path = default_path()
+            refuse_fresh_db("player", database_path)
+        self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         with self._get_connection() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
