@@ -441,72 +441,62 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
 # 10 minutes: after that idle, the next page open (search, home) paid a cold
 # 3-7s read. the 30s fresh window still bounds how old a busy server's is
 _CACHE_STALE_SECONDS = 6 * 3600
-_cache_refreshing: set = set()
-_cache_key_locks: dict = {}
+# how long a request waits for a build with no copy to serve (a cold start,
+# ?refresh=1) before it gives its thread back with a 503 busy (#2816)
+_COLD_WAIT_SECONDS = 20.0
+
+from core.single_flight import SingleFlight, StillBuilding  # noqa: E402
+
+# one catalog build per view at a time, on its own thread (#2816): every
+# request used to build its own on a request thread, and under load 28 of 32
+# threads sat in the same builds for minutes
+_catalog_builds = SingleFlight("player-catalog")
 
 
-def _refresh_catalog_bg(key, sees_movies, sees_shows, sees_youtube):
+def _build_catalog(key):
+    sees_movies, sees_shows, sees_youtube = key
+    started = time.monotonic()
+    vdb = get_video_db()
+    library_of = _library_of(vdb)
+    conn = vdb._get_connection()
     try:
-        vdb = get_video_db()
-        library_of = _library_of(vdb)
-        conn = vdb._get_connection()
-        try:
-            raw = catalog.read_all(conn, sees_movies, sees_shows, sees_youtube, library_of)
-        finally:
-            conn.close()
-        with _cache_lock:
-            _cache[key] = (time.monotonic(), raw)
-    except Exception:  # noqa: BLE001
-        logger.debug("background video catalog refresh failed", exc_info=True)
+        raw = catalog.read_all(conn, sees_movies, sees_shows, sees_youtube, library_of)
     finally:
-        with _cache_lock:
-            _cache_refreshing.discard(key)
+        conn.close()
+    with _cache_lock:
+        _cache[key] = (started, raw)
+    return raw
 
 
 def _read_catalog(sees_movies, sees_shows, sees_youtube, *, force: bool = False):
-    """Stale-while-revalidate video catalog read:
-    - < 30s old: instant cache hit (<1ms)
-    - 30s..600s old: instant stale hit + background refresh thread (never blocks Home!)
-    - cold start or force=True (?refresh=1): synchronous DB read.
+    """Stale-while-revalidate video catalog read, one build per view at a time:
+    - < 30s old: the cached copy
+    - up to _CACHE_STALE_SECONDS old: the cached copy now, a build behind it
+    - none (cold start) or force=True (?refresh=1): the running build, or a
+      new one, waited for at most _COLD_WAIT_SECONDS; StillBuilding after
+      that (the route answers 503 busy and the build carries on)
     """
     key = (sees_movies, sees_shows, sees_youtube)
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(key)
-        if not force and hit:
-            age = now - hit[0]
-            if age < _CACHE_SECONDS:
-                return hit[1]
-            if age < _CACHE_STALE_SECONDS:
-                if key not in _cache_refreshing:
-                    _cache_refreshing.add(key)
-                    threading.Thread(
-                        target=_refresh_catalog_bg,
-                        args=(key, sees_movies, sees_shows, sees_youtube),
-                        daemon=True,
-                        name="player-catalog-swr",
-                    ).start()
-                return hit[1]
-        key_lock = _cache_key_locks.setdefault(key, threading.Lock())
-    # the read runs outside _cache_lock: a cold read of one view used to hold
-    # every catalog request (every view) and the background refreshes behind
-    # it. the same view asking twice still reads once (single flight)
-    with key_lock:
-        with _cache_lock:
-            hit = _cache.get(key)
-            if hit and not force and time.monotonic() - hit[0] < _CACHE_SECONDS:
-                return hit[1]
-        started = time.monotonic()
-        vdb = get_video_db()
-        library_of = _library_of(vdb)
-        conn = vdb._get_connection()
-        try:
-            raw = catalog.read_all(conn, sees_movies, sees_shows, sees_youtube, library_of)
-        finally:
-            conn.close()
-        with _cache_lock:
-            _cache[key] = (started, raw)
-        return raw
+    if not force and hit:
+        age = now - hit[0]
+        if age < _CACHE_SECONDS:
+            return hit[1]
+        if age < _CACHE_STALE_SECONDS:
+            _catalog_builds.start(key, lambda: _build_catalog(key))
+            return hit[1]
+    return _catalog_builds.run(key, lambda: _build_catalog(key), _COLD_WAIT_SECONDS)
+
+
+def _busy_building():
+    """the catalog is still being built: ask again in a few seconds"""
+    resp = jsonify({"success": False, "error": "busy",
+                    "message": "SoulSync is still reading the library, try again in a few seconds."})
+    resp.status_code = 503
+    resp.headers["Retry-After"] = "5"
+    return resp
 
 
 @bp.route("/api/player/youtube-poster/<video_id>", methods=["GET"])
@@ -681,6 +671,8 @@ def video_catalog():
             from core.player.watched_overlay import youtube_places
             out["progress"]["youtube"] = youtube_places(out["youtube"])
         return jsonify({"success": True, **out})
+    except StillBuilding:
+        return _busy_building()
     except Exception:  # noqa: BLE001
         logger.exception("player video catalog failed")
         return jsonify({"success": False, "error": "Could not read the video library"}), 500
@@ -1034,15 +1026,35 @@ def music_channels():
     if kept is not None:
         _music_cache[key] = (now, kept)
         return jsonify({"success": True, "channels": kept})
+    # the build runs off the request: it reads through the caller's library
+    # scope (#1199), caught here, as a streamed body does
+    from core.library_scope import current_library_scope, reset_library_scope, set_library_scope
+    scope = current_library_scope()
+
+    def build():
+        token = set_library_scope(scope)
+        try:
+            with closing(get_database()._get_connection()) as conn:
+                built = mc.read(conn, hide_explicit=clean)
+        finally:
+            reset_library_scope(token)
+        _music_cache[key] = (time.monotonic(), built)
+        _music_disk_put(key, built)
+        return built
+
+    # one build per profile and scope at a time, off the request thread: a
+    # request waits for it a bounded time, never the whole pass (#2816)
     try:
-        with closing(get_database()._get_connection()) as conn:
-            channels = mc.read(conn, hide_explicit=clean)
+        channels = _music_builds.run(key, build, _COLD_WAIT_SECONDS)
+    except StillBuilding:
+        return _busy_building()
     except Exception:  # noqa: BLE001
         logger.exception("player music channels failed")
         return jsonify({"success": False, "error": "Could not read the music library"}), 500
-    _music_cache[key] = (time.monotonic(), channels)
-    _music_disk_put(key, channels)
     return jsonify({"success": True, "channels": channels})
+
+
+_music_builds = SingleFlight("player-music-channels")
 
 
 _listening_cache: dict = {}

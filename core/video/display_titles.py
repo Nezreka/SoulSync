@@ -85,8 +85,10 @@ def name_map(conn, kind: str, mode: Optional[str] = None) -> Dict[int, str]:
         return {}
     out: Dict[int, str] = {}
     try:
-        rows = conn.execute("SELECT tmdb_id, original, regional FROM video_title_names WHERE kind = ?",
-                            (kind,)).fetchall()
+        # one json row: the catalog reads this for every title (#2816)
+        from database.packed_rows import packed_rows
+        rows = packed_rows(conn, "SELECT tmdb_id, original, regional FROM video_title_names WHERE kind = ?",
+                           (kind,))
     except Exception:   # noqa: BLE001 - before the table exists
         return {}
     for r in rows:

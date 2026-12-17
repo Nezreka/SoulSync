@@ -15,6 +15,11 @@ It also sheds load (#2630): once all but a few threads are taken, a new api
 call is answered 503 at once (Retry-After) instead of taking one of the last
 threads. Those stay for the pages and the healthcheck, so a stuck database
 writer slows the api down but never takes the whole ui with it.
+
+And the heavy reads (#2816: the player's catalogs, discover's rows) get half
+of the threads the api may use, no more. under load 28 of 32 threads sat in
+the same few catalog builds for minutes, and the cheap calls (sign-in state,
+status, profiles, the player's setup) were turned away behind them.
 """
 
 from __future__ import annotations
@@ -34,6 +39,18 @@ FULL_FOR_SECONDS = 60
 SHED_RESERVE_MIN = 2
 # api paths that are never turned away: the healthcheck and the boot screen
 _NEVER_SHED = ("/api/startup-status",)
+# reads that can take seconds on a big library under load. capped at half the
+# api's threads, so the cheap calls always have the other half (#2816)
+HEAVY_PREFIXES = (
+    "/api/player/video-catalog",
+    "/api/player/music-channels",
+    "/api/player/music/listening",
+    "/api/player/continue",
+    "/api/games/player/catalog",
+    "/api/discover/personalized/",
+    "/api/discover/hidden-gems",
+    "/api/video/dashboard/continue-watching",
+)
 _BUSY_BODY = (b'{"success": false, "error": "busy", '
               b'"message": "SoulSync is busy right now, try again in a few seconds."}')
 CHECK_EVERY_SECONDS = 10
@@ -58,11 +75,24 @@ def reserve() -> int:
     return min(max(SHED_RESERVE_MIN, cap // 8), cap // 4)
 
 
-def should_shed(path: str, in_flight: int) -> bool:
+def is_heavy(path: str) -> bool:
+    return path.startswith(HEAVY_PREFIXES)
+
+
+def heavy_budget() -> int:
+    """heavy reads in flight at most: half of what the api may take, but at
+    least four (one player page asks for four at once) on a small pool"""
+    api = max(1, capacity() - reserve())
+    return min(api, max(4, api // 2))
+
+
+def should_shed(path: str, in_flight: int, heavy_in_flight: int = 0) -> bool:
     """turn this request away now: an api call (or a socket.io connection,
     which holds its thread while the tab is open and reconnects by itself)
     while only the reserve is left. pages, static files and the healthcheck
     always get through"""
+    if is_heavy(path) and heavy_in_flight >= heavy_budget():
+        return True
     if in_flight < capacity() - reserve():
         return False
     if path.startswith(_NEVER_SHED):
@@ -158,9 +188,11 @@ def track_requests(app: Callable) -> Callable:
         _ensure_watchdog()
         key = next(counter)
         path = environ.get("PATH_INFO") or "/"
+        heavy = is_heavy(path)
         with _lock:
             in_flight = len(_active)
-        if should_shed(path, in_flight):
+            heavy_in_flight = sum(1 for r in _active.values() if r.get("heavy")) if heavy else 0
+        if should_shed(path, in_flight, heavy_in_flight):
             _note_shed(path, in_flight)
             start_response("503 Service Unavailable", [
                 ("Content-Type", "application/json"), ("Retry-After", "5"),
@@ -171,7 +203,7 @@ def track_requests(app: Callable) -> Callable:
             path += "?" + "&".join(p for p in query.split("&") if p.startswith("transport="))
         with _lock:
             _active[key] = {"path": path, "method": environ.get("REQUEST_METHOD", ""),
-                            "since": time.monotonic(),
+                            "since": time.monotonic(), "heavy": heavy,
                             "thread": threading.current_thread().name}
         try:
             result = app(environ, start_response)
@@ -250,4 +282,4 @@ def _ensure_watchdog() -> None:
 
 
 __all__ = ["IN_PROCESS", "in_process_client", "track_requests", "check", "snapshot", "capacity",
-           "reserve", "should_shed"]
+           "reserve", "should_shed", "is_heavy", "heavy_budget"]

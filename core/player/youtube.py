@@ -49,14 +49,17 @@ def thumbnail(youtube_id: str, url: Any = None) -> str:
 
 def downloaded_ids(conn) -> Dict[str, Dict[str, Any]]:
     """youtube id -> its ledger row, for every video still on disk."""
+    from database.packed_rows import packed_rows
     out: Dict[str, Dict[str, Any]] = {}
-    for r in conn.execute("""
+    rows = packed_rows(conn, """
             SELECT media_id, title, channel_id, published_at, completed_at, poster_url,
                    size_bytes, quality_label
             FROM video_download_history
             WHERE source = 'youtube' AND outcome = 'completed' AND pruned_at IS NULL
-              AND media_id IS NOT NULL
-            ORDER BY completed_at DESC"""):
+              AND media_id IS NOT NULL""")
+    # newest first, read as one json row (#2816)
+    rows.sort(key=lambda r: r[4] or "", reverse=True)
+    for r in rows:
         if r[0] not in out:
             out[r[0]] = {"title": r[1], "channel_id": r[2], "published_at": r[3],
                          "completed_at": r[4], "poster_url": r[5], "size_bytes": r[6],

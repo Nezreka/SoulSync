@@ -128,6 +128,36 @@ def _show_watched_sql(alias: str, watcher) -> str:
             f"AND we.show_id = {alias}.id AND ws.play_count > 0)")
 
 
+def _next_up_of(rows) -> dict | None:
+    """show_next_up's pick from a show's owned episodes in airing order
+    (specials last), each with id, season_number, episode_number, title,
+    server_id, view_offset_ms, runtime_minutes, play_count, last_viewed_at"""
+    if not rows or not any((r["play_count"] or 0) or (r["view_offset_ms"] or 0) for r in rows):
+        return None    # nothing watched yet — no continue story
+    started = [r for r in rows
+               if (r["view_offset_ms"] or 0) > 0 and not (r["play_count"] or 0)]
+    if started:
+        r = max(started, key=lambda x: x["last_viewed_at"] or "")
+        resume = True
+    else:
+        unwatched = [r for r in rows if not (r["play_count"] or 0)]
+        if not unwatched:
+            return None    # all owned episodes watched
+        # pick up after the last one watched: by when (newest last_viewed_at),
+        # else by order when the server sent no dates
+        watched_idx = [i for i, x in enumerate(rows) if (x["play_count"] or 0)]
+        dated = [i for i in watched_idx if rows[i]["last_viewed_at"]]
+        last_i = max(dated, key=lambda i: (rows[i]["last_viewed_at"], i)) if dated else max(watched_idx)
+        after = [x for x in rows[last_i + 1:] if not (x["play_count"] or 0)]
+        r = after[0] if after else unwatched[0]
+        resume = False
+    return {"episode_id": r["id"],
+            "season_number": r["season_number"], "episode_number": r["episode_number"],
+            "title": r["title"], "server_id": r["server_id"],
+            "view_offset_ms": r["view_offset_ms"] or 0,
+            "runtime_minutes": r["runtime_minutes"], "resume": resume}
+
+
 _SCHEMA_FILE = Path(__file__).resolve().parent / "video_schema.sql"
 
 # Init runs once per database path per process (same guard style as music).
@@ -5959,8 +5989,14 @@ class VideoDatabase:
 
             out = []
 
+            from database.packed_rows import packed_rows
+
+            def named(sql, args, names):
+                """rows as dicts, read as one json row (#2816)"""
+                return [dict(zip(names, r, strict=True)) for r in packed_rows(conn, sql, args)]
+
             # ── movies in progress ───────────────────────────────────────────
-            for r in conn.execute(f"""
+            for r in named(f"""
                 SELECT m.id, m.title, m.year, m.poster_url, m.backdrop_url,
                        m.runtime_minutes, {vo_m} AS view_offset_ms,
                        {lv_m} AS last_viewed_at, m.tmdb_id
@@ -5968,7 +6004,8 @@ class VideoDatabase:
                 WHERE m.has_file = 1 AND COALESCE({vo_m}, 0) > 0
                       AND {lv_m} IS NOT NULL{scope_m}
                 ORDER BY {lv_m} DESC LIMIT 200
-            """, args_m):
+            """, args_m, ("id", "title", "year", "poster_url", "backdrop_url", "runtime_minutes",
+                          "view_offset_ms", "last_viewed_at", "tmdb_id")):
                 if not self._resumable(r["view_offset_ms"], r["runtime_minutes"]):
                     continue
                 out.append({
@@ -5998,21 +6035,22 @@ class VideoDatabase:
             # A show only appears at all once you have STARTED it: show_next_up
             # returns None when nothing has been watched, which is what keeps
             # this a resume rail rather than a list of everything you own.
-            for r in conn.execute(f"""
+            started_shows = named(f"""
                 SELECT s.id, s.title, s.poster_url, s.backdrop_url, s.tmdb_id,
                        MAX({lv_e}) AS seen_at
                 FROM shows s JOIN episodes e ON e.show_id = s.id{join_e}
                 WHERE {lv_e} IS NOT NULL{scope_s}
                 GROUP BY s.id
                 ORDER BY seen_at DESC LIMIT 100
-            """, args_s):
-                nxt = self.show_next_up(r["id"], watcher=watcher)
+            """, args_s, ("id", "title", "poster_url", "backdrop_url", "tmdb_id", "seen_at"))
+            # every show's next episode from one read (#2816: a connection
+            # and a query a show took continue-watching to 44 s under load)
+            next_ups = self._next_ups(conn, [r["id"] for r in started_shows], watcher=watcher)
+            for r in started_shows:
+                nxt = next_ups.get(r["id"])
                 if not nxt:
                     continue        # caught up, or nothing owned: no card
-                ep = conn.execute(
-                    "SELECT id, still_url FROM episodes WHERE show_id=? AND "
-                    "season_number=? AND episode_number=?",
-                    (r["id"], nxt["season_number"], nxt["episode_number"])).fetchone()
+                ep = {"id": nxt["episode_id"], "still_url": nxt.get("still_url")}
                 resume = bool(nxt.get("resume"))
                 if resume and not self._resumable(nxt.get("view_offset_ms"),
                                                   nxt.get("runtime_minutes")):
@@ -9382,30 +9420,37 @@ class VideoDatabase:
                 (show_id,)).fetchall()
         finally:
             conn.close()
-        if not rows or not any((r["play_count"] or 0) or (r["view_offset_ms"] or 0) for r in rows):
-            return None    # nothing watched yet — no continue story
-        started = [r for r in rows
-                   if (r["view_offset_ms"] or 0) > 0 and not (r["play_count"] or 0)]
-        if started:
-            r = max(started, key=lambda x: x["last_viewed_at"] or "")
-            resume = True
-        else:
-            unwatched = [r for r in rows if not (r["play_count"] or 0)]
-            if not unwatched:
-                return None    # all owned episodes watched
-            # pick up after the last one watched: by when (newest last_viewed_at),
-            # else by order when the server sent no dates
-            watched_idx = [i for i, x in enumerate(rows) if (x["play_count"] or 0)]
-            dated = [i for i in watched_idx if rows[i]["last_viewed_at"]]
-            last_i = max(dated, key=lambda i: (rows[i]["last_viewed_at"], i)) if dated else max(watched_idx)
-            after = [x for x in rows[last_i + 1:] if not (x["play_count"] or 0)]
-            r = after[0] if after else unwatched[0]
-            resume = False
-        return {"episode_id": r["id"],
-                "season_number": r["season_number"], "episode_number": r["episode_number"],
-                "title": r["title"], "server_id": r["server_id"],
-                "view_offset_ms": r["view_offset_ms"] or 0,
-                "runtime_minutes": r["runtime_minutes"], "resume": resume}
+        return _next_up_of(rows)
+
+    def _next_ups(self, conn, show_ids, watcher=None) -> dict:
+        """{show id: show_next_up(show id)} for these shows, plus each next
+        episode's still_url, from one read (#2816: one connection and one
+        query a show was a hundred of each, each row waiting for the GIL
+        next to the music side's busy threads)"""
+        ids = [int(i) for i in show_ids]
+        if not ids:
+            return {}
+        from database.packed_rows import packed_rows
+        join, pc, lv, vo = _watch_cols("e", "episode", watcher)
+        names = ("id", "season_number", "episode_number", "title", "server_id", "view_offset_ms",
+                 "runtime_minutes", "play_count", "last_viewed_at", "still_url")
+        by_show: dict = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            for r in packed_rows(conn,
+                    "SELECT e.show_id, e.id, e.season_number, e.episode_number, e.title, e.server_id, "
+                    f"{vo}, e.runtime_minutes, {pc}, {lv}, e.still_url "
+                    f"FROM episodes e{join} WHERE e.show_id IN ({','.join('?' * len(chunk))}) "
+                    "AND e.has_file=1", chunk):
+                by_show.setdefault(r[0], []).append(dict(zip(names, r[1:], strict=True)))
+        out = {}
+        for show_id, rows in by_show.items():
+            rows.sort(key=lambda x: (x["season_number"] == 0, x["season_number"], x["episode_number"]))
+            nxt = _next_up_of(rows)
+            if nxt:
+                nxt["still_url"] = next((x["still_url"] for x in rows if x["id"] == nxt["episode_id"]), None)
+                out[show_id] = nxt
+        return out
 
     def set_monitored(self, kind: str, item_id: int, monitored: bool) -> bool:
         """Toggle the 'follow/watchlist' flag on a movie or show. Returns True if a

@@ -94,9 +94,11 @@ def home_overlay(video_db: Any, player_db: Any, watcher_rows: Optional[int], pro
     conn = video_db._get_connection()
     try:
         mj, mpc, mlv, mvo = _watch_cols("m", "movie", watcher_rows)
-        movie_rows = conn.execute(
-            f"SELECT m.id, {mpc}, {mvo}, {mlv}, m.runtime_minutes FROM movies m{mj} "
-            f"WHERE COALESCE({mpc}, 0) > 0 OR COALESCE({mvo}, 0) > 0").fetchall()
+        # every watched movie: one json row, not one a movie (#2816)
+        from database.packed_rows import packed_rows
+        movie_rows = packed_rows(
+            conn, f"SELECT m.id, {mpc}, {mvo}, {mlv}, m.runtime_minutes FROM movies m{mj} "
+                  f"WHERE COALESCE({mpc}, 0) > 0 OR COALESCE({mvo}, 0) > 0")
         episode_rows: list = []
         if eps:
             ej, epc, elv, evo = _watch_cols("e", "episode", watcher_rows)

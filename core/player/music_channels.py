@@ -167,7 +167,10 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
     if hide_explicit:
         from core.subsonic.library import _has_overrides, track_explicit_sql
         clean = f" AND NOT {track_explicit_sql('t', 'al', _has_overrides(conn))}"
-    albums = conn.execute(f"""
+    # every read here comes back as one json row (#2816): row by row, each
+    # row waited for the GIL behind the downloads' busy threads
+    from database.packed_rows import packed_rows
+    albums = packed_rows(conn, f"""
         SELECT al.id, al.genres, ar.genres,
                COALESCE(NULLIF(al.mood, ''), NULLIF(ar.mood, '')), COUNT(t.id)
         FROM lib2_tracks t
@@ -175,13 +178,13 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
         LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
         WHERE {owned}{clean}
         GROUP BY al.id
-    """).fetchall()  # noqa: S608 - the fragments are the library's own sql builders
-    track_moods = conn.execute(f"""
+    """)  # noqa: S608 - the fragments are the library's own sql builders
+    track_moods = packed_rows(conn, f"""
         SELECT t.album_id, t.mood, COUNT(*)
         FROM lib2_tracks t
         WHERE t.mood IS NOT NULL AND t.mood != '' AND {owned}
         GROUP BY t.album_id, t.mood
-    """).fetchall()  # noqa: S608
+    """)  # noqa: S608
     channels = plan([tuple(r) for r in albums], [tuple(r) for r in track_moods])
     # #2332: out of season, no christmas channel and no carols on the others
     from core.holiday_music import genres_say_holiday, policy
@@ -194,14 +197,14 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
     track_vibe: Dict[Any, str] = {}
     for start in range(0, len(wanted), 500):
         chunk = wanted[start:start + 500]
-        rows = conn.execute(f"""
+        rows = packed_rows(conn, f"""
             SELECT t.id, t.title, COALESCE(ar.name, ''), t.duration, t.album_id, t.mood,
                    al.title, al.genres, ar.genres
             FROM lib2_tracks t
             JOIN lib2_albums al ON al.id = t.album_id
             LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
             WHERE t.album_id IN ({",".join("?" for _ in chunk)}) AND {owned}{clean}
-        """, chunk).fetchall()  # noqa: S608
+        """, chunk)  # noqa: S608
         for r in rows:
             seconds = int(r[3] / 1000) if r[3] else 0
             if season is not None and season.is_holiday(
