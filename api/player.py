@@ -305,6 +305,9 @@ def continue_rail():
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
             finished_here=progress.finished_at(player_db(), pid),
         )
+        # landscape_url / poster_url / still_url: the card picks by its shape (#2819)
+        from core.player import card_art
+        items = card_art.attach(items, get_video_db())
         items = _link_youtube(items)
     except progress.ProgressError as e:
         return _bad(e)

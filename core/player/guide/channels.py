@@ -183,6 +183,7 @@ def decode_catalog(wire: Dict[str, Any]) -> Dict[str, Any]:
             "network": s(sh(row, "network")), "content_rating": s(sh(row, "content_rating")),
             "rating": num(sh(row, "rating")), "genres": genre_names(sh(row, "genre_ids")),
             "added_at": s(sh(row, "added_at")), "has_poster": bool(sh(row, "has_poster")),
+            "has_backdrop": bool(sh(row, "has_backdrop")),
             "episodes": sh(row, "episodes") or [],
         })
     return {"movies": movies, "shows": shows, "youtube": list(wire.get("youtube") or []),
@@ -197,6 +198,9 @@ def movie_item(movie: Dict[str, Any]) -> Dict[str, Any]:
             "seconds": movie["runtime_seconds"] if movie.get("runtime_seconds") is not None else 0,
             "href": f"/player/movies/{movie['id']}",
             "art": poster_url("movie", movie["id"]) if movie.get("has_poster") else None,
+            # the wide picture for a wide card (#2819)
+            "wide": f"/api/video/backdrop/movie/{_js_str_num(movie['id'])}?w=780"
+            if movie.get("has_backdrop") else None,
             "kind": "movie"}
 
 
@@ -206,13 +210,16 @@ def episode_items(show: Dict[str, Any], cache: Dict[int, List[Dict[str, Any]]]) 
         return hit
     href = f"/player/tv/{show['id']}"
     art = poster_url("show", show["id"]) if show.get("has_poster") else None
+    backdrop = f"/api/video/backdrop/show/{_js_str_num(show['id'])}?w=780" if show.get("has_backdrop") else None
     items = []
     for ep in show.get("episodes") or []:
-        ep = list(ep) + [None] * (5 - len(ep))
-        ident, season, episode, seconds, title = ep[:5]
+        ep = list(ep) + [None] * (6 - len(ep))
+        ident, season, episode, seconds, title, still = ep[:6]
         items.append({"key": f"episode:{_js_str_num(ident)}", "title": show["title"],
                       "subtitle": f"S{_js_tpl(season)} E{_js_tpl(episode)}" + (f" · {title}" if title else ""),
                       "seconds": seconds if seconds is not None else 0, "href": href, "art": art,
+                      # the episode airing, not its show (#2819)
+                      "wide": f"/api/video/poster/episode/{_js_str_num(ident)}?w=500" if still else backdrop,
                       "kind": "episode"})
     cache[id(show)] = items
     return items

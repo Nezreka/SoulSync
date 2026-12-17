@@ -5990,6 +5990,7 @@ class VideoDatabase:
             out = []
 
             from database.packed_rows import packed_rows
+            from core.player.card_art import episode_art, movie_art
 
             def named(sql, args, names):
                 """rows as dicts, read as one json row (#2816)"""
@@ -6019,6 +6020,9 @@ class VideoDatabase:
                     "image_url": _art_url("movie", r["id"], "backdrop"
                                           if r["backdrop_url"] else "poster"
                                           if r["poster_url"] else None),
+                    # by card shape (#2819): a wide card takes landscape_url,
+                    # a tall one poster_url
+                    **movie_art(r["id"], r["backdrop_url"], r["poster_url"]),
                     "runtime_minutes": r["runtime_minutes"],
                     "view_offset_ms": r["view_offset_ms"],
                     "last_viewed_at": r["last_viewed_at"],
@@ -6077,6 +6081,8 @@ class VideoDatabase:
                     "runtime_minutes": nxt.get("runtime_minutes"),
                     "view_offset_ms": nxt.get("view_offset_ms") if resume else 0,
                     "image_url": image,
+                    **episode_art(ep["id"], r["id"], None, ep["still_url"],
+                                  r["backdrop_url"], False, r["poster_url"]),
                     "last_viewed_at": r["seen_at"],
                 })
         except sqlite3.Error:

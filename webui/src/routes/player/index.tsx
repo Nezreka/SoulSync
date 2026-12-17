@@ -44,7 +44,7 @@ import {
   recentYoutubeCards,
   showCard,
 } from './-lib/rails';
-import { hashSeed, programsInWindow, seededShuffle } from './-lib/schedule';
+import { hashSeed, programsInWindow, seededShuffle, type GuideItem } from './-lib/schedule';
 import { genresOf } from './-lib/video';
 import {
   recentAlbumsQuery,
@@ -166,6 +166,17 @@ function useBecause(
       .filter((row) => row.cards.length >= 4)
       .slice(0, 2);
   }, [rows.data, movies, shows, copies]);
+}
+
+/**
+ * a live card's picture: what's airing, wide (the episode's still, the
+ * film's backdrop), else its poster or cover shown whole (#2819). youtube
+ * and home videos are wide already
+ */
+function liveArt(item: GuideItem): Pick<RailCard, 'art' | 'fit'> {
+  if (item.wide) return { art: item.wide };
+  const wideKind = item.kind === 'youtube' || item.kind === 'home';
+  return { art: item.art ?? null, fit: item.art && !wideKind ? 'contain' : undefined };
 }
 
 function PlayerHome() {
@@ -301,7 +312,7 @@ function PlayerHome() {
         key: `live-ch:${ch.id}`,
         title: airing.title,
         subtitle: `CH ${ch.number ?? ''} · ${ch.name}`,
-        art: airing.art ?? null,
+        ...liveArt(airing),
         href: `/player/guide`,
         shape: 'wide',
         badge: 'LIVE',
@@ -333,7 +344,7 @@ function PlayerHome() {
         key: `premiere:${p.key}`,
         title: p.subtitle && p.kind === 'episode' ? `${p.title} · ${p.subtitle}` : p.title,
         subtitle: `${premiereWhen(p.at, now)} · CH ${channel.number ?? ''} ${channel.name}`,
-        art: item.art ?? null,
+        ...liveArt(item),
         href: '/player/guide',
         shape: 'wide',
         badge: p.at <= now ? 'LIVE' : 'NEW',

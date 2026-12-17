@@ -20,6 +20,11 @@ export interface GuideItem {
   href?: string;
   /** artwork, if the item has any */
   art?: string | null;
+  /**
+   * its landscape picture, for a wide card (the home's live rows): an
+   * episode's still, else its show's backdrop; a film's backdrop (#2819)
+   */
+  wide?: string | null;
   /** what it is: movie, episode, youtube, track */
   kind?: string;
   /** a live tv airing: what its guide feed says about it (#2692 #2693 #2694) */

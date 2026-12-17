@@ -21,7 +21,7 @@ import type { GuideItem, ScheduleOptions } from './schedule';
 
 import { guideCollections } from './collections';
 import { youtubeThumb } from './images';
-import { posterUrl, youtubeVideoHref } from './rails';
+import { backdropUrl, posterUrl, youtubeVideoHref } from './rails';
 
 export type ChannelKind =
   | 'type'
@@ -100,6 +100,7 @@ export function movieItem(movie: CatalogMovie): GuideItem {
     seconds: movie.runtime_seconds ?? 0,
     href: `/player/movies/${movie.id}`,
     art: movie.has_poster ? posterUrl('movie', movie.id) : null,
+    wide: movie.has_backdrop ? backdropUrl('movie', movie.id, 780) : null,
     kind: 'movie',
   };
 }
@@ -112,13 +113,16 @@ export function episodeItems(show: CatalogShow): GuideItem[] {
   if (hit) return hit;
   const href = `/player/tv/${show.id}`;
   const art = show.has_poster ? posterUrl('show', show.id) : null;
-  const items = show.episodes.map(([id, season, episode, seconds, title]) => ({
+  const backdrop = show.has_backdrop ? backdropUrl('show', show.id, 780) : null;
+  const items = show.episodes.map(([id, season, episode, seconds, title, still]) => ({
     key: `episode:${id}`,
     title: show.title,
     subtitle: `S${season} E${episode}${title ? ` · ${title}` : ''}`,
     seconds: seconds ?? 0,
     href,
     art,
+    // the episode airing, not its show (#2819)
+    wide: still ? appURL(`/api/video/poster/episode/${id}?w=500`) : backdrop,
     kind: 'episode',
   }));
   episodeCache.set(show, items);

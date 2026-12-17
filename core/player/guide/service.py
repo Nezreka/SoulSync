@@ -176,7 +176,7 @@ _KINDS = ("movie", "episode", "youtube", "home", "track", "commercial")
 
 
 def _program_row(p: Dict[str, Any], base_s: int) -> List[Any]:
-    """[start, end, type, item id, detail id, title, subtitle, art, premiere],
+    """[start, end, type, item id, detail id, title, subtitle, art, premiere, wide],
     start and end in seconds after the window's base_s: small numbers, exact
     even where a JSON parser reads every number as a 32-bit float (a Roku)"""
     key = str(p.get("key") or "")
@@ -188,7 +188,8 @@ def _program_row(p: Dict[str, Any], base_s: int) -> List[Any]:
             tail = href[len(prefix):].split("?")[0].split("/")[0]
             detail = int(tail) if tail.isdigit() else None
     return [int(p["start"] // 1000) - base_s, int(p["end"] // 1000) - base_s, p.get("kind") or kind, item_id, detail,
-            p.get("title") or "", p.get("subtitle") or "", p.get("art"), 1 if p.get("premiere") else 0]
+            p.get("title") or "", p.get("subtitle") or "", p.get("art"), 1 if p.get("premiere") else 0,
+            p.get("wide")]
 
 
 def window(built: Dict[str, Any], frm_ms: float, to_ms: float, *, offset: int = 0,
@@ -212,7 +213,7 @@ def window(built: Dict[str, Any], frm_ms: float, to_ms: float, *, offset: int = 
                     "programs": [_program_row(p, base_s) for p in programs]})
     return {"success": True, "version": 1, "from": int(frm_ms), "to": int(to_ms), "total": total,
             "base_s": str(base_s), "offset": offset, "clock": built["clock_raw"],
-            "fields": ["start", "end", "type", "id", "detail_id", "title", "subtitle", "art", "premiere"],
+            "fields": ["start", "end", "type", "id", "detail_id", "title", "subtitle", "art", "premiere", "wide"],
             "channels": out}
 
 

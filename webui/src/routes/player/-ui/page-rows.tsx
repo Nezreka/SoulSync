@@ -18,9 +18,11 @@ import { HomeEditor } from './home-editor';
 import { CardRail, styles as s, type CardAction, type CardOpen } from './kit';
 import { RankedRail } from './top10';
 
-/** a poster card as a wide still: the title's backdrop when it has one */
+/** a poster card as a wide still: its own landscape picture, else the title's backdrop */
 export function toWide(card: RailCard): RailCard {
-  if (card.shape === 'wide' || !card.preview) return card;
+  if (card.shape === 'wide') return card;
+  if (card.wide) return { ...card, shape: 'wide', ...card.wide };
+  if (!card.preview) return card;
   const set = backdropSet(card.preview.kind, card.preview.id);
   return { ...card, shape: 'wide', art: set.src, artSet: set.srcSet, artSizes: WIDE_SIZES };
 }

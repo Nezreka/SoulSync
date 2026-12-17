@@ -27,7 +27,8 @@ from utils.logging_config import get_logger
 
 logger = get_logger("player.catalog_disk")
 
-VERSION = 1
+# 2: an episode in a show's sample says whether it has a still (#2819)
+VERSION = 2
 MAX_AGE_SECONDS = 6 * 3600
 MAX_BYTES = 64 * 1024 * 1024
 # a build runs every 30 s on a busy server; the copy only needs to be recent

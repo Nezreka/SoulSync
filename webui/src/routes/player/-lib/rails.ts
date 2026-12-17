@@ -29,6 +29,9 @@ import {
   libraryThumb,
   posterSet,
   remoteImage,
+  stillSet,
+  videoArtSet,
+  WIDE_SIZES,
   youtubeThumb,
   type ImgSize,
 } from './images';
@@ -47,6 +50,13 @@ export interface RailCard {
   /** the widths the art comes in (images.ts) and how wide it shows */
   artSet?: string;
   artSizes?: string;
+  /**
+   * the picture is the wrong shape for the card (a poster on a wide card):
+   * shown whole over a blur of itself, never stretched or cut (#2819)
+   */
+  fit?: 'contain';
+  /** the card's landscape picture, for a row drawn wide (page-rows toWide) */
+  wide?: CardArt;
   /** a small label over the artwork's corner: a duration, an episode count */
   badge?: string;
   /**
@@ -68,6 +78,25 @@ export interface RailCard {
     | { kind: 'album' | 'playlist' | 'movie' | 'show'; id: number }
     /** one of soulsync's discovery playlists (flow, a daily mix) */
     | { kind: 'discover'; key: string };
+}
+
+/** a card's picture: the fields a card draws it from */
+export type CardArt = Pick<RailCard, 'art' | 'artSet' | 'artSizes' | 'fit'>;
+
+/**
+ * a wide card's picture from the server's pick (core/player/card_art.py):
+ * the landscape one, else the poster shown whole. null when it sent neither
+ * (an older server): the caller keeps what it had
+ */
+export function wideArt(
+  landscape: string | null | undefined,
+  poster?: string | null,
+): CardArt | null {
+  const wide = videoArtSet(landscape);
+  if (wide) return { art: wide.src, artSet: wide.srcSet, artSizes: WIDE_SIZES };
+  const tall = videoArtSet(poster);
+  if (tall) return { art: tall.src, artSet: tall.srcSet, artSizes: WIDE_SIZES, fit: 'contain' };
+  return null;
 }
 
 /** item types and the shape their artwork is */
@@ -153,6 +182,9 @@ export interface ServerResume {
   view_offset_ms?: number | null;
   last_viewed_at?: string | number | null;
   season_number?: number;
+  /** the server's pick by card shape (#2819) */
+  landscape_url?: string | null;
+  poster_url?: string | null;
 }
 
 /** epoch ms from an iso string or epoch seconds/ms; unknown sinks */
@@ -168,6 +200,13 @@ export function whenMs(value: string | number | null | undefined): number {
 }
 
 export function serverResumeCard(item: ServerResume): RailCard | null {
+  const card = serverResumeBase(item);
+  if (!card) return null;
+  const picked = wideArt(item.landscape_url, item.poster_url);
+  return picked ? { ...card, ...picked } : card;
+}
+
+function serverResumeBase(item: ServerResume): RailCard | null {
   if (item.kind === 'movie' && item.id) {
     const runtimeSec = (item.runtime_minutes ?? 0) * 60;
     return {
@@ -200,15 +239,23 @@ export function serverResumeCard(item: ServerResume): RailCard | null {
   return null;
 }
 
-/** continue watching is one row of wide stills: a movie shows its backdrop */
+/**
+ * continue watching is one row of wide stills: an episode shows its own
+ * still, a movie its backdrop, as the server picked them (#2819). what the
+ * player saved (often the season's poster) only stands in on an older server
+ */
 function watchingCard(row: ProgressRow): RailCard {
   const card = continueCard(row);
   const id = Number(row.item_id);
+  const picked = wideArt(row.landscape_url, row.poster_url);
+  if (row.item_type === 'episode') return picked ? { ...card, ...picked } : card;
   if (row.item_type !== 'movie' || !Number.isFinite(id)) return card;
   return {
     ...card,
     shape: 'wide',
-    art: row.meta?.backdrop ? remoteImage(row.meta.backdrop) : backdropUrl('movie', id, 780),
+    ...(picked ?? {
+      art: row.meta?.backdrop ? remoteImage(row.meta.backdrop) : backdropUrl('movie', id, 780),
+    }),
     preview: { kind: 'movie', id },
   };
 }
@@ -353,15 +400,27 @@ export function recentEpisodeCards(
     key: `episode:${e.id}`,
     title: e.show_title,
     subtitle: `S${e.season_number} E${e.episode_number}${e.title ? ` · ${e.title}` : ''}`,
-    // the season's poster, else the show's, like plex: not the episode still
+    // a poster row: the season's poster, else the show's, like plex. a wide
+    // row (its default): the episode's own still, else the show's backdrop (#2819)
     ...(e.has_season_poster && e.season_id
       ? posterArt('season', e.season_id)
       : posterArt('show', e.show_id)),
+    wide: recentEpisodeWide(e),
     href: `/player/tv/${e.show_id}`,
     shape: 'poster' as const,
     have: e.watched ? 'Watched' : undefined,
     progress: placeProgress({ ...e, duration_seconds: e.duration_seconds ?? e.runtime_seconds }),
   }));
+}
+
+function recentEpisodeWide(e: CatalogRecentEpisode): CardArt {
+  const picked = wideArt(e.landscape_url, e.poster_url);
+  if (picked) return picked;
+  // an older server: the still when it has one, else the show's backdrop
+  const set = e.has_still ? stillSet(e.id) : null;
+  return set
+    ? { art: set.src, artSet: set.srcSet, artSizes: WIDE_SIZES }
+    : { art: backdropUrl('show', e.show_id, 780) };
 }
 
 export function recentAlbumCards(albums: readonly LibAlbum[], limit = 20): RailCard[] {

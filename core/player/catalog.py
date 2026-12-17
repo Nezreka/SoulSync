@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.player import card_art
 from core.sides import lazy_module
 from database.packed_rows import packed_rows
 
@@ -138,8 +139,9 @@ def sample_evenly(items: list, n: int) -> list:
 
 def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None) -> List[list]:
     """shows with an owned episode. each carries its owned episode count and a
-    sample of those episodes as [episode_id, season, episode, seconds, title],
-    in airing order."""
+    sample of those episodes as [episode_id, season, episode, seconds, title,
+    has_still], in airing order. has_still (1/0) lets the live rows show the
+    episode airing, not its show (#2819)."""
     shows: Dict[int, list] = {}
     votes = _vote_columns(conn, "shows")
     for r in packed_rows(conn, f"""
@@ -149,7 +151,8 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
         shows[r[0]] = r
     episodes: Dict[int, list] = {}
     rows = packed_rows(conn, """
-            SELECT show_id, id, season_number, episode_number, runtime_minutes, title
+            SELECT show_id, id, season_number, episode_number, runtime_minutes, title,
+                   still_url IS NOT NULL AND still_url <> ''
             FROM episodes WHERE has_file = 1""")
     # airing order, specials last. sorted here: a json_group_array keeps the
     # order its rows come in, which an ORDER BY in the inner query doesn't pin
@@ -168,7 +171,8 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
         if s is None:
             continue
         fallback = (s[7] or 0) * 60
-        picked = [[e[1], e[2], e[3], ((e[4] or 0) * 60) or fallback or None, e[5] or ""]
+        picked = [[e[1], e[2], e[3], ((e[4] or 0) * 60) or fallback or None, e[5] or "",
+                   1 if e[6] else 0]
                   for e in sample_evenly(eps, sample)]
         out.append([s[0], shown.get(s[10], s[1]) if shown else s[1], s[2], s[3], s[4],
                     trusted_rating(s[5], s[11], s[12], s[13]),
@@ -233,8 +237,10 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_P
     ids = list(seen)
     rows = {r[0]: r for r in packed_rows(
         conn, """SELECT e.id, e.show_id, s.title, s.content_rating, e.season_number, e.episode_number,
-                  e.title, e.still_url IS NOT NULL, e.runtime_minutes,
-                  se.id, se.poster_url IS NOT NULL, e.air_date, e.overview
+                  e.title, e.still_url IS NOT NULL AND e.still_url <> '', e.runtime_minutes,
+                  se.id, se.poster_url IS NOT NULL, e.air_date, e.overview,
+                  s.backdrop_url IS NOT NULL AND s.backdrop_url <> '',
+                  s.poster_url IS NOT NULL AND s.poster_url <> ''
            FROM episodes e
            JOIN shows s ON s.id = e.show_id
            LEFT JOIN seasons se ON se.show_id = e.show_id AND se.season_number = e.season_number
@@ -256,7 +262,8 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_P
         # the show's newest row carries its count (the rows past per_show included)
         new_in_show = per.get(r[1], 1) if r[1] not in firsts else None
         firsts.add(r[1])
-        out.append({"new_in_show": new_in_show, "id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
+        season_poster = bool(r[10]) and (("season", r[9]) in overlaid or ("show", r[1]) not in overlaid)
+        out.append({**card_art.episode_art(r[0], r[1], r[9], r[7], r[13], season_poster, r[14]),"new_in_show": new_in_show, "id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
                     "season_number": r[4], "episode_number": r[5], "title": r[6],
                     "has_still": bool(r[7]), "added_at": seen[episode_id],
                     # the guide airs a new episode as a premiere: it needs its length
@@ -267,8 +274,7 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_P
                     # its season has its own: the badges you made on every
                     # surface, as plex shows them. every client already falls
                     # back to the show's poster on false
-                    "has_season_poster": bool(r[10]) and (
-                        ("season", r[9]) in overlaid or ("show", r[1]) not in overlaid),
+                    "has_season_poster": season_poster,
                     "air_date": r[11],
                     "overview": r[12]})
     return out

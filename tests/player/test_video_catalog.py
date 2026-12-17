@@ -93,8 +93,8 @@ def test_owned_shows_carry_a_count_and_owned_episodes_in_order(conn):
     show = shows[0]
     assert show["network"] == "HBO"
     assert show["episode_count"] == 2
-    # [id, season, episode, seconds, title]; a missing runtime falls back to the show's
-    assert show["episodes"] == [[1000, 1, 1, 3300, "First"], [1001, 1, 2, 3000, "Second"]]
+    # [id, season, episode, seconds, title, has_still]; a missing runtime falls back to the show's
+    assert show["episodes"] == [[1000, 1, 1, 3300, "First", 0], [1001, 1, 2, 3000, "Second", 0]]
 
 
 def test_episode_sample_is_spread_across_the_run():

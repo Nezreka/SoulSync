@@ -95,7 +95,10 @@ def register_routes(bp):
         try:
             import requests
             w = _req_width()
+            # an episode's still is 16:9 like a backdrop: sized as one, it
+            # isn't fetched three times too tall and cut down (#2819)
             backdrop = art == "backdrop"
+            wide = backdrop or kind == "episode"
             path = ref["poster_url"]
             if path.startswith("local:"):
                 # the poster.jpg in the title's own folder, found by soulsync's
@@ -110,7 +113,7 @@ def register_routes(bp):
             # stream it directly; otherwise it's a server path needing the token.
             if path.startswith("http://") or path.startswith("https://"):
                 if w and "image.tmdb.org" in path:
-                    path = _tmdb_resize(path, w, backdrop)
+                    path = _tmdb_resize(path, w, wide)
                 # Serve through the shared disk cache. Without this the video
                 # side re-fetched every poster from TMDB on EVERY request and
                 # leaned entirely on the browser cache — so a hard refresh, a
@@ -147,7 +150,7 @@ def register_routes(bp):
                     # Plex photo transcoder → a right-sized JPEG instead of full art;
                     # fall back to the original if a server has transcoding disabled.
                     from urllib.parse import quote
-                    h = int(w * (9 / 16 if backdrop else 3 / 2))
+                    h = int(w * (9 / 16 if wide else 3 / 2))
                     url = (base + "/photo/:/transcode?width=%d&height=%d&minSize=1&upscale=1&url=%s"
                            % (w, h, quote(ref["poster_url"], safe="")))
                     fallback = base + ref["poster_url"]

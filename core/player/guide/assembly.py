@@ -101,6 +101,7 @@ def _premiere_item(p: Dict[str, Any]) -> Dict[str, Any]:
             "seconds": p.get("seconds"),
             "href": f"/player/tv/{owner}" if show else f"/player/movies/{owner}",
             "art": C.poster_url("show" if show else "movie", owner) if p.get("has_poster") else None,
+            "wide": p.get("landscape_url") or None,
             "kind": "episode" if show else "movie"}
 
 

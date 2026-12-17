@@ -13,6 +13,7 @@
 import type { Channel } from './channels';
 import type { GuideItem, Premiere } from './schedule';
 
+import { remoteImage } from './images';
 import { posterUrl } from './rails';
 
 /** a premiere as the server sends it (GET /api/player/guide/premieres) */
@@ -29,6 +30,8 @@ export interface ServerPremiere {
   /** channel ids it could air on, best first */
   homes: string[];
   has_poster: boolean;
+  /** its landscape picture (the episode's still), newer servers (#2819) */
+  landscape_url?: string | null;
 }
 
 export function premiereItem(p: ServerPremiere): GuideItem {
@@ -41,6 +44,7 @@ export function premiereItem(p: ServerPremiere): GuideItem {
     seconds: p.seconds,
     href: show ? `/player/tv/${owner}` : `/player/movies/${owner}`,
     art: p.has_poster ? posterUrl(show ? 'show' : 'movie', owner) : null,
+    wide: p.landscape_url ? remoteImage(p.landscape_url) : null,
     kind: show ? 'episode' : 'movie',
   };
 }

@@ -1610,6 +1610,23 @@
   opacity: 1;
 }
 
+/* a picture the wrong shape for its card (a poster on a wide card, #2819):
+   whole, over a soft blur of itself, never stretched or cut */
+.artImg[data-fit='contain'] {
+  position: relative;
+  object-fit: contain;
+}
+
+.artBlur {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(calc(var(--u) * 1.4)) brightness(0.55) saturate(1.15);
+  transform: scale(1.15);
+}
+
 /* no artwork: the title, quietly, instead of a stock picture */
 .artFallback {
   position: absolute;
