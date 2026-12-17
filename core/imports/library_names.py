@@ -62,7 +62,7 @@ _PROVIDERS = ("spotify", "musicbrainz", "deezer", "itunes", "audiodb", "discogs"
               "genius", "tidal", "qobuz", "amazon", "jiosaavn")
 # what download contexts put in an artist's id slot when they have none
 _PLACEHOLDER_IDS = frozenset({"explicit_artist", "from_sync_modal", "unknown", "none",
-                              "null", "undefined", "0"})
+                              "null", "undefined", "wishlist", "0"})
 
 
 def _no_id(provider: str, value: str) -> bool:

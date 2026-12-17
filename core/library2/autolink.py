@@ -40,7 +40,7 @@ UNKNOWN_ARTIST = "Unknown Artist"
 
 _PROVIDER_ID_PLACEHOLDERS = {
     "auto_import", "explicit_album", "explicit_artist", "from_sync_modal",
-    "library_v2", "staging", "wishlist_album",
+    "library_v2", "staging", "wishlist", "wishlist_album",
 }
 _PROVIDER_ID_PLACEHOLDER_PREFIXES = ("lib2-album:", "lib2-artist:", "lib2-track:")
 
