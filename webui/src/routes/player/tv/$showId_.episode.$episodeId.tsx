@@ -236,6 +236,7 @@ function EpisodePage() {
                 kind: 'episode',
                 page: true,
                 id: String(ep.id),
+                watched: ep.watched ? true : undefined,
                 title: `${show.title} · ${ep.title ?? 'Episode'}`,
                 owned,
                 download: owned ? { type: 'episode', id: String(ep.id) } : null,

@@ -213,29 +213,11 @@ def mark_watched():
         for iid in ids:
             marked = _mark_if_allowed(item_type, iid, watched_flag=is_watched)
             ok = ok or marked
-            # Keep local watch_progress in sync so Continue Watching updates immediately
+            # the player's own rows too (core/player/watched.reset_places, the
+            # video detail toggle does the same): either way the next play
+            # starts at 0 and continue watching drops it
             try:
-                if item_type in ("movie", "episode"):
-                    if is_watched:
-                        progress.finish(player_db(), pid, item_type, iid)
-                    else:
-                        progress.remove(player_db(), pid, item_type, iid)
-                elif item_type in ("show", "season"):
-                    vdb = get_video_db()
-                    with vdb._get_connection() as conn:
-                        if item_type == "show":
-                            ep_rows = conn.execute(
-                                "SELECT id FROM episodes WHERE show_id = ?", (int(iid),)
-                            ).fetchall()
-                        else:
-                            ep_rows = conn.execute(
-                                "SELECT id FROM episodes WHERE season_id = ?", (int(iid),)
-                            ).fetchall()
-                    for (eid,) in ep_rows:
-                        if is_watched:
-                            progress.finish(player_db(), pid, "episode", str(eid))
-                        else:
-                            progress.remove(player_db(), pid, "episode", str(eid))
+                watched.reset_places(player_db(), pid, item_type, iid, is_watched, video_db=get_video_db())
             except Exception:  # noqa: BLE001
                 logger.debug("watched progress sync skipped for %s %s", item_type, iid, exc_info=True)
         return jsonify({"success": True, "watched": ok if is_watched else False, "state": is_watched})

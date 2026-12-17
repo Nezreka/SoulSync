@@ -1024,10 +1024,27 @@ class PlexVideoSource:
                 (getattr(item, "markPlayed", None) or item.markWatched)()
             else:
                 (getattr(item, "markUnplayed", None) or item.markUnwatched)()
+                self._forget_resume(item)
             return {"ok": True}
         except Exception as e:   # noqa: BLE001
             logger.exception("Plex: set_watched failed for %s", server_id)
             return {"ok": False, "error": str(e)}
+
+    @staticmethod
+    def _forget_resume(item) -> None:
+        """unplayed starts over: a played-through title loses its resume point
+        on plex, an unplayed one can keep it, and the next scan brought the
+        old place back. a show or season does each episode part way in"""
+        try:
+            if hasattr(item, "episodes") and not hasattr(item, "removeFromContinueWatching"):
+                parts = [e for e in item.episodes() if int(getattr(e, "viewOffset", 0) or 0) > 0]
+            else:
+                parts = [item] if int(getattr(item, "viewOffset", 0) or 0) > 0 else []
+            for part in parts:
+                if hasattr(part, "removeFromContinueWatching"):
+                    part.removeFromContinueWatching()
+        except Exception:   # noqa: BLE001 - the unplayed mark itself went through
+            logger.debug("Plex: resume point not cleared for %s", getattr(item, "ratingKey", "?"), exc_info=True)
 
     def set_progress(self, server_id, position_ms: int, duration_ms: int | None = None, kind: str = "movie") -> dict:
         """Push a resume position (viewOffset) to Plex so Continue Watching stays in sync."""

@@ -335,6 +335,17 @@ def register_routes(bp):
                               watcher=watcher.rows, member_token=watcher.token)
         if not res.get("ok"):
             return jsonify({"error": res.get("error", "not found")}), 404
+        # and the player's own place, as /api/player/watched does: a toggle
+        # here left an in-progress player row resuming a "watched" film, and
+        # a finished one keeping an "unwatched" episode checked
+        try:
+            from api.player import _is_guest, _profile, player_db
+            from core.player.watched import reset_places
+            pid = _profile()
+            if pid is not None and not _is_guest(pid):
+                reset_places(player_db(), pid, kind, item_id, watched, video_db=get_video_db())
+        except Exception:  # noqa: BLE001 - the toggle itself went through
+            logger.debug("player places not reset for %s %s", kind, item_id, exc_info=True)
         return jsonify(res)
 
     @bp.route("/detail/<kind>/<int:item_id>/history", methods=["GET"])

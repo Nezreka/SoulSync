@@ -22,6 +22,7 @@ import {
   addToWatchlist,
   albumQuery,
   booksQuery,
+  markWatched,
   movieDetailQuery,
   progressLookupQuery,
   removeFromWatchlist,
@@ -34,6 +35,7 @@ import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import m from './context-menu.module.css';
 import { DownloadSheet } from './download-sheet';
 import {
+  CheckIcon,
   DownloadIcon,
   HeartIcon,
   InfoIcon,
@@ -114,6 +116,50 @@ export interface ContextMenuTarget {
   page?: boolean;
   /** how far through it is (a card's progress line, 0 to 1) */
   progress?: number;
+  /** whether it reads watched now (a card's check, a page's badge); null: some
+   *  of it is (a show part way), so both marks are offered */
+  watched?: boolean | null;
+  /** what its watched mark covers, when it isn't the kind and id (a whole
+   *  podcast's episodes, a season's library id); null: no mark */
+  watchedItems?: { type: string; ids: string[] } | null;
+}
+
+/** player progress kinds the media server knows nothing of: no row is unwatched */
+const PLAYER_ONLY = new Set(['audiobook', 'youtube', 'podcast_episode', 'home']);
+
+/**
+ * the watched mark a menu target offers (/api/player/watched): what it marks,
+ * and whether it reads watched now. state null when that isn't known (a film
+ * with no check here may be watched on plex): both ways are offered. either
+ * way the next play starts at the beginning
+ */
+export function watchedFor(
+  target: ContextMenuTarget,
+  saved?: { finished?: boolean | null } | null,
+): { type: string; ids: string[]; state: boolean | null } | null {
+  if (target.owned === false) return null;
+  let items: { type: string; ids: string[] } | null = null;
+  if (target.watchedItems !== undefined) items = target.watchedItems;
+  else if (target.info?.type === 'home') items = { type: 'home', ids: [target.info.id] };
+  // an episode's place is kept under its key (the target's id), not the info sheet's sub:key
+  else if (target.kind === 'podcast' && target.info?.type === 'podcast_episode' && target.id)
+    items = { type: 'podcast_episode', ids: [target.id] };
+  else if (
+    target.id &&
+    (target.kind === 'movie' ||
+      target.kind === 'episode' ||
+      target.kind === 'show' ||
+      target.kind === 'audiobook' ||
+      target.kind === 'youtube')
+  )
+    items = { type: target.kind, ids: [target.id] };
+  if (!items || !items.ids.length) return null;
+  let state: boolean | null = target.watched ?? null;
+  if (target.watched === undefined && items.ids.length === 1) {
+    if (saved) state = !!saved.finished;
+    else if (PLAYER_ONLY.has(items.type)) state = false;
+  }
+  return { ...items, state };
 }
 
 /** what a target saves its place as (its progress row), when it's one thing that does */
@@ -200,6 +246,7 @@ export function inferContextTargetFromCard(
     preview?: { kind: 'movie' | 'show'; id: number };
     play?: { kind: string; id?: number | string };
     progress?: number;
+    have?: string;
   },
   opts?: {
     onOpen?: () => void;
@@ -298,6 +345,13 @@ export function inferContextTargetFromCard(
     extraActions: opts?.extraActions,
     info,
     progress: card.progress,
+    // the card's check or bar says which way its watched mark goes
+    watched:
+      card.have === 'Watched' || card.have === 'All watched'
+        ? true
+        : card.progress !== undefined && card.progress > 0 && card.progress < 1
+          ? false
+          : undefined,
   };
 }
 
@@ -617,6 +671,19 @@ export function ContextMenuHost() {
     }
   };
 
+  const runMarkWatched = async (mark: { type: string; ids: string[] }, on: boolean) => {
+    setBusyMsg(on ? 'Marking watched…' : 'Marking unwatched…');
+    try {
+      await markWatched(mark.type, mark.ids, on);
+      // every page, card, rail and place catches up (all of it is ['player', ...])
+      void qc.invalidateQueries({ queryKey: ['player'] });
+      closeAndReturn();
+    } catch {
+      setBusyMsg(null);
+      setStatusNote("Couldn't save that");
+    }
+  };
+
   const isOwned = target.owned !== false;
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
@@ -802,6 +869,29 @@ export function ContextMenuHost() {
             keepOpen: true,
           },
     );
+  }
+  // watched or not, at every level. a card that has its own (continue
+  // watching's "Mark as finished", youtube's card menu) keeps that one
+  const ownMark = (target.extraActions ?? []).some((a) => a.label.startsWith('Mark '));
+  const mark = ownMark ? null : watchedFor(target, savedRow);
+  if (mark) {
+    const all = mark.ids.length > 1 || mark.type === 'show' || mark.type === 'season';
+    if (mark.state !== true)
+      items.push({
+        key: 'watched',
+        label: all ? 'Mark all watched' : 'Mark watched',
+        icon: <CheckIcon />,
+        run: () => runMarkWatched(mark, true),
+        keepOpen: true,
+      });
+    if (mark.state !== false)
+      items.push({
+        key: 'unwatched',
+        label: all ? 'Mark all unwatched' : 'Mark unwatched',
+        icon: <XIcon />,
+        run: () => runMarkWatched(mark, false),
+        keepOpen: true,
+      });
   }
   if (download) {
     items.push({
