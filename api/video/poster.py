@@ -10,7 +10,7 @@ from __future__ import annotations
 from core.connect.device_access import device_playback
 
 from flask import Response, abort, request, send_file
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, NotFound
 
 from utils.logging_config import get_logger
 
@@ -48,6 +48,30 @@ def _cached_file(url):
 
 
 _ART_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def _show_of_episode(episode_id):
+    """the show an episode belongs to, or None"""
+    from contextlib import closing
+    from . import get_video_db
+    with closing(get_video_db()._get_connection()) as conn:
+        row = conn.execute("SELECT show_id FROM episodes WHERE id=?", (int(episode_id),)).fetchone()
+    return row[0] if row else None
+
+
+def still_or_show_backdrop(stream_art, show_of, episode_id):
+    """an episode's still, else its show's backdrop. a just-added episode
+    often has a still path the server hasn't made a picture for yet (plex
+    answers 404 until it does), and a wide card with nothing in it looks
+    broken (#2819): the show's backdrop is the next best wide picture"""
+    try:
+        return stream_art("episode", episode_id, "poster")
+    except NotFound:
+        pass
+    show_id = show_of(episode_id)
+    if not show_id:
+        abort(404)
+    return stream_art("show", show_id, "backdrop")
 
 
 def _local_art(path):
@@ -213,6 +237,8 @@ def register_routes(bp):
     @bp.route("/poster/<kind>/<int:item_id>", methods=["GET"])
     @device_playback
     def video_poster(kind, item_id):
+        if kind == "episode":
+            return still_or_show_backdrop(_stream_art, _show_of_episode, item_id)
         return _stream_art(kind, item_id, "poster")
 
     @bp.route("/backdrop/<kind>/<int:item_id>", methods=["GET"])
