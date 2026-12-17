@@ -229,3 +229,30 @@ def test_settings_ui_has_the_goal_fields():
     assert 'id="music-seed-remove-data"' in torrent
     assert "set('seed_ratio_goal'" in torrent and "set('seed_time_goal_hours'" in torrent
     assert "store.set('torrent_client', key, value)" in torrent
+
+
+class _CheckedAdapter:
+    def __init__(self, checked):
+        self.checked = checked
+
+    async def get_status(self, ref):
+        return None
+
+    async def get_status_checked(self, ref):
+        return self.checked[ref]
+
+    async def remove(self, ref, delete_files=False):
+        return True
+
+
+def test_unreachable_checked_adapter_never_releases_music_grab(db, monkeypatch):
+    _goals(monkeypatch, ratio=1.0)
+    db.record_torrent_seed_grab("flaky", "Album A")
+    db.record_torrent_seed_grab("gone", "Album B")
+    _use_adapter(monkeypatch, _CheckedAdapter({
+        "flaky": (None, False),
+        "gone": (None, True),
+    }))
+    out = seeding.sweep()
+    assert out["released"] == 1 and out["seeding"] == 1
+    assert [r["torrent_hash"] for r in db.torrents_awaiting_seed_release()] == ["flaky"]

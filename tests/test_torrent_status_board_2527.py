@@ -612,3 +612,69 @@ def test_the_failed_login_window_stays_inside_the_miss_threshold(monkeypatch):
     assert sb.login_retry_after() == sb.LOGIN_RETRY_AFTER      # capped
     values["download_source.album_bundle_transient_miss_threshold"] = 2
     assert sb.login_retry_after() == 1.0                       # floor
+
+
+def test_status_board_query_distinguishes_answered_from_failed():
+    board = StatusBoard(lambda ids: [_st("aa")])
+    assert board.query("") == (None, False)
+    st, answered = board.query("aa")
+    assert answered is True and st is not None and st.id == "aa"
+    assert board.query("missing") == (None, True)
+
+    fail_board = StatusBoard(lambda ids: None)
+    assert fail_board.query("aa") == (None, False)
+
+    def boom(_ids):
+        raise RuntimeError("client down")
+
+    err_board = StatusBoard(boom)
+    assert err_board.query("aa") == (None, False)
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_fail(ids):
+        started.set()
+        release.wait(2)
+        return None
+
+    wait_board = StatusBoard(slow_fail, wait_timeout=0.05)
+    t = threading.Thread(target=lambda: wait_board.query("aa"))
+    t.start()
+    started.wait(2)
+    # Waiter times out before slow fetch finishes -> (None, False)
+    assert wait_board.query("bb") == (None, False)
+    release.set()
+    t.join(5)
+
+
+def test_adapters_get_status_checked_distinguishes_failure_from_forgotten():
+    import asyncio
+
+    qb = _qbit()
+    qb_sess = MagicMock()
+    qb_sess.request.return_value = _resp(500)
+    qb._session = qb_sess
+    assert asyncio.run(qb.get_status_checked("aa")) == (None, False)
+
+    qb_ok = _qbit()
+    qb_ok_sess = MagicMock()
+    qb_ok_sess.request.return_value = _resp(200, [])
+    qb_ok._session = qb_ok_sess
+    assert asyncio.run(qb_ok.get_status_checked("aa")) == (None, True)
+
+    tr = TransmissionAdapter.__new__(TransmissionAdapter)
+    tr._rpc = lambda *_a, **_k: None
+    assert asyncio.run(tr.get_status_checked("aa")) == (None, False)
+
+    tr_ok = TransmissionAdapter.__new__(TransmissionAdapter)
+    tr_ok._rpc = lambda *_a, **_k: {"torrents": []}
+    assert asyncio.run(tr_ok.get_status_checked("aa")) == (None, True)
+
+    dl = DelugeAdapter.__new__(DelugeAdapter)
+    dl._rpc_sync = lambda *_a, **_k: None
+    assert asyncio.run(dl.get_status_checked("aa")) == (None, False)
+
+    dl_ok = DelugeAdapter.__new__(DelugeAdapter)
+    dl_ok._rpc_sync = lambda *_a, **_k: {}
+    assert asyncio.run(dl_ok.get_status_checked("aa")) == (None, True)

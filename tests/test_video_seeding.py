@@ -270,9 +270,8 @@ def test_client_mode_push_failure_falls_back_to_soulsync(db, monkeypatch):
     monkeypatch.setattr("core.torrent_clients.get_active_adapter", lambda: object())
     monkeypatch.setattr("core.torrent_clients.share_limits.push_seed_goal",
                         lambda a, ref, r, h: False)   # client can't take share limits
-    import core.video.client_download as cd
     # SS fallback polls; goal not met yet → keeps seeding, stays awaiting
-    monkeypatch.setattr(cd, "_get_status", lambda src, ref: SimpleNamespace(ratio=0.1, seeding_time=1000))
+    monkeypatch.setattr(seeding, "_status", lambda ref, client_id=None: (SimpleNamespace(ratio=0.1, seeding_time=1000), True))
     out = seeding.sweep()
     assert out["released"] == 0 and out["seeding"] == 1
     assert len(db.torrents_awaiting_seed_release()) == 1
@@ -297,3 +296,65 @@ def test_client_mode_fallback_removes_when_goal_met(db, monkeypatch):
 def test_seed_mode_ui_present():
     assert 'id="video-seed-mode"' in _BLOCKS
     assert "seed_mode" in _DOWNLOADS
+
+
+def test_sweep_with_unreachable_qbit_adapter_keeps_row_managed(db, monkeypatch):
+    from unittest.mock import MagicMock
+    from core.torrent_clients import status_board as sb
+    from core.torrent_clients.qbittorrent import QBittorrentAdapter
+    from core.video.download_config import save
+
+    sb.reset_shared()
+    try:
+        save(db, {"seed_time_goal_hours": 1})
+        _torrent_row(db, ref="abc123", title="Episode 1")
+
+        adapter = QBittorrentAdapter.__new__(QBittorrentAdapter)
+        adapter._session = MagicMock()
+        adapter._session.request.return_value = MagicMock(status_code=500, ok=False, text="down")
+        adapter._session_lock = threading.Lock()
+        adapter._url = "http://qbit:8080"
+        adapter._username = "admin"
+        adapter._password = "pw"
+        adapter._category = "soulsync"
+        adapter._save_path = ""
+        adapter._start_torrents = False
+
+        monkeypatch.setattr("core.torrent_clients.get_adapter_for_client", lambda _cid=None: adapter)
+        out = seeding.sweep()
+        assert out["released"] == 0 and out["seeding"] == 1
+        assert [r["client_ref"] for r in db.torrents_awaiting_seed_release()] == ["abc123"]
+    finally:
+        sb.reset_shared()
+
+
+def test_sweep_with_answering_qbit_adapter_releases_forgotten_torrent(db, monkeypatch):
+    from unittest.mock import MagicMock
+    from core.torrent_clients import status_board as sb
+    from core.torrent_clients.qbittorrent import QBittorrentAdapter
+    from core.video.download_config import save
+
+    sb.reset_shared()
+    try:
+        save(db, {"seed_time_goal_hours": 1})
+        _torrent_row(db, ref="gone123", title="Episode 2")
+
+        adapter = QBittorrentAdapter.__new__(QBittorrentAdapter)
+        resp = MagicMock(status_code=200, ok=True, text="[]")
+        resp.json.return_value = []
+        adapter._session = MagicMock()
+        adapter._session.request.return_value = resp
+        adapter._session_lock = threading.Lock()
+        adapter._url = "http://qbit:8080"
+        adapter._username = "admin"
+        adapter._password = "pw"
+        adapter._category = "soulsync"
+        adapter._save_path = ""
+        adapter._start_torrents = False
+
+        monkeypatch.setattr("core.torrent_clients.get_adapter_for_client", lambda _cid=None: adapter)
+        out = seeding.sweep()
+        assert out["released"] == 1 and out["seeding"] == 0
+        assert db.torrents_awaiting_seed_release() == []
+    finally:
+        sb.reset_shared()

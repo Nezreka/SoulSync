@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from core.torrent_clients.base import TorrentStatus
 from utils.logging_config import get_logger
@@ -75,16 +75,25 @@ class StatusBoard:
             self._asked.discard(key)
 
     def get(self, torrent_id: str) -> Optional[TorrentStatus]:
+        return self.query(torrent_id)[0]
+
+    def query(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        """Return ``(status_or_none, answered)`` for one torrent.
+
+        ``answered`` is False when the client could not be read (unreachable,
+        failed login, waiter timeout) or an id was forgotten mid-flight, so
+        callers can distinguish a genuine "not in client" from an outage.
+        """
         key = self._key(torrent_id)
         if not key:
-            return None
+            return None, False
         while True:
             with self._lock:
                 now = self._now()
                 self._watched[key] = now
                 fresh = self._ok and (now - self._at) <= self._max_age
                 if fresh and key in self._asked:
-                    return self._snap.get(key)
+                    return self._snap.get(key), True
                 event = self._refreshing
                 if event is None:
                     # this caller runs the read; the rest wait on it
@@ -98,12 +107,12 @@ class StatusBoard:
                 patience = (self._wait_timeout if self._wait_timeout is not None
                             else wait_timeout_for(self._client_timeout, len(self._watched)))
                 if not event.wait(patience):
-                    return None
+                    return None, False
                 with self._lock:
                     if self._ok and key in self._asked:
-                        return self._snap.get(key)
+                        return self._snap.get(key), True
                     if not self._ok:
-                        return None
+                        return None, False
                 # asked for after that read started: go round once more
                 continue
             found = None
@@ -131,9 +140,9 @@ class StatusBoard:
                         self._refreshing = None
                         event.set()
             with self._lock:
-                if found is None:
-                    return None
-                return self._snap.get(key) if key in self._asked else None
+                if found is None or not self._ok or key not in self._asked:
+                    return None, False
+                return self._snap.get(key), True
 
     def _ids_to_read(self, now: float) -> List[str]:
         for k, seen in list(self._watched.items()):
