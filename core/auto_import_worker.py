@@ -2386,6 +2386,7 @@ class AutoImportWorker:
         processed = 0
         errors = []
         reid_final_paths = []   # #889: where the pipeline landed each file (same-home guard)
+        imported_paths = []     # the files this run wrote, for the album's release id fill
         all_matches = list(match_result.get('matches', []))
 
         # Album total duration — sum of every matched track's duration.
@@ -2673,6 +2674,7 @@ class AutoImportWorker:
                 _landed = final_path
                 if _landed:
                     reid_final_paths.append(_landed)
+                    imported_paths.append(_landed)
                 logger.info(f"[Auto-Import] Processed: {track_number}. {track_name}")
 
             except Exception as e:
@@ -2681,6 +2683,14 @@ class AutoImportWorker:
                 match['import_status'] = 'failed'
                 match['import_error'] = str(e)
                 logger.warning(f"[Auto-Import] Error processing track: {e}")
+
+        # every track looks its musicbrainz release up on its own; one whose
+        # lookup failed (a 503) is written with no release id while the rest
+        # of the album has it, and navidrome shows the album twice (jojo5568).
+        # auto-import has no album pass, so the album's own files settle it
+        if imported_paths:
+            from core.album_consistency import fill_album_release_ids
+            fill_album_release_ids(imported_paths, '[Auto-Import]')
 
         # Leftovers split two ways. A quality-dedup loser — the lower-bitrate
         # copy of a track that DID import — is the expected outcome of a healthy

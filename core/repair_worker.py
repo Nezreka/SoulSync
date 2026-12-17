@@ -7536,6 +7536,8 @@ class RepairWorker:
         as several albums keeps #2072's fix (``_fix_server_split_tags``)."""
         if details.get('server_split'):
             return self._fix_server_split_tags(entity_type, entity_id, file_path, details)
+        if details.get('sibling_fill'):
+            return self._fix_release_id_gap(details)
         from core.repair_jobs.album_tag_consistency import RETAG_FIELDS
         from core.repair_jobs.follow import follow_approved, follow_note
         inconsistencies = details.get('inconsistencies', [])
@@ -7560,6 +7562,59 @@ class RepairWorker:
         return {'success': True, 'action': 'normalized_tags',
                 'message': f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
                            + follow_note(followed)}
+
+    def _fix_release_id_gap(self, details):
+        """An album whose tracks agree on a MusicBrainz release id that some of
+        them lack (jojo5568): the tracks without one take the album-level tags
+        of the tracks that have it. Read from the files again here, so a file
+        written or an edition added since the scan is judged as it is now."""
+        from core.album_consistency import fill_missing_album_ids
+        from core.metadata.common import get_file_lock
+        from core.library2.paths import resolve_lib2_path
+
+        def _resolved(infos):
+            out = {}
+            for info in infos or []:
+                stored = info.get('file_path') or ''
+                path = resolve_lib2_path(stored, config_manager=self._config_manager) if stored else None
+                if not path and stored and os.path.isfile(stored):
+                    path = stored
+                if path and os.path.exists(path):
+                    out[path] = info
+            return out
+
+        targets = _resolved(details.get('tracks'))
+        donors = _resolved(details.get('donor_tracks'))
+        if not targets:
+            return {'success': False, 'stale': True, 'error': 'The tracks without a release id are gone; rerun the scan'}
+        if not donors:
+            return {'success': False, 'stale': True, 'error': 'No track of the album carries a release id any more; rerun the scan'}
+        outcome = fill_missing_album_ids(list(targets), donor_paths=list(donors), file_lock_fn=get_file_lock)
+        if outcome.get('written'):
+            from core.library2.tag_cache import fetch_tag_snapshot
+            conn = self.db._get_connection()
+            try:
+                for path, info in targets.items():
+                    if info.get('file_id'):
+                        try:
+                            fetch_tag_snapshot(conn, int(info['file_id']), path)
+                        except Exception as e:  # noqa: BLE001 - the next scan reads it
+                            logger.debug("snapshot refresh of %s failed: %s", path, e)
+                conn.commit()
+            finally:
+                conn.close()
+        if outcome.get('errors'):
+            return {'success': False, 'retryable': True,
+                    'error': f"{outcome['errors']} file(s) not written; {outcome.get('written', 0)} written"}
+        if outcome.get('ambiguous'):
+            return {'success': False, 'error': 'The album\'s tracks now carry different release ids; '
+                                               'pick the edition with Re-identify'}
+        if not outcome.get('written'):
+            return {'success': True, 'action': 'already_consistent',
+                    'message': 'Every track already carries a release id'}
+        return {'success': True, 'action': 'normalized_tags',
+                'message': f"Gave {outcome['written']} track(s) the album's release id "
+                           f"{(outcome.get('release_mbids') or [''])[0]}"}
 
     def _fix_server_split_tags(self, entity_type, entity_id, file_path, details):
         """A release the library holds as several albums (#2072): the files of

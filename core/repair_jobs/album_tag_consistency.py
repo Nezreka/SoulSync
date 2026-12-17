@@ -343,6 +343,31 @@ def _against_library(context, tags, inconsistencies):
     return settled, [t for t in tags if keys & set(behind.get(t['file_id']) or {})]
 
 
+def release_id_gap(tags):
+    """``(release id, files without it, files with it)`` when some of an album's
+    files carry no MusicBrainz release id and every file that has one carries
+    the SAME one; else None.
+
+    jojo5568: an import whose musicbrainz lookup failed for the first track
+    (or first few) wrote them with no release id, and navidrome showed the
+    album twice. ``_against_library`` drops that finding when the library
+    itself holds no release id for the album: nothing to write from. The
+    album's own files hold the answer, so applying fills the gaps from them
+    (``core.album_consistency.fill_missing_album_ids``). Two different ids
+    among the files is two editions, which this never decides; a file whose
+    album title differs from the tagged files' is left out."""
+    from core.album_consistency import _fold_title
+    have = [t for t in tags if t.get('mbid_tag')]
+    missing = [t for t in tags if not t.get('mbid_tag')]
+    if not have or not missing or len({t['mbid_tag'] for t in have}) != 1:
+        return None
+    albums = {_fold_title(t.get('album_tag')) for t in have}
+    missing = [t for t in missing if _fold_title(t.get('album_tag')) in albums - {''}]
+    if not missing:
+        return None
+    return have[0]['mbid_tag'], missing, have
+
+
 @register_job
 class AlbumTagConsistencyJob(RepairJob):
     job_id = 'album_tag_consistency'
@@ -763,8 +788,14 @@ class AlbumTagConsistencyJob(RepairJob):
             if not inconsistencies or not context.create_finding:
                 continue
             # the library's value is the one the files take, not the majority's
+            all_tags = tag_data
             inconsistencies, tag_data = _against_library(context, tag_data, inconsistencies)
             if not inconsistencies:
+                # the library holds no release id, but the album's own files
+                # agree on one and some files lack it (jojo5568)
+                gap = release_id_gap(all_tags) if check_mbid else None
+                if gap:
+                    self._report_release_id_gap(context, result, album_id, subjects, gap)
                 continue
 
             album_title = subjects[0].get('album_title')
@@ -822,3 +853,63 @@ class AlbumTagConsistencyJob(RepairJob):
                 log_line=(f'{unreadable} album(s) skipped because their files '
                           f'could not be read'),
                 log_type='warning')
+
+    def _report_release_id_gap(self, context, result, album_id, subjects, gap):
+        """one finding for an album whose files agree on a release id that
+        some of them lack. Applying copies the album-level tags from the
+        files that have it (``_fix_album_tag_inconsistency``, sibling_fill)."""
+        release, missing, have = gap
+        album_title = subjects[0].get('album_title')
+        artist_name = subjects[0].get('artist_name')
+        names = ', '.join(os.path.basename(t['file_path']) for t in missing[:3])
+        if len(missing) > 3:
+            names += f' and {len(missing) - 3} more'
+
+        def _track(t):
+            return {'id': t['track_id'], 'track_id': t['track_id'], 'file_id': t['file_id'],
+                    'album_id': album_id, 'owner_profile_id': t['owner_profile_id'],
+                    'title': t['track_title'], 'file_path': t['file_path']}
+
+        inserted = context.create_finding(
+            job_id=self.job_id,
+            finding_type='album_tag_inconsistency',
+            severity='warning',
+            entity_type='album',
+            entity_id=f"lib2:{album_id}",
+            file_path=None,
+            title=f'Missing release id: {album_title} by {artist_name}',
+            description=(f'{len(missing)} of {len(missing) + len(have)} tracks have no MusicBrainz '
+                         f'release id ({names}); the other {len(have)} all carry {release}. '
+                         'Media servers like Navidrome show the album twice. Apply copies the '
+                         'album tags from the tracks that have them.'),
+            details={
+                'album_id': f"lib2:{album_id}",
+                'album_title': album_title,
+                'artist_name': artist_name,
+                'sibling_fill': True,
+                'release_mbid': release,
+                'inconsistencies': [{'field': 'musicbrainz_albumid', 'canonical': release,
+                                     'variants': [release, MISSING], 'outlier_count': len(missing)}],
+                'track_count': len(missing) + len(have),
+                'tracks': [_track(t) for t in missing],
+                'donor_tracks': [_track(t) for t in have],
+                'library_v2_native': True,
+                'library_v2': {
+                    'artist_id': subjects[0].get('artist_id'),
+                    'album_id': album_id,
+                    'track_id': None,
+                    'file_id': None,
+                    'artist_ids': [subjects[0]['artist_id']] if subjects[0].get('artist_id') else [],
+                    'album_ids': [album_id],
+                    'track_ids': sorted({s['track_id'] for s in subjects}),
+                    'file_ids': sorted({s['file_id'] for s in subjects}),
+                },
+            },
+        )
+        if inserted:
+            result.findings_created += 1
+        else:
+            result.findings_skipped_dedup += 1
+        if context.report_progress:
+            context.report_progress(log_line=f'Found: {album_title}: {len(missing)} track(s) without a release id',
+                                    log_type='warning')
