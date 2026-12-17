@@ -82,6 +82,16 @@ def art_url(local_path) -> str | None:
     return f"/api/games/art/{key}" if key else None
 
 
+def continue_art_url(item: dict) -> str | None:
+    """The art a Continue playing card shows: the cached boxart, then the
+    IGDB cover the metadata carries, then a cached title screen or snap.
+    Pops the raw path fields so no local path leaves the server."""
+    boxart = art_url(item.pop("boxart_path", None))
+    snap = art_url(item.pop("snap_path", None))
+    cover = item.pop("cover_url", None)
+    return boxart or (cover if isinstance(cover, str) and cover else None) or snap
+
+
 def json_object_body():
     """The request's JSON body as a dict: ``(body, None)`` or an error.
 

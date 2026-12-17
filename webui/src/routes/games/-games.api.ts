@@ -459,15 +459,26 @@ export async function clearGamesWishlist(system?: string): Promise<{ removed: nu
 
 export function fetchGamesDownloads(
   params: {
+    /** a stored status, or a group: 'active', 'failed' (failed + cancelled) */
     status?: string;
     system?: string;
     jobType?: string;
+    jobStatus?: string;
+    limit?: number;
+    offset?: number;
+    jobLimit?: number;
+    jobOffset?: number;
   } = {},
 ): Promise<GamesDownloadsResponse> {
   const search = new URLSearchParams();
   if (params.status) search.set('status', params.status);
   if (params.system) search.set('system', params.system);
   if (params.jobType) search.set('job_type', params.jobType);
+  if (params.jobStatus) search.set('job_status', params.jobStatus);
+  if (params.limit != null) search.set('limit', String(params.limit));
+  if (params.offset) search.set('offset', String(params.offset));
+  if (params.jobLimit != null) search.set('job_limit', String(params.jobLimit));
+  if (params.jobOffset) search.set('job_offset', String(params.jobOffset));
   const qs = search.toString();
   return readJson<GamesDownloadsResponse>(
     apiClient.get(qs ? `games/downloads?${qs}` : 'games/downloads'),

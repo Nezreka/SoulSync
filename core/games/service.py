@@ -1901,17 +1901,24 @@ class GamesLibrary:
             round(totals["owned_games"] / totals["games"], 4) if totals["games"] else 0.0
         )
         owned_systems = {s["code"] for s in systems if s["owned_games"] > 0}
+        continue_playing = self.saves.continue_playing_games(profile_id=int(profile_id))
+        if self._enrichment_available():
+            # a played game with no cached boxart: ask the art chain again
+            self._queue_auto_enrich(
+                [c["game_id"] for c in continue_playing if not c.get("boxart_path")],
+                only_missing=True,
+            )
         bios_warnings = [
             w for w in self.bios_checklist()["warnings"] if w["system"] in owned_systems
         ]
         return {
             "systems": systems,
             "totals": totals,
-            "recently_imported": self.db.recent_imports(limit=20),
+            "recently_imported": self.recent_import_groups(limit=20),
             "wishlist": self.db.wishlist_counts(),
             "downloads": self.db.download_counts(),
             "watching_now": self.sessions.list_sessions(active_only=True),
-            "continue_playing": self.saves.continue_playing_games(profile_id=int(profile_id)),
+            "continue_playing": continue_playing,
             "bios_warnings": bios_warnings,
             "server_load": self.sessions.server_load_summary(),
         }
@@ -2134,6 +2141,7 @@ class GamesLibrary:
         )
         wish_map = self.db.wishlist_map_for_games([item["id"] for item in items])
         to_enrich: list[int] = []
+        to_fill: list[int] = []
         # queued only when there's a provider to enrich with: marked queued
         # before that check, a game seen before IGDB was set up never was
         can_enrich = self._enrichment_available()
@@ -2147,32 +2155,17 @@ class GamesLibrary:
             # Auto-enrich newly owned games that have not been enriched yet so
             # boxart, screenshots, developer, rating, and summary appear without
             # manual intervention.
-            if (
-                item.get("owned")
-                and (
-                    item.get("enrichment_state") in (None, "", "pending")
-                    or (not item["boxart_path"] and not item.get("cover_url"))
-                )
-                and can_enrich
-                and int(item["id"]) not in self._auto_enrich_queued
-            ):
-                self._auto_enrich_queued.add(int(item["id"]))
-                to_enrich.append(int(item["id"]))
+            if item.get("owned") and can_enrich:
+                if item.get("enrichment_state") in (None, "", "pending"):
+                    to_enrich.append(int(item["id"]))
+                elif not item["boxart_path"]:
+                    # matched or not, an owned game with no cached boxart asks
+                    # the art chain again for what it lacks (a remote cover
+                    # alone is a hotlink the card can lose)
+                    to_fill.append(int(item["id"]))
 
-        if to_enrich:
-            def _bg_enrich(gids: list[int]) -> None:
-                for gid in gids:
-                    try:
-                        self.enrich_game(gid)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.debug("Auto-enrich skipped for game %s: %s", gid, exc)
-
-            threading.Thread(
-                target=_bg_enrich,
-                args=(to_enrich[:12],),
-                name="games-auto-enrich",
-                daemon=True,
-            ).start()
+        self._queue_auto_enrich(to_enrich)
+        self._queue_auto_enrich(to_fill, only_missing=True)
         pages = (total + per_page - 1) // per_page if total else 0
         return {
             "items": items,
@@ -2181,6 +2174,100 @@ class GamesLibrary:
             "per_page": per_page,
             "pages": pages,
         }
+
+    def recent_import_groups(self, *, limit: int = 20) -> list[dict]:
+        """Recently filed copies, one entry per game, newest first.
+
+        A multi-disc set's discs and a game's other versions (the Zelda
+        NES revisions, the Virtual Console dump) fold into one entry by
+        system + clean title: ``discs`` counts the set's discs filed,
+        ``versions`` the other releases. Each entry carries the art a card
+        shows (boxart, else the IGDB cover, else a title screen or snap),
+        from whichever of its games has it.
+        """
+        from core.games.organization import clean_game_title
+
+        groups: dict[tuple[str, str], dict] = {}
+        for row in self.db.recent_imports(limit=max(limit * 10, 100)):
+            unit = row.get("disc_set") or row["game_name"]
+            key = (row["system"], clean_game_title(unit).casefold())
+            group = groups.get(key)
+            if group is None:
+                if len(groups) >= limit:
+                    continue
+                group = groups[key] = {
+                    "id": row["id"],
+                    "rom_id": row["rom_id"],
+                    "game_id": row["game_id"],
+                    "game_name": clean_game_title(unit),
+                    "rom_name": row["rom_name"],
+                    "system": row["system"],
+                    "imported_at": row["imported_at"],
+                    "size": 0,
+                    "files": 0,
+                    "_units": {},
+                }
+            group["size"] += int(row.get("size") or 0)
+            group["files"] += 1
+            group["_units"].setdefault(unit, set()).add(int(row["game_id"]))
+        out = []
+        for group in groups.values():
+            units = group.pop("_units")
+            group["versions"] = len(units)
+            group["discs"] = max(len(ids) for ids in units.values())
+            game_ids = list(dict.fromkeys(g for ids in units.values() for g in ids))
+            game_ids.remove(group["game_id"])
+            game_ids.insert(0, group["game_id"])
+            group["boxart_path"] = group["snap_path"] = group["cover_url"] = None
+            for gid in game_ids:
+                boxart = self.db.art_for(gid, "boxart")
+                if boxart is not None:
+                    group["boxart_path"] = boxart["local_path"]
+                    break
+            if group["boxart_path"] is None:
+                for gid in game_ids:
+                    cover = (self.db.get_metadata(gid) or {}).get("cover_url")
+                    if cover:
+                        group["cover_url"] = cover
+                        break
+            if group["boxart_path"] is None and group["cover_url"] is None:
+                for gid in game_ids:
+                    snap = self.db.art_for(gid, "title_screen") or self.db.art_for(gid, "screenshot")
+                    if snap is not None:
+                        group["snap_path"] = snap["local_path"]
+                        break
+            out.append(group)
+        return out
+
+    def _queue_auto_enrich(self, game_ids: list[int], *, only_missing: bool = False) -> None:
+        """Enrich a few games in the background, each at most once per run.
+
+        ``only_missing`` asks only for what the record lacks and honours the
+        sources' recent misses (field_state), so a game no source has art for
+        doesn't spend a request every time it's on screen.
+        """
+        fresh = [g for g in dict.fromkeys(int(x) for x in game_ids) if g not in self._auto_enrich_queued]
+        fresh = fresh[:12]
+        if not fresh:
+            return
+        self._auto_enrich_queued.update(fresh)
+
+        def _bg_enrich(gids: list[int]) -> None:
+            for gid in gids:
+                try:
+                    if only_missing:
+                        self.enrichment.enrich_game(gid, only_missing=True)
+                    else:
+                        self.enrich_game(gid)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Auto-enrich skipped for game %s: %s", gid, exc)
+
+        threading.Thread(
+            target=_bg_enrich,
+            args=(fresh,),
+            name="games-auto-enrich",
+            daemon=True,
+        ).start()
 
     def _enrichment_available(self) -> bool:
         """a metadata provider is set up to enrich with. never raises: the

@@ -88,7 +88,7 @@ def register_routes(bp):
     @signed_in
     def games_dashboard():
         from . import (
-            art_url,
+            continue_art_url,
             current_games_rating_cap,
             game_rating_allowed,
             games_access_gate,
@@ -113,6 +113,7 @@ def register_routes(bp):
         cap = current_games_rating_cap()
         for entry in payload["recently_imported"]:
             entry.pop("path", None)
+            entry["boxart_url"] = continue_art_url(entry)
         if cap is not None:
             def _allowed_game_id(gid) -> bool:
                 if gid is None:
@@ -133,5 +134,5 @@ def register_routes(bp):
         else:
             payload["watching_now"] = [public_session(s) for s in payload.get("watching_now", [])]
         for item in payload.get("continue_playing", []):
-            item["boxart_url"] = art_url(item.pop("boxart_path", None))
+            item["boxart_url"] = continue_art_url(item)
         return jsonify(payload)

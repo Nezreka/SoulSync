@@ -147,7 +147,7 @@ def register_routes(bp):
     @bp.route("/continue-playing", methods=["GET"])
     @signed_in
     def games_continue_playing():
-        from . import art_url, get_games_library, setup_gate
+        from . import continue_art_url, get_games_library, setup_gate
 
         lib = get_games_library()
         gate = setup_gate(lib)
@@ -155,5 +155,5 @@ def register_routes(bp):
             return gate
         items = lib.saves.continue_playing_games(_profile_id())
         for item in items:
-            item["boxart_url"] = art_url(item.pop("boxart_path", None))
+            item["boxart_url"] = continue_art_url(item)
         return jsonify({"items": items})

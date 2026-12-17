@@ -4,12 +4,13 @@
  *
  * Hero (greeting, library numbers, library console strip, Games service orb
  * stage) -> room-top (setup checklist, BIOS alerts, watching now, continue
- * playing) -> 12-column room-board (systems completeness, watchlist/wishlist
- * count tiles, import ROMs, downloads & server load) -> room-shelves (recently
- * imported) -> quiet QuickSettings footer.
+ * playing) -> the board (your systems as compact rows, the empty ones behind a
+ * toggle; watchlist/wishlist counts and downloads & play stacked beside it,
+ * sized to their content) -> room-shelves (recently imported, one art card per
+ * game) -> quiet QuickSettings footer.
  */
 
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -17,13 +18,14 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Badge, Skeleton } from '@/components/primitives';
 import { FinishSetupCard } from '@/features/onboarding/checklist-card';
+import { appURL } from '@/platform/url-base';
 import { greetingForHour } from '@/routes/dashboard/-dash.hello';
 import { QuickSettings } from '@/routes/dashboard/-ui/automations-card';
 import { MORE_ICON, useDismiss } from '@/routes/dashboard/-ui/library-card';
 import { useWorkerSheet, WorkerSheet } from '@/routes/dashboard/-ui/worker-sheet';
 import { videoWorkerAction } from '@/routes/dashboard/-video/video-hero';
 
-import type { GamesDashboard, GamesSetup } from '../-games.types';
+import type { GamesDashboard, GamesRecentImport, GamesSetup } from '../-games.types';
 
 import {
   enrichGamesCatalog,
@@ -36,7 +38,206 @@ import {
   startGameSession,
 } from '../-games.api';
 import { completenessPct, formatBytes } from '../-games.format';
+import { CONSOLE_BRAND_RGB, ConsoleLogo, ConsoleWordmark } from './console-logos';
 import styles from './games-dashboard.module.css';
+
+function resolveArt(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return appURL(raw);
+}
+
+/**
+ * A rail card's picture: the boxart (or cover, or title screen: the server
+ * picks) contained over a blurred copy of itself, so a portrait box fills a
+ * 16:9 tile without cropping the logo off. No art, or art that fails to load:
+ * the console's own logo on its brand tint, never a lone letter.
+ */
+function GameArt({
+  url,
+  system,
+  children,
+}: {
+  url: string | null | undefined;
+  system: string;
+  children?: ReactNode;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const src = resolveArt(url);
+  const show = src && failed !== src ? src : null;
+  const brand = CONSOLE_BRAND_RGB[system] ?? 'var(--accent-rgb)';
+  return (
+    <span
+      className={`vcw-art ${styles.art}`}
+      style={{ '--brand-rgb': brand } as CSSProperties}
+      data-art={show ? 'image' : 'console'}
+    >
+      {show ? (
+        <>
+          <img className={styles.artBlur} src={show} alt="" aria-hidden="true" />
+          <img
+            className={styles.artImg}
+            src={show}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailed(show)}
+          />
+        </>
+      ) : (
+        <span className={styles.artConsole}>
+          <ConsoleWordmark code={system} className={styles.artConsoleLogo} />
+        </span>
+      )}
+      {children}
+    </span>
+  );
+}
+
+function recentExtra(entry: GamesRecentImport): string | null {
+  const parts: string[] = [];
+  if ((entry.discs ?? 1) > 1) parts.push(`${entry.discs} discs`);
+  if ((entry.versions ?? 1) > 1) {
+    const more = (entry.versions ?? 1) - 1;
+    parts.push(`+${more} ${more === 1 ? 'version' : 'versions'}`);
+  }
+  return parts.length ? parts.join(' · ') : null;
+}
+
+function SystemsCard({
+  data,
+  pending,
+  onLibrary,
+}: {
+  data: GamesDashboard | undefined;
+  pending: boolean;
+  onLibrary: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const systems = data?.systems ?? [];
+  const collected = systems
+    .filter((sys) => sys.owned_games > 0 || sys.partial_games > 0)
+    .sort((a, b) => b.owned_games - a.owned_games || b.partial_games - a.partial_games);
+  const rest = systems.filter((sys) => sys.owned_games === 0 && sys.partial_games === 0);
+  // nothing collected yet: the systems are the way in, show them all
+  const restOpen = showAll || collected.length === 0;
+
+  return (
+    <article className={styles.panel} data-card="systems">
+      <header className={styles.panelHead}>
+        <div className={styles.panelTitleBlock}>
+          <h3 className={styles.panelTitle}>Systems</h3>
+          {systems.length ? (
+            <span className={styles.panelSub}>
+              {collected.length
+                ? `${collected.length} of ${systems.length} in your collection`
+                : `${systems.length} catalogs ready to fill`}
+            </span>
+          ) : null}
+        </div>
+        <button type="button" className="dash-side-link" onClick={onLibrary}>
+          Library
+        </button>
+      </header>
+      {pending ? (
+        <Skeleton style={{ height: 140, borderRadius: 14 }} />
+      ) : systems.length === 0 ? (
+        <p className={styles.emptyNote}>
+          No game catalogs are loaded yet. The DAT catalogs ship with SoulSync — once one is present
+          its systems appear here.
+        </p>
+      ) : (
+        <>
+          {collected.length ? (
+            <div className={styles.sysRows}>
+              {collected.map((sys) => {
+                const pct = Math.round(sys.completeness * 1000) / 10;
+                return (
+                  <Link
+                    key={sys.code}
+                    className={styles.sysRow}
+                    to="/games/$system"
+                    params={{ system: sys.code }}
+                    style={
+                      {
+                        '--brand-rgb': CONSOLE_BRAND_RGB[sys.code] ?? 'var(--accent-rgb)',
+                      } as CSSProperties
+                    }
+                  >
+                    <span className={styles.sysLogo}>
+                      <ConsoleLogo code={sys.code} size={22} />
+                    </span>
+                    <span className={styles.sysText}>
+                      <span className={styles.sysName}>{sys.name}</span>
+                      <span className={styles.sysMeta}>
+                        {sys.owned_games.toLocaleString()} of {sys.games.toLocaleString()} games
+                        owned
+                        {sys.partial_games > 0
+                          ? ` · ${sys.partial_games.toLocaleString()} partial`
+                          : ''}
+                      </span>
+                    </span>
+                    <span className={styles.sysPct}>
+                      {sys.owned_games > 0 && sys.completeness < 0.01
+                        ? '<1%'
+                        : completenessPct(sys.completeness)}
+                    </span>
+                    <span className={styles.sysBar} aria-hidden="true">
+                      <span
+                        className={styles.sysBarFill}
+                        style={{ width: sys.owned_games > 0 ? `max(4px, ${pct}%)` : 0 }}
+                      />
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          ) : null}
+          {rest.length ? (
+            <div className={styles.restBlock}>
+              {collected.length ? (
+                <button
+                  type="button"
+                  className={styles.restToggle}
+                  aria-expanded={restOpen}
+                  onClick={() => setShowAll((v) => !v)}
+                >
+                  {restOpen
+                    ? 'Hide systems with nothing yet'
+                    : `${rest.length} more ${rest.length === 1 ? 'system' : 'systems'} with nothing yet`}
+                  <span
+                    className={styles.restChevron}
+                    data-open={restOpen || undefined}
+                    aria-hidden="true"
+                  >
+                    ›
+                  </span>
+                </button>
+              ) : null}
+              {restOpen ? (
+                <div className={styles.chips}>
+                  {rest.map((sys) => (
+                    <Link
+                      key={sys.code}
+                      className={styles.chip}
+                      to="/games/$system"
+                      params={{ system: sys.code }}
+                      title={`${sys.games.toLocaleString()} games in the catalog`}
+                    >
+                      <ConsoleLogo code={sys.code} size={13} />
+                      <span>{sys.name}</span>
+                      <span className={styles.chipCount}>{sys.games.toLocaleString()}</span>
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </article>
+  );
+}
 
 function useProfileName() {
   const [name, setName] = useState((window._currentProfileName ?? '').trim());
@@ -566,6 +767,7 @@ export function GamesDashboardPage() {
     : [];
 
   const wishlistTotal = (data?.wishlist?.wanted ?? 0) + (data?.wishlist?.not_found ?? 0);
+  const systemNames = new Map((data?.systems ?? []).map((sys) => [sys.code, sys.name]));
   const watchlistCount = watchlist.data?.items.length ?? 0;
 
   return (
@@ -702,23 +904,11 @@ export function GamesDashboardPage() {
             <div className="vcw-rail">
               {data.continue_playing.map((entry) => (
                 <div key={entry.game_id} className="vcw-card">
-                  <span
-                    className="vcw-art"
-                    style={
-                      entry.boxart_url
-                        ? { backgroundImage: `url("${entry.boxart_url}")` }
-                        : undefined
-                    }
-                  >
-                    {entry.boxart_url ? null : (
-                      <span className="vcw-art-fallback">
-                        {(entry.game_name || '?').charAt(0).toUpperCase()}
-                      </span>
-                    )}
+                  <GameArt url={entry.boxart_url} system={entry.system}>
                     {entry.has_instant_resume ? (
                       <span className="vcw-badge">Instant Resume</span>
                     ) : null}
-                  </span>
+                  </GameArt>
                   <span className="vcw-meta">
                     <Link
                       className="vcw-name"
@@ -748,138 +938,92 @@ export function GamesDashboardPage() {
         ) : null}
       </div>
 
-      {/* 12-column system board — identical two-by-two geometry to Music & Video */}
-      <div className="room-board-wrap">
-        <section className="room-board" aria-label="Your system">
-          {/* Row 1 Left (span 7): Systems & Completeness */}
-          <article className="dash-card dash-side-card" data-card="systems">
-            <header className="dash-side-head">
-              <h3 className="dash-side-title">Systems</h3>
-              <button
-                type="button"
-                className="dash-side-link"
-                onClick={() => void navigate({ to: '/games/library' })}
-              >
-                Library
-              </button>
-            </header>
-            {dashboard.isPending ? (
-              <Skeleton style={{ height: 140, borderRadius: 14 }} />
-            ) : !data || data.systems.length === 0 ? (
-              <p className={styles.emptyNote}>
-                No game catalogs are loaded yet. The DAT catalogs ship with SoulSync — once one is
-                present its systems appear here.
-              </p>
-            ) : (
-              <div className={styles.systemsGrid}>
-                {data.systems.map((system) => (
-                  <Link
-                    key={system.code}
-                    className={styles.systemTile}
-                    to="/games/$system"
-                    params={{ system: system.code }}
-                  >
-                    <div className={styles.systemHead}>
-                      <h4 className={styles.systemName}>{system.name}</h4>
-                      <span className={styles.systemPct}>
-                        {completenessPct(system.completeness)}
-                      </span>
-                    </div>
-                    <div className={styles.bar} aria-hidden="true">
-                      <div
-                        className={styles.barFill}
-                        style={{ width: `${Math.round(system.completeness * 100)}%` }}
-                      />
-                    </div>
-                    <p className={styles.systemMeta}>
-                      {system.owned_games.toLocaleString()} of {system.games.toLocaleString()} games
-                      owned
-                      {system.partial_games > 0
-                        ? ` · ${system.partial_games.toLocaleString()} partial`
-                        : ''}
-                      <br />
-                      {system.roms.toLocaleString()} roms in the catalog
-                    </p>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </article>
-
-          {/* Row 1 Right (span 5): Watchlist & Wishlist count tiles */}
-          <div className={`header-quick-nav dash-tiles ${styles.tiles}`} data-rail="tiles">
-            <Link className={`header-button dash-tile ${styles.tile}`} to="/games/watchlist">
-              <span className={styles.tileLead}>
-                <span
-                  className={watchlistCount > 0 ? 'hero-btn-badge has-items' : 'hero-btn-badge'}
-                >
+      {/* the board: your systems on the left, the counts stacked on the right */}
+      <div className={styles.boardWrap}>
+        <section className={styles.board} aria-label="Your collection">
+          <SystemsCard
+            data={data}
+            pending={dashboard.isPending}
+            onLibrary={() => void navigate({ to: '/games/library' })}
+          />
+          <div className={styles.side}>
+            <div className={styles.countPair}>
+              <Link className={styles.countCard} to="/games/watchlist" data-count="watchlist">
+                <span className={styles.countValue} data-zero={watchlistCount === 0 || undefined}>
                   {watchlistCount.toLocaleString()}
                 </span>
-                <span className="hero-btn-label">On your watchlist</span>
-              </span>
-              <span className={styles.tileSub}>Followed franchises, series and systems</span>
-            </Link>
-            <Link className={`header-button dash-tile ${styles.tile}`} to="/games/wishlist">
-              <span className={styles.tileLead}>
-                <span className={wishlistTotal > 0 ? 'hero-btn-badge has-items' : 'hero-btn-badge'}>
+                <span className={styles.countLabel}>On your watchlist</span>
+                <span className={styles.countSub}>Followed franchises, series and systems</span>
+              </Link>
+              <Link className={styles.countCard} to="/games/wishlist" data-count="wishlist">
+                <span className={styles.countValue} data-zero={wishlistTotal === 0 || undefined}>
                   {wishlistTotal.toLocaleString()}
                 </span>
-                <span className="hero-btn-label">On your wishlist</span>
-              </span>
-              <span className={styles.tileSub}>
-                {data?.wishlist?.downloading
-                  ? `${data.wishlist.downloading} downloading now`
-                  : 'Monitored titles waiting for DAT-verified grabs'}
-              </span>
-            </Link>
-          </div>
-
-          {/* Row 2: Downloads & Play capacity */}
-          <article className="dash-card dash-side-card" data-card="downloads">
-            <header className="dash-side-head">
-              <h3 className="dash-side-title">Downloads &amp; play</h3>
-              <button
-                type="button"
-                className="dash-side-link"
-                onClick={() =>
-                  void navigate({ to: '/active-downloads', search: { media: 'games' } })
-                }
-              >
-                Downloads
-              </button>
-            </header>
-            <div className={styles.statRows}>
-              <div className={styles.statRow}>
-                <span>Active grabs</span>
-                <b>{(data?.downloads?.active ?? 0).toLocaleString()}</b>
-              </div>
-              <div className={styles.statRow}>
-                <span>DAT verifications</span>
-                <b>
-                  {(data?.downloads?.verifications_passed ?? 0).toLocaleString()} passed
-                  {data?.downloads?.verifications_failed
-                    ? ` · ${data.downloads.verifications_failed} failed`
-                    : ''}
-                </b>
-              </div>
-              <div className={styles.statRow}>
-                <span>Server play sessions</span>
-                <b>
-                  {data?.server_load?.active_sessions ?? 0} /{' '}
-                  {data?.server_load?.max_concurrent_sessions ??
-                    setup.data?.play?.max_concurrent_sessions ??
-                    2}
-                  {data?.server_load?.cpu_load_pct
-                    ? ` · ${data.server_load.cpu_load_pct}% CPU`
-                    : ''}
-                </b>
-              </div>
+                <span className={styles.countLabel}>On your wishlist</span>
+                <span className={styles.countSub}>
+                  {data?.wishlist?.downloading
+                    ? `${data.wishlist.downloading} downloading now`
+                    : 'Wanted titles waiting for DAT-verified grabs'}
+                </span>
+              </Link>
             </div>
-          </article>
+
+            <article className={styles.panel} data-card="downloads">
+              <header className={styles.panelHead}>
+                <h3 className={styles.panelTitle}>Downloads &amp; play</h3>
+                <button
+                  type="button"
+                  className="dash-side-link"
+                  onClick={() =>
+                    void navigate({ to: '/active-downloads', search: { media: 'games' } })
+                  }
+                >
+                  Downloads
+                </button>
+              </header>
+              <dl className={styles.metrics}>
+                <div className={styles.metric}>
+                  <dt>Active grabs</dt>
+                  <dd>{(data?.downloads?.active ?? 0).toLocaleString()}</dd>
+                </div>
+                <div className={styles.metric}>
+                  <dt>Verified</dt>
+                  <dd>
+                    {(data?.downloads?.verifications_passed ?? 0).toLocaleString()}
+                    {data?.downloads?.verifications_failed ? (
+                      <span className={styles.metricBad}>
+                        {' '}
+                        · {data.downloads.verifications_failed} failed
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+                <div className={styles.metric}>
+                  <dt>Play sessions</dt>
+                  <dd>
+                    {data?.server_load?.active_sessions ?? 0}
+                    <span className={styles.metricOf}>
+                      {' '}
+                      /{' '}
+                      {data?.server_load?.max_concurrent_sessions ??
+                        setup.data?.play?.max_concurrent_sessions ??
+                        2}
+                    </span>
+                    {data?.server_load?.cpu_load_pct ? (
+                      <span className={styles.metricOf}>
+                        {' '}
+                        · {data.server_load.cpu_load_pct}% CPU
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          </div>
         </section>
       </div>
 
-      {/* Bottom full-width shelf: Recently imported */}
+      {/* Bottom full-width shelf: Recently imported, one card per game */}
       {data && data.recently_imported.length > 0 ? (
         <div className="room-shelves room-shelves--last">
           <article className="dash-card dash-card--rail" data-card="recent">
@@ -887,7 +1031,7 @@ export function GamesDashboardPage() {
               <div className="dash-rail-titleblock">
                 <h2 className="dash-rail-title">Recently imported</h2>
                 <span className="dash-rail-subtitle">
-                  The newest DAT-verified ROMs filed into your library.
+                  The newest DAT-verified games filed into your library.
                 </span>
               </div>
               <button
@@ -898,21 +1042,34 @@ export function GamesDashboardPage() {
                 View all
               </button>
             </div>
-            <div className={styles.recentRail}>
-              {data.recently_imported.map((entry) => (
-                <Link
-                  key={entry.id}
-                  className={styles.recentCard}
-                  to="/games/library/$gameId"
-                  params={{ gameId: String(entry.game_id) }}
-                >
-                  <span className={styles.recentName}>{entry.game_name}</span>
-                  <span className={styles.recentRom}>{entry.rom_name}</span>
-                  <span className={styles.recentTag}>
-                    {entry.system} · {formatBytes(entry.size)}
-                  </span>
-                </Link>
-              ))}
+            <div className="vcw-rail">
+              {data.recently_imported.map((entry) => {
+                const extra = recentExtra(entry);
+                return (
+                  <Link
+                    key={entry.id}
+                    className="vcw-card"
+                    to="/games/library/$gameId"
+                    params={{ gameId: String(entry.game_id) }}
+                  >
+                    <GameArt url={entry.boxart_url} system={entry.system}>
+                      {extra ? <span className="vcw-badge">{extra}</span> : null}
+                    </GameArt>
+                    <span className="vcw-meta">
+                      <span className="vcw-name">{entry.game_name}</span>
+                      <span className={styles.recentSub}>
+                        <span className={styles.systemChip}>
+                          <ConsoleLogo code={entry.system} size={12} />
+                          {systemNames.get(entry.system) ?? entry.system.toUpperCase()}
+                        </span>
+                        {entry.size ? (
+                          <span className={styles.recentSize}>{formatBytes(entry.size)}</span>
+                        ) : null}
+                      </span>
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           </article>
         </div>

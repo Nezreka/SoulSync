@@ -638,6 +638,7 @@ def register_routes(bp):
 
         from . import (
             art_url,
+            continue_art_url,
             current_games_rating_cap,
             game_rating_allowed,
             games_access_gate,
@@ -717,7 +718,7 @@ def register_routes(bp):
             cover_by_id[int(g["id"])] = boxart
 
         for item in payload["continue_playing"]:
-            resolved = art_url(item.pop("boxart_path", None))
+            resolved = continue_art_url(item)
             item["boxart_url"] = resolved or cover_by_id.get(int(item["game_id"]))
 
         return jsonify(payload)

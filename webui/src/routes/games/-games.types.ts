@@ -133,6 +133,13 @@ export interface GamesRecentImport {
   game_id: number;
   game_name: string;
   system: string;
+  /** one entry per game: discs of its set filed, and how many releases
+   *  (revisions, regions) of it came in. older servers send neither */
+  discs?: number;
+  versions?: number;
+  files?: number;
+  /** boxart, else the IGDB cover, else a title screen or snap */
+  boxart_url?: string | null;
 }
 
 export interface GamesDashboard {
@@ -472,6 +479,9 @@ export interface GamesDownloadsResponse {
   downloads: GamesDownloadItem[];
   jobs: GamesDownloadJob[];
   counts: GamesDownloadCounts;
+  /** what the rows were paged from: downloads matching the status filter,
+   * and every job type's per-status count */
+  totals?: { downloads: number; jobs: Record<string, Record<string, number>> };
   guard?: GamesDownloadsGuard;
   wishes?: GamesWishAttempts[];
 }

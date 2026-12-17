@@ -729,7 +729,7 @@ class GamesDatabase:
             rows = conn.execute(
                 "SELECT o.id, o.rom_id, o.path, o.size, o.imported_at, "
                 "r.name AS rom_name, r.game_id AS game_id, "
-                "g.name AS game_name, s.code AS system "
+                "g.name AS game_name, g.disc_set AS disc_set, s.code AS system "
                 "FROM game_owned_files o "
                 "JOIN game_roms r ON r.id = o.rom_id "
                 "JOIN games g ON g.id = r.game_id "
@@ -1457,26 +1457,60 @@ class GamesDatabase:
             conn.commit()
         return self.get_download(download_id)
 
+    @staticmethod
+    def _download_filter(
+        status: str | None, statuses: list[str] | tuple[str, ...] | None, system_code: str | None
+    ) -> tuple[str, list]:
+        """the WHERE tail list_downloads and count_downloads share"""
+        sql = ""
+        params: list = []
+        wanted = [str(s) for s in (statuses or ([status] if status else [])) if s]
+        if wanted:
+            sql += f" AND d.status IN ({','.join('?' * len(wanted))})"
+            params.extend(wanted)
+        if system_code:
+            sql += " AND d.system_code = ?"
+            params.append(str(system_code))
+        return sql, params
+
     def list_downloads(
         self,
         *,
         status: str | None = None,
+        statuses: list[str] | tuple[str, ...] | None = None,
         system_code: str | None = None,
         limit: int = 200,
+        offset: int = 0,
+        active_first: bool = False,
     ) -> list[dict]:
-        sql = f"{_DOWNLOAD_SELECT_SQL} WHERE d.cleared = 0"
-        params: list = []
-        if status:
-            sql += " AND d.status = ?"
-            params.append(str(status))
-        if system_code:
-            sql += " AND d.system_code = ?"
-            params.append(str(system_code))
-        sql += " ORDER BY d.created_at DESC, d.id DESC LIMIT ?"
-        params.append(int(limit))
+        where, params = self._download_filter(status, statuses, system_code)
+        sql = f"{_DOWNLOAD_SELECT_SQL} WHERE d.cleared = 0{where}"
+        # active_first: what's still moving heads page one, however old its row
+        lead = (
+            "d.status IN ('queued', 'downloading', 'extracting', 'verifying') DESC, "
+            if active_first
+            else ""
+        )
+        sql += f" ORDER BY {lead}d.created_at DESC, d.id DESC LIMIT ? OFFSET ?"
+        params += [int(limit), max(0, int(offset))]
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [_format_download_row(row) for row in rows]
+
+    def count_downloads(
+        self,
+        *,
+        status: str | None = None,
+        statuses: list[str] | tuple[str, ...] | None = None,
+        system_code: str | None = None,
+    ) -> int:
+        """how many rows list_downloads pages through for the same filter"""
+        where, params = self._download_filter(status, statuses, system_code)
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT COUNT(*) FROM game_downloads d WHERE d.cleared = 0{where}", params
+            ).fetchone()
+        return int(row[0])
 
     def list_active_downloads(self) -> list[dict]:
         with self.connect() as conn:
@@ -1804,6 +1838,7 @@ class GamesDatabase:
         job_type: str | None = None,
         status: str | None = None,
         limit: int = 200,
+        offset: int = 0,
     ) -> list[dict]:
         sql = f"{_JOB_SELECT_SQL} WHERE 1=1"
         params: list = []
@@ -1813,11 +1848,23 @@ class GamesDatabase:
         if status:
             sql += " AND j.status = ?"
             params.append(str(status))
-        sql += " ORDER BY j.created_at DESC, j.id DESC LIMIT ?"
-        params.append(int(limit))
+        sql += " ORDER BY j.created_at DESC, j.id DESC LIMIT ? OFFSET ?"
+        params += [int(limit), max(0, int(offset))]
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [dict(row) for row in rows]
+
+    def download_job_counts(self) -> dict[str, dict[str, int]]:
+        """{job_type: {status: n}}: the per-tab chip totals, whatever page is shown"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT job_type, status, COUNT(*) AS n FROM game_download_jobs "
+                "GROUP BY job_type, status"
+            ).fetchall()
+        out: dict[str, dict[str, int]] = {}
+        for r in rows:
+            out.setdefault(str(r["job_type"]), {})[str(r["status"])] = int(r["n"])
+        return out
 
     def download_counts(self) -> dict:
         with self.connect() as conn:

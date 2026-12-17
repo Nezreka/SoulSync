@@ -739,9 +739,15 @@
     // moving), like the music and video sides show. polled while the games
     // sidebar is the one on screen
     var gamesBadgeTimer = null;
+    // the games sidebar is on screen. asked of the nav, never of a badge: a
+    // badge with nothing to count is display:none, so asking it kept every
+    // games badge at 0 for good (none had a count, so none was ever fetched)
+    function gamesNavShown() {
+        var nav = document.querySelector('.games-nav');
+        return !!(nav && nav.offsetParent && nav.querySelector('[data-games-badge]'));
+    }
     function refreshGamesBadges() {
-        var any = document.querySelector('[data-games-badge]');
-        if (!any || !any.offsetParent || document.hidden) return;
+        if (!gamesNavShown() || document.hidden) return;
         fetch('/api/games/nav-counts', { credentials: 'same-origin' })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
@@ -762,8 +768,7 @@
     // games nav syncing), never at load for someone on the music side
     function startGamesBadges() {
         if (gamesBadgeTimer) return;
-        var any = document.querySelector('[data-games-badge]');
-        if (!any || !any.offsetParent) return;
+        if (!gamesNavShown()) return;
         gamesBadgeTimer = setInterval(refreshGamesBadges, 30000);
         document.addEventListener('visibilitychange', refreshGamesBadges);
     }

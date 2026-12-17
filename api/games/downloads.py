@@ -203,6 +203,25 @@ def public_job(job: dict) -> dict:
     }
 
 
+# status groups the page filters by: one chip can mean several stored statuses
+_STATUS_GROUPS = {
+    "active": ("queued", "downloading", "extracting", "verifying"),
+    "failed": ("failed", "cancelled"),
+}
+
+
+def _status_filter(raw: str | None) -> list[str] | None:
+    """``status`` as stored statuses: a comma list, groups expanded"""
+    if not raw:
+        return None
+    out: list[str] = []
+    for part in str(raw).split(","):
+        part = part.strip()
+        if part:
+            out.extend(_STATUS_GROUPS.get(part, (part,)))
+    return list(dict.fromkeys(out)) or None
+
+
 def register_routes(bp):
     @bp.route("/downloads", methods=["GET"])
     @signed_in
@@ -213,16 +232,41 @@ def register_routes(bp):
         gate = setup_gate(library)
         if gate is not None:
             return gate
-        try:
-            limit = max(1, min(500, int(request.args.get("limit", 200))))
-        except (TypeError, ValueError):
-            limit = 200
-        overview = library.games_downloads_overview(
-            status=request.args.get("status") or None,
-            system=request.args.get("system") or None,
-            job_type=request.args.get("job_type") or None,
-            limit=limit,
+        def _int_arg(name: str, default: int, low: int, high: int) -> int:
+            try:
+                return max(low, min(high, int(request.args.get(name, default))))
+            except (TypeError, ValueError):
+                return default
+
+        limit = _int_arg("limit", 200, 1, 500)
+        offset = _int_arg("offset", 0, 0, 10**9)
+        job_limit = _int_arg("job_limit", limit, 1, 500)
+        job_offset = _int_arg("job_offset", 0, 0, 10**9)
+        statuses = _status_filter(request.args.get("status"))
+        system = request.args.get("system") or None
+        job_type = request.args.get("job_type") or None
+        job_status = request.args.get("job_status") or None
+        db = library.db
+        downloads = db.list_downloads(
+            statuses=statuses, system_code=system, limit=limit, offset=offset,
+            active_first=True,
         )
+        backfill = getattr(library, "_backfill_download_metadata", None)
+        if callable(backfill):
+            backfill(downloads)
+        overview = {
+            "downloads": downloads,
+            "jobs": db.list_download_jobs(
+                job_type=job_type, status=job_status, limit=job_limit, offset=job_offset
+            ),
+            "counts": db.download_counts(),
+        }
+        # the totals the rows were paged from: section counts and "show
+        # more" read these, never how many rows came back
+        totals = {
+            "downloads": db.count_downloads(statuses=statuses, system_code=system),
+            "jobs": db.download_job_counts(),
+        }
         if overview["counts"].get("active", 0) > 0:
             from core.games.download_monitor import ensure_started
 
@@ -233,6 +277,8 @@ def register_routes(bp):
             "downloads": [public_download(d, rules) for d in overview["downloads"]],
             "jobs": [public_job(j) for j in overview["jobs"]],
             "counts": overview["counts"],
+            "totals": totals,
+            "page": {"limit": limit, "offset": offset, "job_limit": job_limit, "job_offset": job_offset},
             # the breaker and every wish's attempts (core/games/acq_guard.py)
             "guard": {
                 "paused": guard["paused"],

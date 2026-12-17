@@ -495,9 +495,11 @@ class GamesSaveManager:
                 "SELECT g.id AS game_id, COALESCE(g.disc_set, g.name) AS game_name, s.code AS system, "
                 "MAX(COALESCE(st.created_at, sv.updated_at)) AS last_played_at, "
                 "MAX(CASE WHEN st.kind = 'instant_resume' THEN 1 ELSE 0 END) AS has_instant_resume, "
-                "MAX(CASE WHEN sv.id IS NOT NULL THEN 1 ELSE 0 END) AS has_sram "
+                "MAX(CASE WHEN sv.id IS NOT NULL THEN 1 ELSE 0 END) AS has_sram, "
+                "MAX(m.cover_url) AS cover_url "
                 "FROM games g "
                 "JOIN game_systems s ON s.id = g.system_id "
+                "LEFT JOIN game_metadata m ON m.game_id = g.id "
                 "LEFT JOIN game_saves sv ON sv.game_id = g.id AND sv.profile_id = ? "
                 "LEFT JOIN game_save_states st ON st.game_id = g.id AND st.profile_id = ? "
                 "WHERE sv.id IS NOT NULL OR st.id IS NOT NULL "
@@ -512,5 +514,13 @@ class GamesSaveManager:
             d["has_sram"] = bool(d["has_sram"])
             boxart = self.db.art_for(d["game_id"], "boxart")
             d["boxart_path"] = boxart["local_path"] if boxart else None
+            # what the card shows when there's no cached boxart: the remote
+            # cover, then a title screen or snap (continue_art_url picks)
+            snap = None
+            if boxart is None:
+                snap = self.db.art_for(d["game_id"], "title_screen") or self.db.art_for(
+                    d["game_id"], "screenshot"
+                )
+            d["snap_path"] = snap["local_path"] if snap else None
             out.append(d)
         return out

@@ -74,6 +74,27 @@ def clean_title(dat_name: str) -> str:
     return re.sub(r"\s+", " ", title).strip()
 
 
+_ARTICLE_RE = re.compile(r"^(?P<head>.+?), (?P<art>The|A|An)(?P<tail>(?: - .*)?)$", re.IGNORECASE)
+
+
+def title_variants(dat_name: str) -> list[str]:
+    """Every title IGDB might know a DAT game by, best first.
+
+    DAT names file articles at the end (``Sims 2, The``, ``Legend of
+    Zelda, The - Ocarina of Time``) and use `` - `` where the box has a
+    colon. The cleaned title comes first; the article put back in front,
+    then the colon form, follow only when they differ.
+    """
+    title = clean_title(dat_name)
+    out = [title]
+    m = _ARTICLE_RE.match(title)
+    if m:
+        out.append(f"{m.group('art')} {m.group('head')}{m.group('tail')}")
+    if " - " in out[-1]:
+        out.append(out[-1].replace(" - ", ": ", 1))
+    return list(dict.fromkeys(out))
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -236,9 +257,14 @@ class GamesEnrichment:
         if not self._igdb.enabled:
             notes.append("igdb: credentials not configured")
             return None
-        title = clean_title(game["name"])
+        titles = title_variants(game["name"])
+        title = titles[0]
+        match = None
         try:
-            match = self._igdb.match_game(title, system=game["system"])
+            for candidate in titles:
+                match = self._igdb.match_game(candidate, system=game["system"])
+                if match is not None:
+                    break
         except GamesClientError as error:
             errors.append(f"igdb: {error}")
             return None
@@ -312,15 +338,20 @@ class GamesEnrichment:
             for kind in wanted:
                 if kind in landed:
                     continue
-                url = libretro.thumbnail_url(game["system"], rom["name"], kind)
-                if url is None:
-                    continue
-                source = self._cache_art(game_id, kind, "libretro", url, errors, notes)
-                if source is not None:
-                    landed[kind] = source
-        if "boxart" in wanted and "boxart" not in landed and metadata is not None and metadata.get("cover_url"):
+                for url in libretro.thumbnail_urls(game["system"], rom["name"], kind):
+                    source = self._cache_art(game_id, kind, "libretro", url, errors, notes)
+                    if source is not None:
+                        landed[kind] = source
+                        break
+        # the IGDB cover: this attempt's match, else the one already on the
+        # record (a request or download that knew the game by its IGDB id
+        # carries it even when the DAT name never matches)
+        cover_url = (metadata or {}).get("cover_url") or (
+            (self.db.get_metadata(game_id) or {}).get("cover_url")
+        )
+        if "boxart" in wanted and "boxart" not in landed and cover_url:
             source = self._cache_art(
-                game_id, "boxart", "igdb", metadata["cover_url"], errors, notes
+                game_id, "boxart", "igdb", cover_url, errors, notes
             )
             if source is not None:
                 landed["boxart"] = source

@@ -7,7 +7,7 @@
  * identical to Music and Video downloads.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
@@ -286,6 +286,62 @@ function BlockedReleases({
 }
 
 const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting', 'verifying']);
+
+/** rows per page of history (every list but the Active chip) */
+export const GDL_PAGE_SIZE = 50;
+/** the Active chip shows this many before "Show all" */
+export const GDL_ACTIVE_FOLD = 25;
+
+/** a downloads-tab chip as the server's status filter (groups expand there) */
+function chipStatus(filter: string): string | undefined {
+  return filter === 'all' ? undefined : filter;
+}
+
+/**
+ * "51–100 of 312" with older/newer: the history lists page on the server, so
+ * hundreds of rows never render at once and the count is the real total.
+ */
+export function GdlPager({
+  page,
+  total,
+  pageSize = GDL_PAGE_SIZE,
+  onPage,
+  noun,
+}: {
+  page: number;
+  total: number;
+  pageSize?: number;
+  onPage: (next: number) => void;
+  noun: string;
+}) {
+  if (total <= pageSize) return null;
+  const pages = Math.ceil(total / pageSize);
+  const first = page * pageSize + 1;
+  const last = Math.min(total, (page + 1) * pageSize);
+  return (
+    <nav className="dlc-pager" aria-label={`${noun} pages`} data-gdl-pager>
+      <span className="dlc-pager-range">
+        {first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()} {noun}
+      </span>
+      <button
+        type="button"
+        className="dlc-more-link"
+        disabled={page <= 0}
+        onClick={() => onPage(page - 1)}
+      >
+        Newer
+      </button>
+      <button
+        type="button"
+        className="dlc-more-link"
+        disabled={page >= pages - 1}
+        onClick={() => onPage(page + 1)}
+      >
+        Older
+      </button>
+    </nav>
+  );
+}
 const FAILED_STATUSES = new Set(['failed', 'cancelled']);
 
 function clampPct(v: number | null | undefined): number {
@@ -1186,12 +1242,41 @@ export function GamesDownloadsView() {
   const queryClient = useQueryClient();
   const [view, setView] = useState<GdlView>('downloads');
   const [filter, setFilter] = useState('all');
+  const [page, setPage] = useState(0);
+  const [activeShowAll, setActiveShowAll] = useState(false);
   const [expandedDownload, setExpandedDownload] = useState<number | null>(null);
   const [expandedJob, setExpandedJob] = useState<number | null>(null);
 
+  // the server pages every list: the Downloads tab its rows (Active folds at
+  // GDL_ACTIVE_FOLD, the rest page by GDL_PAGE_SIZE), the job tabs their jobs.
+  // other tabs only need what's moving, for the live header
+  const isJobView = view === 'set_extractions' || view === 'hash_verification';
+  const pageParams =
+    view === 'downloads'
+      ? filter === 'active'
+        ? { status: 'active', limit: activeShowAll ? 500 : GDL_ACTIVE_FOLD, jobLimit: 1 }
+        : {
+            status: chipStatus(filter),
+            limit: GDL_PAGE_SIZE,
+            offset: page * GDL_PAGE_SIZE,
+            jobLimit: 1,
+          }
+      : isJobView
+        ? {
+            status: 'active',
+            limit: GDL_ACTIVE_FOLD,
+            jobType: view === 'set_extractions' ? 'set_extraction' : 'hash_verification',
+            jobStatus: filter === 'all' ? undefined : filter,
+            jobLimit: GDL_PAGE_SIZE,
+            jobOffset: page * GDL_PAGE_SIZE,
+          }
+        : { status: 'active', limit: GDL_ACTIVE_FOLD, jobLimit: 1 };
+
   const query = useQuery({
-    queryKey: ['games', 'downloads'],
-    queryFn: () => fetchGamesDownloads(),
+    queryKey: ['games', 'downloads', 'page', pageParams],
+    queryFn: () => fetchGamesDownloads(pageParams),
+    // a page or chip change keeps the rows up while the next slice loads
+    placeholderData: keepPreviousData,
     refetchInterval: (q) => ((q.state.data?.counts.active ?? 0) > 0 ? 3000 : 10_000),
     retry: (failureCount, err) => {
       const status = (err as { response?: { status?: number } })?.response?.status;
@@ -1370,6 +1455,20 @@ export function GamesDownloadsView() {
     [allJobs],
   );
 
+  const jobTotals = data?.totals?.jobs ?? {};
+  const jobCount = (type: string, status?: string): number => {
+    const byStatus = jobTotals[type] ?? {};
+    if (status) return byStatus[status] ?? 0;
+    return Object.values(byStatus).reduce((acc, n) => acc + n, 0);
+  };
+  // what the shown list was paged from (the server's count, not rows rendered)
+  const listTotal = isJobView
+    ? jobCount(
+        view === 'set_extractions' ? 'set_extraction' : 'hash_verification',
+        filter === 'all' ? undefined : filter,
+      )
+    : (data?.totals?.downloads ?? downloads.length);
+
   const tabs: DlHeaderTab[] = [
     { value: 'downloads', label: 'Downloads', badge: counts?.active || null },
     {
@@ -1387,72 +1486,54 @@ export function GamesDownloadsView() {
     { value: 'clients', label: 'Clients' },
   ];
 
-  const chips: DlHeaderChip[] | null = useMemo(() => {
+  // cheap: built from server counts every render
+  const chips: DlHeaderChip[] | null = (() => {
     if (view === 'clients' || view === 'blocked' || view === 'wishes') return null;
     if (view === 'downloads') {
       return [
-        { value: 'all', label: 'All', count: downloads.length },
-        {
-          value: 'active',
-          label: 'Active',
-          count: downloads.filter((d) => ACTIVE_STATUSES.has(d.status)).length,
-        },
-        {
-          value: 'completed',
-          label: 'Verified',
-          count: downloads.filter((d) => d.status === 'completed').length,
-        },
+        { value: 'all', label: 'All', count: counts?.total ?? 0 },
+        { value: 'active', label: 'Active', count: counts?.active ?? 0 },
+        { value: 'completed', label: 'Verified', count: counts?.completed ?? 0 },
         {
           value: 'hash_failed',
           label: 'Hash Failed',
-          count: downloads.filter((d) => d.status === 'hash_failed').length,
+          count: counts?.hash_failed ?? 0,
           bad: true,
         },
-        {
-          value: 'failed',
-          label: 'Failed',
-          count: downloads.filter((d) => FAILED_STATUSES.has(d.status)).length,
-          bad: true,
-        },
+        { value: 'failed', label: 'Failed', count: counts?.failed ?? 0, bad: true },
       ];
     }
     if (view === 'set_extractions') {
       return [
-        { value: 'all', label: 'All', count: setJobs.length },
-        {
-          value: 'running',
-          label: 'Running',
-          count: setJobs.filter((j) => j.status === 'running').length,
-        },
+        { value: 'all', label: 'All', count: jobCount('set_extraction') },
+        { value: 'running', label: 'Running', count: jobCount('set_extraction', 'running') },
         {
           value: 'completed',
           label: 'Completed',
-          count: setJobs.filter((j) => j.status === 'completed').length,
+          count: jobCount('set_extraction', 'completed'),
         },
         {
           value: 'failed',
           label: 'Failed',
-          count: setJobs.filter((j) => j.status === 'failed').length,
+          count: jobCount('set_extraction', 'failed'),
           bad: true,
         },
       ];
     }
     return [
-      { value: 'all', label: 'All', count: hashJobs.length },
-      {
-        value: 'passed',
-        label: 'Passed',
-        count: hashJobs.filter((j) => j.status === 'passed').length,
-      },
+      { value: 'all', label: 'All', count: jobCount('hash_verification') },
+      { value: 'passed', label: 'Passed', count: jobCount('hash_verification', 'passed') },
       {
         value: 'failed',
         label: 'Failed',
-        count: hashJobs.filter((j) => j.status === 'failed').length,
+        count: jobCount('hash_verification', 'failed'),
         bad: true,
       },
     ];
-  }, [view, downloads, setJobs, hashJobs]);
+  })();
 
+  // the server filtered and paged these already; the client check only keeps
+  // a stale placeholder page (the chip just changed) from showing wrong rows
   const filteredDownloads = useMemo(() => {
     if (filter === 'all') return downloads;
     if (filter === 'active') return downloads.filter((d) => ACTIVE_STATUSES.has(d.status));
@@ -1469,6 +1550,18 @@ export function GamesDownloadsView() {
     if (filter === 'all') return hashJobs;
     return hashJobs.filter((j) => j.status === filter);
   }, [hashJobs, filter]);
+
+  const pager = (noun: string) => (
+    <GdlPager
+      page={page}
+      total={listTotal}
+      noun={noun}
+      onPage={(next) => {
+        setPage(next);
+        document.getElementById('adl-list')?.scrollIntoView?.({ block: 'start' });
+      }}
+    />
+  );
 
   const live: DlLive | null = useMemo(() => {
     if (!counts || counts.active === 0) return null;
@@ -1531,10 +1624,16 @@ export function GamesDownloadsView() {
             onView={(next) => {
               setView(next as GdlView);
               setFilter('all');
+              setPage(0);
+              setActiveShowAll(false);
             }}
             chips={chips}
             filter={filter}
-            onFilter={setFilter}
+            onFilter={(next) => {
+              setFilter(next);
+              setPage(0);
+              setActiveShowAll(false);
+            }}
             historyCount={null}
             onOpenHistory={null}
             menu={menu}
@@ -1591,7 +1690,7 @@ export function GamesDownloadsView() {
               ) : view === 'downloads' ? (
                 filteredDownloads.length === 0 ? (
                   <div className="adl-empty vdpg-empty">
-                    {downloads.length === 0 ? (
+                    {(counts?.total ?? downloads.length) === 0 ? (
                       <>
                         <div className="vdpg-empty-ic">🎮</div>
                         <div className="vdpg-empty-t">No game downloads yet</div>
@@ -1618,23 +1717,43 @@ export function GamesDownloadsView() {
                     )}
                   </div>
                 ) : (
-                  <div className="dlc-list">
-                    {filteredDownloads.map((row) => (
-                      <DownloadRow
-                        key={row.id}
-                        row={row}
-                        open={expandedDownload === row.id}
-                        onToggle={(id) => setExpandedDownload((prev) => (prev === id ? null : id))}
-                        onRetry={(id) => retryMut.mutate(id)}
-                        onSkip={(id, deleteFiles) => skipMut.mutate({ id, deleteFiles })}
-                        onKeepWaiting={(id) => keepWaitingMut.mutate(id)}
-                        onAllowAgain={(id) => allowAgainMut.mutate(id)}
-                        onClearBlocklist={(gameId) => clearBlocklistMut.mutate(gameId)}
-                        onCancel={(id) => cancelMut.mutate(id)}
-                        onDismiss={(id) => dismissMut.mutate(id)}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="dlc-list">
+                      {filteredDownloads.map((row) => (
+                        <DownloadRow
+                          key={row.id}
+                          row={row}
+                          open={expandedDownload === row.id}
+                          onToggle={(id) =>
+                            setExpandedDownload((prev) => (prev === id ? null : id))
+                          }
+                          onRetry={(id) => retryMut.mutate(id)}
+                          onSkip={(id, deleteFiles) => skipMut.mutate({ id, deleteFiles })}
+                          onKeepWaiting={(id) => keepWaitingMut.mutate(id)}
+                          onAllowAgain={(id) => allowAgainMut.mutate(id)}
+                          onClearBlocklist={(gameId) => clearBlocklistMut.mutate(gameId)}
+                          onCancel={(id) => cancelMut.mutate(id)}
+                          onDismiss={(id) => dismissMut.mutate(id)}
+                        />
+                      ))}
+                    </div>
+                    {filter === 'active' ? (
+                      listTotal > GDL_ACTIVE_FOLD ? (
+                        <button
+                          type="button"
+                          className="dlc-more-link"
+                          data-gdl-active-more
+                          onClick={() => setActiveShowAll((v) => !v)}
+                        >
+                          {activeShowAll
+                            ? 'Show fewer'
+                            : `Show all ${listTotal.toLocaleString()} active`}
+                        </button>
+                      ) : null
+                    ) : (
+                      pager('downloads')
+                    )}
+                  </>
                 )
               ) : view === 'wishes' ? (
                 wishes.length === 0 ? (
@@ -1684,16 +1803,19 @@ export function GamesDownloadsView() {
                     </div>
                   </div>
                 ) : (
-                  <div className="dlc-list">
-                    {filteredSetJobs.map((job) => (
-                      <JobRow
-                        key={job.id}
-                        job={job}
-                        open={expandedJob === job.id}
-                        onToggle={(id) => setExpandedJob((prev) => (prev === id ? null : id))}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="dlc-list">
+                      {filteredSetJobs.map((job) => (
+                        <JobRow
+                          key={job.id}
+                          job={job}
+                          open={expandedJob === job.id}
+                          onToggle={(id) => setExpandedJob((prev) => (prev === id ? null : id))}
+                        />
+                      ))}
+                    </div>
+                    {pager('extractions')}
+                  </>
                 )
               ) : filteredHashJobs.length === 0 ? (
                 <div className="adl-empty vdpg-empty">
@@ -1705,16 +1827,19 @@ export function GamesDownloadsView() {
                   </div>
                 </div>
               ) : (
-                <div className="dlc-list">
-                  {filteredHashJobs.map((job) => (
-                    <JobRow
-                      key={job.id}
-                      job={job}
-                      open={expandedJob === job.id}
-                      onToggle={(id) => setExpandedJob((prev) => (prev === id ? null : id))}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div className="dlc-list">
+                    {filteredHashJobs.map((job) => (
+                      <JobRow
+                        key={job.id}
+                        job={job}
+                        open={expandedJob === job.id}
+                        onToggle={(id) => setExpandedJob((prev) => (prev === id ? null : id))}
+                      />
+                    ))}
+                  </div>
+                  {pager('verifications')}
+                </>
               )}
             </div>
           )}

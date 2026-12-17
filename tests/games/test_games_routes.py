@@ -150,10 +150,48 @@ def test_dashboard_counts_and_recent_imports(client, tmp_path) -> None:
     assert payload["totals"]["owned_games"] == 1
     recent = payload["recently_imported"]
     assert len(recent) == 1
-    assert recent[0]["game_name"] == "Alpha Quest (USA)"
+    assert recent[0]["game_name"] == "Alpha Quest"  # one card per game: the clean title
     assert recent[0]["system"] == "snes"
     # M1: the filed copy's absolute path never reaches a client.
     assert "path" not in recent[0]
+    assert not {"boxart_path", "snap_path", "cover_url"} & set(recent[0])
+    assert recent[0]["boxart_url"] is None
+    assert (recent[0]["discs"], recent[0]["versions"]) == (1, 1)
+
+
+def test_recently_imported_groups_discs_and_versions(library, monkeypatch) -> None:
+    """eight Zelda NES dumps and both Resident Evil 4 discs were eight and
+    two tiles: one entry per game, with the discs and versions counted"""
+    def row(i, name, system="nes", disc_set=None, game_id=None, size=100):
+        return {
+            "id": i, "rom_id": i, "path": "x", "size": size, "imported_at": f"t{100 - i}",
+            "rom_name": f"{name}.bin", "game_id": game_id or i, "game_name": name,
+            "disc_set": disc_set, "system": system,
+        }
+
+    rows = [
+        row(1, "Legend of Zelda, The (USA) (Rev 1)"),
+        row(2, "Resident Evil 4 (USA) (Disc 2)", "gc", "Resident Evil 4 (USA)"),
+        row(3, "Legend of Zelda, The (Europe)"),
+        row(4, "Resident Evil 4 (USA) (Disc 1)", "gc", "Resident Evil 4 (USA)"),
+        row(5, "Legend of Zelda, The (USA)"),
+        row(6, "Legend of Zelda, The (USA)", game_id=5),  # a second file of the same game
+        row(7, "Legend of Zelda, The - The Wind Waker (USA, Canada)", "gc"),
+        row(8, "Legend of Zelda, The (Japan)", "fds"),
+    ]
+    monkeypatch.setattr(library.db, "recent_imports", lambda limit=20: rows)
+    groups = library.recent_import_groups(limit=20)
+    summary = [(g["game_name"], g["system"], g["discs"], g["versions"], g["files"]) for g in groups]
+    assert summary == [
+        ("Legend of Zelda, The", "nes", 1, 3, 4),
+        ("Resident Evil 4", "gc", 2, 1, 2),
+        ("Legend of Zelda, The - The Wind Waker", "gc", 1, 1, 1),
+        ("Legend of Zelda, The", "fds", 1, 1, 1),
+    ]
+    # the newest copy leads its card
+    assert groups[0]["game_id"] == 1 and groups[1]["game_id"] == 2
+    assert groups[0]["size"] == 400
+    assert len(library.recent_import_groups(limit=2)) == 2
 
 
 def test_library_paging_filters_and_shape(client, tmp_path) -> None:
@@ -671,6 +709,45 @@ def test_a_game_seen_before_enrichment_is_set_up_is_still_enriched_after(library
     monkeypatch.setattr(library, "_enrichment_available", lambda: True)
     library.library_page()
     assert gid in library._auto_enrich_queued
+
+
+def test_an_owned_game_without_cached_boxart_asks_the_art_chain_again(library, monkeypatch):
+    """a game that came in with an IGDB cover_url but never got art cached
+    (Sims 2, The: no_match on its DAT name) was never retried: the library
+    page and the dashboard's Continue playing both queue a gaps-only pass"""
+    import threading
+
+    asked: list[tuple[int, bool]] = []
+    done = threading.Event()
+
+    def fake_enrich(gid, *, only_missing=False, retry=False):
+        asked.append((gid, only_missing))
+        done.set()
+        return {"state": "complete"}
+
+    monkeypatch.setattr(library.enrichment, "enrich_game", fake_enrich)
+    monkeypatch.setattr(library, "_enrichment_available", lambda: True)
+    gid = library.db.list_games()[0]["id"]
+    monkeypatch.setattr(library.db, "search_games", lambda *a, **k: [
+        {"id": gid, "owned": True, "enrichment_state": "no_match", "cover_url": "https://x/c.jpg"}
+    ])
+    monkeypatch.setattr(library.db, "count_search_games", lambda *a, **k: 1)
+    library.library_page()
+    assert done.wait(5)
+    assert asked == [(gid, True)]
+    # once per run: a second view doesn't ask again
+    library.library_page()
+    assert asked == [(gid, True)]
+
+    # the dashboard's Continue playing queues its own blank cards
+    other = gid + 1000  # any id: the fake enrich only records it
+    done.clear()
+    monkeypatch.setattr(library.saves, "continue_playing_games", lambda profile_id: [
+        {"game_id": other, "boxart_path": None}
+    ])
+    library.dashboard()
+    assert done.wait(5)
+    assert asked[-1] == (other, True)
 
 
 def test_settings_cores_list_installs_and_removes_the_new_console_cores(client, tmp_path, monkeypatch):

@@ -140,3 +140,70 @@ def test_acquisition_settings_round_trip(client, tmp_path: Path) -> None:
     assert acq_cfg["seed_time_goal_hours"] == 48
     assert acq_cfg["seed_remove_data"] is False
     assert acq_cfg["auto_clear_extracted_sets"] is False
+
+
+def test_downloads_list_pages_with_totals_from_the_server(client, tmp_path: Path, monkeypatch) -> None:
+    """hundreds of rows: the page asks for a slice and reads the totals, so a
+    section's count is the real one, never the rows that came back"""
+    import core.games.download_monitor as monitor
+
+    # the seeded active rows are fakes: no monitor may poll them
+    monkeypatch.setattr(monitor, "ensure_started", lambda **_k: None)
+    c, lib = client
+    _complete_setup(c, tmp_path)
+    gid = lib.db.list_games()[0]["id"]
+    for i in range(30):
+        lib.db.create_download({
+            "game_id": gid,
+            "system_code": "snes",
+            "source": "torrent",
+            "release_title": f"Done {i}",
+            "status": "completed",
+        })
+    for status in ("queued", "downloading", "cancelled", "failed"):
+        lib.db.create_download({
+            "game_id": gid, "system_code": "snes", "source": "torrent",
+            "release_title": status, "status": status,
+        })
+    for i in range(7):
+        lib.db.record_download_job(
+            job_type="hash_verification", system_code="snes", title=f"h{i}",
+            status="passed" if i else "failed",
+        )
+    lib.db.record_download_job(
+        job_type="set_extraction", system_code="snes", title="set", status="running",
+    )
+
+    page1 = c.get("/api/games/downloads?limit=10").get_json()
+    assert len(page1["downloads"]) == 10
+    # the active rows lead page one though they were created after the rest
+    # only by id: what's moving is never buried under history
+    assert {d["status"] for d in page1["downloads"][:2]} == {"queued", "downloading"}
+    assert page1["totals"]["downloads"] == 34
+    page4 = c.get("/api/games/downloads?limit=10&offset=30").get_json()
+    assert len(page4["downloads"]) == 4
+    ids = {d["id"] for d in page1["downloads"]} | {d["id"] for d in page4["downloads"]}
+    assert len(ids) == 14  # no overlap between pages
+
+    # a chip's group means every status in it
+    active = c.get("/api/games/downloads?status=active&limit=1").get_json()
+    assert active["totals"]["downloads"] == 2
+    assert len(active["downloads"]) == 1
+    failed = c.get("/api/games/downloads?status=failed").get_json()
+    assert {d["status"] for d in failed["downloads"]} == {"failed", "cancelled"}
+    assert failed["totals"]["downloads"] == 2
+    assert c.get("/api/games/downloads?status=completed").get_json()["totals"]["downloads"] == 30
+
+    jobs = c.get(
+        "/api/games/downloads?limit=1&job_type=hash_verification&job_limit=3&job_offset=3"
+    ).get_json()
+    assert len(jobs["jobs"]) == 3
+    assert {j["job_type"] for j in jobs["jobs"]} == {"hash_verification"}
+    assert jobs["totals"]["jobs"]["hash_verification"] == {"passed": 6, "failed": 1}
+    assert jobs["totals"]["jobs"]["set_extraction"] == {"running": 1}
+    only_failed = c.get(
+        "/api/games/downloads?job_type=hash_verification&job_status=failed"
+    ).get_json()
+    assert [j["status"] for j in only_failed["jobs"]] == ["failed"]
+    # the breaker and the wish attempts still ride along
+    assert "guard" in page1 and "wishes" in page1
