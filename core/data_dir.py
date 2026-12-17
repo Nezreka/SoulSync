@@ -94,6 +94,97 @@ def candidate_store_path() -> str:
     return os.environ.get("CANDIDATE_STORE_PATH") or data_path("candidate_store.db")
 
 
+def _uncopied(new: str, old: List[str]) -> str:
+    """the data folder's copy, unless it isn't there and an old one with
+    something in it still is (its copy was skipped or failed): then the old
+    one stays in use until it is copied"""
+    if os.path.isdir(new):
+        return new
+    for o in old:
+        try:
+            if os.path.isdir(o) and os.listdir(o):
+                return o
+        except OSError:
+            continue
+    return new
+
+
+def avatar_dir() -> str:
+    """profile pictures. were storage/avatars in the app folder (not on a
+    docker volume either, so a recreate lost them)"""
+    env = os.environ.get("SOULSYNC_AVATAR_DIR")
+    if env:
+        return env
+    return _uncopied(data_path("avatars"), [os.path.join(a, "storage", "avatars") for a in legacy_app_dirs()])
+
+
+def playlist_cover_dir() -> str:
+    """uploaded and generated playlist covers. were storage/playlist_covers"""
+    env = os.environ.get("SOULSYNC_PLAYLIST_COVER_DIR")
+    if env:
+        return env
+    return _uncopied(data_path("playlist_covers"),
+                     [os.path.join(a, "storage", "playlist_covers") for a in legacy_app_dirs()])
+
+
+def games_saves_dir() -> str:
+    """the games side's saves when no Saves folder is picked in its settings.
+    was config/games_saves under the working folder"""
+    return _uncopied(data_path("games_saves"), legacy_saves_roots())
+
+
+LEGACY_APP_ENV = "SOULSYNC_LEGACY_APP_DIRS"
+
+
+def legacy_app_dirs() -> List[str]:
+    """app folders whose storage/ and config/ an older version wrote into"""
+    raw = os.environ.get(LEGACY_APP_ENV)
+    if raw is not None:
+        found = [p.strip() for p in raw.split(os.pathsep) if p.strip()]
+    else:
+        found = [str(APP_ROOT), os.getcwd()]
+    out, seen = [], set()
+    for d in found:
+        n = _norm(d)
+        if n not in seen:
+            seen.add(n)
+            out.append(os.path.abspath(d))
+    return out
+
+
+def legacy_saves_roots() -> List[str]:
+    """where the games saves used to default to (config/games_saves beside
+    config.json, or under an app folder), resolved"""
+    roots = [os.path.join(d, "config", "games_saves") for d in legacy_app_dirs()]
+    if os.environ.get(LEGACY_APP_ENV) is None:
+        cfg = os.environ.get("SOULSYNC_CONFIG_PATH") or str(APP_ROOT / "config" / "config.json")
+        roots.append(os.path.join(os.path.dirname(os.path.abspath(cfg)), "games_saves"))
+    out, seen = [], {_norm(data_path("games_saves"))}
+    for r in roots:
+        n = _norm(r)
+        if n not in seen:
+            seen.add(n)
+            out.append(os.path.realpath(os.path.abspath(r)))
+    return out
+
+
+def remap_saved_path(stored, saves_root) -> Path:
+    """a save's path as the games db stored it (absolute, under the old
+    saves folder) -> the same file under ``saves_root`` once the folder was
+    moved. a path that exists, or one outside every old root, is returned
+    as it is."""
+    p = Path(str(stored))
+    if p.exists():
+        return p
+    s = os.path.normcase(str(p))
+    for root in legacy_saves_roots():
+        r = os.path.normcase(root.rstrip("/\\")) + os.sep
+        if s.startswith(r):
+            rest = str(p)[len(r):]
+            return Path(saves_root) / Path(rest.replace("\\", "/"))
+    return p
+
+
 def _norm(p) -> str:
     return os.path.normcase(os.path.realpath(os.path.abspath(str(p))))
 
@@ -349,32 +440,89 @@ def _tree_size(root: str) -> Tuple[int, int]:
     return files, size
 
 
-def _move_dir(src: str, dst: str, report: dict) -> None:
+_ROOM_MARGIN = 64 * 1024 * 1024
+
+
+def _move_dir(src: str, dst: str, report: dict, important: bool = False, kind: str = "") -> None:
+    """copy the folder, check every file came across (count and bytes), put
+    it in place, rename the old one ``.migrated``. never deleted, never
+    merged into a folder that already has something in it."""
     if os.path.exists(dst):
-        # never merged: the data folder's is the one in use
-        if os.listdir(src):
-            logger.info("%s and %s both exist; using %s and leaving %s alone", src, dst, dst, src)
-            report["left"].append({"from": src, "to": dst})
-        return
+        if not os.listdir(dst):
+            os.rmdir(dst)        # an empty one a newer start made: nothing to keep
+        else:
+            if os.listdir(src):
+                if _tree_size(src) != _tree_size(dst) and important:
+                    _conflict(src, dst, kind or os.path.basename(dst), True, report)
+                else:
+                    logger.info("%s and %s both exist; using %s and leaving %s alone", src, dst, dst, src)
+                    report["left"].append({"from": src, "to": dst})
+            return
     os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+    files, size = _tree_size(src)
     try:
-        same_device = os.stat(src).st_dev == os.stat(os.path.dirname(dst) or ".").st_dev
+        free = shutil.disk_usage(os.path.dirname(dst) or ".").free
     except OSError:
-        same_device = False
-    if same_device:
-        os.rename(src, dst)
-    else:
-        tmp = dst + ".migrating"
-        if os.path.exists(tmp):
-            shutil.rmtree(tmp)
-        shutil.copytree(src, tmp)
-        if _tree_size(src) != _tree_size(tmp):
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise OSError(f"copy of {src} does not match it")
-        os.replace(tmp, dst)
-        _rename_old(src, ("",))
+        free = None
+    if free is not None and free < size + _ROOM_MARGIN:
+        # not enough room to keep both: skipped, the old one stays in use where it is
+        report["left"].append({"from": src, "to": dst, "note": "no room to copy"})
+        logger.warning("not copying %s to %s: %d bytes needed, %d free", src, dst, size, free)
+        if important:
+            _issue(f"data_dir.room.{os.path.basename(dst)}", "warning",
+                   f"{os.path.basename(dst)} wasn't copied to the data folder",
+                   f"{src} ({size} bytes) didn't fit in {os.path.dirname(dst)}. Free some room and restart, "
+                   f"or copy it into {dst} by hand with SoulSync stopped.")
+        return
+    tmp = dst + ".migrating"
+    if os.path.exists(tmp):
+        shutil.rmtree(tmp)
+    shutil.copytree(src, tmp)
+    if _tree_size(tmp) != (files, size):
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise OSError(f"copy of {src} does not match it")
+    os.replace(tmp, dst)
+    _fsync_dir(os.path.dirname(dst) or ".")
+    _rename_old(src, ("",))
     report["moved"].append({"from": src, "to": dst})
-    logger.warning("moved %s to %s", src, dst)
+    logger.warning("copied %s to %s (the old one is now %s%s)", src, dst, src, MIGRATED)
+
+
+def _saves_folder_picked() -> bool:
+    """a Saves folder chosen in the games settings is the user's: never moved"""
+    path = games_db_path()
+    if not os.path.isfile(path):
+        return False
+    try:
+        conn = sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=5.0)
+        try:
+            row = conn.execute("SELECT value FROM game_settings WHERE key = 'saves_folder'").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    return bool(row and str(row[0] or "").strip())
+
+
+def _app_dir_moves() -> List[Tuple[str, str, str]]:
+    """(old folder, new folder, label) for the user data an older version
+    kept under the app folder's storage/ and config/"""
+    out = []
+    for app in legacy_app_dirs():
+        if not os.environ.get("SOULSYNC_AVATAR_DIR"):
+            out.append((os.path.join(app, "storage", "avatars"), data_path("avatars"), "profile pictures"))
+        if not os.environ.get("SOULSYNC_PLAYLIST_COVER_DIR"):
+            out.append((os.path.join(app, "storage", "playlist_covers"), data_path("playlist_covers"), "playlist covers"))
+    if not _saves_folder_picked():
+        for root in legacy_saves_roots():
+            out.append((root, data_path("games_saves"), "game saves"))
+    seen, uniq = set(), []
+    for src, dst, label in out:
+        n = _norm(src)
+        if n not in seen and n != _norm(dst):
+            seen.add(n)
+            uniq.append((src, dst, label))
+    return uniq
 
 
 def _conflict(src: str, dst: str, kind: str, important: bool, report: dict) -> None:
@@ -453,6 +601,18 @@ def migrate_legacy_data(legacy: Optional[List[str]] = None) -> dict:
             s = os.path.join(old, name)
             if os.path.isdir(s):
                 step(_move_dir, s, os.path.join(here, name), report, what=s)
+    for src, dst, label in _app_dir_moves():
+        if not os.path.isdir(src):
+            continue
+        try:
+            _move_dir(src, dst, report, True, label)
+        except Exception as exc:  # noqa: BLE001 - one folder never stops the rest
+            report["errors"].append({"what": src, "error": str(exc)})
+            logger.error("could not copy %s: %s", src, exc, exc_info=True)
+            _issue(f"data_dir.error.{os.path.basename(dst)}", "error",
+                   f"Couldn't copy the {label} to the data folder",
+                   f"{src} is still where it was and still in use there ({exc}). "
+                   f"Copy it into {dst} by hand with SoulSync stopped.")
     if report["moved"]:
         logger.warning("moved %d file(s) from the app folder into the data folder %s", len(report["moved"]), here)
     return report

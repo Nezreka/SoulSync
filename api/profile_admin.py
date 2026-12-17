@@ -448,10 +448,10 @@ def accept_invite(token):
 # ── avatars ──────────────────────────────────────────────────────────────
 
 def _avatar_dir() -> str:
-    d = os.environ.get("SOULSYNC_AVATAR_DIR")
-    if not d:
-        base = getattr(config_manager, "base_dir", None)
-        d = os.path.join(str(base) if base else ".", "storage", "avatars")
+    # the data folder's avatars (core/data_dir.py); was storage/avatars in
+    # the app folder, which an update or a container recreate replaced
+    from core.data_dir import avatar_dir
+    d = avatar_dir()
     os.makedirs(d, exist_ok=True)
     return d
 

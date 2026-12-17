@@ -115,10 +115,8 @@ def database_paths() -> Dict[str, str]:
 def artwork_dirs() -> Dict[str, str]:
     """the artwork people made or uploaded. caches (lib2_artwork, image_cache)
     stay out: they fill themselves again."""
-    storage = os.path.join(_base_dir(), "storage")
-    return {"avatars": os.environ.get("SOULSYNC_AVATAR_DIR") or os.path.join(storage, "avatars"),
-            "playlist_covers": (os.environ.get("SOULSYNC_PLAYLIST_COVER_DIR")
-                                or os.path.join(storage, "playlist_covers"))}
+    from core.data_dir import avatar_dir, playlist_cover_dir
+    return {"avatars": avatar_dir(), "playlist_covers": playlist_cover_dir()}
 
 
 def key_path() -> str:

@@ -646,11 +646,18 @@ def copy_mirror(db: Any, mirror: Dict[str, Any], profile_id: int, name: Any = No
 
 
 def cover_dir(base_dir: Optional[str] = None, *, mkdir: bool = True) -> str:
-    """where uploaded playlist covers live. the env var is the docker escape
-    hatch; base_dir is soulsync's data dir in production."""
+    """where uploaded playlist covers live: the data folder's
+    playlist_covers (core/data_dir.py), or the env var. callers pass the app
+    folder as base_dir, which is where they used to be (storage/), and is
+    replaced by an update on a native install; any other base_dir keeps the
+    old storage/ layout under it (tests)."""
     d = os.environ.get("SOULSYNC_PLAYLIST_COVER_DIR")
     if not d:
-        d = os.path.join(str(base_dir) if base_dir else ".", "storage", "playlist_covers")
+        from core.data_dir import APP_ROOT, _norm, playlist_cover_dir
+        if not base_dir or _norm(base_dir) == _norm(APP_ROOT):
+            d = playlist_cover_dir()
+        else:
+            d = os.path.join(str(base_dir), "storage", "playlist_covers")
     if mkdir:
         os.makedirs(d, exist_ok=True)
     return d

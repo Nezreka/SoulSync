@@ -79,7 +79,17 @@ class GamesSaveManager:
         if self._saves_dir is not None:
             return self._saves_dir
         configured = self.settings.saves_folder
-        return Path(configured) if configured else Path(DEFAULT_SAVES_DIR)
+        if configured:
+            return Path(configured)
+        # the data folder's games_saves (core/data_dir.py); DEFAULT_SAVES_DIR
+        # (config/games_saves) is where they were, and they're copied over at start
+        from core.data_dir import games_saves_dir
+        return Path(games_saves_dir())
+
+    def _on_disk(self, stored) -> Path:
+        """a path the db stored, found again after the saves folder moved"""
+        from core.data_dir import remap_saved_path
+        return remap_saved_path(stored, self.saves_dir)
 
     # ── Durable SRAM ────────────────────────────────────────────────────
     def write_sram(self, profile_id: int, game_id: int, data: bytes) -> dict[str, Any]:
@@ -112,7 +122,7 @@ class GamesSaveManager:
             ).fetchone()
         if not row or not row["sram_path"]:
             return None
-        path = Path(row["sram_path"])
+        path = self._on_disk(row["sram_path"])
         return path.read_bytes() if path.is_file() else None
 
     def get_sram_record(self, profile_id: int, game_id: int) -> dict[str, Any] | None:
@@ -154,7 +164,7 @@ class GamesSaveManager:
                     (int(profile_id), int(game_id), kind, int(slot)),
                 ).fetchall()
                 for old in old_rows:
-                    Path(old["state_path"]).unlink(missing_ok=True)
+                    self._on_disk(old["state_path"]).unlink(missing_ok=True)
                 conn.execute(
                     "DELETE FROM game_save_states "
                     "WHERE profile_id = ? AND game_id = ? AND kind = ? AND slot = ?",
@@ -228,7 +238,7 @@ class GamesSaveManager:
                 "payload": None,
                 "state": rec,
             }
-        path = Path(rec["state_path"])
+        path = self._on_disk(rec["state_path"])
         if not path.is_file():
             return {
                 "loaded": False,
@@ -303,7 +313,7 @@ class GamesSaveManager:
                 return False
             if profile_id is not None and int(row["profile_id"] or 0) != int(profile_id):
                 return False
-            Path(row["state_path"]).unlink(missing_ok=True)
+            self._on_disk(row["state_path"]).unlink(missing_ok=True)
             conn.execute("DELETE FROM game_save_states WHERE id = ?", (int(state_id),))
             conn.commit()
         return True
@@ -416,13 +426,13 @@ class GamesSaveManager:
     # ── Scheduled Save Backups & Save Manager ───────────────────────────
     def backup_save(self, profile_id: int, game_id: int, *, reason: str = "manual") -> dict[str, Any] | None:
         rec = self.get_sram_record(profile_id, game_id)
-        if not rec or not Path(rec["sram_path"]).is_file():
+        if not rec or not self._on_disk(rec["sram_path"]).is_file():
             return None
         bdir = self.saves_dir / "backups" / f"profile_{int(profile_id)}" / f"game_{int(game_id)}"
         bdir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
         dest = (bdir / f"sram_{stamp}.srm").resolve()
-        shutil.copy2(rec["sram_path"], dest)
+        shutil.copy2(self._on_disk(rec["sram_path"]), dest)
         data = dest.read_bytes()
         with self.db.connect() as conn:
             cur = conn.execute(
@@ -461,7 +471,7 @@ class GamesSaveManager:
             ).fetchone()
         if row is None or (profile_id is not None and int(row["profile_id"] or 0) != int(profile_id)):
             raise ValueError(f"backup {backup_id} not found")
-        path = Path(row["backup_path"])
+        path = self._on_disk(row["backup_path"])
         if not path.is_file():
             raise ValueError("backup file missing on disk")
         return self.write_sram(int(row["profile_id"]), int(row["game_id"]), path.read_bytes())

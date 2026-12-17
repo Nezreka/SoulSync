@@ -81,6 +81,7 @@ for _var, _mark in (('SOULSYNC_PLAYLIST_COVER_DIR', 'soulsync-test-covers-'),
 # that folder may be a developer's LIVE data, and the suite's data folder is a
 # temp dir: no old places at all, ever. tests of the move set their own.
 _os.environ['SOULSYNC_LEGACY_DATA_DIRS'] = ''
+_os.environ['SOULSYNC_LEGACY_APP_DIRS'] = ''
 
 if not _os.environ.get('SOULSYNC_TEST_DB_READY'):
     _TEST_DB_DIR = _tempfile.mkdtemp(prefix='soulsync-testdb-')
@@ -187,8 +188,12 @@ import core.settings  # noqa: E402,F401
 def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):
     """a games library with no saves folder set wrote its saves under the
     repo's own config/games_saves: every test gets a temp one instead"""
+    import core.data_dir as _data_dir
     import core.games.saves as _saves
-    monkeypatch.setattr(_saves, "DEFAULT_SAVES_DIR", str(tmp_path_factory.mktemp("games_saves")))
+    folder = str(tmp_path_factory.mktemp("games_saves"))
+    monkeypatch.setattr(_saves, "DEFAULT_SAVES_DIR", folder)
+    # the default is the data folder's games_saves now (core/data_dir.py)
+    monkeypatch.setattr(_data_dir, "games_saves_dir", lambda: folder)
 
 
 @pytest.fixture(autouse=True)
