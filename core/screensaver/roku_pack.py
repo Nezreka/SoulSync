@@ -356,6 +356,45 @@ def start_download(version: str, dest: Path, *, get: Optional[Callable[..., Opti
     return True
 
 
+def music_mp3(folder: Path, rel: str, *, run: Optional[Callable[..., Any]] = None) -> Optional[Path]:
+    """the pack's music as mp3, for a ``.mp3`` the pack doesn't carry: made once
+    from its ``.wav`` with ffmpeg and kept under the data folder per pack
+    version. rokus wouldn't play the pack's pcm wav at all (no sound with the
+    saver's sound on, Dec 17); every roku plays mp3. None when there is no
+    such wav, no ffmpeg, or the convert fails"""
+    if not rel.endswith(".mp3") or ".." in rel.split("/"):
+        return None
+    wav = folder / (rel[:-4] + ".wav")
+    if not wav.is_file():
+        return None
+    version = (read_manifest(folder) or {}).get("version") or "unversioned"
+    out = data_dir() / "screensaver-roku-mp3" / str(version) / rel
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        return None
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".part")
+    cmd = [exe, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(wav),
+           "-codec:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", str(tmp)]
+    import subprocess
+    try:
+        (run or subprocess.run)(cmd, check=True, timeout=120,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not tmp.is_file() or tmp.stat().st_size == 0:
+            return None
+        os.replace(tmp, out)
+        return out
+    except Exception:   # noqa: BLE001 - no mp3 means the app tries the wav
+        logger.warning("soul city music: couldn't make %s from %s", rel, wav, exc_info=True)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return None
+
+
 def locate(rel: str, *, version: Optional[str] = None, root: Path = ROOT, get: Optional[Callable[..., Optional[bytes]]] = None) -> tuple[Optional[Path], dict]:
     """(the folder to serve ``rel`` from, the pack's status). the pack of this
     server's version wins, bundled or downloaded. without one, the download

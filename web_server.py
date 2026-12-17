@@ -4389,6 +4389,11 @@ def screensaver_roku_pack(rel):
             return response
     # the index and the manifest change with the pack: always revalidated.
     # the art under them is named once per pack and can be kept a while
+    music = roku_pack.music_mp3(folder, rel) if rel.endswith('.mp3') else None
+    if music is not None:
+        response = send_file(music, mimetype='audio/mpeg', max_age=3600)
+        response.headers['X-Soul-City-Pack'] = state['status']
+        return response
     response = send_from_directory(folder, rel, max_age=0 if fresh else 3600)
     if fresh:
         response.headers['Cache-Control'] = 'no-cache'
