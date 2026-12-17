@@ -149,6 +149,38 @@ def test_plex_part_files_ignores_non_str_magicmock_edition_title():
     assert "edition" not in files[0]
 
 
+def _plex_movie(edition_attr=""):
+    """a real plexapi Movie the way a section listing hands it over: partial"""
+    import xml.etree.ElementTree as ET
+    from plexapi.video import Movie
+    xml = ('<Video type="movie" ratingKey="7" key="/library/metadata/7" title="Heat" '
+           'duration="10200000"' + edition_attr + '><Media videoResolution="1080p" '
+           'videoCodec="h264" audioCodec="dts" audioChannels="6">'
+           '<Part file="/movies/Heat (1995)/Heat (1995) Bluray-1080p.mkv" size="9000000"/>'
+           '</Media></Video>')
+    return Movie(MagicMock(), ET.fromstring(xml), initpath="/library/sections/1/all")
+
+
+def test_plex_part_files_never_reloads_a_movie_with_no_edition(monkeypatch):
+    # plexapi reloads a partial item for any attr that reads None: one request
+    # per movie on a full scan if the edition is read with getattr
+    from plexapi.video import Movie
+    reloads = []
+    monkeypatch.setattr(Movie, "_reload", lambda self, *a, **k: reloads.append(self) or self)
+    movie = _plex_movie()
+    assert movie.isPartialObject()
+    files = PlexVideoSource._part_files(movie)
+    assert len(files) == 1 and "edition" not in files[0]
+    assert reloads == []
+
+
+def test_plex_part_files_reads_a_listed_edition_title(monkeypatch):
+    from plexapi.video import Movie
+    monkeypatch.setattr(Movie, "_reload", lambda self, *a, **k: pytest.fail("reloaded"))
+    files = PlexVideoSource._part_files(_plex_movie(' editionTitle="Director\'s Cut"'))
+    assert files[0]["edition"] == "Director's Cut"
+
+
 # ── JellyfinVideoSource._files ────────────────────────────────────────────────
 
 def test_jellyfin_files_extracts_edition_with_media_sources():

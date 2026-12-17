@@ -1426,8 +1426,10 @@ class PlexVideoSource:
                     "runtime_seconds": runtime,
                 }
                 entry.update(_format_from_name(parts[0].file))
+                # read the loaded attrs, not getattr: plexapi reloads a partial item
+                # for any None attr, so every movie with no edition cost a request
                 edition = _file_edition(parts[0].file, getattr(obj, "title", ""),
-                                        getattr(obj, "editionTitle", None))
+                                        (getattr(obj, "__dict__", None) or {}).get("editionTitle"))
                 if edition:
                     entry["edition"] = edition
                 out.append(entry)
