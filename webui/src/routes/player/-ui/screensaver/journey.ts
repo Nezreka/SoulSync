@@ -83,6 +83,10 @@ export function roomLife(t: number, key: number) {
   const period = 49 + 56 * hash(key);
   const phase = mod(t + period * hash(key + 13), period);
   const bedtime = period * (0.52 + hash(key + 31) * 0.26);
+  return roomActivity(phase, bedtime, key);
+}
+
+function roomActivity(phase: number, bedtime: number, key: number) {
   const light = ease(Math.min(phase, bedtime - phase) / 0.85);
   const duration = 2.4 + hash(key + 52) * 2.2;
   const arrival = phase < bedtime / 2;
@@ -90,6 +94,28 @@ export function roomLife(t: number, key: number) {
     ? 1 - (phase - 1.4 - hash(key + 5) * 4) / duration
     : (phase - bedtime + duration + 1.2) / duration;
   return { light, crossing, arrival };
+}
+
+// The hotel occupies the first 200 units of the 640-wide corner strip.
+// Assign rooms in drawing order across both the manifest and extra panes.
+export function hotelRoomLife(t: number, key: number, room: number, frame?: number) {
+  const rank = mod(room * 7 + Math.floor(hash(key) * 10), 10);
+  const guest = key + room * 71;
+  if (frame !== undefined) {
+    // Eight TV frames allow four complete on/off cycles. Other rooms hold
+    // their state so even the last-to-first transition changes one pane.
+    if (rank >= 4) return { light: rank < 8 ? 1 : 0, crossing: -1, arrival: false };
+    return roomActivity(mod(frame - 2 * rank, 8) * 5.75 + 1, 5 * 5.75, guest);
+  }
+
+  // Even slots admit guests, odd slots turn lights off. Jitter each event
+  // within its slot to vary the pauses without allowing overlapping fades.
+  const period = 140;
+  const event = (slot: number) => slot * 7 + 3 * hash(key + slot * 101);
+  const start = event(rank * 2);
+  const stop = event(mod(rank * 2 + 13, 20));
+  const phase = mod(t + period * hash(key + 17) - start, period);
+  return roomActivity(phase, mod(stop - start, period), guest);
 }
 
 export function lampPower(t: number, pole: number, seed: number) {
@@ -1757,13 +1783,24 @@ export class Journey {
     c.restore();
   }
 
-  windows(img: HTMLImageElement, name: string, rooms: number[][], key: number, ratio: number) {
+  windows(
+    img: HTMLImageElement,
+    name: string,
+    rooms: number[][],
+    key: number,
+    ratio: number,
+    frame?: number,
+  ) {
     const c = this.c,
       t = this.time,
       alpha = c.globalAlpha;
     if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name, key);
+    let hotelRoom = 0;
     rooms.forEach(([u, v, w, h], i) => {
-      const { light, crossing, arrival } = roomLife(t, key + i * 71);
+      const { light, crossing, arrival } =
+        name === 'corner' && u < 200
+          ? hotelRoomLife(t, key, hotelRoom++, frame)
+          : roomLife(t, key + i * 71);
       // Tint the glass only. The lit state reveals the actual painted room.
       if (light < 1) {
         c.globalAlpha = alpha * (1 - light);
