@@ -1,3 +1,4 @@
+import os
 import struct
 from pathlib import Path
 
@@ -47,6 +48,8 @@ def test_pkg_and_matching_license(tmp_path):
     assert info["title_id"] == "BLUS30443" and info["license_path"] is None
     rap = tmp_path / "exdata" / (CID + ".rap")
     rap.parent.mkdir()
+    rap.write_bytes(bytes(15))
+    assert package(path, "ps3")["license_path"] is None
     rap.write_bytes(bytes(16))
     info = package(pkg(path, False), "ps3")
     assert info["kind"] == "dlc" and info["license_path"] == str(rap)
@@ -64,11 +67,24 @@ def test_stfs(tmp_path, magic):
         package(stfs(path, magic, 1), "xbox360")
 
 
+def test_invalid_headers(tmp_path):
+    path = pkg(tmp_path / "bad.pkg")
+    path.write_bytes(path.read_bytes() + b"x")
+    with pytest.raises(ValueError):
+        package(path, "ps3")
+    path = pkg(path)
+    path.write_bytes(path.read_bytes().replace(b"BLUS30443", b"BLUS3044?"))
+    with pytest.raises(ValueError):
+        package(path, "ps3")
+    with pytest.raises(ValueError):
+        package(stfs(tmp_path / "bad", title=0), "xbox360")
+
+
 def test_import_and_late_match(library, tmp_path):
     db = library.db
     gid = game(db, title=None)
     folder = tmp_path / "games"
-    (folder / "Disc" / "DLC").mkdir(parents=True)
+    (folder / "Disc" / "my packages").mkdir(parents=True)
     (folder / "updates").mkdir()
     xex = folder / "Disc" / "default.xex"
     data = bytearray(96)
@@ -76,7 +92,7 @@ def test_import_and_late_match(library, tmp_path):
     struct.pack_into(">III", data, 20, 1, 0x40006, 40)
     struct.pack_into(">I", data, 52, 0x4D5307E6)
     xex.write_bytes(data)
-    stfs(folder / "Disc" / "DLC" / "map")
+    stfs(folder / "Disc" / "my packages" / "map")
     stfs(folder / "updates" / "tu", kind=0xB0000, version=3)
     (folder / "bad").write_bytes(b"CON ")
     results = scan_folder(db, folder, "xbox360")
@@ -101,6 +117,8 @@ def test_shared_store(library, tmp_path, monkeypatch, fallback):
             raise OSError("no links")
 
         monkeypatch.setattr(Path, "symlink_to", refuse)
+        if os.name == "nt":
+            monkeypatch.setattr("_winapi.CreateJunction", refuse)
     for i in (1, 2):
         addons.register(db, stfs(tmp_path / str(i), kind=0xB0000, version=i), "xbox360")
     addons.register(db, stfs(tmp_path / "map", version=3), "xbox360")
@@ -112,7 +130,8 @@ def test_shared_store(library, tmp_path, monkeypatch, fallback):
         (root / "00000001").mkdir(parents=True)
         (root / "00000001/save").write_text(profile)
         addons.install(db, tmp_path, gid, None, None, system_dir=system)
-        assert (root / "00000002").is_symlink() != fallback
+        mount = root / "00000002"
+        assert (mount.is_symlink() or getattr(mount, "is_junction", lambda: False)()) != fallback
         assert len(list((root / "000B0000").iterdir())) == 1
     assert (roots[0] / "00000001/save").read_text() == "one"
     assert (roots[1] / "00000001/save").read_text() == "two"
@@ -162,3 +181,73 @@ def test_pkg_search(system, category, ok):
     candidate = GameSearchCandidate("torrent", "Quest BLUS30443 Update v1.05.pkg", "ref", ps3_category=category)
     ranked = evaluate_and_rank_candidates([candidate], game_name="Quest", system_code=system, addon_title="BLUS30443")
     assert ranked[0].accepted == ok, ranked[0].reject_reason
+    if not ok:
+        assert ranked[0].reject_reason == "unsafe executable file extension"
+
+
+def test_api_access_install_remove(tmp_path, monkeypatch):
+    from flask import g
+    from tests.games.test_games_profiles_and_onboarding import _make_games_app
+
+    app, lib, _ = _make_games_app(tmp_path, monkeypatch)
+    lib.settings.update({"saves_folder": str(tmp_path / "saves")})
+    gid = game(lib.db)
+    addons.register(lib.db, stfs(tmp_path / "dlc"), "xbox360")
+    admin = False
+    monkeypatch.setattr("core.profile_context.is_admin_request", lambda: admin)
+
+    @app.before_request
+    def profile():
+        g.profile_id = 1
+        g.is_admin = admin
+        g.perms = {"games.access": True, "games.max_rating": "any"}
+
+    client = app.test_client()
+    url = f"/api/games/{gid}/addons"
+    result = client.get(url)
+    assert result.status_code == 200 and not result.json["can_manage"]
+    aid = result.json["items"][0]["id"]
+    assert "path" not in result.json["items"][0]
+    assert client.post(url + "/install").status_code == 403
+    admin = True
+    assert client.post(url + "/install", json={"addon_id": aid + 1}).status_code == 409
+    assert client.post(url + "/install", json={"addon_id": aid}).json["items"][0]["installed"]
+    assert not client.delete(f"{url}/{aid}").json["items"][0]["installed"]
+    assert (tmp_path / "dlc").exists()
+
+
+def test_ps3_order_reuse_and_failure(library, tmp_path, monkeypatch):
+    db = library.db
+    gid = game(db, "ps3", "BLUS30443")
+    for version in (9, 1, 5):
+        addons.register(db, pkg(tmp_path / f"{version}.pkg", version=version), "ps3")
+    calls = []
+
+    def simulate(work, row, *_):
+        calls.append(row["version"])
+        directory = work / "installed"
+        directory.mkdir(exist_ok=True)
+        (directory / "version").write_text(row["version"])
+        return directory
+
+    monkeypatch.setattr(addons, "_install_ps3", simulate)
+    for profile in ("first", "second"):
+        addons.install(db, tmp_path, gid, None, None, system_dir=tmp_path / profile)
+    assert calls == ["01.01", "01.05", "01.09"]
+    addons.register(db, pkg(tmp_path / "next.pkg", version=0x10), "ps3")
+
+    def fail(*_):
+        raise OSError("private path")
+
+    monkeypatch.setattr(addons, "_install_ps3", fail)
+    addons.install(db, tmp_path, gid, None, None, system_dir=tmp_path / "first")
+    result = addons.listing(db, tmp_path, gid)
+    assert result["update_version"] == "01.09"
+    assert result["items"][-1]["error"] and "private" not in result["items"][-1]["error"]
+
+
+def test_addon_title_and_sequel_guard():
+    for title in ("Quest 3 BLUS30443 DLC", "Quest 2 BLUS30444 Update", "Quest 2 BLUS30443"):
+        candidate = GameSearchCandidate("torrent", title, "ref", ps3_category=True)
+        ranked = evaluate_and_rank_candidates([candidate], game_name="Quest 2", system_code="ps3", addon_title="BLUS30443")
+        assert not ranked[0].accepted

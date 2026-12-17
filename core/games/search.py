@@ -715,7 +715,7 @@ def evaluate_and_rank_candidates(
         match_title = cand.release_title
         if addon_title:
             text = f"{cand.release_title} {cand.filename or ''}"
-            if (addon_title.lower() not in text.lower() or
+            if (not re.search(rf"(?i)(?<![a-z0-9]){re.escape(addon_title)}(?![a-z0-9])", text) or
                     not re.search(r"(?i)\b(?:dlc|update|patch|tu\d*)\b", text.replace("_", " "))):
                 cand.accepted = False
                 cand.reject_reason = "missing add-on tag or title ID"

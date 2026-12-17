@@ -703,7 +703,7 @@ class GamesLibrary:
         game_id: int | None = None,
         addons: bool = False,
     ) -> dict:
-        """Direct file/release search for games or add-ons. across Prowlarr (Torrent/Usenet) and Soulseek.
+        """Direct file/release search for games or add-ons across Prowlarr (Torrent/Usenet) and Soulseek.
 
         For a catalog game the game's own system is searched, whatever the page
         sent: a card linked by name could carry another platform's system (a

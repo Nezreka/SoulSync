@@ -13,7 +13,8 @@ import threading
 from core.games.addon_headers import base_title_id, package
 
 log = logging.getLogger(__name__)
-_lock = threading.RLock()
+# a slow package installer should not hold up another console or title
+_locks = [threading.RLock() for _ in range(64)]
 _TYPES = {"update": "000B0000", "dlc": "00000002"}
 
 
@@ -93,6 +94,10 @@ def _root(saves, row):
     return Path(saves) / "addons" / row["system_code"] / row["title_id"]
 
 
+def _target(root, row):
+    return root / "game" if row["system_code"] == "ps3" else root / _TYPES[row["kind"]] / row["content_id"]
+
+
 def _manifest(root):
     try:
         return json.loads((root / "installed.json").read_text(encoding="utf8"))
@@ -110,7 +115,7 @@ def listing(db, saves, game_id):
     items = []
     for row in rows:
         root = _root(saves, row)
-        target = root / "game" if row["system_code"] == "ps3" else root / _TYPES[row["kind"]] / row["content_id"]
+        target = _target(root, row)
         installed = _identity(row) in _manifest(root) and target.exists()
         if installed and row["kind"] == "update":
             version = row["version"]
@@ -154,7 +159,8 @@ def _install_ps3(work, row, cores, settings):
         cwd=work,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    if result.returncode < 0 or not game.is_dir() or snapshot() == before:
+    # a data-only package can install successfully but have no bootable executable
+    if result.returncode not in (0, 2) or not game.is_dir() or snapshot() == before:
         raise ValueError("RPCS3 did not confirm installation. Check firmware, license and package version.")
     return game
 
@@ -184,11 +190,13 @@ def _build(root, selected, cores, settings):
                     except OSError:
                         pass
                 shutil.copy2(source, dest)
-        if game:
+        if game is not None:
             game.rename(stage / "game")
         (stage / "installed.json").write_text(json.dumps(list(map(_identity, selected))), encoding="utf8")
         old = work / "old"
         if root.exists():
+            if not (root / "installed.json").is_file() or root.is_symlink():
+                raise ValueError("The shared folder contains unmanaged files. Choose a clean store.")
             root.rename(old)
         try:
             stage.rename(root)
@@ -259,7 +267,9 @@ def _mount(root, rows, selected, system_dir):
 
 
 def install(db, saves, game_id, cores, settings, *, system_dir=None, addon_id=None, remove=False):
-    with _lock:
+    if system_dir is not None and not _rows(db, game_id):
+        return
+    with _locks[game_id % len(_locks)]:
         rows = _rows(db, game_id)
         if addon_id is not None and not any(r["id"] == addon_id for r in rows):
             raise ValueError("Unknown add-on.")
@@ -268,18 +278,33 @@ def install(db, saves, game_id, cores, settings, *, system_dir=None, addon_id=No
         root = _root(saves, rows[0])
         if any(_root(saves, r) != root for r in rows):
             raise ValueError("Conflicting title IDs.")
+        installed = _manifest(root)
         if system_dir is None:
             with db.connect() as conn:
                 conn.execute("UPDATE game_addons SET enabled=? WHERE game_id=? AND (? IS NULL OR id=?)", (int(not remove), game_id, addon_id, addon_id))
                 conn.commit()
             rows = _rows(db, game_id)
         selected = [r for r in rows if r["enabled"]]
+        if system_dir is None and addon_id is not None:
+            requested = next(r for r in rows if r["id"] == addon_id)
+            selected = [
+                r
+                for r in selected
+                if r["id"] == addon_id
+                or _identity(r) in installed
+                or (
+                    not remove
+                    and requested["system_code"] == "ps3"
+                    and r["kind"] == "update"
+                    and (requested["kind"] == "dlc" or r["version"] <= requested["version"])
+                )
+            ]
         if rows[0]["system_code"] == "xbox360":
             updates = [r for r in selected if r["kind"] == "update"]
             selected = updates[-1:] + [r for r in selected if r["kind"] == "dlc"]
         error = None
         try:
-            if _manifest(root) != list(map(_identity, selected)) or not root.exists():
+            if installed != list(map(_identity, selected)) or any(not _target(root, r).exists() for r in selected):
                 _build(root, selected, cores, settings)
             if system_dir is not None:
                 _mount(root, rows, selected, Path(system_dir))

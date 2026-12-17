@@ -231,7 +231,7 @@ export function GamesImportPage() {
       setFilter('all');
       if (!vars?.silent) {
         window.showToast?.(
-          `Scanned ${preview.counts.total} file(s): ${preview.counts.verified} ready to file.`,
+          `Scanned ${preview.counts.total} file(s): ${preview.counts.verified + (preview.counts.addon ?? 0)} ready to file.`,
           'info',
         );
       }
@@ -697,8 +697,14 @@ export function GamesImportPage() {
               <section className={styles.stack}>
                 <div className={styles.statsRow}>
                   <div className={styles.statCard}>
-                    <span className={styles.statValue}>{scanPreview.counts.verified}</span>
-                    <span className={styles.statLabel}>Verified ready to file</span>
+                    <span className={styles.statValue}>
+                      {scanPreview.counts.verified + (scanPreview.counts.addon ?? 0)}
+                    </span>
+                    <span className={styles.statLabel}>
+                      {scanPreview.counts.addon
+                        ? 'Games and add-ons ready'
+                        : 'Verified ready to file'}
+                    </span>
                   </div>
                   <div className={styles.statCard}>
                     <span className={styles.statValue}>{scanPreview.counts.already_owned}</span>
@@ -710,7 +716,7 @@ export function GamesImportPage() {
                   </div>
                   <div className={styles.statCard}>
                     <span className={styles.statValue}>{scanPreview.counts.total}</span>
-                    <span className={styles.statLabel}>Total ROM entries scanned</span>
+                    <span className={styles.statLabel}>Total entries scanned</span>
                   </div>
                 </div>
 
