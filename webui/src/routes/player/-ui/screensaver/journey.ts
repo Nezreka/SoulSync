@@ -113,6 +113,12 @@ export function district(i: number, h: HolidayId | null = null) {
 }
 
 // Street furniture and moving reflections share the actual bulb position.
+// [left, top, width, height] in the 880-wide inspection plate.
+const storefronts: Record<string, number[][]> = {
+  palace: [[32,215,31,29],[67,215,24,29],[122,207,31,24],[157,207,32,24],[213,207,36,24],[254,207,26,24],[497,209,34,31],[546,209,23,31],[717,213,38,29],[759,213,31,29],[806,210,16,32],[826,210,28,32]],
+  shops: [[36,233,42,33],[111,233,33,33],[177,233,48,31],[258,233,42,31],[324,221,40,43],[401,221,34,43],[465,236,44,30],[547,236,37,30],[616,230,23,34],[685,230,23,34],[771,231,48,34],[829,231,19,34]],
+  corner: [[22,213,46,45],[234,213,25,45],[379,230,46,30],[461,230,41,30],[545,222,26,39],[681,222,21,39],[745,225,31,37],[815,225,32,37]],
+};
 const facadeFeet: Record<string,number> = {palace:633,shops:699,corner:701,homes:568,estate:595,porches:625};
 
 export function streetLamp(k: number, h: HolidayId | null = null) {
@@ -1100,6 +1106,86 @@ export class Journey {
     this.label(report.condition, x + 42, y + 22, 19, 128, '#d4e5f2');
   }
 
+  // The glass, lights and actors live on a transparent plane. The TV pack
+  // samples this same method without flattening the actors into the walls.
+  interiorLayer(name: string, img: HTMLImageElement, rooms: number[][], key: number) {
+    this.windows(img, name, rooms, key, img.width / plan.referenceWidth);
+    const c = this.c, t = this.time;
+    c.save();
+    c.scale(640 / 880, 640 / 880);
+    if (name === 'towers') {
+      for (const [x,y] of [[47,133],[319,11],[522,89],[534,117],[616,114],[633,137]])
+        this.signal(x,y,x,.58);
+    }
+    const panes = storefronts[name] ?? [];
+    panes.forEach(([x,y,w,h],i) => {
+      const phase = key+i*37;
+      const beat = t + hash(phase)*67;
+      const level = .65 + .35 * wave(beat*.77);
+      c.save();
+      c.beginPath();
+      c.rect(x,y,w,h);
+      c.clip();
+      c.globalAlpha *= level;
+      this.glow(x+w*.5,y+h*.22,w*.64,'#ffce7754');
+      // Reflections follow passing traffic across the panes.
+      const glint = x + mod(t*42+phase,360)-35;
+      this.path('#ffeace38',0,glint,y,glint+4,y,glint-7,y+h,glint-12,y+h);
+      if (i%3 === 0) {
+        const sway = x+w*.54+Math.sin(beat*1.4)*1.5;
+        this.path('#443243',.8,x+w*.54,y,sway,y+6);
+        this.path('#744632',0,sway-4,y+9,sway,y+5,sway+4,y+9);
+        this.oval(sway,y+9,2,1,'#fff2bf');
+      }
+      const p = mod(beat,15+i%4)/7;
+      if (p < 1) {
+        c.translate(x-8+(w+16)*(i%2?p:1-p),y+h+1);
+        c.scale(h/42,h/42);
+        c.globalAlpha *= .77;
+        this.person(0,0,phase,18);
+      } else if (i%2 === 0) {
+        // A seated reader glances up, then turns a page.
+        const nod = wave(beat*1.7);
+        const u = x+w*.36;
+        this.oval(u,y+h-4,5,8,'#483240');
+        this.oval(u+nod,y+h-14+nod*2,3.6,4.1,'#57353a');
+        this.path('#e0bc84',1.3,u+3,y+h-6,u+7,y+h-8,u+11-4*wave(beat*3),y+h-11);
+      }
+      c.restore();
+    });
+    if (name === 'palace') {
+      const neon = ['#49efff','#ff50bd','#9aff8c','#ffe876'];
+      for (const [i,x] of [606,634,650,677].entries()) {
+        const y = i===1 || i===2 ? 224 : 222;
+        const frame = Math.floor(t*6)+i*7;
+        const hue = neon[mod(i+Math.floor(frame/21),4)];
+        const flash = mod(frame,21) === 0;
+        this.box(x-5,y-3,10,7,'#1a1937');
+        for (let k=0;k<4;k++)
+          this.box(x-4+mod(frame+3*k,8),y-2+k,2,1,hue);
+        this.box(x-4+mod(frame,7),y+2,3,1,'#fff6db');
+        c.save();
+        c.globalCompositeOperation='screen';
+        c.globalAlpha *= flash ? 1 : .46+.25*wave(t*4+i);
+        this.glow(x,y,flash?18:13,hue+'d5');
+        this.glow(x,y+13,11,hue+'8a');
+        c.restore();
+      }
+    }
+    c.restore();
+  }
+
+  signal(x: number,y: number,seed: number, scale=1) {
+    this.c.save();
+    this.oval(x,y,2.25*scale,2.35*scale,'#37223a');
+    const power = ease((wave(this.time*1.47+seed*1.37)-.42)/.35);
+    this.c.globalAlpha *= power;
+    this.glow(x,y,17*scale,'#ff2316a8');
+    this.oval(x,y,2.1*scale,2.1*scale,'#ff2319');
+    this.oval(x,y,scale,scale,'#ffeed2');
+    this.c.restore();
+  }
+
   windows(img: HTMLImageElement, name: string, rooms: number[][], key: number, ratio: number) {
     const c = this.c,
       t = this.time,
@@ -1127,7 +1213,7 @@ export class Journey {
         this.glow(u + w * 0.5, v + h * 0.6, Math.max(w, h) * 0.88, '#ffbf5a1e');
         c.globalAlpha = alpha * light;
       }
-      if (name !== 'homes' && w >= 6 && i % 3 === 1) {
+      if (w >= 6 && h >= 9 && !tv) {
         c.save();
         c.beginPath(); c.rect(u,v,w,h); c.clip();
         const open = ease((10-Math.abs(mod(t+key+i*11,39)-19))/3);
@@ -1140,7 +1226,30 @@ export class Journey {
         }
         c.restore();
       }
-      if (w < 10 || crossing <= 0 || crossing >= 1 || hash(key + i) < 0.4) return;
+      if (h < 8 || tv) return;
+      if (crossing <= 0 || crossing >= 1) {
+        c.save();
+        c.beginPath(); c.rect(u,v,w,h); c.clip();
+        const motion = t * .93 + key + i*37;
+        const px = u+w*(.5+.16*Math.sin(motion*.37));
+        if (i % 3 === 0) {
+          const shade = v+h*.35;
+          this.path('#492a39',.32,u+w*.5,v,px,shade);
+          this.path('#823f37',0,px-h*.12,shade+h*.11,px,shade,px+h*.12,shade+h*.11);
+          this.glow(px,shade+h*.12,h*.3,'#ffda8363');
+        } else if (i%3 === 1) {
+          const tint = wave(motion*.82)>.5 ? '#62b4ff' : '#c58cfa';
+          this.box(u+w*.17,v+h*.63,w*.58,h*.23,'#322639');
+          this.box(u+w*.21,v+h*.66,w*.5,h*.15,tint+'b0');
+          this.glow(u+w*.47,v+h*.68,h*.55,tint+'58');
+        } else {
+          this.oval(px,v+h*.63,h*.105,h*.123,'#4b303dcc');
+          this.oval(px+h*.025,v+h*.98,h*.19,h*.28,'#402b3adb');
+          this.path('#533545',h*.045,px,v+h*.83,px+w*.23,v+h*(.7+.12*Math.sin(motion)));
+        }
+        c.restore();
+        return;
+      }
       c.save();
       c.beginPath();
       c.rect(u, v, w, h);
@@ -1277,7 +1386,7 @@ export class Journey {
       for(const u of [612,643,672]) this.glow(u,188,31,'#ef42fe60');
       c.restore();
     }
-    this.windows(img, name, rooms, key, img.width / plan.referenceWidth);
+    this.interiorLayer(name,img,rooms,key);
     // Evergreen swags follow the actual window frames, even when the
     // lights inside the room are switched off.
     if (this.holiday && name !== 'towers') {
@@ -2265,11 +2374,7 @@ export class Journey {
           h / 4,
           h * 0.978,
         );
-        this.oval(u, 742 - h * 0.98, 2.5, 3, '#342233');
-        c.globalAlpha = ease((wave(this.time * 1.28 + i * 4) - 0.29) / 0.42);
-        this.glow(u, 742 - h * 0.98, 16, '#ff2213ed');
-        this.oval(u, 742 - h * 0.98, 2.6, 2.6, '#ff2818');
-        c.globalAlpha = 1;
+        this.signal(u,742-h*.98,i*3);
       }
     // Mirror the same edge texels where adjoining meadow panels meet.
     const meadow =

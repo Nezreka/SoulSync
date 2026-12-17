@@ -225,12 +225,20 @@ if (holiday) seasons[holiday] = tiles;
 chimneys[holiday || 'normal'] = [];
 for (let k = 0; k < tiles; k++) {
   for (const [layer, variant] of (holiday ? [['world', holiday]] : [['water', 'night'], ['water', 'day'], ['world', 'night']])) {
-    const {url, vents} = await page.evaluate(({ scroll, w, layer, variant, T, holiday }) => {
+    const {url, vents, panels} = await page.evaluate(({ scroll, w, layer, variant, T, holiday }) => {
       const S = window.SS, j = window.J, c = j.c, plan = S.plan;
       const district = i => S.journey.district(i, holiday);
       const vents = [];
       j.person = () => {};
       j.homeLife = () => {};
+      const rooms = [];
+      delete j.interiorLayer;
+      delete j.signal;
+      if (!holiday && layer === 'world') {
+        j.interiorLayer = (...args) => rooms.push({matrix:c.getTransform(),args});
+        // Bake unlit mast tips. Clients pulse their own halos at the recorded positions.
+        j.signal = (x,y) => j.oval(x,y,2.5,2.6,'#37223a');
+      }
       j.chimney = (x, y, key, size = 1) => {
         const m = c.getTransform();
         const u = m.a*x + m.e;
@@ -300,8 +308,39 @@ for (let k = 0; k < tiles; k++) {
       }
       c.restore();
       globalThis.BAKE = null;
-      return {url: c.canvas.toDataURL('image/png'), vents};
+      const panels = [];
+      if (rooms.length) {
+        // Sparse half-resolution glass overlays keep the TV texture budget bounded.
+        // Architectural glass changes slowly. The storefronts run on a faster clock.
+        const glass = document.createElement('canvas');
+        glass.width = w/2;
+        glass.height = 540;
+        const ctx = glass.getContext('2d', {willReadFrequently:true});
+        const live = new S.journey.Journey(ctx,j.art,7);
+        for (const kind of ['rooms','shops']) {
+          if (kind==='shops' && scroll >= 4320) continue;
+          for (let n=0;n<8;n++) {
+            ctx.resetTransform();
+            ctx.clearRect(0,0,w/2,540);
+            live.time = kind==='rooms' ? n*5.75 : n*.44;
+            for (const {matrix:m,args} of rooms) {
+              ctx.save();
+              ctx.setTransform(m.a/2,0,0,m.d/2,m.e/2,m.f/2);
+              if (kind==='rooms') live.windows(args[1],args[0],args[2],args[3],args[1].width/plan.referenceWidth);
+              else live.interiorLayer(args[0],args[1],[],args[3]);
+              ctx.restore();
+            }
+            if (ctx.getImageData(0,0,w/2,540).data.some((a,i)=>i%4===3 && a))
+              panels.push({key:kind+'-'+scroll/w+'-'+n,url:glass.toDataURL()});
+          }
+        }
+      }
+      return {url: c.canvas.toDataURL('image/png'), vents, panels};
     }, { scroll: k * TILE, w: TILE, layer, variant, T: FROZEN, holiday });
+    for (const panel of panels) {
+      fs.writeFileSync(path.join(raw,panel.key+'.png'),Buffer.from(panel.url.split(',')[1],'base64'));
+      actors[panel.key]={ax:0,ay:0};
+    }
     chimneys[holiday || 'normal'].push(...vents);
     const name = `${layer}-${variant}-${String(k).padStart(2, '0')}.png`;
     fs.writeFileSync(path.join(raw, name), Buffer.from(url.split(',')[1], 'base64'));
