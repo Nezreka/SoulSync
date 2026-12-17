@@ -2594,6 +2594,7 @@ class MusicDatabase:
             self._wishlist_lib2_album_dates(cursor)
             self._purge_beatport_positional_matches(cursor)
             self._purge_fake_provider_ids(cursor)
+            self._purge_wishlist_artist_ids(cursor)
             self._add_holiday_overrides_table(cursor)
             # _recheck_wishlist_release_groups runs from the deferred passes
             # (core/library2/bootstrap.py): a boot runs no match-status update
@@ -2712,6 +2713,7 @@ class MusicDatabase:
         'wishlist_lib2_album_dates_v2': ('table', '_wishlist_lib2_album_dates_v2'),
         'beatport_positional_purged': ('table', '_beatport_positional_purged'),
         'fake_provider_ids_purged': ('table', '_fake_provider_ids_purged'),
+        'wishlist_artist_ids_purged': ('table', '_wishlist_artist_ids_purged'),
         'wishlist_release_groups_rechecked': ('table', '_wishlist_release_groups_rechecked'),
         'server_plays_v1':          ('table', 'server_plays'),
         'holiday_overrides_v1':     ('table', 'holiday_overrides'),
@@ -5573,6 +5575,40 @@ class MusicDatabase:
             logger.info("fake provider id purge: %s", counts)
         except Exception as e:
             logger.error(f"Error purging fake provider ids: {e}")
+
+    def _purge_wishlist_artist_ids(self, cursor):
+        """one-time: drop the 'wishlist' stand-in an album download from the
+        wishlist stored as its artist's provider id. nothing can be looked up
+        by it, and it kept the real id out (an id is only filled when empty)."""
+        try:
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = {r[0] for r in cursor.fetchall()}
+            if '_wishlist_artist_ids_purged' in tables:
+                return
+            fixed = 0
+            if 'lib2_artists' in tables:
+                cursor.execute(
+                    "SELECT id, spotify_id, musicbrainz_id, external_ids FROM lib2_artists "
+                    "WHERE spotify_id = 'wishlist' OR musicbrainz_id = 'wishlist' "
+                    "OR external_ids LIKE '%\"wishlist\"%'")
+                for row_id, spotify_id, musicbrainz_id, raw in cursor.fetchall():
+                    try:
+                        ids = json.loads(raw or '{}')
+                    except (TypeError, ValueError):
+                        ids = None
+                    if isinstance(ids, dict):
+                        raw = json.dumps({k: v for k, v in ids.items() if v != 'wishlist'})
+                    cursor.execute(
+                        "UPDATE lib2_artists SET spotify_id=?, musicbrainz_id=?, external_ids=? WHERE id=?",
+                        (None if spotify_id == 'wishlist' else spotify_id,
+                         None if musicbrainz_id == 'wishlist' else musicbrainz_id, raw, row_id))
+                    fixed += 1
+            cursor.execute("CREATE TABLE _wishlist_artist_ids_purged"
+                           " (applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+            self._record_migration(cursor, 'wishlist_artist_ids_purged')
+            logger.info("wishlist artist id purge: %s", fixed)
+        except Exception as e:
+            logger.error(f"Error purging wishlist artist ids: {e}")
 
     def _drop_retired_match_provenance_triggers(self, cursor):
         """Remove the trigger set that used to fill this table.
