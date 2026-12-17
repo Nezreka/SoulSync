@@ -352,7 +352,7 @@ def ramp_events(plan: dict, seed: int) -> dict:
 def plan_subset(checkout: Path) -> dict:
     art = checkout / 'webui' / 'static' / 'screensaver'
     plan = json.loads((art / 'journey.json').read_text())
-    keep = ('route', 'block', 'buffer', 'speed', 'lanes', 'railway', 'findPeriod', 'findStart', 'findDuration', 'coastOverlap', 'beaconPeriod', 'curioSizes', 'transitions', 'boatSizes', 'herd', 'lamps')
+    keep = ('route', 'block', 'buffer', 'speed', 'motion', 'lanes', 'railway', 'findPeriod', 'findStart', 'findDuration', 'coastOverlap', 'beaconPeriod', 'curioSizes', 'transitions', 'boatSizes', 'herd', 'lamps')
     sub = {k: plan[k] for k in keep}
     sub['find'] = plan['find']['city']
     sub['sizes'] = plan['sizes']

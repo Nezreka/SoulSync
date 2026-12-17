@@ -127,7 +127,12 @@ function procession(j: Journey, x: number, w: number, id: number, t: number) {
   const c = j.c;
   for (let i = 0; i < 9; i++) {
     const direction = i % 3 === 0 ? -1 : 1;
-    const pace = id === 3 ? plan.speed + (i % 2 ? 9 : 15) : i % 2 ? 36 : 46;
+    const pace =
+      id === 3
+        ? plan.speed + (i % 2 ? plan.motion.paradeSlow : plan.motion.paradeFast)
+        : i % 2
+          ? 36
+          : 46;
     const stride = t * pace + i * 907;
     const cycle = mod(stride, 8400);
     const u =

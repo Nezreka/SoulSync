@@ -105,13 +105,19 @@ export function hotelRoomLife(t: number, key: number, room: number, frame?: numb
     // Eight TV frames allow four complete on/off cycles. Other rooms hold
     // their state so even the last-to-first transition changes one pane.
     if (rank >= 4) return { light: rank < 8 ? 1 : 0, crossing: -1, arrival: false };
-    return roomActivity(mod(frame - 2 * rank, 8) * 5.75 + 1, 5 * 5.75, guest);
+    return roomActivity(
+      mod(frame - 2 * rank, 8) * plan.motion.roomStep + 1,
+      5 * plan.motion.roomStep,
+      guest,
+    );
   }
 
   // Even slots admit guests, odd slots turn lights off. Jitter each event
   // within its slot to vary the pauses without allowing overlapping fades.
-  const period = 140;
-  const event = (slot: number) => slot * 7 + 3 * hash(key + slot * 101);
+  const { roomMin, roomMax } = plan.motion;
+  const interval = (roomMax + roomMin) / 2;
+  const period = 20 * interval;
+  const event = (slot: number) => slot * interval + (interval - roomMin) * hash(key + slot * 101);
   const start = event(rank * 2);
   const stop = event(mod(rank * 2 + 13, 20));
   const phase = mod(t + period * hash(key + 17) - start, period);
@@ -3681,7 +3687,8 @@ export class Journey {
         if (this.weather === 'rain')
           this.wetReflection(x + 175, ['#ff639c', '#74ccff', '#ffb451'][mod(k, 3)]);
         const extent = mod(k, 18) === 3 ? 112 : 210;
-        const pace = plan.speed + 8 + hash(k + this.seed) * 10;
+        const pace =
+          plan.speed + plan.motion.walkMin + hash(k + this.seed) * plan.motion.walkSpread;
         const { offset, facing } = sidewalkMotion(this.time, k * 75, extent, pace);
         this.c.save();
         this.c.translate(x + 39 + offset, 0);
