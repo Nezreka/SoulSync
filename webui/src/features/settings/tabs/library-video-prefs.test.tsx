@@ -146,4 +146,185 @@ describe('Video pages and Monitor Specials', () => {
     expect(shell.showToast).not.toHaveBeenCalledWith('Preferences saved', 'success');
     button.remove();
   });
+
+  it('reverts Monitor Specials and toasts an error when the server returns 500 or 400', async () => {
+    section();
+    await act(() => videoDownloads.load());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 500,
+          json: () => Promise.resolve({}),
+        } as Response),
+      ),
+    );
+    fireEvent.click(el('video-monitor-specials'));
+    await waitFor(() =>
+      expect(shell.showToast).toHaveBeenCalledWith('Could not save Monitor Specials', 'error'),
+    );
+    expect(shell.showToast).not.toHaveBeenCalledWith('Specials monitored', 'success');
+    expect(el('video-monitor-specials').checked).toBe(false);
+    expect(videoDownloads.get().config?.monitor_specials).toBe(false);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 400,
+          json: () => Promise.resolve({ error: 'Specials policy rejected' }),
+        } as Response),
+      ),
+    );
+    fireEvent.click(el('video-monitor-specials'));
+    await waitFor(() =>
+      expect(shell.showToast).toHaveBeenCalledWith('Specials policy rejected', 'error'),
+    );
+    expect(el('video-monitor-specials').checked).toBe(false);
+  });
+
+  it('reverts Video pages preferences on HTTP 500, HTTP 400, and network failure', async () => {
+    section();
+    await act(() => videoPrefs.load());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 500,
+          json: () => Promise.resolve({}),
+        } as Response),
+      ),
+    );
+    fireEvent.change(el('video-watch-region'), { target: { value: 'DE' } });
+    await waitFor(() =>
+      expect(shell.showToast).toHaveBeenCalledWith('Could not save preferences', 'error'),
+    );
+    expect(shell.showToast).not.toHaveBeenCalledWith('Preferences saved', 'success');
+    expect(el('video-watch-region').value).toBe('JP');
+    expect(videoPrefs.get().region).toBe('JP');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 400,
+          json: () => Promise.resolve({ error: 'Invalid region' }),
+        } as Response),
+      ),
+    );
+    fireEvent.change(el('video-watch-region'), { target: { value: 'FR' } });
+    await waitFor(() => expect(shell.showToast).toHaveBeenCalledWith('Invalid region', 'error'));
+    expect(el('video-watch-region').value).toBe('JP');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('Network down'))),
+    );
+    fireEvent.click(el('video-billboard-autoplay'));
+    await waitFor(() => expect(shell.showToast).toHaveBeenCalledWith('Network down', 'error'));
+    expect(el('video-billboard-autoplay').checked).toBe(true);
+    expect(videoPrefs.get().autoplay).toBe(true);
+  });
+
+  it('reverts videoDownloads.change on HTTP 500, HTTP 400, and network failure', async () => {
+    answers['GET /api/video/downloads/config'] = {
+      redownload_failed: true,
+      movies_path: '/m',
+    };
+    await act(() => videoDownloads.load());
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 500,
+          json: () => Promise.resolve({}),
+        } as Response),
+      ),
+    );
+    await act(() => videoDownloads.change({ redownload_failed: false }));
+    expect(videoDownloads.get().config?.redownload_failed).toBe(true);
+    expect(shell.showToast).toHaveBeenCalledWith('Could not save video download settings', 'error');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 400,
+          json: () => Promise.resolve({ error: 'movies_additional_paths must be strings' }),
+        } as Response),
+      ),
+    );
+    await act(() => videoDownloads.change({ movies_path: '/bad' }));
+    expect(videoDownloads.get().config?.movies_path).toBe('/m');
+    expect(shell.showToast).toHaveBeenCalledWith(
+      'movies_additional_paths must be strings',
+      'error',
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('Server unreachable'))),
+    );
+    await act(() => videoDownloads.change({ redownload_failed: false }));
+    expect(videoDownloads.get().config?.redownload_failed).toBe(true);
+    expect(shell.showToast).toHaveBeenCalledWith('Server unreachable', 'error');
+  });
+
+  it('reverts videoDownloads.commit back to the last saved config when POST fails', async () => {
+    answers['GET /api/video/downloads/config'] = {
+      movies_path: '/m',
+      slow_min_kbps: 100,
+    };
+    await act(() => videoDownloads.load());
+    const initialLoads = videoDownloads.get().loads;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 400,
+          json: () => Promise.resolve({ error: 'Bad path list' }),
+        } as Response),
+      ),
+    );
+    act(() => videoDownloads.edit({ movies_path: '/rejected' }));
+    await act(() => videoDownloads.commit());
+    expect(videoDownloads.get().config?.movies_path).toBe('/m');
+    expect(videoDownloads.get().loads).toBe(initialLoads + 1);
+    expect(shell.showToast).toHaveBeenCalledWith('Bad path list', 'error');
+  });
+
+  it('toasts an error when the shared video Save Settings button gets HTTP 500', async () => {
+    section();
+    await act(() => videoDownloads.load());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 500,
+          json: () => Promise.resolve({}),
+        } as Response),
+      ),
+    );
+    const button = document.createElement('button');
+    button.id = 'save-settings';
+    document.body.append(button);
+    document.body.setAttribute('data-side', 'video');
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(shell.showToast).toHaveBeenCalledWith(
+        'Some video settings could not be saved',
+        'error',
+      ),
+    );
+    button.remove();
+  });
 });

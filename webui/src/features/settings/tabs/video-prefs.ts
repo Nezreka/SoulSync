@@ -13,6 +13,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { responseError } from './video-downloads';
 import { onVideoSave, videoShown } from './video-shown';
 
 export const CONFIG_URL = '/api/video/enrichment/config';
@@ -59,20 +60,17 @@ function createVideoPrefs() {
   }
 
   async function save(silent = false) {
-    try {
-      await fetch(CONFIG_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          billboard_autoplay: state.autoplay,
-          watch_region: state.region,
-          ...(state.libraryTitle != null ? { library_title: state.libraryTitle } : {}),
-        }),
-      });
-      if (!silent) toast('Preferences saved', 'success');
-    } catch {
-      // ignore
-    }
+    const r = await fetch(CONFIG_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        billboard_autoplay: state.autoplay,
+        watch_region: state.region,
+        ...(state.libraryTitle != null ? { library_title: state.libraryTitle } : {}),
+      }),
+    });
+    if (!r.ok) throw new Error(await responseError(r, 'Could not save preferences'));
+    if (!silent) toast('Preferences saved', 'success');
   }
 
   return {
@@ -85,9 +83,22 @@ function createVideoPrefs() {
     get: () => state,
     load,
     save,
-    change: (next: Partial<State>) => {
+    change: async (next: Partial<State>) => {
+      const before = state;
       set(next);
-      return save();
+      try {
+        await save();
+      } catch (err) {
+        const reverted: Partial<State> = {};
+        for (const key of Object.keys(next) as Array<keyof State>) {
+          (reverted as Record<string, unknown>)[key] = before[key];
+        }
+        set(reverted);
+        toast(
+          err instanceof Error && err.message ? err.message : 'Could not save preferences',
+          'error',
+        );
+      }
     },
     /** for tests */
     reset: () => {

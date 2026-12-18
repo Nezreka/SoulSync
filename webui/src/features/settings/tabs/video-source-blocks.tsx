@@ -68,9 +68,9 @@ export function VideoSeedingGoals() {
   const [note, setNote] = useState<string | null>(null);
   const rules = (config?.seed_overrides || {}) as Rules;
   // one hook each: a hook's ref follows one element
-  const saveRatio = useCommit<HTMLInputElement>(() => void videoDownloads.save());
-  const saveHours = useCommit<HTMLInputElement>(() => void videoDownloads.save());
-  const saveRules = useCommit<HTMLDivElement>(() => void videoDownloads.save());
+  const saveRatio = useCommit<HTMLInputElement>(() => void videoDownloads.commit());
+  const saveHours = useCommit<HTMLInputElement>(() => void videoDownloads.commit());
+  const saveRules = useCommit<HTMLDivElement>(() => void videoDownloads.commit());
 
   /** settings.js loadSeedIndexers: Prowlarr's torrent indexers */
   async function loadIndexers() {

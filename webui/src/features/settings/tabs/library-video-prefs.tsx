@@ -10,7 +10,7 @@
 
 import { Card, Row, Select, Switch } from '../ui';
 import s from '../ui/settings.module.css';
-import { DOWNLOADS_URL, useVideoDownloads, videoDownloads } from './video-downloads';
+import { DOWNLOADS_URL, responseError, useVideoDownloads, videoDownloads } from './video-downloads';
 import { useVideoPrefs, videoPrefs } from './video-prefs';
 
 export const REGIONS: Array<[string, string]> = [
@@ -39,16 +39,27 @@ const toast = (message: string, type: string) => window.showToast?.(message, typ
 
 /** saveMonitorSpecials: the one key, alone */
 async function saveSpecials(on: boolean) {
+  const before = videoDownloads.get().config;
+  const hadBefore =
+    before != null && Object.prototype.hasOwnProperty.call(before, 'monitor_specials');
+  const prevValue = before?.monitor_specials;
   videoDownloads.edit({ monitor_specials: on });
   try {
-    await fetch(DOWNLOADS_URL, {
+    const r = await fetch(DOWNLOADS_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ monitor_specials: on }),
     });
+    if (!r.ok) throw new Error(await responseError(r, 'Could not save Monitor Specials'));
+    videoDownloads.recordSaved({ monitor_specials: on });
     toast(on ? 'Specials monitored' : 'Specials unmonitored', 'success');
-  } catch {
-    toast('Could not save Monitor Specials', 'error');
+  } catch (err) {
+    if (videoDownloads.get().config)
+      videoDownloads.edit({ monitor_specials: hadBefore ? prevValue : undefined });
+    toast(
+      err instanceof Error && err.message ? err.message : 'Could not save Monitor Specials',
+      'error',
+    );
   }
 }
 

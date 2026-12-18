@@ -90,7 +90,7 @@ function VideoPath({
 }) {
   const { config } = useVideoDownloads();
   const [locked, setLocked] = useState(true);
-  const commit = useCommit<HTMLInputElement>(() => void videoDownloads.save());
+  const commit = useCommit<HTMLInputElement>(() => void videoDownloads.commit());
   if (openRef)
     openRef.current = () => {
       setLocked(false);
@@ -118,7 +118,7 @@ function ExtraPaths({ kind }: { kind: 'movies' | 'tv' | 'home' }) {
   const { config, loads } = useVideoDownloads();
   const key = kind === 'home' ? 'home_paths' : `${kind}_additional_paths`;
   const rows = (config?.[key] as string[] | undefined) || [];
-  const commitAll = useCommit<HTMLDivElement>(() => void videoDownloads.save());
+  const commitAll = useCommit<HTMLDivElement>(() => void videoDownloads.commit());
   return (
     <FolderRows
       id={`video-${kind}-additional-paths`}

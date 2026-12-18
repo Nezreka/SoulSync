@@ -342,8 +342,8 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
  *  the limit, for half an hour straight goes to the next release. 0 = off */
 function SlowDownloadRows() {
   const { config } = useVideoDownloads();
-  const saveFloor = useCommit<HTMLInputElement>(() => void videoDownloads.save());
-  const saveEta = useCommit<HTMLInputElement>(() => void videoDownloads.save());
+  const saveFloor = useCommit<HTMLInputElement>(() => void videoDownloads.commit());
+  const saveEta = useCommit<HTMLInputElement>(() => void videoDownloads.commit());
   const text = (v: unknown) => (typeof v === 'number' || typeof v === 'string' ? String(v) : '0');
   return (
     <>

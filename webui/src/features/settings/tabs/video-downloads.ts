@@ -63,8 +63,22 @@ export function downloadsBody(c: DownloadsConfig) {
   return body;
 }
 
+const toast = (message: string, type: string) =>
+  (window as Window & { showToast?: (m: string, t: string) => void }).showToast?.(message, type);
+
+export async function responseError(r: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await r.json()) as { error?: unknown } | null;
+    if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim();
+  } catch {
+    // response body was not JSON
+  }
+  return fallback;
+}
+
 function createVideoDownloads() {
   let state: State = { config: null, status: 'idle', loads: 0 };
+  let lastSaved: DownloadsConfig | null = null;
   let loading: Promise<boolean> | null = null;
   const listeners = new Set<() => void>();
   const set = (next: Partial<State>) => {
@@ -87,6 +101,7 @@ function createVideoDownloads() {
         const config = { ...d };
         for (const k of ['movies_additional_paths', 'tv_additional_paths'])
           if (!Array.isArray(config[k])) config[k] = [];
+        lastSaved = { ...config };
         set({ config, status: 'loaded', loads: state.loads + 1 });
         return true;
       } catch {
@@ -101,19 +116,29 @@ function createVideoDownloads() {
 
   async function save(silent = true): Promise<void> {
     if (!state.config) return;
+    const snapshot = { ...state.config };
+    const r = await fetch(DOWNLOADS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(downloadsBody(snapshot)),
+    });
+    if (!r.ok) throw new Error(await responseError(r, 'Could not save video download settings'));
+    lastSaved = snapshot;
+    if (!silent) toast('Download folders saved', 'success');
+  }
+
+  async function commit(): Promise<void> {
+    if (!state.config) return;
     try {
-      await fetch(DOWNLOADS_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(downloadsBody(state.config)),
-      });
-      if (!silent)
-        (window as Window & { showToast?: (m: string, t: string) => void }).showToast?.(
-          'Download folders saved',
-          'success',
-        );
-    } catch {
-      // ignore
+      await save();
+    } catch (err) {
+      if (lastSaved) set({ config: { ...lastSaved }, loads: state.loads + 1 });
+      toast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save video download settings',
+        'error',
+      );
     }
   }
 
@@ -127,19 +152,43 @@ function createVideoDownloads() {
     get: () => state,
     load,
     save,
+    commit,
+    /** keep the saved baseline in sync after a standalone single-key save */
+    recordSaved: (values: DownloadsConfig) => {
+      if (lastSaved) lastSaved = { ...lastSaved, ...values };
+    },
     /** some keys changed, without saving (a field still being typed in) */
     edit: (values: DownloadsConfig) => {
       if (state.config) set({ config: { ...state.config, ...values } });
     },
     /** some keys changed, and the whole config saved */
-    change: (values: DownloadsConfig) => {
-      if (!state.config) return Promise.resolve();
-      set({ config: { ...state.config, ...values } });
-      return save();
+    change: async (values: DownloadsConfig) => {
+      if (!state.config) return;
+      const before = state.config;
+      set({ config: { ...before, ...values } });
+      try {
+        await save();
+      } catch (err) {
+        if (state.config) {
+          const reverted = { ...state.config };
+          for (const key of Object.keys(values)) {
+            if (Object.prototype.hasOwnProperty.call(before, key)) reverted[key] = before[key];
+            else delete reverted[key];
+          }
+          set({ config: reverted });
+        }
+        toast(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not save video download settings',
+          'error',
+        );
+      }
     },
     /** for tests */
     reset: () => {
       state = { config: null, status: 'idle', loads: 0 };
+      lastSaved = null;
       loading = null;
     },
   };
