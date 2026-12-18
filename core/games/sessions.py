@@ -697,6 +697,15 @@ class GamesSessionManager:
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
 
+        roster = None
+        if core_id == "xenia_edge" and self._allow_native_host:
+            from core.games.xenia_profiles import for_launch
+
+            try:
+                roster = for_launch(self, staging_dir, game_id, host_profile_id)
+            except Exception:
+                logger.exception("Automatic Xbox sign-in unavailable, using original title settings")
+
         session_id = uuid.uuid4().hex
         host = spawn_emu_host(
             session_id=session_id,
@@ -714,6 +723,7 @@ class GamesSessionManager:
             bitrate_kbps=self.settings.stream_bitrate_kbps,
             high_quality=self.settings.high_quality_stream,
             core_options=options,
+            roster=roster,
         )
 
         # Instant Resume (§6 + §7): check core version tag before loading state!
@@ -1360,7 +1370,8 @@ class GamesSessionManager:
         host = self.get_host(session_id)
         if not local and host and host.is_native and not host.player_rtc:
             raise ValueError("Update the game host to support remote controllers.")
-        chosen = slot
+        roster = host.roster if host else None
+        chosen = roster.choose(0 if local else profile_id, slots, slot, max_players) if roster else slot
         if chosen is None:
             for candidate in range(2, max_players + 1):
                 if str(candidate) not in slots:
@@ -1392,6 +1403,8 @@ class GamesSessionManager:
                 (json.dumps(slots), ra_active, session_id),
             )
             conn.commit()
+        if roster and not local:
+            roster.remember(profile_id)
         return {"slot": chosen, "session": self.get_session(session_id)}
 
     @_controller_change

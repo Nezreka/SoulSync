@@ -309,3 +309,24 @@ def test_watch_rtc_separate_signaling_and_permissions(tmp_path, library, monkeyp
         assert calls[-1][1]["action"] == "close"
     finally:
         lib.sessions.end_session(sid)
+
+
+def test_prepared_coop_seats_survive_disconnects(tmp_path, library):
+    from core.games.xenia_profiles import prepare
+
+    lib, game = _boot_ready_library(tmp_path, library)
+    lib.db.upsert_metadata(game["id"], {"max_players_offline": 4, "coop": 1})
+    sid = lib.sessions.start_session(game["id"], host_profile_id=1)["session"]["id"]
+    host = lib.sessions.get_host(sid)
+    host.roster = prepare(tmp_path, "4D530A81", "Dad", {3: "Kids", 7: "Sibling"}, 4)
+    join = lib.sessions.join_coop_slot
+    try:
+        assert join(sid, profile_id=7)["slot"] == 3
+        assert join(sid, profile_id=3)["slot"] == 2
+        lib.sessions.leave_coop_slot(sid, slot=2, actor_profile_id=3)
+        with pytest.raises(ValueError, match="reserved"):
+            join(sid, profile_id=8, slot=2)
+        assert join(sid, profile_id=8)["slot"] == 4
+        assert join(sid, profile_id=3)["slot"] == 2
+    finally:
+        lib.sessions.end_session(sid)

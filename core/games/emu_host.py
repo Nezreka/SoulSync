@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.games.xenia_profiles import Roster
 from utils.logging_config import get_logger
 
 logger = get_logger("games_emu_host")
@@ -130,6 +131,7 @@ class EmuHostHandle:
     hls_dir: Path | None = None
     watch_rtc: bool = False
     player_rtc: bool = False
+    roster: Roster | None = None
     native_proc: subprocess.Popen | None = field(default=None, repr=False)
     # why this session isn't on the native host, in words for the play page
     # ("" when it is): no host on this server, no core file, or the host's
@@ -726,6 +728,7 @@ def spawn_emu_host(
     bitrate_kbps: int | None = None,
     high_quality: bool = False,
     core_options: dict[str, str] | None = None,
+    roster: Roster | None = None,
 ) -> EmuHostHandle:
     """Spawn a per-session native emu-host binary when available, else control simulator."""
     proc: subprocess.Popen | None = None
@@ -746,7 +749,9 @@ def spawn_emu_host(
             work_dir = binary.resolve().parent
             if core_id == "xenia_edge" and system_dir:
                 xenia_dir = Path(system_dir).resolve() / "Xenia-Edge"
-                if (xenia_dir / "config").is_dir():
+                if roster is not None:
+                    work_dir = roster.directory.resolve()
+                elif (xenia_dir / "config").is_dir():
                     work_dir = xenia_dir
             # every path whole: the host normally runs from its own folder (its DLLs sit
             # beside it), where a relative one points nowhere. the PS2 core
@@ -847,6 +852,7 @@ def spawn_emu_host(
         native_proc=proc,
         watch_rtc=bool(caps.get("watch_rtc")),
         player_rtc=bool(caps.get("player_rtc")),
+        roster=roster if proc is not None else None,
         unavailable_reason=reason if proc is None else "",
         _stderr_tail=tail,
     )
