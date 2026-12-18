@@ -3668,6 +3668,34 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.video_show_banner",
+   "marks": {
+    "_soulsync_access": [
+     "perm",
+     [
+      "movies.access",
+      "tv.access"
+     ]
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/banner/show/<int:show_id>": [
+      "perm",
+      [
+       "movies.access",
+       "tv.access"
+      ]
+     ]
+    },
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/banner/show/<int:show_id>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.video_bulk_start",
    "marks": {
     "_soulsync_access": [

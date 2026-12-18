@@ -1,7 +1,8 @@
 """the picture a movie or episode card shows, by the card's shape (#2819).
 
-a wide card wants a landscape picture: an episode's own still, else its
-show's backdrop; a movie's backdrop. a poster card wants the poster: the
+a wide card wants a landscape picture: for an episode, its show's banner
+(the backdrop with the title logo on it, api/video/poster.py), else its own
+still; a movie's backdrop. a poster card wants the poster: the
 season's for an episode, else the show's. the server picks, so the web
 player, the app and the roku all draw the same thing and only choose by
 shape: ``landscape_url`` for a wide card, ``poster_url`` for a tall one.
@@ -28,6 +29,10 @@ def backdrop(kind: str, item_id: Any) -> str:
     return f"/api/video/backdrop/{kind}/{int(item_id)}?w={BACKDROP_W}"
 
 
+def banner(show_id: Any) -> str:
+    return f"/api/video/banner/show/{int(show_id)}?w={BACKDROP_W}"
+
+
 def poster(kind: str, item_id: Any) -> str:
     return f"/api/video/poster/{kind}/{int(item_id)}?w={POSTER_W}"
 
@@ -35,7 +40,9 @@ def poster(kind: str, item_id: Any) -> str:
 def episode_art(episode_id: Any, show_id: Any, season_id: Any, has_still: Any,
                 has_backdrop: Any, has_season_poster: Any, has_poster: Any = True) -> Dict[str, Optional[str]]:
     """the fields for one episode, from what its rows say they have"""
-    landscape = still(episode_id) if has_still else backdrop("show", show_id) if has_backdrop else None
+    # the show's banner, not the episode's still: a row of episodes reads as
+    # the shows they're from, like plex and the streaming apps
+    landscape = banner(show_id) if has_backdrop else still(episode_id) if has_still else None
     tall = (poster("season", season_id) if has_season_poster and season_id
             else poster("show", show_id) if has_poster else None)
     return {"landscape_url": landscape, "poster_url": tall,
@@ -111,4 +118,4 @@ def attach(rows: list, video_db: Any) -> list:
     return rows
 
 
-__all__ = ["attach", "lookup", "episode_art", "movie_art", "still", "backdrop", "poster"]
+__all__ = ["attach", "lookup", "episode_art", "movie_art", "still", "backdrop", "banner", "poster"]

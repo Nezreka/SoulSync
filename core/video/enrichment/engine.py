@@ -742,6 +742,21 @@ class VideoEnrichmentEngine:
                 return None
         return hit or None
 
+    def clean_backdrop(self, kind, tmdb_id) -> str | None:
+        """TMDB's best backdrop with no words in it: its url, "" when TMDB has
+        none, None when TMDB can't say (off, no id, a failed call): the caller
+        keeps "" and asks again on None"""
+        if not tmdb_id:
+            return None
+        w = self.workers.get("tmdb")
+        if not w or not getattr(w, "enabled", False) or not hasattr(w.client, "clean_backdrop"):
+            return None
+        try:
+            return w.client.clean_backdrop(kind, int(tmdb_id)) or ""
+        except Exception:   # noqa: BLE001 - asked again next time
+            logger.debug("clean backdrop lookup failed (%s %s)", kind, tmdb_id, exc_info=True)
+            return None
+
     def title_logo(self, kind, tmdb_id) -> str | None:
         """A title's logo/wordmark art for the Discover hero — day-cached
         ('' = cached miss so a logo-less title doesn't re-fetch every load)."""

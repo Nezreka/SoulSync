@@ -173,6 +173,19 @@ def parse_title_identity(kind, d):
     return out
 
 
+def pick_clean_backdrop(backdrops):
+    """the file_path of the best backdrop with no language (no words in it):
+    best rated, then most voted, then widest. None when there's none"""
+    clean = [b for b in backdrops or []
+             if not b.get("iso_639_1") and b.get("file_path")
+             and (b.get("width") or 0) >= 1280 and (b.get("aspect_ratio") or 1.78) >= 1.6]
+    if not clean:
+        return None
+    clean.sort(key=lambda b: (-(b.get("vote_average") or 0), -(b.get("vote_count") or 0),
+                              -(b.get("width") or 0)))
+    return clean[0]["file_path"]
+
+
 class TMDBClient:
     BASE = "https://api.themoviedb.org/3"
     IMG = "https://image.tmdb.org/t/p/original"
@@ -515,6 +528,22 @@ class TMDBClient:
         r.raise_for_status()
         logo = self._pick_logo((r.json() or {}).get("logos") or [])
         return (self.LOGO + logo) if logo else None
+
+    def clean_backdrop(self, kind, tmdb_id):
+        """the best backdrop with no words in it (TMDB marks those with no
+        language) for a movie/show, or None. the episode cards draw the title
+        logo on it, so a backdrop with the title printed in already would
+        show it twice. one light /images call"""
+        if not self.api_key or tmdb_id is None:
+            return None
+        import requests
+        path = ("/movie/" if kind == "movie" else "/tv/") + str(tmdb_id) + "/images"
+        r = requests.get(self.BASE + path,
+                         params={"api_key": self.api_key, "include_image_language": "null"},
+                         timeout=15)
+        r.raise_for_status()
+        best = pick_clean_backdrop((r.json() or {}).get("backdrops") or [])
+        return (self.IMG + best) if best else None
 
     def _fill_collection(self, out):
         """Second call: pull the films of a movie collection (franchise)."""

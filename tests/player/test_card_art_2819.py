@@ -1,5 +1,6 @@
 """#2819: the server picks a card's picture by its shape. a wide card gets the
-episode's own still (else its show's backdrop) or the movie's backdrop; a tall
+show's banner (its backdrop with the title logo on, else the episode's own
+still) or the movie's backdrop; a tall
 card the season's poster (else the show's). the catalog, the continue rail and
 the dashboard's resume row all hand the same fields to every client."""
 
@@ -18,16 +19,23 @@ def _art(conn, **ids):  # noqa: F811
     return card_art.lookup(conn, ids.get("movies", ()), ids.get("episodes", ()))
 
 
-def test_an_episode_with_a_still_shows_its_still(conn):  # noqa: F811
+def test_an_episode_shows_its_shows_banner_wide(conn):  # noqa: F811
     conn.execute("UPDATE episodes SET still_url='/still.jpg' WHERE id=1000")
     conn.execute("UPDATE shows SET backdrop_url='/b.jpg', poster_url='/p.jpg' WHERE id=10")
     got = _art(conn, episodes=[1000, 1001])
-    assert got[("episode", "1000")]["landscape_url"] == "/api/video/poster/episode/1000?w=500"
+    # the show's banner even when the episode has a still: the row reads as shows
+    assert got[("episode", "1000")]["landscape_url"] == "/api/video/banner/show/10?w=780"
     assert got[("episode", "1000")]["still_url"] == "/api/video/poster/episode/1000?w=500"
-    # no still: the show's backdrop, never the poster in a wide card
-    assert got[("episode", "1001")]["landscape_url"] == "/api/video/backdrop/show/10?w=780"
+    assert got[("episode", "1001")]["landscape_url"] == "/api/video/banner/show/10?w=780"
     assert got[("episode", "1001")]["still_url"] is None
     assert got[("episode", "1001")]["poster_url"] == "/api/video/poster/show/10?w=342"
+
+
+def test_a_show_with_no_backdrop_falls_back_to_the_still(conn):  # noqa: F811
+    conn.execute("UPDATE episodes SET still_url='/still.jpg' WHERE id=1000")
+    conn.execute("UPDATE shows SET backdrop_url='' WHERE id=10")
+    got = _art(conn, episodes=[1000])
+    assert got[("episode", "1000")]["landscape_url"] == "/api/video/poster/episode/1000?w=500"
 
 
 def test_an_episode_with_nothing_wide_says_so(conn):  # noqa: F811
@@ -71,7 +79,9 @@ def test_attach_fills_progress_rows_and_leaves_the_rest(conn):  # noqa: F811
             {"item_type": "youtube", "item_id": "abc"},
             {"item_type": "episode", "item_id": "999999"}]
     card_art.attach(rows, db)
-    assert rows[0]["landscape_url"] == "/api/video/poster/episode/1000?w=500"
+    assert rows[0]["still_url"] == "/api/video/poster/episode/1000?w=500"
+    assert rows[0]["landscape_url"] in ("/api/video/banner/show/10?w=780",
+                                        "/api/video/poster/episode/1000?w=500")
     assert "landscape_url" not in rows[1] and "landscape_url" not in rows[2]
     assert db.closed == 1
 
@@ -88,8 +98,9 @@ def test_recent_episodes_carry_the_card_fields(conn):  # noqa: F811
     conn.execute("UPDATE episodes SET still_url='/still.jpg' WHERE id=1001")
     conn.execute("UPDATE shows SET backdrop_url='/b.jpg' WHERE id=10")
     rows = {e["id"]: e for e in catalog.recent_episodes(conn)}
-    assert rows[1001]["landscape_url"] == "/api/video/poster/episode/1001?w=500"
-    assert rows[1000]["landscape_url"] == "/api/video/backdrop/show/10?w=780"
+    assert rows[1001]["landscape_url"] == "/api/video/banner/show/10?w=780"
+    assert rows[1000]["landscape_url"] == "/api/video/banner/show/10?w=780"
+    assert rows[1001]["still_url"] == "/api/video/poster/episode/1001?w=500"
 
 
 def test_a_show_sample_says_which_episodes_have_a_still(conn):  # noqa: F811

@@ -410,6 +410,9 @@ _COLUMN_MIGRATIONS = [
     ("episodes", "added_at", "TEXT"),   # server add-date, so a show ranks "recently added" on a new episode
     ("movies", "logo_url", "TEXT"),
     ("shows", "logo_url", "TEXT"),
+    # the backdrop the episode-card banner is drawn on: one with no title
+    # printed in it (core/player/banner.py). "none:<epoch>" = looked, none found
+    ("shows", "banner_backdrop_url", "TEXT"),
     ("shows", "episodes_synced", "INTEGER NOT NULL DEFAULT 0"),
     ("movies", "imdb_rating", "REAL"), ("movies", "rt_rating", "INTEGER"),
     ("movies", "metacritic", "INTEGER"),
