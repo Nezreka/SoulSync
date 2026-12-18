@@ -22,12 +22,41 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <deque>
 #include <type_traits>
 
 namespace soulsync {
+
+// Cores produce a frame's worth of sound at once. Space the 10 ms Opus
+// packets by their RTP clock, not by callback arrival. Never prime a buffer:
+// the first packet (also after a gap) is due immediately.
+class OpusPacer {
+public:
+    using Clock = std::chrono::steady_clock;
+    using Time = Clock::time_point;
+
+    Time schedule(uint32_t stamp, Time now) {
+        using namespace std::chrono;
+        if (!started_ || stamp - last_ != 480u || now > due_ + milliseconds(30)) {
+            due_ = now;
+        } else {
+            // Keep the original cadence across small late wakes. Compress
+            // catch-up bursts rather than growing a second jitter buffer.
+            due_ = std::min(due_ + milliseconds(10), now + milliseconds(20));
+        }
+        started_ = true;
+        last_ = stamp;
+        return due_;
+    }
+
+private:
+    bool started_ = false;
+    uint32_t last_ = 0;
+    Time due_{};
+};
 
 // the encoder's buffer for one frame at this bitrate (bits): a keyframe can't
 // be ten frames' worth, and the stream never queues behind one
