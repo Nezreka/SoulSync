@@ -483,12 +483,13 @@ public:
         });
 
         // A watch peer never receives an input or rate-control callback.
-        if (input_handler_) pc_->onDataChannel([this](std::shared_ptr<rtc::DataChannel> dc) {
+        if (input_handler_) pc_->onDataChannel([this, owner = std::weak_ptr<rtc::PeerConnection>(pc_)](std::shared_ptr<rtc::DataChannel> dc) {
             {
                 std::lock_guard<std::mutex> dlk(mu_);
+                if (!pc_ || owner.lock() != pc_) return;
                 input_dc_ = dc;
             }
-            dc->onMessage([this](auto data) {
+            dc->onMessage([this, source = std::weak_ptr<rtc::DataChannel>(dc)](auto data) {
                 if (!std::holds_alternative<std::string>(data)) return;
                 const auto &msg = std::get<std::string>(data);
                 try {
@@ -517,6 +518,7 @@ public:
                     InputHandler cb;
                     {
                         std::lock_guard<std::mutex> hlk(mu_);
+                        if (!input_dc_ || source.lock() != input_dc_) return;
                         cb = input_handler_;
                     }
                     if (cb) cb(slot, buttons, axes, seq, epoch);
@@ -945,13 +947,42 @@ class GamePeers : public WebRtcBridge {
         std::atomic<int64_t> until{0};
     };
     std::array<Viewer, 8> viewers_;
+    // The original bridge stays with the host. P1's guest and P2-P4
+    // each have a separate connection, assigned by the server.
+    std::array<WebRtcBridge, 4> players_;
+    std::array<std::atomic<int>, 4> owners_{};
     static int64_t now() {
         return std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 public:
+    WebRtcBridge *player(int slot, int profile) {
+        if (slot == 0) return this;
+        if (slot < 1 || slot > 4 || profile <= 0 || owners_[slot-1].load() != profile) return nullptr;
+        return &players_[slot-1];
+    }
+    void assign(int slot, int profile) {
+        owners_[slot-1].store(0);
+        players_[slot-1].close();
+        owners_[slot-1].store(profile);
+    }
+    void set_player_handler(int slot, InputHandler fn) {
+        players_[slot-1].set_input_handler(std::move(fn));
+    }
+    bool player_connected(int slot) const { return players_[slot-1].connected(); }
+    void send_frame_ack(int slot, uint64_t seq, uint32_t ts) {
+        if (slot < 1 || slot > 4) return;
+        if (owners_[slot-1].load()) players_[slot-1].send_frame_ack(slot, seq, ts);
+        else WebRtcBridge::send_frame_ack(slot, seq, ts);
+    }
+    void send_rumble(int slot, float strong, float weak) {
+        if (slot < 1 || slot > 4) return;
+        if (owners_[slot-1].load()) players_[slot-1].send_rumble(slot, strong, weak);
+        else WebRtcBridge::send_rumble(slot, strong, weak);
+    }
     void set_keyframe_handler(std::function<void()> fn) {
         WebRtcBridge::set_keyframe_handler(fn);
+        for (auto &p : players_) p.set_keyframe_handler(fn);
         for (auto &v : viewers_) v.bridge.set_keyframe_handler(fn);
     }
     json watch(const json &req) {
@@ -990,15 +1021,20 @@ public:
     }
     void send_h264(const uint8_t *data, size_t size, uint32_t pts) {
         WebRtcBridge::send_h264(data, size, pts);
+        for (size_t i = 0; i < players_.size(); ++i)
+            if (owners_[i].load()) players_[i].send_h264(data, size, pts);
         const auto t = now();
         for (auto &v : viewers_) if (v.until.load() > t) v.bridge.send_h264(data, size, pts);
     }
     void send_opus(const uint8_t *data, size_t size, uint32_t pts) {
         WebRtcBridge::send_opus(data, size, pts);
+        for (size_t i = 0; i < players_.size(); ++i)
+            if (owners_[i].load()) players_[i].send_opus(data, size, pts);
         const auto t = now();
         for (auto &v : viewers_) if (v.until.load() > t) v.bridge.send_opus(data, size, pts);
     }
     void close() {
+        for (auto &p : players_) p.close();
         for (auto &v : viewers_) {
             v.until = 0;
             v.bridge.close();
@@ -1955,8 +1991,14 @@ public:
         webrtc_.set_input_handler([this](int slot, uint32_t buttons,
                                          const std::array<int16_t, 4> &axes,
                                          uint64_t seq, uint64_t epoch) {
-            apply_input(slot, buttons, axes, seq, epoch);
+            apply_input(slot, buttons, axes, seq, epoch, 0);
         });
+        for (int seat = 1; seat <= 4; ++seat) {
+            webrtc_.set_player_handler(seat, [this, seat](int slot, uint32_t buttons,
+                    const std::array<int16_t, 4> &axes, uint64_t seq, uint64_t epoch) {
+                if (slot == seat) apply_input(slot, buttons, axes, seq, epoch, seat);
+            });
+        }
         webrtc_.set_keyframe_handler([this]() { media_.request_keyframe(); });
         webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps) {
             on_net_report(loss_pct, rtt_ms, recv_kbps);
@@ -2073,9 +2115,22 @@ public:
     }
 
     bool apply_input(int slot, uint32_t buttons, const std::array<int16_t, 4> &axes,
-                     uint64_t seq, uint64_t epoch) {
+                     uint64_t seq, uint64_t epoch, int source = -1) {
         std::lock_guard<std::mutex> lk(input_mu_);
         if (slot < 1 || slot > 4) return false;
+        if (source == 0 && slot == 1 && remote_[0]) {
+            const auto now = std::chrono::steady_clock::now();
+            const bool moved = std::any_of(axes.begin(), axes.end(), [](int a) { return std::abs(a) > 16384; });
+            if (!moved || !axis_since_.time_since_epoch().count()) axis_since_ = now;
+            if (buttons || (moved && now - axis_since_ > std::chrono::milliseconds(120))) {
+                reclaim_.store(true);
+                slots_[0].buttons_mask = 0;
+                slots_[0].axes = {};
+            }
+            return false;
+        }
+        if (source >= 0 && ((source != 0) != remote_[slot-1] || (slot == 1 && reclaim_.load())))
+            return false;
         if (epoch != handoff_epoch_.load()) {
             dropped_stale_epoch_++;
             return false;
@@ -2092,8 +2147,12 @@ public:
         return true;
     }
 
-    void advance_handoff_epoch(uint64_t explicit_epoch = 0) {
+    void advance_handoff_epoch(uint64_t explicit_epoch = 0, int guest = 0) {
+        webrtc_.assign(1, guest);
         std::lock_guard<std::mutex> lk(input_mu_);
+        remote_[0] = guest > 0;
+        axis_since_ = {};
+        reclaim_.store(false);
         uint64_t next = (explicit_epoch > handoff_epoch_.load())
                             ? explicit_epoch
                             : (handoff_epoch_.load() + 1);
@@ -2125,8 +2184,12 @@ public:
         if (watchers > 0) release_hold();
     }
 
-    void set_slot_bound(int slot, bool bound) {
+    void set_slot_bound(int slot, bool bound, int profile = 0) {
+        if (slot < 2 || slot > 4) return;
+        webrtc_.assign(slot, bound ? profile : 0);
         std::lock_guard<std::mutex> lk(input_mu_);
+        remote_[slot-1] = bound && profile > 0;
+        slots_[slot-1].last_seq = 0;
         if (slot >= 1 && slot <= 4) {
             slots_[slot - 1].bound = bound;
             if (!bound) {
@@ -2236,13 +2299,21 @@ public:
         return on_emu<json>([this]() -> json { return {{"ok", true}, {"options", options_.describe()}}; });
     }
 
-    json webrtc_offer_rpc(const std::string &sdp, const std::string &type,
-                          const json &ice_servers, bool audio_sync = true, bool native_sync = false) {
-        return webrtc_.handle_offer(sdp, type, ice_servers, audio_sync, native_sync);
+    json player_rpc(const json &req) {
+        const int slot = req.value("peer_slot", 0);
+        auto *peer = webrtc_.player(slot, req.value("peer_profile", 0));
+        if (!peer) return {{"ok", false}, {"error", "Controller slot is no longer assigned"}};
+        if (req.value("cmd", "") == "webrtc_ice")
+            return peer->add_ice_candidate(req.value("candidate", ""), req.value("mid", ""));
+        return peer->handle_offer(req.value("sdp", ""), req.value("type", "offer"),
+                                  req.value("ice_servers", json::array()),
+                                  req.value("audio_sync", true), req.value("native_sync", false));
     }
-
-    json webrtc_ice_rpc(const std::string &candidate, const std::string &mid) {
-        return webrtc_.add_ice_candidate(candidate, mid);
+    json player_status() const {
+        auto connected = json::array();
+        for (int i = 1; i <= 4; ++i) if (webrtc_.player_connected(i)) connected.push_back(i);
+        return {{"ok", true}, {"connected", connected}, {"reclaim", reclaim_.load()},
+                {"epoch", handoff_epoch_.load()}};
     }
 
     // what this build can give a core, for the server (a 3D core on a host without 3D)
@@ -2258,6 +2329,7 @@ public:
         json result = {{"hw_render", apis}};
 #ifdef SOULSYNC_WITH_WEBRTC
         result["watch_rtc"] = true;
+        result["player_rtc"] = true;
 #endif
         return result;
     }
@@ -3095,6 +3167,9 @@ private:
     std::atomic<int> requested_run_ahead_{0};
     std::atomic<int> watcher_count_{0};
     std::atomic<uint64_t> handoff_epoch_{1};
+    std::array<bool, 4> remote_{};
+    std::chrono::steady_clock::time_point axis_since_{};
+    std::atomic<bool> reclaim_{false};
     std::atomic<uint64_t> zero_frames_injected_{0};
     std::atomic<uint64_t> dropped_stale_epoch_{0};
     std::atomic<uint64_t> dropped_stale_seq_{0};
@@ -3252,10 +3327,10 @@ int main(int argc, char **argv) {
             session.set_paused(false);
             std::cout << json({{"ok", true}, {"paused", false}}).dump() << std::endl;
         } else if (cmd == "handoff") {
-            session.advance_handoff_epoch(req.value("epoch", 0ULL));
+            session.advance_handoff_epoch(req.value("epoch", 0ULL), req.value("guest", 0));
             std::cout << session.stats_json().dump() << std::endl;
         } else if (cmd == "bind_slot") {
-            session.set_slot_bound(req.value("slot", 1), true);
+            session.set_slot_bound(req.value("slot", 1), true, req.value("profile", 0));
             std::cout << session.stats_json().dump() << std::endl;
         } else if (cmd == "unbind_slot") {
             session.set_slot_bound(req.value("slot", 2), false);
@@ -3301,14 +3376,10 @@ int main(int argc, char **argv) {
             std::cout << session.save_sram_rpc().dump() << std::endl;
         } else if (cmd == "watch_rtc") {
             std::cout << session.watch_rpc(req).dump() << std::endl;
-        } else if (cmd == "webrtc_offer") {
-            json ice = req.contains("ice_servers") ? req["ice_servers"] : json::array();
-            std::cout << session.webrtc_offer_rpc(
-                req.value("sdp", ""), req.value("type", "offer"), ice,
-                req.value("audio_sync", true), req.value("native_sync", false)).dump() << std::endl;
-        } else if (cmd == "webrtc_ice") {
-            std::cout << session.webrtc_ice_rpc(
-                req.value("candidate", ""), req.value("mid", "")).dump() << std::endl;
+        } else if (cmd == "webrtc_offer" || cmd == "webrtc_ice") {
+            std::cout << session.player_rpc(req).dump() << std::endl;
+        } else if (cmd == "player_status") {
+            std::cout << session.player_status().dump() << std::endl;
         } else {
             std::cout << json({{"ok", false}, {"error", "unknown command"}}).dump() << std::endl;
         }

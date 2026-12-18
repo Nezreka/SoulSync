@@ -127,7 +127,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     },
   });
   const coopJoinMut = useMutation({
-    mutationFn: () => joinGameCoop(sessionId),
+    mutationFn: () => joinGameCoop(sessionId, undefined, true),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
       window.showToast?.(`Bound co-op controller slot P${res.slot}.`, 'success');

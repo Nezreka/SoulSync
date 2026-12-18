@@ -7,7 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
@@ -19,12 +19,20 @@ import {
   fetchGameSession,
   joinGameCoop,
   openGameHelp,
+  takeGameControl,
   postGameChat,
 } from '../-games.api';
 import styles from './games.module.css';
 
 export function GamesWatchPage({ sessionId }: { sessionId: string }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const play = (gameId: number, slot: number) =>
+    void navigate({
+      to: '/player/games/play/$gameId',
+      params: { gameId: String(gameId) },
+      search: { session: sessionId, slot },
+    });
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [chatInput, setChatInput] = useState('');
 
@@ -48,8 +56,18 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
   };
 
   const requestControl = useMutation({
-    mutationFn: () => openGameHelp(sessionId),
-    onSuccess: () => {
+    mutationFn: async () => {
+      if (sessionQuery.data?.session.handoff_state === 'HELP_OPEN') {
+        return takeGameControl(
+          sessionId,
+          Array.from(navigator.getGamepads?.() ?? []).some((p) => p?.connected),
+        );
+      }
+      await openGameHelp(sessionId);
+      return null;
+    },
+    onSuccess: (res) => {
+      if (res?.accepted) return play(res.session.game_id, 1);
       void queryClient.invalidateQueries({
         queryKey: ['games', 'session', sessionId],
       });
@@ -65,7 +83,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
       void queryClient.invalidateQueries({
         queryKey: ['games', 'session', sessionId],
       });
-      window.showToast?.(`Joined as P${res.slot}!`, 'success');
+      play(res.session.game_id, res.slot);
     },
     onError: (err) =>
       window.showToast?.(err instanceof Error ? err.message : 'Cannot join co-op.', 'error'),
@@ -120,7 +138,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
               type="button"
               onClick={() => requestControl.mutate()}
             >
-              Request control
+              {sess.handoff_state === 'HELP_OPEN' ? 'Take control' : 'Request control'}
             </button>
             {sess.coop_available ? (
               <button className={styles.button} type="button" onClick={() => joinCoop.mutate()}>

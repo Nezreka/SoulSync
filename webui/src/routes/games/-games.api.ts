@@ -867,6 +867,7 @@ export async function startGameSession(body: {
 }
 
 export function fetchGameSession(sessionId: string): Promise<{
+  current_profile_id?: number;
   session: GamesSession;
   quick_actions: Array<{ id: string; label: string }>;
 }> {
@@ -944,12 +945,28 @@ export async function beginGamePreflight(
 export async function completeGamePreflight(
   sessionId: string,
   body: { controller_confirmed: boolean; rtt_ms?: number },
-): Promise<{ ok?: boolean; handed_off?: boolean; session: GamesSession }> {
+): Promise<{ accepted: boolean; reason?: string; session: GamesSession }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/preflight/complete`, {
       json: body,
     }),
   );
+}
+
+export async function takeGameControl(sessionId: string, controller: boolean) {
+  if (!controller) throw new Error('Connect a controller and press a button before taking control.');
+  const started = performance.now();
+  await beginGamePreflight(sessionId, 'desktop');
+  const result = await completeGamePreflight(sessionId, {
+    controller_confirmed: true,
+    rtt_ms: Math.round(performance.now() - started),
+  });
+  if (!result.accepted) throw new Error(result.reason || 'Could not take control.');
+  return result;
+}
+
+export function returnGameControl(sessionId: string): Promise<{session: GamesSession}> {
+  return readJson(apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, {json: {}}));
 }
 
 export async function restoreGameInsurance(
@@ -997,10 +1014,11 @@ export function signalGameWatcher(
 export async function joinGameCoop(
   sessionId: string,
   slot?: number,
+  local = false,
 ): Promise<{ slot: number; session: GamesSession }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/coop/join`, {
-      json: slot !== undefined ? { slot } : {},
+      json: { slot, local },
     }),
   );
 }

@@ -24,6 +24,7 @@ import {
   installGamesCore,
   joinGameCoop,
   leaveGameCoop,
+  returnGameControl,
   openGameHelp,
   parkGameSession,
   pauseGameSession,
@@ -149,6 +150,31 @@ function PlayerGamePlayPage() {
   });
 
   const sess = sessionQ.data?.session ?? null;
+  const profileId = sessionQ.data?.current_profile_id;
+  const remote = Boolean(initialSlot && initialSessionId && sess?.host_profile_id !== profileId);
+  const watch = () =>
+    void navigate({
+      to: '/player/games/watch/$sessionId',
+      params: { sessionId: sessionId! },
+      replace: true,
+    });
+  // Reclaim and removal return a guest to the receive-only stream.
+  useEffect(() => {
+    if (
+      !remote ||
+      !sess ||
+      !profileId ||
+      !initialSlot ||
+      !sessionId ||
+      !sessionQ.isFetchedAfterMount
+    )
+      return;
+    const owner =
+      initialSlot === 1 ? sess.driver_profile_id : sess.slots[String(initialSlot)]?.profile_id;
+    if (owner !== profileId) {
+      void navigate({ to: '/player/games/watch/$sessionId', params: { sessionId }, replace: true });
+    }
+  }, [remote, sess, profileId, initialSlot, sessionId, sessionQ.isFetchedAfterMount, navigate]);
   const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
 
@@ -276,7 +302,7 @@ function PlayerGamePlayPage() {
   });
 
   const coopJoinMut = useMutation({
-    mutationFn: () => joinGameCoop(sessionId!),
+    mutationFn: () => joinGameCoop(sessionId!, undefined, true),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
       flash(`Bound Co-op Slot P${res.slot}.`);
@@ -287,6 +313,18 @@ function PlayerGamePlayPage() {
   const coopLeaveMut = useMutation({
     mutationFn: (slot: number) => leaveGameCoop(sessionId!, slot),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+  });
+  const release = useMutation({
+    mutationFn: async () => {
+      if (remote && initialSlot && initialSlot > 1) await leaveGameCoop(sessionId!, initialSlot);
+      else await returnGameControl(sessionId!);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      if (remote) watch();
+    },
+    onError: (err) =>
+      flash(err instanceof Error ? err.message : 'Could not release the controller.'),
   });
 
   const chatMut = useMutation({
@@ -448,7 +486,7 @@ function PlayerGamePlayPage() {
           </button>
 
           {/* a multi-disc game: the next disc in one press, whenever the game asks */}
-          {sess && sess.disc_count > 1 ? (
+          {!remote && sess && sess.disc_count > 1 ? (
             <button
               type="button"
               className={k.btn}
@@ -469,15 +507,39 @@ function PlayerGamePlayPage() {
           <button type="button" className={k.btn} onClick={() => setDrawerOpen((v) => !v)} data-nav>
             {drawerOpen ? 'Hide sidebar' : `Chat & Controls (${messages.length})`}
           </button>
-          <button type="button" className={k.btn} onClick={() => pauseMut.mutate()} data-nav>
-            Pause
-          </button>
-          <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
-            Park &amp; Resume later
-          </button>
-          <button type="button" className={k.btnPrimary} onClick={() => endMut.mutate()} data-nav>
-            End
-          </button>
+          {remote || sess?.handoff_state === 'GUEST_DRIVING' ? (
+            <button
+              type="button"
+              className={k.btnPrimary}
+              disabled={release.isPending}
+              onClick={() => release.mutate()}
+              data-nav
+            >
+              {remote
+                ? initialSlot === 1
+                  ? 'Return control'
+                  : 'Leave co-op'
+                : 'Take control back'}
+            </button>
+          ) : null}
+          {!remote && (
+            <>
+              <button type="button" className={k.btn} onClick={() => pauseMut.mutate()} data-nav>
+                Pause
+              </button>
+              <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
+                Park &amp; Resume later
+              </button>
+              <button
+                type="button"
+                className={k.btnPrimary}
+                onClick={() => endMut.mutate()}
+                data-nav
+              >
+                End
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -578,59 +640,61 @@ function PlayerGamePlayPage() {
               placeholder="Reply to watchers…"
             />
 
-            <section className={st.drawerCard} aria-label="Quick save states">
-              <div className={st.drawerTitle}>
-                <span>Quick save states</span>
-                <span>Your profile</span>
-              </div>
-              <div className={st.slotGrid}>
-                {[0, 1, 2, 3].map((slot) => (
-                  <button
-                    key={slot}
-                    type="button"
-                    className={st.slotBtn}
-                    disabled={saveSlotMut.isPending}
-                    onClick={() => saveSlotMut.mutate(slot)}
-                  >
-                    Save #{slot + 1}
-                  </button>
-                ))}
-                {[0, 1, 2, 3].map((slot) => {
-                  const state = slotState(slot);
-                  const why = slotLoadReason(state);
-                  return (
+            {!remote && (
+              <section className={st.drawerCard} aria-label="Quick save states">
+                <div className={st.drawerTitle}>
+                  <span>Quick save states</span>
+                  <span>Your profile</span>
+                </div>
+                <div className={st.slotGrid}>
+                  {[0, 1, 2, 3].map((slot) => (
                     <button
-                      key={`load-${slot}`}
+                      key={slot}
                       type="button"
                       className={st.slotBtn}
-                      title={why}
-                      aria-label={`Load slot ${slot + 1}: ${why}`}
-                      disabled={!state || !state.compatible || loadSlotMut.isPending}
-                      onClick={() => state && loadSlotMut.mutate(state.id)}
+                      disabled={saveSlotMut.isPending}
+                      onClick={() => saveSlotMut.mutate(slot)}
                     >
-                      Load #{slot + 1}
-                    </button>
-                  );
-                })}
-              </div>
-              {sess && sess.disc_count > 1 ? (
-                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                  {Array.from({ length: sess.disc_count }, (_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      className={st.slotBtn}
-                      onClick={() => discMut.mutate(idx)}
-                    >
-                      Disc {idx + 1}
-                      {sess.active_disc_index === idx ? ' ✓' : ''}
+                      Save #{slot + 1}
                     </button>
                   ))}
+                  {[0, 1, 2, 3].map((slot) => {
+                    const state = slotState(slot);
+                    const why = slotLoadReason(state);
+                    return (
+                      <button
+                        key={`load-${slot}`}
+                        type="button"
+                        className={st.slotBtn}
+                        title={why}
+                        aria-label={`Load slot ${slot + 1}: ${why}`}
+                        disabled={!state || !state.compatible || loadSlotMut.isPending}
+                        onClick={() => state && loadSlotMut.mutate(state.id)}
+                      >
+                        Load #{slot + 1}
+                      </button>
+                    );
+                  })}
                 </div>
-              ) : null}
-            </section>
+                {sess && sess.disc_count > 1 ? (
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {Array.from({ length: sess.disc_count }, (_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={st.slotBtn}
+                        onClick={() => discMut.mutate(idx)}
+                      >
+                        Disc {idx + 1}
+                        {sess.active_disc_index === idx ? ' ✓' : ''}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            )}
 
-            {sess ? (
+            {!remote && sess ? (
               <section className={st.drawerCard} aria-label="Handoff and co-op">
                 <div className={st.drawerTitle}>
                   <span>Handoff &amp; Co-op</span>

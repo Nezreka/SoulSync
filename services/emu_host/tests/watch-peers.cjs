@@ -33,11 +33,19 @@ async function rpc(msg) {
     assert.ok((await rpc()).caps.watch_rtc);
     browser = await chromium.launch({ channel: 'chrome', headless: true });
     const page = await browser.newPage();
-    for (const viewer of ['player', 'first', 'second']) {
+    await rpc({ cmd: 'bind_slot', slot: 2, profile: 22 });
+    const connect = async (viewer, slot, profile) => {
       const sdp = await page.evaluate(async (id) => {
         const pc = (window[id] = new RTCPeerConnection());
         for (const kind of ['video', 'audio']) pc.addTransceiver(kind, { direction: 'recvonly' });
-        if (id === 'player') pc.createDataChannel('input');
+        if (['player', 'coop', 'guest'].includes(id)) {
+          pc.acks = [];
+          pc.dc = pc.createDataChannel('input');
+          pc.dc.onmessage = (e) => {
+            const msg = JSON.parse(e.data);
+            if (msg.type === 'frame') pc.acks.push([msg.slot, msg.seq]);
+          };
+        }
         await pc.setLocalDescription(await pc.createOffer());
         await new Promise((done) => {
           pc.onicegatheringstatechange = () => {
@@ -48,7 +56,9 @@ async function rpc(msg) {
         return pc.localDescription.sdp;
       }, viewer);
       const answer = await rpc({
-        cmd: viewer === 'player' ? 'webrtc_offer' : 'watch_rtc',
+        cmd: slot !== undefined ? 'webrtc_offer' : 'watch_rtc',
+        peer_slot: slot,
+        peer_profile: profile,
         viewer,
         action: 'offer',
         sdp,
@@ -57,7 +67,22 @@ async function rpc(msg) {
         ([id, sdp]) => window[id].setRemoteDescription({ type: 'answer', sdp }),
         [viewer, answer.sdp],
       );
-    }
+    };
+    await connect('player', 0);
+    await connect('first');
+    await connect('second');
+    await connect('coop', 2, 22);
+    const input = async (id, slot, seq, epoch, buttons_mask = 1) =>
+      page.evaluate(
+        ([id, packet]) => window[id].dc.send(JSON.stringify(packet)),
+        [id, { slot, seq, epoch, buttons_mask }],
+      );
+    const ack = (id, slot, seq) =>
+      page.waitForFunction(
+        ([id, slot, seq]) => window[id].acks.some(([s, n]) => s === slot && n === seq),
+        [id, slot, seq],
+        { timeout: 3000 },
+      );
     const sample = (ids) =>
       page.evaluate(
         async (ids) =>
@@ -73,17 +98,40 @@ async function rpc(msg) {
           ),
         ids,
       );
-    const all = ['player', 'first', 'second'];
+    const all = ['player', 'first', 'second', 'coop'];
     await page.waitForTimeout(3500);
     const before = await sample(all);
     console.log('Decoded frames and received audio packets', before);
     assert.ok(before.flat().every((n) => n > 0));
+    await input('coop', 1, 999, 1);
+    await input('player', 2, 999, 1);
+    await input('player', 1, 10, 1);
+    await input('coop', 2, 20, 1);
+    await Promise.all([ack('player', 1, 10), ack('coop', 2, 20)]);
+    await rpc({ cmd: 'handoff', epoch: 2, guest: 33 });
+    await connect('guest', 1, 33);
+    await page.waitForFunction(() => window.guest.dc.readyState === 'open');
+    await input('player', 1, 999, 2, 0);
+    await input('guest', 1, 30, 2);
+    await input('coop', 2, 21, 2);
+    await Promise.all([ack('guest', 1, 30), ack('coop', 2, 21)]);
+    await input('player', 1, 31, 2);
+    await page.waitForTimeout(200);
+    assert.equal((await rpc({ cmd: 'player_status' })).reclaim, true);
+    await rpc({ cmd: 'handoff', epoch: 3 });
+    await input('player', 1, 32, 3);
+    await ack('player', 1, 32);
+    console.log(
+      'Independent controller inputs, slot isolation, guest handoff and host reclaim passed',
+    );
     await rpc({ cmd: 'watch_rtc', viewer: 'second', action: 'renew' });
     await rpc({ cmd: 'watch_rtc', viewer: 'first', action: 'close' });
     await page.waitForTimeout(1500);
     const after = await sample(all);
     console.log('After first viewer leaves', after);
-    for (const i of [0, 2]) assert.ok(after[i].every((n, j) => n > before[i][j]));
+    for (const i of [0, 2, 3]) assert.ok(after[i].every((n, j) => n > before[i][j]));
+    await rpc({ cmd: 'unbind_slot', slot: 2 });
+    assert.ok(!(await rpc({ cmd: 'player_status' })).connected.includes(2));
   } finally {
     proc.stdin.end();
     proc.kill();

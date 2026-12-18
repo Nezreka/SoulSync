@@ -30,6 +30,7 @@ import time
 import uuid
 import weakref
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +178,15 @@ def _dolphin_playlist_entry(disc: Path, cache_dir: Path) -> str:
     return link.name
 
 
+def _controller_change(fn):
+    """Keep assignment checks, native binding and the database update together."""
+    @wraps(fn)
+    def locked(self, *args, **kwargs):
+        with self._controller_lock:
+            return fn(self, *args, **kwargs)
+    return locked
+
+
 class GamesSessionManager:
     """Owns active sessions, emulator host handles, handoff FSM, co-op, chat & permissions."""
 
@@ -208,6 +218,8 @@ class GamesSessionManager:
         # joins it instead of racing it to a second emulator
         self._start_lock = threading.RLock()
         self._watch_lock = threading.Lock()
+        self._controller_lock = threading.RLock()
+        self._monitoring_players: set[str] = set()
         _MANAGERS.add(self)
 
     def streaming_count(self) -> int:
@@ -803,9 +815,20 @@ class GamesSessionManager:
             },
         }
 
+    @staticmethod
+    def _peer_slot(sess: dict, profile_id: int) -> int:
+        if profile_id == sess["host_profile_id"]:
+            return 0
+        if profile_id == sess["driver_profile_id"]:
+            return 1
+        for key, player in sess["slots"].items():
+            if int(key) > 1 and not player.get("local") and player.get("profile_id") == profile_id:
+                return int(key)
+        raise ValueError("No controller is assigned to this profile.")
+
     def negotiate_webrtc_offer(
         self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True,
-        native_sync: bool = False,
+        native_sync: bool = False, profile_id: int | None = None,
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -813,17 +836,34 @@ class GamesSessionManager:
         host = self.get_host(session_id)
         if host is None:
             raise ValueError("session is not running")
+        slot = self._peer_slot(sess, profile_id) if profile_id is not None else 0
+        if slot:
+            if not host.player_rtc:
+                raise ValueError("Update the game host to support remote controllers.")
+            return host.send_rpc("webrtc_offer", peer_slot=slot, peer_profile=profile_id,
+                                 sdp=sdp, type=sdp_type, ice_servers=self.settings.ice_servers(),
+                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync)
         return host.negotiate_webrtc_offer(
             sdp, sdp_type, ice_servers=self.settings.ice_servers(), audio_sync=audio_sync,
             native_sync=native_sync,
         )
 
     def add_webrtc_ice(
-        self, session_id: str, *, candidate: str, mid: str = ""
+        self, session_id: str, *, candidate: str, mid: str = "", profile_id: int | None = None
     ) -> dict[str, Any]:
         host = self.get_host(session_id)
         if host is None:
             raise ValueError("session is not running")
+        if profile_id is not None:
+            sess = self.get_session(session_id)
+            if not sess:
+                raise ValueError("session not found")
+            slot = self._peer_slot(sess, profile_id)
+            if slot:
+                if not host.player_rtc:
+                    raise ValueError("Update the game host to support remote controllers.")
+                return host.send_rpc("webrtc_ice", peer_slot=slot, peer_profile=profile_id,
+                                     candidate=candidate, mid=mid)
         return host.add_webrtc_ice(candidate, mid)
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
@@ -976,6 +1016,7 @@ class GamesSessionManager:
         return self.get_session(session_id) or {}
 
     # ── Handoff State Machine (§8, all 5 mandatory invariants) ──────────
+    @_controller_change
     def _transition_handoff(
         self,
         session_id: str,
@@ -994,7 +1035,10 @@ class GamesSessionManager:
         if bump_epoch:
             host = self.get_host(session_id)
             if host is not None:
-                host.transition_driver(epoch)
+                guest = driver if new_handoff_state == HANDOFF_GUEST_DRIVING else 0
+                host.transition_driver(epoch, guest=guest)
+                if guest:
+                    self._monitor_players(session_id, host)
         with self.db.connect() as conn:
             if new_session_state is not None:
                 conn.execute(
@@ -1013,6 +1057,7 @@ class GamesSessionManager:
             conn.commit()
         return self.get_session(session_id) or {}
 
+    @_controller_change
     def open_help(self, session_id: str, *, requester_profile_id: int) -> dict[str, Any]:
         """HOST_DRIVING -> HELP_OPEN (host Ask for help or permitted watcher Request control)."""
         sess = self.get_session(session_id)
@@ -1034,6 +1079,7 @@ class GamesSessionManager:
         self.post_chat(session_id, requester_profile_id, "Help requested", kind="quick_action")
         return updated
 
+    @_controller_change
     def begin_preflight(
         self, session_id: str, *, guest_profile_id: int, client_kind: str = "desktop"
     ) -> dict[str, Any]:
@@ -1047,6 +1093,11 @@ class GamesSessionManager:
             raise ValueError("session not found")
         if int(guest_profile_id) == int(sess["host_profile_id"]):
             raise ValueError("host cannot accept their own help request")
+        if any(p.get("profile_id") == guest_profile_id for p in sess["slots"].values()):
+            raise ValueError("Leave your co-op slot before taking control.")
+        host = self.get_host(session_id)
+        if host and host.is_native and not host.player_rtc:
+            raise ValueError("Update the game host to support remote controllers.")
         if sess["handoff_state"] != HANDOFF_HELP_OPEN:
             raise ValueError(f"handoff is not open for preflight (state={sess['handoff_state']})")
         return self._transition_handoff(
@@ -1056,6 +1107,7 @@ class GamesSessionManager:
             bump_epoch=False,
         )
 
+    @_controller_change
     def complete_preflight(
         self,
         session_id: str,
@@ -1155,6 +1207,8 @@ class GamesSessionManager:
         # Slot 1 driver check.
         if slot == 1 and int(profile_id) != int(sess["driver_profile_id"]):
             return {"accepted": False, "reason": "not_current_driver"}
+        if slot != 1 and (sess["slots"].get(str(slot)) or {}).get("profile_id") != profile_id:
+            return {"accepted": False, "reason": "not_slot_owner"}
 
         host = self.get_host(session_id)
         if host is None:
@@ -1192,6 +1246,7 @@ class GamesSessionManager:
             }
         return {"action": "none", "session": sess}
 
+    @_controller_change
     def guest_disconnect(self, session_id: str, *, guest_profile_id: int) -> dict[str, Any]:
         """Guest disconnect returns control to host immediately with epoch bump + zero frame."""
         sess = self.get_session(session_id)
@@ -1225,6 +1280,56 @@ class GamesSessionManager:
         return {k: v for k, v in res.items() if k != "payload"}
 
     # ── Co-op Slots P2–P4 (§8) ──────────────────────────────────────────
+    def _monitor_players(self, sid: str, host: EmuHostHandle) -> None:
+        """Release abandoned remote seats, allowing time for negotiation and brief outages."""
+        if not host.is_native or not host.player_rtc or sid in self._monitoring_players:
+            return
+        self._monitoring_players.add(sid)
+
+        def monitor():
+            deadlines = {}
+            try:
+                while self.get_host(sid) is host and host.is_native:
+                    time.sleep(0.5)
+                    status = host.send_rpc("player_status")
+                    if not status.get("ok"):
+                        continue
+                    with self._controller_lock:
+                        if self.get_host(sid) is not host:
+                            break
+                        sess = self.get_session(sid)
+                        if not sess:
+                            break
+                        if status["epoch"] != sess["handoff_epoch"]:
+                            continue
+                        seats = {int(k): (v["profile_id"], v.get("connected_at"))
+                                 for k, v in sess["slots"].items() if int(k) > 1 and not v.get("local")}
+                        if sess["handoff_state"] == HANDOFF_GUEST_DRIVING:
+                            seats[1] = (sess["driver_profile_id"], sess["handoff_epoch"])
+                        if not seats:
+                            self._monitoring_players.discard(sid)
+                            return
+                        now = time.monotonic()
+                        deadlines = {k: t for k, t in deadlines.items() if seats.get(k[0]) == k[1:]}
+                        for slot, (pid, since) in seats.items():
+                            key = (slot, pid, since)
+                            if slot in status["connected"]:
+                                deadlines[key] = now + 3
+                            if slot == 1 and status["reclaim"]:
+                                self.guest_disconnect(sid, guest_profile_id=pid)
+                            elif now > deadlines.setdefault(key, now + 25):
+                                if slot == 1:
+                                    self.guest_disconnect(sid, guest_profile_id=pid)
+                                else:
+                                    self.leave_coop_slot(sid, slot=slot, actor_profile_id=pid)
+            except Exception:
+                logger.exception("Remote controller monitor failed for %s", sid[:8])
+            with self._controller_lock:
+                self._monitoring_players.discard(sid)
+
+        threading.Thread(target=monitor, name=f"game-players-{sid[:8]}", daemon=True).start()
+
+    @_controller_change
     def join_coop_slot(
         self,
         session_id: str,
@@ -1247,6 +1352,14 @@ class GamesSessionManager:
             raise ValueError("This game is single-player only (Watch / Handoff only; no co-op slots).")
 
         slots = dict(sess["slots"])
+        if local and profile_id != sess["host_profile_id"]:
+            raise SessionPermissionError("Only the host can add a local controller.")
+        if not local and (profile_id in (sess["host_profile_id"], sess["driver_profile_id"])
+                          or any(v["profile_id"] == profile_id for v in slots.values())):
+            raise ValueError("This profile already has a controller.")
+        host = self.get_host(session_id)
+        if not local and host and host.is_native and not host.player_rtc:
+            raise ValueError("Update the game host to support remote controllers.")
         chosen = slot
         if chosen is None:
             for candidate in range(2, max_players + 1):
@@ -1264,10 +1377,11 @@ class GamesSessionManager:
             "local": bool(local),
             "connected_at": _utc_now(),
         }
-        host = self.get_host(session_id)
         ra_active = 0
         if host is not None:
-            host.bind_slot(chosen)
+            host.bind_slot(chosen, profile=0 if local else profile_id)
+            if not local:
+                self._monitor_players(session_id, host)
             # §6 Multi-slot rule: Run-Ahead auto-disabled when >1 slot is bound.
             ra_active = host.effective_run_ahead
 
@@ -1280,6 +1394,7 @@ class GamesSessionManager:
             conn.commit()
         return {"slot": chosen, "session": self.get_session(session_id)}
 
+    @_controller_change
     def leave_coop_slot(
         self, session_id: str, *, slot: int, actor_profile_id: int
     ) -> dict[str, Any]:

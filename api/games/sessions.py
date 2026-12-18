@@ -261,6 +261,7 @@ def register_routes(bp):
             return jsonify({"error": "session not found"}), 404
         return jsonify({
             "session": public_session(sess),
+            "current_profile_id": _profile_id(),
             "quick_actions": list(QUICK_ACTIONS),
         })
 
@@ -534,6 +535,21 @@ def register_routes(bp):
             return jsonify({"error": str(exc)}), 400
         return jsonify({**res, "session": public_session(res["session"])})
 
+    @bp.route("/sessions/<session_id>/return-control", methods=["POST"])
+    @device_playback
+    @signed_in
+    def games_session_return_control(session_id: str):
+        from . import get_games_library
+
+        sessions = get_games_library().sessions
+        sess = sessions.get_session(session_id)
+        if not sess:
+            return jsonify({"error": "Session not found"}), 404
+        if _profile_id() not in (sess["driver_profile_id"], sess["host_profile_id"]):
+            return jsonify({"error": "Only the driver or host can return control."}), 403
+        updated = sessions.guest_disconnect(session_id, guest_profile_id=sess["driver_profile_id"])
+        return jsonify({"session": public_session(updated)})
+
     @bp.route("/sessions/<session_id>/idle-check", methods=["POST"])
     @signed_in
     def games_session_idle_check(session_id: str):
@@ -754,6 +770,7 @@ def register_routes(bp):
         try:
             res = get_games_library().sessions.negotiate_webrtc_offer(
                 session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
+                profile_id=_profile_id(),
                 native_sync=body.get("native_sync") is True and audio_sync,
             )
         except ValueError as exc:
@@ -776,6 +793,7 @@ def register_routes(bp):
         try:
             res = get_games_library().sessions.add_webrtc_ice(
                 session_id,
+                profile_id=_profile_id(),
                 candidate=str(body.get("candidate") or ""),
                 mid=str(body.get("sdpMid") or body.get("mid") or ""),
             )

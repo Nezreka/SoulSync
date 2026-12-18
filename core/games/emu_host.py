@@ -129,6 +129,7 @@ class EmuHostHandle:
     requested_run_ahead: int = 0
     hls_dir: Path | None = None
     watch_rtc: bool = False
+    player_rtc: bool = False
     native_proc: subprocess.Popen | None = field(default=None, repr=False)
     # why this session isn't on the native host, in words for the play page
     # ("" when it is): no host on this server, no core file, or the host's
@@ -357,7 +358,7 @@ class EmuHostHandle:
             )
         return {"accepted": True, "slot": slot, "epoch": self.handoff_epoch}
 
-    def transition_driver(self, new_epoch: int) -> None:
+    def transition_driver(self, new_epoch: int, guest: int = 0) -> None:
         """Advance handoff_epoch and inject one all-inputs-zeroed frame (§8 Invariant #1)."""
         self.handoff_epoch = int(new_epoch)
         for st in self.slots.values():
@@ -365,12 +366,13 @@ class EmuHostHandle:
             st.axes = (0, 0, 0, 0)
             st.last_seq = 0
         self.zero_frames_injected += 1
-        self.send_rpc("handoff", epoch=self.handoff_epoch)
+        self.send_rpc("handoff", epoch=self.handoff_epoch, guest=guest)
 
-    def bind_slot(self, slot: int) -> None:
+    def bind_slot(self, slot: int, profile: int = 0) -> None:
         if slot in self.slots:
             self.slots[slot].bound = True
-            self.send_rpc("bind_slot", slot=slot)
+            self.slots[slot].last_seq = 0
+            self.send_rpc("bind_slot", slot=slot, profile=profile)
 
     def unbind_slot(self, slot: int) -> None:
         if slot in self.slots and slot != 1:
@@ -825,6 +827,7 @@ def spawn_emu_host(
                 shutil.rmtree(hls_dir, ignore_errors=True)
                 hls_dir = None
 
+    caps = (json.loads(first).get("caps") or {}) if proc is not None else {}
     return EmuHostHandle(
         session_id=session_id,
         system_code=system_code,
@@ -835,7 +838,8 @@ def spawn_emu_host(
         requested_run_ahead=requested_run_ahead,
         hls_dir=hls_dir,
         native_proc=proc,
-        watch_rtc=bool(proc is not None and (json.loads(first).get("caps") or {}).get("watch_rtc")),
+        watch_rtc=bool(caps.get("watch_rtc")),
+        player_rtc=bool(caps.get("player_rtc")),
         unavailable_reason=reason if proc is None else "",
         _stderr_tail=tail,
     )

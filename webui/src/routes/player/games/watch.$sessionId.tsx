@@ -13,8 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { GameStream } from '@/routes/games/-ui/game-stream';
 import {
-  beginGamePreflight,
-  completeGamePreflight,
+  takeGameControl,
   fetchGameChat,
   fetchGameSession,
   joinGameCoop,
@@ -105,11 +104,7 @@ function PlayerGameWatchPage() {
     mutationFn: async () => {
       const sess = sessionQ.data?.session;
       if (sess?.handoff_state === 'HELP_OPEN') {
-        await beginGamePreflight(sessionId, 'desktop');
-        return completeGamePreflight(sessionId, {
-          controller_confirmed: Boolean(activeController),
-          rtt_ms: 18,
-        });
+        return takeGameControl(sessionId, Boolean(activeController));
       }
       await openGameHelp(sessionId);
       return null;
@@ -117,7 +112,7 @@ function PlayerGameWatchPage() {
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
       const sess = sessionQ.data?.session;
-      if (res?.handed_off && sess) {
+      if (res?.accepted && sess) {
         void navigate({
           to: '/player/games/play/$gameId',
           params: { gameId: String(sess.game_id) },
