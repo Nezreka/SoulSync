@@ -17,7 +17,9 @@ copy of the folder walk.
 from __future__ import annotations
 
 import os
+import re
 import shutil
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from utils.logging_config import get_logger
@@ -26,9 +28,30 @@ logger = get_logger("library.cleanup")
 
 QUARANTINE_DIRNAME = "ss_quarantine"
 
+# how long the scheduled sweeps (full_cleanup, library_cleanup) leave a
+# quarantined download alone. 0 = empty the whole folder, the old behaviour.
+QUARANTINE_KEEP_DAYS_KEY = "quarantine.keep_days"
+DEFAULT_QUARANTINE_KEEP_DAYS = 7.0
+
+# move_to_quarantine names the file AND its sidecar "<YYYYmmdd_HHMMSS>_<name>..."
+# (local time), so the pair always shares one age and is never split.
+_ENTRY_STAMP = re.compile(r"^(\d{8}_\d{6})_")
+
 
 def quarantine_path(download_path: str) -> str:
     return os.path.join(download_path, QUARANTINE_DIRNAME)
+
+
+def _remove_entry(fp: str) -> bool:
+    """Remove one quarantine entry; a link is unlinked, never followed.
+    False when it was neither a file, a link nor a folder."""
+    if os.path.isfile(fp) or os.path.islink(fp):
+        os.remove(fp)
+        return True
+    if os.path.isdir(fp):
+        shutil.rmtree(fp)
+        return True
+    return False
 
 
 def clear_quarantine_folder(path: str) -> Dict[str, Any]:
@@ -43,16 +66,73 @@ def clear_quarantine_folder(path: str) -> Dict[str, Any]:
     for entry in os.listdir(path):
         fp = os.path.join(path, entry)
         try:
-            if os.path.isfile(fp) or os.path.islink(fp):
-                os.remove(fp)
-                removed += 1
-            elif os.path.isdir(fp):
-                shutil.rmtree(fp)
+            if _remove_entry(fp):
                 removed += 1
         except Exception as exc:  # noqa: BLE001 - best-effort purge, keep going
             logger.debug("quarantine entry purge failed for %s: %s", entry, exc)
             errors.append({"entry": entry, "error": str(exc)})
     return {"existed": True, "removed": removed, "errors": errors}
+
+
+def quarantine_entry_time(name: str) -> Optional[datetime]:
+    """When ``name`` was quarantined, read from the stamp move_to_quarantine
+    puts in front of it, or None. The file's mtime is no use: the move keeps
+    the source's, so a track shared for years would look years old."""
+    m = _ENTRY_STAMP.match(name)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y%m%d_%H%M%S")
+    except ValueError:
+        return None
+
+
+def quarantine_keep_days(config_manager: Any) -> float:
+    """``quarantine.keep_days`` as a float, the default when unset or bad."""
+    try:
+        value = config_manager.get(QUARANTINE_KEEP_DAYS_KEY, DEFAULT_QUARANTINE_KEEP_DAYS)
+        return max(0.0, float(DEFAULT_QUARANTINE_KEEP_DAYS if value is None else value))
+    except (TypeError, ValueError, AttributeError):
+        return DEFAULT_QUARANTINE_KEEP_DAYS
+
+
+def purge_quarantine(path: str, keep_days: float, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """The scheduled sweeps' quarantine step.
+
+    keep_days > 0: only entries quarantined more than that many days ago go,
+    so a file still waiting on review survives the next sweep. An entry with
+    no stamp (nothing move_to_quarantine wrote) has no honest age and stays;
+    "Clear" still empties everything. keep_days <= 0: the whole folder, as
+    before. Returns clear_quarantine_folder's dict plus ``mode`` ('expired' |
+    'all'), ``keep_days`` and ``kept``."""
+    try:
+        days = float(keep_days or 0)
+    except (TypeError, ValueError):
+        days = 0.0
+    if days <= 0:
+        out = clear_quarantine_folder(path)
+        out.update(mode="all", keep_days=0.0, kept=0)
+        return out
+    out: Dict[str, Any] = {"existed": os.path.isdir(path), "removed": 0, "errors": [],
+                           "mode": "expired", "keep_days": days, "kept": 0}
+    if not out["existed"]:
+        return out
+    cutoff = (now or datetime.now()) - timedelta(days=days)
+    for entry in os.listdir(path):
+        stamp = quarantine_entry_time(entry)
+        if stamp is None or stamp >= cutoff:
+            out["kept"] += 1
+            continue
+        try:
+            if _remove_entry(os.path.join(path, entry)):
+                out["removed"] += 1
+        except Exception as exc:  # noqa: BLE001 - best-effort purge, keep going
+            logger.debug("quarantine entry purge failed for %s: %s", entry, exc)
+            out["errors"].append({"entry": entry, "error": str(exc)})
+    if out["removed"]:
+        logger.info("quarantine retention: removed %d entries older than %g days, kept %d",
+                    out["removed"], days, out["kept"])
+    return out
 
 
 def purge_recycle_bin(transfer_folder: str, keep_days: float) -> Dict[str, Any]:
@@ -80,7 +160,8 @@ def purge_recycle_bin(transfer_folder: str, keep_days: float) -> Dict[str, Any]:
 
 def run_library_cleanup(*, download_path: str, transfer_folder: str, keep_days: float,
                         clear_quarantine: bool = True, empty_recycle_bin: bool = True,
-                        say: Optional[Any] = None) -> Dict[str, Any]:
+                        say: Optional[Any] = None,
+                        quarantine_keep_days: float = DEFAULT_QUARANTINE_KEEP_DAYS) -> Dict[str, Any]:
     """The weekly sweep: quarantine, then the recycle bin, each optional.
     ``say(line, kind)`` narrates a step when given. Returns a summary with
     both step results, the total removed and every error, and never raises
@@ -97,15 +178,21 @@ def run_library_cleanup(*, download_path: str, transfer_folder: str, keep_days: 
 
     if clear_quarantine:
         try:
-            q = clear_quarantine_folder(quarantine_path(download_path))
+            q = purge_quarantine(quarantine_path(download_path), quarantine_keep_days)
         except Exception as exc:  # noqa: BLE001
             logger.exception("library cleanup: quarantine step failed")
             q = {"existed": True, "removed": 0, "errors": [{"entry": "", "error": str(exc)}]}
         summary["quarantine"] = q
         summary["removed"] += q["removed"]
         summary["errors"].extend({"step": "quarantine", **e} for e in q["errors"])
-        _say("Quarantine: removed %d item(s)" % q["removed"] if q["existed"]
-             else "Quarantine: no folder yet, nothing to clear",
+        if not q["existed"]:
+            q_line = "Quarantine: no folder yet, nothing to clear"
+        elif q.get("mode") == "expired":
+            q_line = "Quarantine: removed %d item(s) older than %g day(s), kept %d" % (
+                q["removed"], q["keep_days"], q["kept"])
+        else:
+            q_line = "Quarantine: removed %d item(s)" % q["removed"]
+        _say(q_line,
              "success" if q["removed"] else "info")
 
     if empty_recycle_bin:

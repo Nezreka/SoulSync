@@ -120,13 +120,19 @@ def auto_full_cleanup(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str,
 
     # --- 1. Clear quarantine ---
     deps.update_progress(automation_id, phase='Clearing quarantine...', progress=0)
-    from core.library.cleanup import clear_quarantine_folder, quarantine_path as _qpath
-    q_removed = clear_quarantine_folder(_qpath(
-        deps.docker_resolve_path(deps.config_manager.get('soulseek.download_path', './downloads'))))['removed']
-    steps.append(f'Quarantine: removed {q_removed} items')
+    # a scheduled sweep must not empty files still waiting on review: only
+    # entries past quarantine.keep_days go (0 = everything, the old way).
+    from core.library.cleanup import purge_quarantine, quarantine_keep_days, quarantine_path as _qpath
+    q = purge_quarantine(_qpath(
+        deps.docker_resolve_path(deps.config_manager.get('soulseek.download_path', './downloads'))),
+        quarantine_keep_days(deps.config_manager))
+    q_removed = q['removed']
+    q_line = (f"Quarantine: removed {q_removed} items older than {q['keep_days']:g} days, kept {q['kept']}"
+              if q.get('mode') == 'expired' and q['existed'] else f'Quarantine: removed {q_removed} items')
+    steps.append(q_line)
     deps.update_progress(
         automation_id,
-        log_line=f'Quarantine: removed {q_removed} items',
+        log_line=q_line,
         log_type='success' if q_removed else 'info',
     )
 

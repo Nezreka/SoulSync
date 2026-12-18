@@ -655,14 +655,45 @@ class TestFullCleanupQuarantineStep:
         monkeypatch.setattr(dl_cleanup, 'sweep_orphaned_download_audio', lambda *a, **k: [])
         q = tmp_path / 'ss_quarantine'
         q.mkdir()
-        (q / 'a.flac').write_bytes(b'')
-        (q / 'album').mkdir()
+        (q / '20200101_120000_a.flac.quarantined').write_bytes(b'')   # years old
+        (q / '20200101_120000_album').mkdir()
         run, deps, lines = self._deps(tmp_path)
         result = run({}, deps)
         assert result['status'] == 'completed'
         assert result['quarantine_removed'] == '2'
         assert os.listdir(q) == []
-        assert {'log_line': 'Quarantine: removed 2 items', 'log_type': 'success'} in lines
+        assert {'log_line': 'Quarantine: removed 2 items older than 7 days, kept 0',
+                'log_type': 'success'} in lines
+
+    def test_a_file_still_under_review_survives_the_12_hour_sweep(self, tmp_path, monkeypatch):
+        # the seeded Full Cleanup runs every 12 h: it used to empty files
+        # quarantined minutes earlier, before anyone could approve them, while
+        # quarantine_source_blocks kept their sources blocked for good
+        from datetime import datetime
+        from core.downloads import cleanup as dl_cleanup
+        monkeypatch.setattr(dl_cleanup, 'sweep_orphaned_download_audio', lambda *a, **k: [])
+        q = tmp_path / 'ss_quarantine'
+        q.mkdir()
+        stem = datetime.now().strftime('%Y%m%d_%H%M%S') + '_07. Artist - Track'
+        (q / (stem + '.flac.quarantined')).write_bytes(b'')
+        (q / (stem + '.json')).write_text('{}')
+        run, deps, lines = self._deps(tmp_path)
+        result = run({}, deps)
+        assert result['quarantine_removed'] == '0'
+        assert sorted(os.listdir(q)) == [stem + '.flac.quarantined', stem + '.json']
+
+    def test_keep_days_zero_keeps_the_old_empty_everything(self, tmp_path, monkeypatch):
+        from datetime import datetime
+        from core.downloads import cleanup as dl_cleanup
+        monkeypatch.setattr(dl_cleanup, 'sweep_orphaned_download_audio', lambda *a, **k: [])
+        q = tmp_path / 'ss_quarantine'
+        q.mkdir()
+        (q / (datetime.now().strftime('%Y%m%d_%H%M%S') + '_x.json')).write_text('{}')
+        run, deps, lines = self._deps(tmp_path)
+        deps.config_manager._values['quarantine.keep_days'] = 0
+        result = run({}, deps)
+        assert result['quarantine_removed'] == '1' and os.listdir(q) == []
+        assert {'log_line': 'Quarantine: removed 1 items', 'log_type': 'success'} in lines
 
     def test_a_missing_quarantine_is_zero(self, tmp_path, monkeypatch):
         from core.downloads import cleanup as dl_cleanup
