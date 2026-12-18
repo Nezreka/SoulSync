@@ -168,7 +168,7 @@ def _dolphin_playlist_entry(disc: Path, cache_dir: Path) -> str:
         link.symlink_to(target)
     except FileExistsError:
         if not link.is_symlink() or not link.samefile(target):
-            raise ValueError(f"Unexpected file in GameCube cache: {link.name}")
+            raise ValueError(f"Unexpected file in GameCube cache: {link.name}") from None
     except OSError as exc:
         raise ValueError(
             f"Cannot link network disc {disc.name}. Enable Windows Developer Mode "
