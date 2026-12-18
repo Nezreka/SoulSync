@@ -211,6 +211,7 @@ function serverResumeBase(item: ServerResume): RailCard | null {
     const runtimeSec = (item.runtime_minutes ?? 0) * 60;
     return {
       key: `movie:${item.id}`,
+      source: { itemType: 'movie', itemId: String(item.id) },
       title: item.title,
       subtitle: item.subtitle || undefined,
       art: item.image_url ? remoteImage(item.image_url) : backdropUrl('movie', item.id, 780),
@@ -224,6 +225,7 @@ function serverResumeBase(item: ServerResume): RailCard | null {
     const upNext = item.reason === 'up_next';
     return {
       key: item.id ? `episode:${item.id}` : `show:${item.show_id}`,
+      source: item.id ? { itemType: 'episode', itemId: String(item.id) } : undefined,
       title: item.title,
       subtitle: item.subtitle || undefined,
       art: item.image_url ? remoteImage(item.image_url) : backdropUrl('show', item.show_id, 780),

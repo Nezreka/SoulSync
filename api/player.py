@@ -280,8 +280,11 @@ def delete_progress():
     if pid is None:
         return _signed_out()
     try:
-        removed = progress.remove(player_db(), pid, request.args.get("item_type"),
-                                  request.args.get("item_id"))
+        kind, iid = request.args.get("item_type"), request.args.get("item_id")
+        if request.args.get("dismiss") == "1":
+            progress.dismiss(player_db(), pid, kind, iid)
+            return jsonify({"success": True, "removed": True, "dismissed": True})
+        removed = progress.remove(player_db(), pid, kind, iid)
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -304,6 +307,7 @@ def continue_rail():
         items = progress.merge_media_server_continue(
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
             finished_here=progress.finished_at(player_db(), pid),
+            dismissed=progress.dismissed_at(player_db(), pid),
         )
         # landscape_url / poster_url / still_url: the card picks by its shape (#2819)
         from core.player import card_art
