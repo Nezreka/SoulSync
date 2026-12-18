@@ -196,6 +196,7 @@ OPTED_IN = {
     # read-only browse, detail, and artwork GET routes used by /player
     "video_api.video_poster": A.PLAYBACK,
     "video_api.video_backdrop": A.PLAYBACK,
+    "video_api.video_show_banner": A.PLAYBACK,
     "video_api.video_show_detail": A.PLAYBACK,
     "video_api.video_movie_detail": A.PLAYBACK,
     # a title not in the library, opened from the apps: the page you request
@@ -279,9 +280,11 @@ OPTED_IN = {
     "games_api.games_session_load_state": A.PLAYBACK,
     "games_api.games_session_telemetry": A.PLAYBACK,
     "games_api.games_session_preflight_start": A.PLAYBACK,
+    "games_api.games_session_return_control": A.PLAYBACK,
     "games_api.games_session_coop_join": A.PLAYBACK,
     "games_api.games_session_coop_leave": A.PLAYBACK,
     "games_api.games_session_watch_join": A.PLAYBACK,
+    "games_api.games_session_watch_rtc": A.PLAYBACK,
     "games_api.games_session_watch_leave": A.PLAYBACK,
     "games_api.games_session_webrtc_config": A.PLAYBACK,
     "games_api.games_session_webrtc_offer": A.PLAYBACK,
