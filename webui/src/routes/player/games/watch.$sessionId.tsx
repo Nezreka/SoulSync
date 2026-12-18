@@ -11,15 +11,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { appURL } from '@/platform/url-base';
+import { GameStream } from '@/routes/games/-ui/game-stream';
 import {
   beginGamePreflight,
   completeGamePreflight,
   fetchGameChat,
   fetchGameSession,
   joinGameCoop,
-  joinGameWatch,
-  leaveGameWatch,
   openGameHelp,
   postGameChat,
 } from '@/routes/games/-games.api';
@@ -34,15 +32,6 @@ import { GamepadIcon, PlayIcon } from '../-ui/icons';
 import { Badge, Empty, PlayerLink, styles as k } from '../-ui/kit';
 import { useSections } from '../-ui/sections';
 import { useGameControllers } from '../-ui/use-game-controllers';
-
-interface HlsConstructor {
-  isSupported: () => boolean;
-  new (opts?: Record<string, unknown>): {
-    loadSource: (u: string) => void;
-    attachMedia: (el: HTMLVideoElement) => void;
-    destroy: () => void;
-  };
-}
 
 interface FloatingReaction {
   id: string;
@@ -64,7 +53,6 @@ function PlayerGameWatchPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const seenMsgIds = useRef<Set<number>>(new Set());
 
-  const [hlsAttached, setHlsAttached] = useState(false);
   const [padModalOpen, setPadModalOpen] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
@@ -88,44 +76,6 @@ function PlayerGameWatchPage() {
     queryFn: () => fetchGameChat(sessionId),
     refetchInterval: 2500,
   });
-
-  // Register as spectator on mount (enables lazy Opus->AAC remux on server)
-  useEffect(() => {
-    void joinGameWatch(sessionId, 'desktop').catch(() => undefined);
-    return () => {
-      void leaveGameWatch(sessionId).catch(() => undefined);
-    };
-  }, [sessionId]);
-
-  // Attach LL-HLS stream
-  const hlsUrl = sessionQ.data?.session.hls_url;
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !hlsUrl) return;
-    const src = appURL(hlsUrl);
-    let hlsInstance: { destroy: () => void } | null = null;
-    const HlsCtor = (window as Window & { Hls?: HlsConstructor }).Hls;
-
-    if (
-      typeof video.canPlayType === 'function' &&
-      video.canPlayType('application/vnd.apple.mpegurl')
-    ) {
-      video.src = src;
-      setHlsAttached(true);
-      void video.play?.().catch(() => {});
-    } else if (HlsCtor?.isSupported()) {
-      const hls = new HlsCtor({ lowLatencyMode: true, liveSyncDurationCount: 2 });
-      hls.loadSource(src);
-      hls.attachMedia(video);
-      hlsInstance = hls;
-      setHlsAttached(true);
-      void video.play?.().catch(() => {});
-    }
-
-    return () => {
-      hlsInstance?.destroy();
-    };
-  }, [hlsUrl]);
 
   const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
@@ -200,7 +150,9 @@ function PlayerGameWatchPage() {
     mutationFn: ({ body, kind }: { body: string; kind: 'message' | 'quick_action' | 'reaction' }) =>
       postGameChat(sessionId, body, kind),
     onSuccess: () =>
-      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId, 'chat'] }),
+      void qc.invalidateQueries({
+        queryKey: ['games', 'session', sessionId, 'chat'],
+      }),
   });
 
   const jumpToLive = () => {
@@ -319,23 +271,13 @@ function PlayerGameWatchPage() {
 
       <div className={st.stageGrid}>
         <div className={st.viewportFrame} ref={stageRef} data-games-watch-viewport>
-          <video
-            ref={videoRef}
-            className={st.viewportVideo}
-            autoPlay
-            playsInline
-            controls
-            hidden={!hlsAttached}
+          <GameStream
+            key={sessionId}
+            sessionId={sessionId}
+            videoRef={videoRef}
+            videoClass={st.viewportVideo}
+            placeholderClass={st.viewportPlaceholder}
           />
-          {!hlsAttached ? (
-            <div className={st.viewportPlaceholder}>
-              <strong>LL-HLS Live Spectator Stream</strong>
-              <span>
-                Watching {hostName} play {sess.game_name} ({sess.system_code.toUpperCase()})
-              </span>
-              <span>Send quick chat &amp; emoji reactions on the right, or jump into Co-op!</span>
-            </div>
-          ) : null}
 
           <div className={st.overlayTopLeft}>
             <span className={st.hudChip}>● LIVE</span>
