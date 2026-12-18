@@ -4,7 +4,7 @@ Set the game's offline player count to 4 in SoulSync. Start a world. On each add
 
 ## Automatic sign-in
 
-With the native Xenia Edge host, SoulSync prepares offline Xbox accounts for games with a known disc title ID and at least two local players. It keeps the host's existing account and world saves. Each additional named player gets an account under that host's emulated console, separate from the player's own library and saves. Xbox names are limited to 15 letters, digits and spaces. SoulSync uses the profile name at account creation and shortens it if necessary.
+With the native Xenia Edge host, SoulSync prepares offline Xbox accounts for games with a known disc title ID and at least two local players. It keeps the host's account ID and world saves. If the offline host is still named Player, SoulSync backs up the Account file under xbox360/soulsync-coop/backups and uses the host's SoulSync name. Custom names remain unchanged. Each additional named player gets an account under that host's emulated console, separate from the player's own library and saves. Xbox names are limited to 15 letters, digits and spaces. SoulSync uses the profile name at account creation and shortens it if necessary.
 
 Xenia signs accounts in at launch. In a small household, eligible profiles get their own controller slots. When there are more profiles than seats, SoulSync prioritizes previous co-op players for this host, starting with the current game. Each device automatically connects to its assigned controller even if players join out of order. A player who leaves can reclaim their assigned controller.
 

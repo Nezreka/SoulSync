@@ -19,7 +19,7 @@ def accounts(system, roster):
             for i in range(len(roster.owners) + 1)]
 
 
-def name(path):
+def name(path, expected_tail=bytes(340)):
     # Decode only the synthetic offline files written in this temporary system.
     blob = path.read_bytes()
     assert len(blob) == 404
@@ -27,7 +27,7 @@ def name(path):
     digest = lambda data: hmac.digest(key, data, "sha1")[:16]
     plain = Cipher(ARC4(digest(blob[:16])), None).decryptor().update(blob[16:])
     assert digest(plain) == blob[:16]
-    assert not any(plain[48:])
+    assert plain[48:] == expected_tail
     return plain[16:48].decode("utf-16-be").rstrip("\0")
 
 
@@ -152,3 +152,31 @@ def test_shared_server_prepares_only_returning_players(tmp_path, monkeypatch):
     next_game = xp.for_launch(sessions, tmp_path, 1, 1)
     assert set(next_game.owners.values()) == {3, 8, 12}
     assert next_game.choose(3, {}, None, 4) == 4
+
+
+def test_existing_default_host_gets_soulsync_name_once(tmp_path):
+    root = tmp_path / "Xenia-Edge"
+    account = xp._file(root, "E0300000171B40DA")
+    account.parent.mkdir(parents=True)
+    tail = bytes([9]) + bytes(339)
+    original = xp._account("Player", bytes(8) + bytes([32]) + bytes(39) + tail)
+    account.write_bytes(original)
+    save = account.with_name("584111F7.gpd")
+    save.write_bytes(b"world progress")
+    roster = xp.prepare(tmp_path, TITLE, "BoulderBadgeDad", {3: "Kids"}, 4)
+    host, kid, *_ = accounts(tmp_path, roster)
+    assert host == account and name(host, tail) == "BoulderBadgeDad" and name(kid) == "Kids"
+    assert (roster.directory / "backups/E0300000171B40DA.Account").read_bytes() == original
+    assert save.read_bytes() == b"world progress"
+    updated = account.read_bytes()
+    xp.prepare(tmp_path, TITLE, "Other", {}, 4)
+    assert account.read_bytes() == updated
+
+
+def test_protected_and_invalid_accounts_are_unchanged(tmp_path):
+    account = tmp_path / "Account"
+    for blob in [xp._account("Player", bytes(8) + b"\x10" + bytes(379)), xp._account("Player", bytes(387) + b"x"), bytes(404)]:
+        account.write_bytes(blob)
+        xp._name_default_host(account, "Dad", tmp_path / "backup")
+        assert account.read_bytes() == blob
+        assert not (tmp_path / "backup").exists()

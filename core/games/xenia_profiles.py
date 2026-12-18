@@ -34,21 +34,46 @@ def gamertag(name: str, fallback: str, used: set[str]) -> str:
     return tag
 
 
-def _account(tag: str) -> bytes:
-    # Xenia Edge, ProfileManager::EncryptAccountFile and X_XAMACCOUNTINFO.
-    # Offline-only account, with no Live credentials. The legacy cipher is
-    # required by Xenia's file format and is not a security boundary.
+def _digest(data: bytes) -> bytes:
+    key = bytes.fromhex("e1bc159c73b1eae9ab3170f3ad47ebf3")
+    return hmac.digest(key, data, "sha1")[:16]
+
+
+def _transform(signature: bytes, data: bytes) -> bytes:
+    # Xenia Edge, ProfileManager::EncryptAccountFile. This legacy cipher is
+    # required by the emulator's file format and is not a security boundary.
     from cryptography.hazmat.decrepit.ciphers.algorithms import ARC4
     from cryptography.hazmat.primitives.ciphers import Cipher
 
-    def digest(data: bytes) -> bytes:
-        key = bytes.fromhex("e1bc159c73b1eae9ab3170f3ad47ebf3")
-        return hmac.digest(key, data, "sha1")[:16]
+    cipher = Cipher(ARC4(_digest(signature)), None).encryptor()
+    return cipher.update(data) + cipher.finalize()
 
-    body = secrets.token_bytes(8) + bytes(8) + tag.encode("utf-16-be").ljust(372, b"\0")
-    signature = digest(body)
-    cipher = Cipher(ARC4(digest(signature)), None).encryptor()
-    return signature + cipher.update(body) + cipher.finalize()
+
+def _account(tag: str, original: bytes | None = None) -> bytes:
+    # Keep all X_XAMACCOUNTINFO fields except the 16 UTF-16 gamertag units.
+    body = original if original is not None else bytes(388)
+    body = secrets.token_bytes(8) + body[8:16] + tag.encode("utf-16-be").ljust(32, b"\0") + body[48:]
+    signature = _digest(body)
+    return signature + _transform(signature, body)
+
+
+def _name_default_host(path: Path, tag: str, backup: Path) -> None:
+    if tag == "Player" or path.stat().st_size != 404:
+        return
+    blob = path.read_bytes()
+    body = _transform(blob[:16], blob[16:])
+    if not hmac.compare_digest(blob[:16], _digest(body)):
+        return
+    # Xenia can set LiveEnabled and an online XUID even on its generated
+    # Player. Keep both intact. Skip passcode/recovery flags and any
+    # nonempty passcode, domain, key or sign-in fields.
+    if int.from_bytes(body[8:12], "big") & 0x50000000 or any(body[64:]):
+        return
+    if body[16:48] != "Player".encode("utf-16-be").ljust(32, b"\0"):
+        return
+    if not backup.exists():
+        _write(backup, blob)
+    _write(path, _account(tag, body))
 
 
 def _file(root: Path, xuid: str) -> Path:
@@ -147,6 +172,7 @@ def prepare(
         primary = provision("E030000000000001", host_tag)
     if not _file(root, primary).is_file():
         raise ValueError("Configured host account is missing")
+    _name_default_host(_file(root, primary), host_tag, directory / "backups" / f"{primary}.Account")
     ids = [primary]
     # Give returning players priority. On shared servers pre-sign only
     # previous participants, leaving any remaining controllers as guests.
