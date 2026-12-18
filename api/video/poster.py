@@ -230,6 +230,10 @@ def register_routes(bp):
             resp = Response(upstream.iter_content(8192), content_type=ctype)
             resp.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
             return resp
+        except HTTPException:
+            # an expected miss (the server has no picture there yet): a quiet 404,
+            # never a traceback per view (an episode's still falls back to its show)
+            raise
         except Exception:
             logger.exception("video %s proxy failed for %s/%s", art, kind, item_id)
             abort(404)
