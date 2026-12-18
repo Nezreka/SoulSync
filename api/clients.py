@@ -111,6 +111,40 @@ def _known(kind):
         return {}
 
 
+def external_transfer(source, ref, username="", filename=""):
+    """Resolve a Clients row again at match time. Never take paths from the browser."""
+    if source == "soulseek":
+        client = _slskd_only(_soulseek_client() if _soulseek_client else None)
+        if not client:
+            return None
+        known = _known("slskd")
+        for item in _run(client.get_all_downloads()):
+            if (item.username, item.filename) == (username, filename):
+                if (username, filename) in known or ("id", str(item.id)) in known:
+                    return None
+                return {"username": username, "filename": filename, "size_bytes": item.size,
+                        "release_title": filename.replace("\\", "/").split("/")[-1],
+                        "client_ref": f"{username}:{filename}", "client_id": "slskd"}
+        return None
+
+    if source == "torrent":
+        from core.torrent_clients import get_active_adapter
+        ref = ref.lower()
+    elif source == "usenet":
+        from core.usenet_clients import get_active_adapter
+    else:
+        return None
+    adapter = get_active_adapter()
+    if not adapter or ref in _known(source):
+        return None
+    for item in _run(adapter.get_all()):
+        key = str(item.id)
+        if (key.lower() if source == "torrent" else key) == ref:
+            return {"client_ref": key, "client_id": "default", "size_bytes": item.size,
+                    "release_title": item.name}
+    return None
+
+
 def create_blueprint() -> Blueprint:
     bp = Blueprint('clients', __name__)
 

@@ -182,6 +182,7 @@ const KIND_LABELS: Record<string, string> = {
   episode: 'Episode',
   season: 'Season',
   video: 'Video',
+  game: 'Game',
   audiobook: 'Audiobook',
   album: 'Album',
   track: 'Track',
@@ -199,6 +200,13 @@ function KindIcon({ kind }: { kind?: string }) {
     strokeLinejoin: 'round' as const,
     'aria-hidden': true,
   };
+  if (kind === 'game')
+    return (
+      <svg {...common}>
+        <path d="M7 6h10q3 0 4 5l1 6q0 4-4 1l-3-3H9l-3 3q-4 3-4-1l1-6q1-5 4-5Z" />
+        <path d="M6 11h4M8 9v4M15 12h.1M18 10h.1" />
+      </svg>
+    );
   if (kind === 'movie')
     return (
       <svg {...common}>
@@ -916,7 +924,7 @@ function clientActions(
 
 /* ── the tab ─────────────────────────────────────────────────────────────── */
 
-export function AdlClientsTab() {
+export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
   const slskd = useClientPoll<ClientSlskdItem>(fetchSlskdClient);
   const torrent = useClientPoll<ClientTorrentItem>(fetchTorrentClient);
   const usenet = useClientPoll<ClientUsenetItem>(fetchUsenetClient);
@@ -1610,6 +1618,7 @@ export function AdlClientsTab() {
       ) : null}
 
       <AdlBulkMatchModal
+        preferGame={games}
         targets={bulkTargets}
         onClose={() => setBulkTargets(null)}
         onFinished={(imported) => {
@@ -1620,6 +1629,7 @@ export function AdlClientsTab() {
         }}
       />
       <AdlMatchModal
+        preferGame={games}
         target={matching}
         onClose={() => setMatching(null)}
         onMatched={(message) => {

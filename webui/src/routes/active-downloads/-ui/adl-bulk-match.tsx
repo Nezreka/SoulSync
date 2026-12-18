@@ -34,10 +34,12 @@ interface Row {
 const GUESS_CONCURRENCY = 3;
 
 export function AdlBulkMatchModal({
+  preferGame = false,
   targets,
   onClose,
   onFinished,
 }: {
+  preferGame?: boolean;
   /** null when closed */
   targets: MatchTarget[] | null;
   onClose: () => void;
@@ -70,7 +72,7 @@ export function AdlBulkMatchModal({
     const worker = async () => {
       while (next < targets.length) {
         const index = next++;
-        const pick = await guessMatch(targets[index]).catch(() => null);
+        const pick = await guessMatch(targets[index], preferGame).catch(() => null);
         if (id !== runId.current) return;
         setRows((prev) =>
           prev.map((row, i) =>
@@ -82,7 +84,7 @@ export function AdlBulkMatchModal({
       }
     };
     for (let i = 0; i < Math.min(GUESS_CONCURRENCY, targets.length); i++) void worker();
-  }, [targets]);
+  }, [targets, preferGame]);
 
   const update = (index: number, patch: Partial<Row>) =>
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
@@ -230,6 +232,7 @@ export function AdlBulkMatchModal({
         </DialogFooter>
       </DialogFrame>
       <AdlMatchModal
+        preferGame={preferGame}
         target={changingRow ? changingRow.target : null}
         onClose={() => setChanging(null)}
         onMatched={() => setChanging(null)}

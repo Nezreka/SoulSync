@@ -1185,7 +1185,7 @@ class GamesDatabase:
         }
 
     # ── P2: downloads + set extraction / hash verification jobs ─────────
-    def create_download(self, fields: dict) -> dict:
+    def create_download(self, fields: dict, *, require_untracked: bool = False) -> dict:
         writable = {k: v for k, v in fields.items() if k in _DOWNLOAD_COLUMNS}
         if writable.get("system_code"):
             # the catalog's code, never an alias (IGDB's "gamecube" is "gc")
@@ -1196,6 +1196,15 @@ class GamesDatabase:
             raise ValueError("download fields required")
         cols = list(writable.keys())
         with self.connect() as conn:
+            if require_untracked:
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute(
+                    "SELECT 1 FROM game_downloads WHERE source = ? AND "
+                    "(client_ref = ? OR (source = 'soulseek' AND username = ? AND filename = ?)) "
+                    "AND status IN ('queued','downloading','extracting','verifying','completed') LIMIT 1",
+                    (fields["source"], fields["client_ref"], fields.get("username"), fields.get("filename")),
+                ).fetchone():
+                    raise ValueError("This download is already tracked.")
             cur = conn.execute(
                 f"INSERT INTO game_downloads ({', '.join(cols)}) "
                 f"VALUES ({', '.join('?' for _ in cols)})",
