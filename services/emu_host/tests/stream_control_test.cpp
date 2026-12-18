@@ -377,7 +377,24 @@ static void vbv_is_one_frame() {
     CHECK(vbv_bits(20000, 50.0) == 400000);
 }
 
+static void opus_pacing() {
+    using namespace std::chrono;
+    OpusPacer p;
+    OpusPacer::Time t{};
+    uint32_t stamp = UINT32_MAX - 479;
+    CHECK(p.schedule(stamp, t) == t);
+    CHECK(p.schedule(0, t) == t + milliseconds(10));  // RTP wrap
+    CHECK(p.schedule(480, t + milliseconds(17)) == t + milliseconds(20));
+    CHECK(p.schedule(960, t + milliseconds(17)) == t + milliseconds(30));
+    CHECK(p.schedule(1440, t + milliseconds(55)) <= t + milliseconds(55));
+    CHECK(p.schedule(1920, t + seconds(1)) == t + seconds(1));
+    CHECK(p.schedule(9600, t + seconds(1)) == t + seconds(1));
+    for (unsigned i = 1; i <= 10; ++i)
+        CHECK(p.schedule(9600 + 480*i, t + seconds(1)) <= t + milliseconds(1020));
+}
+
 int main() {
+    opus_pacing();
     audio_full_speed_is_continuous();
     audio_servo_holds_a_fast_core_without_drops();
     audio_catch_up_never_clicks();

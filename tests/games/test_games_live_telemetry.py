@@ -25,7 +25,7 @@ class _Host:
                 "waiting_for_viewer": False, "webrtc_connected": True,
                 "keyframes_sent": 2, "keyframe_kb": 21.6, "intra_refresh": True,
                 "rate": {"target_kbps": 6000, "ceiling_kbps": 8000, "fixed": False},
-                "audio_clock": {"gaps": 3, "drops": 0, "lag_ms": 4.0}}
+                "audio_clock": {"gaps": 3, "drops": 0, "lag_ms": 4.0, "expired_packets": 2}}
 
 
 def _lib(tmp_path):
@@ -52,6 +52,9 @@ def test_the_hosts_numbers_ride_on_the_telemetry(tmp_path, monkeypatch):
     assert second["host"]["bitrate_fixed"] is False
     assert second["host"]["keyframes_sent"] == 2 and second["host"]["intra_refresh"] is True
     assert second["host"]["audio_gaps"] == 3
+    assert second["host"]["audio_lag_ms"] == 4.0
+    assert second["host"]["audio_drops"] == 0
+    assert second["host"]["audio_expired_packets"] == 2
 
 
 def test_an_older_host_without_the_stream_numbers_still_reports(tmp_path, monkeypatch):
@@ -82,6 +85,7 @@ def test_a_client_reports_only_known_numbers_in_range(tmp_path, monkeypatch):
     assert got == {"rtt_ms": 12.35, "packet_loss_pct": 100, "input_latency_ms": 0, "fps": 30, "audio_buffer_ms": 40}
     assert len(sessions.clean_telemetry({k: 1e300 for k in sessions.TELEMETRY_FIELDS})) == len(sessions.TELEMETRY_FIELDS)
     assert sessions.clean_telemetry(["not", "a", "dict"]) == {}
+    assert sessions.clean_telemetry({"audio_concealed_pct": 105}) == {"audio_concealed_pct": 100}
 
 
 def test_the_log_line_keeps_a_hosts_words_to_one_short_line():

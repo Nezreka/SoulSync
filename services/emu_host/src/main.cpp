@@ -435,6 +435,8 @@ public:
 #else
         std::unique_lock<std::mutex> lk(mu_);
         close_locked();
+        // Only pace the independent low-latency audio track (native gameplay).
+        pace_audio_ = !audio_sync;
         audio_stream_id_ = audio_sync ? std::string(kStreamId) : std::string(kStreamId) + "-audio";
 
         rtc::Configuration cfg;
@@ -714,13 +716,19 @@ public:
 #ifdef SOULSYNC_WITH_WEBRTC
         std::lock_guard<std::mutex> lk(mu_);
         if (!audio_track_ || !audio_track_->isOpen() || !audio_rtp_cfg_) return;
-        audio_rtp_cfg_->timestamp = pts_48khz;
-        maybe_report_locked(audio_sr_, last_audio_sr_);
-        try {
-            audio_track_->send(reinterpret_cast<const std::byte *>(data), size);
-            rtp_audio_packets_++;
-        } catch (...) {
+        if (!pace_audio_) {
+            transmit_opus_locked(data, size, pts_48khz);
+            return;
         }
+        if (!audio_worker_.joinable()) audio_worker_ = std::thread([this] { audio_loop(); });
+        const auto now = OpusPacer::Clock::now();
+        // Bound both memory and work after a stalled sender.
+        if (pending_audio_.size() >= 6) {
+            pending_audio_.pop_front();
+            ++expired_audio_;
+        }
+        pending_audio_.push_back({pacer_.schedule(pts_48khz, now), pts_48khz, {data, data + size}});
+        audio_cv_.notify_one();
 #else
         (void)data; (void)size; (void)pts_48khz;
 #endif
@@ -788,7 +796,19 @@ public:
         close_locked();
     }
 
-    ~WebRtcBridge() { close(); }
+    uint64_t expired_audio() const { return expired_audio_.load(); }
+
+    ~WebRtcBridge() {
+#ifdef SOULSYNC_WITH_WEBRTC
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stopping_audio_ = true;
+        }
+        audio_cv_.notify_one();
+        if (audio_worker_.joinable()) audio_worker_.join();
+#endif
+        close();
+    }
 
 private:
 #ifdef SOULSYNC_WITH_WEBRTC
@@ -810,8 +830,60 @@ private:
     }
 #endif
 
+    std::atomic<uint64_t> expired_audio_{0};
+#ifdef SOULSYNC_WITH_WEBRTC
+    struct PendingAudio {
+        OpusPacer::Time due;
+        uint32_t stamp;
+        std::vector<uint8_t> bytes;
+    };
+    std::deque<PendingAudio> pending_audio_;
+    OpusPacer pacer_;
+    std::condition_variable audio_cv_;
+    std::thread audio_worker_;
+    bool stopping_audio_ = false;
+    bool pace_audio_ = false;
+
+    void transmit_opus_locked(const uint8_t *data, size_t size, uint32_t stamp) {
+        audio_rtp_cfg_->timestamp = stamp;
+        maybe_report_locked(audio_sr_, last_audio_sr_);
+        try {
+            audio_track_->send(reinterpret_cast<const std::byte *>(data), size);
+            rtp_audio_packets_++;
+        } catch (...) {
+        }
+    }
+
+    void audio_loop() {
+        std::unique_lock<std::mutex> lk(mu_);
+        while (!stopping_audio_) {
+            if (pending_audio_.empty()) {
+                audio_cv_.wait(lk);
+                continue;
+            }
+            const auto due = pending_audio_.front().due;
+            const auto now = OpusPacer::Clock::now();
+            if (now < due) {
+                audio_cv_.wait_until(lk, due);
+                continue;
+            }
+            auto packet = std::move(pending_audio_.front());
+            pending_audio_.pop_front();
+            if (now - due > std::chrono::milliseconds(40)) {
+                ++expired_audio_;
+                continue;
+            }
+            if (audio_track_ && audio_track_->isOpen() && audio_rtp_cfg_)
+                transmit_opus_locked(packet.bytes.data(), packet.bytes.size(), packet.stamp);
+        }
+    }
+#endif
+
     void close_locked() {
 #ifdef SOULSYNC_WITH_WEBRTC
+        pending_audio_.clear();
+        pacer_ = OpusPacer{};
+        audio_cv_.notify_one();
         if (input_dc_) { input_dc_->close(); input_dc_.reset(); }
         if (video_track_) { video_track_->close(); video_track_.reset(); }
         if (audio_track_) { audio_track_->close(); audio_track_.reset(); }
@@ -1357,7 +1429,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         return {{"lag_ms", std::round(audio_clock_.lag_ms() * 10) / 10},
                 {"gaps", audio_clock_.gaps()},
-                {"drops", audio_clock_.drops()}};
+                {"drops", audio_clock_.drops()}, {"expired_packets", webrtc_.expired_audio()}};
     }
     uint64_t opus_frames_encoded() const { return opus_frames_encoded_.load(); }
     uint64_t aac_frames_encoded() const { return aac_frames_encoded_.load(); }

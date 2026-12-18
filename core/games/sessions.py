@@ -1394,6 +1394,9 @@ class GamesSessionManager:
             "keyframe_kb": st.get("keyframe_kb"),
             "intra_refresh": st.get("intra_refresh"),
             "audio_gaps": audio.get("gaps"),
+            "audio_lag_ms": audio.get("lag_ms"),
+            "audio_drops": audio.get("drops"),
+            "audio_expired_packets": audio.get("expired_packets"),
         }
         self._last_host_stats[session_id] = (now, out)
         return out
@@ -1426,6 +1429,7 @@ class GamesSessionManager:
         "input_latency_ms": (0, 60_000),
         "input_latency_p90_ms": (0, 60_000),
         "audio_buffer_ms": (0, 60_000),
+        "audio_concealed_pct": (0, 100),
         "video_buffer_ms": (0, 60_000),
     }
 
@@ -1464,8 +1468,9 @@ class GamesSessionManager:
                 self._stats_logged[session_id] = time.monotonic()
                 logger.info(
                     "game session %s: emulating %s of %s fps, sending %s fps (skipped %s), frame %s ms "
-                    "(readback %s, encode %s) on %s / %s at %s kbps; browser got %s fps, decode %s ms, %s kbps, "
-                    "rtt %s ms, loss %s%%, freezes %s, press to screen %s ms, sound buffered %s ms",
+                    "(readback %s, encode %s) on %s / %s at %s kbps; client got %s fps, decode %s ms, %s kbps, "
+                    "rtt %s ms, loss %s%%, freezes %s, press to screen %s ms, sound buffered %s ms, video buffered %s ms, "
+                    "audio concealed %s%%, host audio lag %s ms, gaps %s, drops %s, expired packets %s",
                     session_id[:8], host.get("emu_fps"), host.get("target_fps"), host.get("sent_fps"),
                     host.get("frames_skipped"), host.get("frame_ms"), host.get("readback_ms"),
                     # the host's own words, but kept to one short line in the log
@@ -1474,6 +1479,9 @@ class GamesSessionManager:
                     telemetry.get("fps"), telemetry.get("decode_ms"), telemetry.get("bitrate_kbps"),
                     telemetry.get("rtt_ms"), telemetry.get("packet_loss_pct"), telemetry.get("freeze_count"),
                     telemetry.get("input_latency_ms"), telemetry.get("audio_buffer_ms"),
+                    telemetry.get("video_buffer_ms"), telemetry.get("audio_concealed_pct"),
+                    host.get("audio_lag_ms"), host.get("audio_gaps"), host.get("audio_drops"),
+                    host.get("audio_expired_packets"),
                 )
         with self.db.connect() as conn:
             conn.execute(
