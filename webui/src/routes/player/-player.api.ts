@@ -72,9 +72,12 @@ export const continueQuery = (itemTypes: string[] = []) =>
   });
 
 export async function removeProgress(itemType: string, itemId: string): Promise<void> {
-  await apiClient.delete('player/progress', {
-    searchParams: { item_type: itemType, item_id: itemId },
-  });
+  const result = await apiClient
+    .delete('player/progress', {
+      searchParams: { item_type: itemType, item_id: itemId, dismiss: '1' },
+    })
+    .json<{ removed: boolean }>();
+  if (!result.removed) throw new Error("Couldn't remove it from the row");
 }
 
 export async function finishProgress(

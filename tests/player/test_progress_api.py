@@ -479,3 +479,61 @@ def test_watched_toggle_for_youtube_podcast_audiobook(client):
     client.post("/api/player/watched", json={"item_type": "youtube", "item_id": "abc123", "watched": False})
     assert client.get("/api/player/watched?item_type=podcast_episode").get_json()["ids"] == ["ep-2"]
     assert client.get("/api/player/watched?item_type=youtube").get_json()["ids"] == []
+
+
+def test_dismiss_preserves_progress_and_is_scoped_to_signed_in_profile(client, db):
+    _as(client, 1)
+    for pid in (1, 2):
+        progress.save(db, pid, "movie", 9230, 120, 6000, now=100)
+    url = "/api/player/progress?item_type=movie&item_id=9230&dismiss=1&profile_id=2"
+    for _ in range(2):
+        assert client.delete(url).get_json() == {"success": True, "removed": True, "dismissed": True}
+    assert progress.get(db, 1, "movie", 9230)["position_seconds"] == 120
+    assert progress.continue_list(db, 1) == []
+    assert len(progress.continue_list(db, 2)) == 1
+    assert progress.dismissed_at(db, 2) == {}
+    stamp = progress.dismissed_at(db, 1)[("movie", "9230")]
+    progress.save(db, 1, "movie", 9230, 240, 6000, now=stamp + 1)
+    assert progress.continue_list(db, 1)[0]["position_seconds"] == 240
+
+
+def test_server_only_dismissal_without_a_local_progress_row(client, db):
+    _as(client, 1)
+    assert client.delete("/api/player/progress?item_type=movie&item_id=9230&dismiss=1").get_json()["dismissed"]
+    assert progress.get(db, 1, "movie", 9230) is None
+    hidden = progress.dismissed_at(db, 1)
+    card = {"kind": "movie", "id": 9230, "last_viewed_at": "2020-01-01"}
+    other = {"kind": "show", "id": 9230}
+    assert progress.visible_server_cards([card, other], hidden) == [other]
+    assert progress.visible_server_cards([card], progress.dismissed_at(db, 2)) == [card]
+    card["last_viewed_at"] = hidden[("movie", "9230")] + 1
+    assert progress.visible_server_cards([card], hidden) == [card]
+
+
+def test_dismissal_filters_dashboard_by_session_profile(db, monkeypatch):
+    from flask import Blueprint
+    from types import SimpleNamespace
+    from api.video import dashboard
+
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(player_api.create_blueprint())
+    video = Blueprint("dashboard_test", __name__)
+    dashboard.register_routes(video)
+    app.register_blueprint(video, url_prefix="/api/video")
+    client = app.test_client()
+    card = {"kind": "movie", "id": 9230, "last_viewed_at": "2025-01-01"}
+    vdb = SimpleNamespace(continue_watching=lambda **kwargs: [card])
+    monkeypatch.setattr(player_api, "player_db", lambda: db)
+    monkeypatch.setattr("database.player_database.get_player_database", lambda: db)
+    monkeypatch.setattr("api.video.get_video_db", lambda: vdb)
+    monkeypatch.setattr("api.video.kids.video_cap", lambda: None)
+    monkeypatch.setattr("core.video.sources.resolve_video_server", lambda: "plex")
+    monkeypatch.setattr("core.video.watch_scope.current_watcher", lambda: SimpleNamespace(rows=None))
+    url = "/api/video/dashboard/continue-watching"
+    _as(client, 1)
+    assert client.get(url).get_json()["items"] == [card]
+    assert client.delete("/api/player/progress?item_type=movie&item_id=9230&dismiss=1").status_code == 200
+    assert client.get(url).get_json()["items"] == []
+    _as(client, 2)
+    assert client.get(url).get_json()["items"] == [card]

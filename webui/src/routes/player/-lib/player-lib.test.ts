@@ -775,3 +775,17 @@ describe('recently added youtube', () => {
     expect(card.href).toBe('/player/youtube/UC1?video=abc123');
   });
 });
+
+it('targets server-only resume actions at the movie or playable episode', () => {
+  const cards = continueRails(
+    [],
+    [
+      { kind: 'movie', id: 9230, title: 'Movie' },
+      { kind: 'show', id: 44, show_id: 7, title: 'Show', reason: 'up_next' },
+    ],
+  )[0].cards;
+  expect(cards.map((c) => c.source)).toEqual([
+    { itemType: 'movie', itemId: '9230' },
+    { itemType: 'episode', itemId: '44' },
+  ]);
+});
