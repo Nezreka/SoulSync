@@ -279,6 +279,16 @@ def test_webrtc_signaling_and_hls_segment_serving(
     host = library.sessions.get_host(sid)
     assert host is not None
     host.hls_dir = hls_dir
+    manifest = hls_dir / "index.m3u8"
+    live = manifest.read_text()
+    manifest.unlink()
+    assert host.hls_playlist_m3u8(timeout=0) is None
+    manifest.write_text(live + "#EXT-X-ENDLIST\n")
+    assert host.hls_playlist_m3u8(timeout=0) is None
+    manifest.write_text(live.replace("seg_00000", "seg_00001"))
+    assert host.hls_playlist_m3u8(timeout=0) is None
+    manifest.write_text(live.replace("#EXTM3U", "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0"))
+    assert "#EXT-X-MEDIA-SEQUENCE:0" in host.hls_playlist_m3u8(timeout=0)
 
     app = Flask(__name__)
     app.secret_key = "test"
