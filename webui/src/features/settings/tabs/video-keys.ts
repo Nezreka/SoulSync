@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { testResults } from './connections-servers';
+import { postSettings } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
 
 export const CONFIG_URL = '/api/video/enrichment/config';
@@ -90,17 +91,15 @@ function createVideoKeys() {
     }
   }
 
-  async function save(silent = false) {
-    try {
-      await fetch(CONFIG_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(keysBody(state)),
-      });
-      if (!silent) toast('API keys saved', 'success');
-    } catch {
-      // ignore
+  /** a refused save says why, even from the Save button (#2847) */
+  async function save(silent = false): Promise<boolean> {
+    const error = await postSettings(CONFIG_URL, keysBody(state));
+    if (error !== null) {
+      toast(`Couldn't save the API keys: ${error}`, 'error');
+      return false;
     }
+    if (!silent) toast('API keys saved', 'success');
+    return true;
   }
 
   return {

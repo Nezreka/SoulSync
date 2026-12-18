@@ -13,6 +13,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { postSettings } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
 
 export const CONFIG_URL = '/api/video/enrichment/config';
@@ -37,6 +38,9 @@ function createVideoPrefs() {
     for (const listener of listeners) listener();
   };
 
+  /** the prefs as the server last took them */
+  let saved: State | null = null;
+
   async function load() {
     try {
       const r = await fetch(CONFIG_URL, { headers: { Accept: 'application/json' } });
@@ -53,26 +57,29 @@ function createVideoPrefs() {
       if (typeof d.watch_region === 'string' && d.watch_region) next.region = d.watch_region;
       if (typeof d.library_title === 'string') next.libraryTitle = d.library_title;
       set(next);
+      saved = { ...state };
     } catch {
       // ignore
     }
   }
 
-  async function save(silent = false) {
-    try {
-      await fetch(CONFIG_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          billboard_autoplay: state.autoplay,
-          watch_region: state.region,
-          ...(state.libraryTitle != null ? { library_title: state.libraryTitle } : {}),
-        }),
-      });
+  /** post them all; a refused save puts back what the server last took and
+   *  says why, and only a save that landed says "saved" (#2847) */
+  async function save(silent = false): Promise<boolean> {
+    const sent = { ...state };
+    const error = await postSettings(CONFIG_URL, {
+      billboard_autoplay: sent.autoplay,
+      watch_region: sent.region,
+      ...(sent.libraryTitle != null ? { library_title: sent.libraryTitle } : {}),
+    });
+    if (error === null) {
+      saved = sent;
       if (!silent) toast('Preferences saved', 'success');
-    } catch {
-      // ignore
+      return true;
     }
+    if (saved) set({ ...saved });
+    toast(`Couldn't save your preferences: ${error}`, 'error');
+    return false;
   }
 
   return {
@@ -92,6 +99,7 @@ function createVideoPrefs() {
     /** for tests */
     reset: () => {
       state = { autoplay: false, region: 'US', libraryTitle: null };
+      saved = null;
     },
   };
 }

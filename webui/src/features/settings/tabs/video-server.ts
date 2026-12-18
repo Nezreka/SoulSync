@@ -9,6 +9,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { postSettings, sendSettings } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
 
 /** soulsync: Standalone, its own folder scan is the library (no media server) */
@@ -248,20 +249,19 @@ function createVideoServer() {
 
   async function saveConn(silent = false) {
     const c = state.conn;
-    try {
-      await fetch(
-        CONN_URL,
-        json({
-          plex: { base_url: c['plex-url'], token: c['plex-token'] },
-          jellyfin: { base_url: c['jellyfin-url'], api_key: c['jellyfin-key'] },
-        }),
-      );
-      if (!silent) toast('Connection saved', 'success');
-      // the notes once the save has landed
-      await loadConn();
-    } catch {
-      if (!silent) toast('Could not save connection', 'error');
+    const error = await postSettings(CONN_URL, {
+      plex: { base_url: c['plex-url'], token: c['plex-token'] },
+      jellyfin: { base_url: c['jellyfin-url'], api_key: c['jellyfin-key'] },
+    });
+    // a refused save says why, even a quiet one (#2847)
+    if (error !== null) {
+      toast(`Couldn't save the connection: ${error}`, 'error');
+      return false;
     }
+    if (!silent) toast('Connection saved', 'success');
+    // the notes once the save has landed
+    await loadConn();
+    return true;
   }
 
   async function loadUsers() {
@@ -405,28 +405,28 @@ function createVideoServer() {
       ...(l.show && l.anime.includes(l.show) ? [l.show] : []),
     ];
     set({ libs: { ...l, moviesMore, tvMore, anime }, status: 'Saving…' });
-    try {
-      const r = await fetch(
-        LIBS_URL,
-        json({
-          movies: l.movie,
-          movies_more: moviesMore,
-          tv: l.show,
-          tv_more: tvMore,
-          anime,
-          // only a server that has home video libraries sends the list
-          ...((l.home ?? []).length
-            ? { home_more: (l.homeMore ?? []).filter((t) => l.home.some((h) => h.title === t)) }
-            : {}),
-        }),
-      );
-      const d = (await r.json()) as { scans?: Record<string, LibScan> } | null;
+    {
+      const { error, data: d } = await sendSettings<{ scans?: Record<string, LibScan> }>(LIBS_URL, {
+        movies: l.movie,
+        movies_more: moviesMore,
+        tv: l.show,
+        tv_more: tvMore,
+        anime,
+        // only a server that has home video libraries sends the list
+        ...((l.home ?? []).length
+          ? { home_more: (l.homeMore ?? []).filter((t) => l.home.some((h) => h.title === t)) }
+          : {}),
+      });
+      if (error !== null) {
+        // a refused save says why, even a quiet one (#2847)
+        set({ status: 'Save failed' });
+        toast(`Couldn't save the libraries: ${error}`, 'error');
+        return false;
+      }
       set({ status: 'Saved' });
       takeScans(d?.scans);
       if (!silent) toast('Library selection saved', 'success');
-    } catch {
-      set({ status: 'Save failed' });
-      if (!silent) toast('Could not save libraries', 'error');
+      return true;
     }
   }
 
@@ -457,21 +457,24 @@ function createVideoServer() {
     type: (field: ConnField, value: string) => set({ conn: { ...state.conn, [field]: value } }),
     /** pickServer: show its fields now, and make it the video server */
     pick: async (server: Server) => {
+      const was = state.active;
       set({ active: server });
       if (server === 'jellyfin') void loadUsers();
-      try {
-        await fetch(SERVER_URL, json({ server }));
-        void loadLibs();
-        void loadLinks();
-        toast(
-          server === 'soulsync'
-            ? 'Video library set to Standalone: SoulSync scans your folders'
-            : `Video server set to ${NAME[server]}`,
-          'success',
-        );
-      } catch {
-        // ignore
+      const error = await postSettings(SERVER_URL, { server });
+      if (error !== null) {
+        // the pick goes back: the server still uses the one it had (#2847)
+        set({ active: was });
+        toast(`Couldn't change the video server: ${error}`, 'error');
+        return;
       }
+      void loadLibs();
+      void loadLinks();
+      toast(
+        server === 'soulsync'
+          ? 'Video library set to Standalone: SoulSync scans your folders'
+          : `Video server set to ${NAME[server]}`,
+        'success',
+      );
     },
     /** testConn: save quietly, then ask the server */
     test: async (server: MediaServer) => {
@@ -504,14 +507,16 @@ function createVideoServer() {
     },
     /** selectJellyfinUser: its libraries next */
     pickUser: async (id: string) => {
+      const was = state.users?.selected;
       if (state.users) set({ users: { ...state.users, selected: id } });
-      try {
-        await fetch('/api/video/jellyfin/user', json({ user: id }));
-        void loadLibs();
-        if (id) toast('Jellyfin user updated', 'success');
-      } catch {
-        // ignore
+      const error = await postSettings('/api/video/jellyfin/user', { user: id });
+      if (error !== null) {
+        if (state.users && was != null) set({ users: { ...state.users, selected: was } });
+        toast(`Couldn't change the Jellyfin user: ${error}`, 'error');
+        return;
       }
+      void loadLibs();
+      if (id) toast('Jellyfin user updated', 'success');
     },
     /** a library picked or ticked: saved at once */
     setLibs: (next: Partial<Libraries>) => {

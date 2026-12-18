@@ -12,6 +12,7 @@ import { Card, Row, Select, Switch } from '../ui';
 import s from '../ui/settings.module.css';
 import { DOWNLOADS_URL, useVideoDownloads, videoDownloads } from './video-downloads';
 import { useVideoPrefs, videoPrefs } from './video-prefs';
+import { postSettings } from './video-save';
 
 export const REGIONS: Array<[string, string]> = [
   ['US', 'United States'],
@@ -37,18 +38,17 @@ export const REGIONS: Array<[string, string]> = [
 
 const toast = (message: string, type: string) => window.showToast?.(message, type);
 
-/** saveMonitorSpecials: the one key, alone */
+/** saveMonitorSpecials: the one key, alone. the switch goes back when the
+ *  server doesn't take it (#2847) */
 async function saveSpecials(on: boolean) {
   videoDownloads.edit({ monitor_specials: on });
-  try {
-    await fetch(DOWNLOADS_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ monitor_specials: on }),
-    });
+  const error = await postSettings(DOWNLOADS_URL, { monitor_specials: on });
+  if (error === null) {
+    videoDownloads.accepted({ monitor_specials: on });
     toast(on ? 'Specials monitored' : 'Specials unmonitored', 'success');
-  } catch {
-    toast('Could not save Monitor Specials', 'error');
+  } else {
+    videoDownloads.edit({ monitor_specials: !on });
+    toast(`Couldn't save Monitor Specials: ${error}`, 'error');
   }
 }
 

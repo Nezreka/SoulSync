@@ -31,6 +31,7 @@ import {
 } from '../ui';
 import s from '../ui/settings.module.css';
 import { useCommit } from './commit';
+import { sendSettings } from './video-save';
 import { onVideoSave, useVideoShown } from './video-shown';
 
 const QUALITY_URL = '/api/video/downloads/quality';
@@ -80,13 +81,11 @@ async function getJson<T>(url: string): Promise<T | null> {
   const r = await fetch(url, { headers: { Accept: 'application/json' } });
   return r.ok ? ((await r.json()) as T) : null;
 }
+/** a save: its answer, or a thrown Error saying why the server refused it (#2847) */
 async function postJson<T>(url: string, body: unknown): Promise<T | null> {
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return r.ok ? ((await r.json()) as T) : null;
+  const { error, data } = await sendSettings<T>(url, body);
+  if (error !== null) throw new Error(error);
+  return data;
 }
 
 // ── the profile ──
@@ -354,8 +353,8 @@ export function VideoQualitySections() {
       if (result?.profile && pendingSaves.current.get(id) === token) {
         updateProfile(id, result.profile, result.name);
       }
-    } catch {
-      // ignore
+    } catch (e) {
+      toast(`Couldn't save the quality profile: ${(e as Error).message}`, 'error');
     } finally {
       if (pendingSaves.current.get(id) === token) pendingSaves.current.delete(id);
     }
@@ -1193,8 +1192,11 @@ function CustomFormats({
             : x,
         ),
       );
-    } catch {
-      toast('Couldn’t save the format', 'error');
+    } catch (e) {
+      toast(
+        `Couldn’t save the format${(e as Error).message ? `: ${(e as Error).message}` : ''}`,
+        'error',
+      );
     }
   }
 
@@ -1416,8 +1418,8 @@ export function YoutubeQuality({ shown }: { shown: number }) {
     try {
       const d = await postJson<YtProfile>(YT_QUALITY_URL, next);
       if (d) setP(d);
-    } catch {
-      // ignore
+    } catch (e) {
+      toast(`Couldn't save the YouTube quality: ${(e as Error).message}`, 'error');
     }
   }
   useEffect(() => onVideoSave(() => save()), []); // eslint-disable-line react-hooks/exhaustive-deps
