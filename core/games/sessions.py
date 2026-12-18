@@ -23,6 +23,7 @@ Every play session is a first-class server object from day one:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -153,6 +154,27 @@ def grade_latency(rtt_ms: float) -> dict[str, Any]:
         "rtt_ms": rtt,
         "reason": f"Latency {rtt:.0f} ms exceeds {int(MAX_INTERACTIVE_RTT_MS)} ms limit — watch-only",
     }
+
+
+def _dolphin_playlist_entry(disc: Path, cache_dir: Path) -> str:
+    # Dolphin prefixes UNC entries with the playlist's drive (C:\\server\...).
+    # A local file symlink keeps both discs accessible without copying them.
+    target = disc.absolute()
+    if not target.drive.startswith("\\\\"):
+        return target.as_posix()
+    tag = hashlib.sha256(str(target).encode("utf-8")).hexdigest()[:24]
+    link = cache_dir / f"gc_{tag}{target.suffix}"
+    try:
+        link.symlink_to(target)
+    except FileExistsError:
+        if not link.is_symlink() or not link.samefile(target):
+            raise ValueError(f"Unexpected file in GameCube cache: {link.name}")
+    except OSError as exc:
+        raise ValueError(
+            f"Cannot link network disc {disc.name}. Enable Windows Developer Mode "
+            "or use a mapped drive for the games folder."
+        ) from exc
+    return link.name
 
 
 class GamesSessionManager:
@@ -473,6 +495,17 @@ class GamesSessionManager:
             raise ValueError("Game is not owned yet — acquire or import verified ROMs before playing.")
         disc_count = len(files)
         external = any(r.get("external") for r in self.db.owned_files_for_set(game_id))
+        if disc_count >= 2 and system_code == "gc":
+            # Dolphin filters out entries it cannot resolve. Keep the playlist
+            # local and avoid resolving relative names against a UNC folder.
+            for disc in files:
+                if not disc.is_file():
+                    raise ValueError(f"GameCube disc is missing or inaccessible: {disc.name}")
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            m3u = cache_dir / f"game_{int(game_id)}.m3u"
+            entries = [_dolphin_playlist_entry(disc, cache_dir) for disc in files]
+            m3u.write_text("\n".join(entries) + "\n", encoding="utf-8", newline="\n")
+            return str(m3u), disc_count
         if disc_count >= 2 and is_disc_system(system_code) and external:
             # a read-only collection: its playlist lives in soulsync's cache,
             # never beside the discs (#2738)

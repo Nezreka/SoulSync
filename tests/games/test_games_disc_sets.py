@@ -10,7 +10,9 @@ showed under Owned. Schema v9 groups both (games.disc_set, game_roms.alt_group).
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 
 import pytest
@@ -19,6 +21,48 @@ from core.games.acquisition import GamesAcquisition
 from core.games.organization import launch_files_by_disc, maybe_write_multidisc_m3u
 from core.games.search import GameSearchCandidate, _other_disc
 from core.games.service import GamesLibrary
+from core.games.sessions import GamesSessionManager, _dolphin_playlist_entry
+
+
+def test_dolphin_network_disc_reuses_local_link():
+    disc = Mock()
+    disc.absolute.return_value = PureWindowsPath(r"\\server\games\RE4 (Disc 1).iso")
+    cache = Mock()
+    link = Mock()
+    link.name = "local.iso"
+    cache.__truediv__ = Mock(return_value=link)
+    link.symlink_to.side_effect = [None, FileExistsError(), FileExistsError()]
+    assert _dolphin_playlist_entry(disc, cache) == link.name
+    link.symlink_to.assert_called_once_with(disc.absolute.return_value)
+    link.is_symlink.return_value = link.samefile.return_value = True
+    assert _dolphin_playlist_entry(disc, cache) == link.name
+    link.samefile.assert_called_once_with(disc.absolute.return_value)
+    link.is_symlink.return_value = False
+    with pytest.raises(ValueError, match="Unexpected file"):
+        _dolphin_playlist_entry(disc, cache)
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_gamecube_launch_uses_full_disc_paths(tmp_path, monkeypatch, external):
+    monkeypatch.chdir(tmp_path)
+    discs = [Path(f"Resident Evil 4 (USA) (Disc {n}).iso") for n in (1, 2)]
+    for disc in discs:
+        disc.touch()
+    db = Mock()
+    db.owned_files_for_set.return_value = [
+        {"path": str(disc), "rom_name": disc.name, "external": external}
+        for disc in reversed(discs)
+    ]
+    manager = SimpleNamespace(db=db, saves=SimpleNamespace(saves_dir=tmp_path / "saves"))
+    target, count = GamesSessionManager._resolve_launch_target(manager, 42, "gc")
+    assert count == 2
+    assert Path(target).parent == tmp_path / "external_cache"
+    assert Path(target).read_bytes() == b"".join(
+        (disc.absolute().as_posix() + "\n").encode() for disc in discs
+    )
+    discs[1].unlink()
+    with pytest.raises(ValueError, match="Disc 2"):
+        GamesSessionManager._resolve_launch_target(manager, 42, "gc")
 
 
 def _rom(name, seed=None):
