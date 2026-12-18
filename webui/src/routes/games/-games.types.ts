@@ -35,6 +35,7 @@ export interface GamesPlaySettings {
   /** the stream's height: 720, 1080 or 1440 (its bitrate follows) */
   stream_resolution?: number;
   /** 3D cores render above their console's resolution, matched to the stream */
+  high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   /** the console's own start-up intro (the PlayStation logo), not skipped */
   console_intro?: boolean;
@@ -105,6 +106,7 @@ export interface GamesSettingsBody {
   max_concurrent_sessions?: number;
   default_run_ahead_tier1?: boolean;
   stream_resolution?: number;
+  high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   console_intro?: boolean;
   turn_url?: string;

@@ -715,7 +715,8 @@ def register_routes(bp):
             return jsonify({"error": "sdp is required"}), 400
         try:
             res = get_games_library().sessions.negotiate_webrtc_offer(
-                session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync
+                session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
+                native_sync=body.get("native_sync") is True and audio_sync,
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404

@@ -70,6 +70,7 @@ KEY_TURN_CREDENTIAL = "turn_credential"
 # how a game looks and starts: the stream's height (its bitrate follows),
 # 3D cores rendering above their console's resolution, the console's own
 # start-up intro (PlayStation logo, PS2 towers) instead of skipping it
+KEY_HIGH_QUALITY_STREAM = "high_quality_stream"
 KEY_STREAM_RESOLUTION = "stream_resolution"
 KEY_ENHANCED_GRAPHICS = "enhanced_graphics"
 KEY_CONSOLE_INTRO = "console_intro"
@@ -83,6 +84,7 @@ DEFAULT_MAX_CONCURRENT_SESSIONS = 2
 DEFAULT_STREAM_RESOLUTION = 1080
 VALID_STREAM_RESOLUTIONS = (720, 1080, 1440)
 # the stream's bitrate for each height: GeForce NOW-class at 1080p60
+HIGH_STREAM_KBPS = {720: 16000, 1080: 35000, 1440: 55000}
 STREAM_BITRATE_KBPS = {720: 8000, 1080: 15000, 1440: 25000}
 VALID_ACQUISITION_SOURCES = ("torrent", "usenet", "soulseek")
 VALID_DISC_FORMATS = ("chd", "iso")
@@ -161,6 +163,7 @@ _API_FIELDS = {
     "turn_username": KEY_TURN_USERNAME,
     "turn_credential": KEY_TURN_CREDENTIAL,
     "stream_resolution": KEY_STREAM_RESOLUTION,
+    "high_quality_stream": KEY_HIGH_QUALITY_STREAM,
     "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
     "console_intro": KEY_CONSOLE_INTRO,
 }
@@ -316,7 +319,12 @@ class GamesSettings:
 
     @property
     def stream_bitrate_kbps(self) -> int:
-        return STREAM_BITRATE_KBPS[self.stream_resolution]
+        rates = HIGH_STREAM_KBPS if self.high_quality_stream else STREAM_BITRATE_KBPS
+        return rates[self.stream_resolution]
+
+    @property
+    def high_quality_stream(self) -> bool:
+        return self._flag(KEY_HIGH_QUALITY_STREAM, False)
 
     def _flag(self, key: str, default: bool) -> bool:
         raw = self._get(key)
@@ -352,6 +360,7 @@ class GamesSettings:
             "max_concurrent_sessions": self.max_concurrent_sessions,
             "default_run_ahead_tier1": self.default_run_ahead_tier1,
             "stream_resolution": self.stream_resolution,
+            "high_quality_stream": self.high_quality_stream,
             "enhanced_graphics": self.enhanced_graphics,
             "console_intro": self.console_intro,
             "turn_url": self.turn_url,
@@ -573,7 +582,7 @@ def _normalize_setting_value(field: str, raw) -> str:
     if field in _CREDENTIAL_FIELDS:
         return "" if raw is None else str(raw)
     if field in ("seed_remove_data", "auto_clear_extracted_sets", "default_run_ahead_tier1",
-                 "enhanced_graphics", "console_intro"):
+                 "high_quality_stream", "enhanced_graphics", "console_intro"):
         if isinstance(raw, bool):
             return "true" if raw else "false"
         s = str(raw or "").strip().lower()
