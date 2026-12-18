@@ -91,6 +91,10 @@ mountVideoLibraryTabHost();
 mountVideoLibraryManagerHost();
 // make soulsync yours (#1909): window.openFeaturePicker
 mountFeaturePickerHost();
+window.openKometaReview = async () => {
+  const { openReview } = await import('@/features/kometa/review');
+  openReview();
+};
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings

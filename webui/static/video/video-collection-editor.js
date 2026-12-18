@@ -184,6 +184,7 @@
                         '<button type="button" data-top="artwork">' + I.image + 'Refresh artwork</button>' +
                         '<button type="button" data-top="serverart">' + I.server + 'Artwork from server</button>' +
                         '<button type="button" data-top="export">' + I.back.replace('M15 18l-6-6 6-6', 'M12 4v10M8 10l4 4 4-4M4 19h16') + 'Export collections</button>' +
+                        '<button type="button" data-top="kometa">' + I.server + 'Review Kometa configuration</button>' +
                         '<button type="button" data-top="import">' + I.back.replace('M15 18l-6-6 6-6', 'M12 14V4M8 8l4-4 4 4M4 19h16') + 'Import collections</button>' +
                     '</div>' +
                 '</div>' +
@@ -221,6 +222,11 @@
         bar.querySelector('[data-top="export"]').addEventListener('click', function () {
             menu.hidden = true;
             exportCollections();
+        });
+        bar.querySelector('[data-top="kometa"]').addEventListener('click', async function () {
+            menu.hidden = true;
+            try { await window.openKometaReview(); }
+            catch (_) { toast('Could not open the Kometa review. Reload and try again.', true); }
         });
         bar.querySelector('[data-top="import"]').addEventListener('click', function () {
             menu.hidden = true;
@@ -2414,6 +2420,7 @@
     }
 
     document.addEventListener('keydown', function (e) {
+        if (document.getElementById('kometa-host')) return;
         if (e.key !== 'Escape' || !overlay || !overlay.classList.contains('vce-overlay--on')) return;
         if (view === 'editor') leaveEditor();
         else if (view === 'picker') showPresets();
