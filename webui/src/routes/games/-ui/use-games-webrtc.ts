@@ -32,6 +32,7 @@ import {
 } from '../-games.api';
 import { InputLatencyMeter, intervalBufferMs, intervalLossPct } from './input-latency';
 import { bindKeyRelease } from './key-release';
+import { videoStart } from './video-start';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
 
@@ -146,6 +147,7 @@ export function useGamesWebRtc({
   rumbleEnabled?: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
+  const [retryVideo, setRetryVideo] = useState<(() => void) | undefined>();
   const [streamState, setStreamState] = useState<WebRtcStreamState>('connecting');
   const [unavailable, setUnavailable] = useState<GameHostUnavailable | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -171,6 +173,10 @@ export function useGamesWebRtc({
     }
 
     let cancelled = false;
+    let startup: ReturnType<typeof videoStart> | undefined;
+    let retryAttach: number | undefined;
+    let frameId: number | undefined;
+    let watching: HTMLVideoElement | null = null;
     let pc: RTCPeerConnection | null = null;
     let dc: RTCDataChannel | null = null;
     let pollTimer: number | undefined;
@@ -311,6 +317,8 @@ export function useGamesWebRtc({
     };
 
     async function connect() {
+      setRetryVideo(undefined);
+      setUnavailable(null);
       setStreamState('connecting');
       setStatusMessage(null);
       try {
@@ -334,7 +342,12 @@ export function useGamesWebRtc({
         lowLatency(aTrans.receiver as ChromiumReceiver);
 
         const remoteStream = new MediaStream();
-        let watching: HTMLVideoElement | null = null;
+        startup = videoStart(remoteStream, (message, retry) => {
+          if (cancelled) return;
+          setRetryVideo(() => retry);
+          setStatusMessage(message);
+          setStreamState(message ? 'error' : 'live');
+        });
         // each shown frame's RTP timestamp and when it's on screen: the other
         // half of press to screen (Chromium, Safari; Firefox has no rtpTimestamp)
         const watchFrames = (video: HTMLVideoElement) => {
@@ -342,23 +355,29 @@ export function useGamesWebRtc({
           watching = video;
           const onFrame: VideoFrameRequestCallback = (_now, meta) => {
             if (cancelled || watching !== video) return;
+            startup?.presented();
             if (meta.rtpTimestamp !== undefined) {
               latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
             }
-            video.requestVideoFrameCallback(onFrame);
+            frameId = video.requestVideoFrameCallback(onFrame);
           };
-          video.requestVideoFrameCallback(onFrame);
+          frameId = video.requestVideoFrameCallback(onFrame);
         };
         pc.ontrack = (ev) => {
           lowLatency(ev.receiver as ChromiumReceiver);
           remoteStream.addTrack(ev.track);
-          const video = videoRef.current;
-          if (video) {
-            video.srcObject = remoteStream;
-            void video.play().catch(() => {});
+          if (ev.track.kind !== 'video' || cancelled) return;
+          const attach = () => {
+            if (cancelled) return;
+            const video = videoRef.current;
+            if (!video) {
+              retryAttach = window.requestAnimationFrame(attach);
+              return;
+            }
+            startup?.attach(video);
             watchFrames(video);
-          }
-          setStreamState('live');
+          };
+          attach();
         };
 
         pc.onicecandidate = (ev) => {
@@ -411,8 +430,11 @@ export function useGamesWebRtc({
           setStatusMessage(answer.error || 'Could not negotiate WebRTC stream.');
           return;
         }
+        if (cancelled) return;
+        startup.wait();
         await pc.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
 
+        if (cancelled) return;
         // a gamepad has no change events: read it every 4 ms (the browser's
         // own poll rate), out at once when it changed; keys go from their events
         pollTimer = window.setInterval(pushInput, GAMEPAD_POLL_MS);
@@ -460,6 +482,7 @@ export function useGamesWebRtc({
                 freezeCount = Number(s.freezeCount ?? 0);
                 const totalDec = Number(s.totalDecodeTime ?? 0);
                 const framesDec = Number(s.framesDecoded ?? 0);
+                startup?.stats(Number(s.bytesReceived ?? 0), framesDec);
                 if (framesDec > 0) {
                   decodeMs = Math.round((totalDec / framesDec) * 10000) / 10;
                 }
@@ -532,7 +555,8 @@ export function useGamesWebRtc({
         }, 1000);
       } catch (err) {
         if (!cancelled) {
-          setStreamState('simulator');
+          startup?.dispose();
+          setStreamState('error');
           setStatusMessage(
             err instanceof Error ? err.message : 'Falling back to control simulator.',
           );
@@ -544,6 +568,9 @@ export function useGamesWebRtc({
 
     return () => {
       cancelled = true;
+      startup?.dispose();
+      if (retryAttach !== undefined) window.cancelAnimationFrame(retryAttach);
+      if (frameId !== undefined) watching?.cancelVideoFrameCallback?.(frameId);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       unbindRelease();
@@ -558,5 +585,5 @@ export function useGamesWebRtc({
     };
   }, [sessionId, videoRef]);
 
-  return { streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable };
+  return { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable };
 }
