@@ -1,7 +1,7 @@
 /**
  * Desktop /player Watch Live Spectator Stage (/player/games/watch/$sessionId).
  *
- * - Buffered LL-HLS stream (native Safari HLS or hls.js) + Jump to Live + Fullscreen.
+ * - WebRTC with HLS fallback + Jump to Live + Fullscreen.
  * - Live Chat + 1-Click Quick Chat + Floating Emoji Reaction Bursts over the stream.
  * - Controller Handoff ("Request Control" with USB/Bluetooth controller preflight)
  *   and IGDB-gated "Join Co-op" (jumps straight into interactive play on P2-P4).

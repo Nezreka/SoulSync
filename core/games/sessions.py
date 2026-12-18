@@ -207,6 +207,7 @@ class GamesSessionManager:
         # starts one at a time: a second start of a game already running
         # joins it instead of racing it to a second emulator
         self._start_lock = threading.RLock()
+        self._watch_lock = threading.Lock()
         _MANAGERS.add(self)
 
     def streaming_count(self) -> int:
@@ -1310,48 +1311,46 @@ class GamesSessionManager:
 
     # ── Spectating (Watching Now + LL-HLS) & Chat (§8, §10) ─────────────
     def join_watcher(
-        self, session_id: str, *, profile_id: int, client_kind: str = "desktop"
+        self, session_id: str, *, profile_id: int, client_kind: str = "desktop", prefer_rtc: bool = False
     ) -> dict[str, Any]:
         perms = self.get_permissions(profile_id)
         if not perms["can_watch"]:
             raise SessionPermissionError("This profile does not have permission to watch sessions.")
-        sess = self.get_session(session_id)
-        if sess is None:
-            raise ValueError("session not found")
         kind = normalize_client_kind(client_kind)
-        viewers = [v for v in sess["viewers"] if int(v["profile_id"]) != int(profile_id)]
-        viewers.append({"profile_id": int(profile_id), "client_kind": kind, "joined_at": _utc_now()})
         host = self.get_host(session_id)
-        if host is not None:
-            host.set_watchers(len(viewers))
-        with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
-                (json.dumps(viewers), session_id),
-            )
-            conn.commit()
-        updated = self.get_session(session_id)
+        rtc = bool(prefer_rtc and host and host.watch_rtc)
+        updated = self._update_watcher(session_id, profile_id, {
+            "profile_id": int(profile_id), "client_kind": kind, "joined_at": _utc_now(),
+            "transport": "webrtc" if rtc else "hls",
+        })
         return {
             "session": updated,
+            "watch_ice": self.settings.ice_servers() if rtc else None,
             "hls_url": f"/api/games/sessions/{session_id}/hls/index.m3u8",
             "can_request_control": perms["can_request_control"] and kind != "roku",
             "can_join_coop": perms["can_join_coop"] and bool(updated and updated["coop_available"]) and kind != "roku",
         }
 
     def leave_watcher(self, session_id: str, *, profile_id: int) -> dict[str, Any]:
-        sess = self.get_session(session_id)
-        if sess is None:
-            raise ValueError("session not found")
-        viewers = [v for v in sess["viewers"] if int(v["profile_id"]) != int(profile_id)]
-        host = self.get_host(session_id)
-        if host is not None:
-            host.set_watchers(len(viewers))
-        with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
-                (json.dumps(viewers), session_id),
-            )
-            conn.commit()
+        return self._update_watcher(session_id, profile_id, None)
+
+    def _update_watcher(self, session_id: str, profile_id: int, entry: dict | None) -> dict:
+        # Keep concurrent joins from losing a viewer or disabling another viewer's muxer.
+        with self._watch_lock:
+            with self.db.connect() as conn:
+                row = conn.execute("SELECT viewers_json FROM game_sessions WHERE id = ?", (session_id,)).fetchone()
+                if row is None:
+                    raise ValueError("session not found")
+                viewers = [v for v in json.loads(row["viewers_json"] or "[]")
+                           if int(v["profile_id"]) != int(profile_id)]
+                if entry is not None:
+                    viewers.append(entry)
+                conn.execute("UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
+                             (json.dumps(viewers), session_id))
+                conn.commit()
+            host = self.get_host(session_id)
+            if host is not None:
+                host.set_watchers(sum(v.get("transport") != "webrtc" for v in viewers))
         return self.get_session(session_id) or {}
 
     def post_chat(

@@ -128,6 +128,7 @@ class EmuHostHandle:
     serialization_verified: bool = True
     requested_run_ahead: int = 0
     hls_dir: Path | None = None
+    watch_rtc: bool = False
     native_proc: subprocess.Popen | None = field(default=None, repr=False)
     # why this session isn't on the native host, in words for the play page
     # ("" when it is): no host on this server, no core file, or the host's
@@ -834,6 +835,7 @@ def spawn_emu_host(
         requested_run_ahead=requested_run_ahead,
         hls_dir=hls_dir,
         native_proc=proc,
+        watch_rtc=bool(proc is not None and (json.loads(first).get("caps") or {}).get("watch_rtc")),
         unavailable_reason=reason if proc is None else "",
         _stderr_tail=tail,
     )

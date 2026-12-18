@@ -1,7 +1,7 @@
 /**
- * Buffered LL-HLS Spectator View (/games/watch/$sessionId — P4).
+ * Live Spectator View (/games/watch/$sessionId — P4).
  *
- * Consumes the remuxed single-encode fMP4/LL-HLS stream (no direct input),
+ * Uses receive-only WebRTC with HLS fallback,
  * shows session chat + quick actions, and offers
  * Request Control / Join Co-op when permitted and supported by IGDB player count.
  */
@@ -108,7 +108,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
     <PageFrame>
       <PageHeader
         title={`Watching: ${sess.game_name}`}
-        subtitle={`${sess.system_code.toUpperCase()} · ${sess.viewer_count} watching · Buffered LL-HLS`}
+        subtitle={`${sess.system_code.toUpperCase()} · ${sess.viewer_count} watching`}
         actions={
           <div className={styles.actionRow}>
             <Badge tone="neutral">Spectating</Badge>

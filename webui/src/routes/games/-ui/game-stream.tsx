@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { appURL } from '@/platform/url-base';
-import { joinGameWatch, leaveGameWatch } from '../-games.api';
+import { joinGameWatch, leaveGameWatch, signalGameWatcher } from '../-games.api';
 
 // The muxer publishes complete two-second segments. Keep one segment of
 // runway for the next download, including on browsers using native HLS.
@@ -30,22 +30,105 @@ export function GameStream({
   const [attempt, retry] = useState(0);
   const [joinAttempt, retryJoin] = useState(0);
   const [url, setUrl] = useState('');
+  const [live, setLive] = useState(false);
 
   useEffect(() => {
     let active = true;
-    // The first join starts the muxer. Wait for it before requesting the playlist.
-    void joinGameWatch(sessionId, 'desktop')
-      .then(({ hls_url }) => {
-        if (active) setUrl(hls_url);
-      })
-      .catch((err) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+      b.toString(16).padStart(2, '0'),
+    ).join('');
+    let pc: RTCPeerConnection | undefined;
+    let deadline: number | undefined;
+    let keepAlive: number | undefined;
+    let fallback = false;
+    const close = () => {
+      clearTimeout(deadline);
+      clearInterval(keepAlive);
+      if (!pc) return;
+      pc.close();
+      pc = undefined;
+      video.srcObject = null;
+      void signalGameWatcher(sessionId, token, 'close').catch(() => undefined);
+    };
+    const useHls = async () => {
+      if (!active || fallback) return;
+      fallback = true;
+      close();
+      setLive(false);
+      setBlocked(false);
+      try {
+        const result = await joinGameWatch(sessionId, 'desktop');
+        if (active) setUrl(result.hls_url);
+      } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Could not join the stream.');
-      });
+      }
+    };
+    const start = async () => {
+      if (typeof RTCPeerConnection === 'undefined') return useHls();
+      const result = await joinGameWatch(sessionId, 'desktop', true);
+      if (!active) return;
+      if (!result.watch_ice) {
+        setUrl(result.hls_url);
+        return;
+      }
+      const peer = (pc = new RTCPeerConnection({ iceServers: result.watch_ice }));
+      deadline = window.setTimeout(useHls, 10000);
+      const stream = new MediaStream();
+      peer.onconnectionstatechange = () => {
+        if (peer.connectionState === 'failed') void useHls();
+      };
+      peer.ontrack = ({ track }) => {
+        if (!active || fallback) return;
+        stream.addTrack(track);
+        track.onended = () => void useHls();
+        if (track.kind !== 'video') return;
+        track.onunmute = () => clearTimeout(deadline);
+        video.srcObject = stream;
+        setLive(true);
+        void video.play().catch((err) => {
+          if (!active || fallback) return;
+          if (err?.name === 'NotAllowedError') setBlocked(true);
+          else void useHls();
+        });
+      };
+      // No data channel. Gather candidates into this offer so none can be
+      // routed to the interactive player's ICE endpoint.
+      for (const kind of ['video', 'audio']) peer.addTransceiver(kind, { direction: 'recvonly' });
+      await peer.setLocalDescription(await peer.createOffer());
+      if (peer.iceGatheringState !== 'complete') {
+        await new Promise<void>((resolve) => {
+          const timer = window.setTimeout(resolve, 1800);
+          peer.onicegatheringstatechange = () => {
+            if (peer.iceGatheringState === 'complete') {
+              clearTimeout(timer);
+              resolve();
+            }
+          };
+        });
+      }
+      if (!active || fallback) return;
+      const answer = await signalGameWatcher(sessionId, token, 'offer', peer.localDescription?.sdp);
+      if (!active || fallback) return;
+      if (!answer.ok || !answer.sdp) return useHls();
+      await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+      if (!active || fallback) return;
+      keepAlive = window.setInterval(async () => {
+        try {
+          if (!(await signalGameWatcher(sessionId, token, 'renew')).ok) await useHls();
+        } catch {
+          await useHls();
+        }
+      }, 10000);
+    };
+    void start().catch(useHls);
     return () => {
       active = false;
+      close();
       void leaveGameWatch(sessionId).catch(() => undefined);
     };
-  }, [sessionId, joinAttempt]);
+  }, [sessionId, joinAttempt, videoRef]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -109,7 +192,7 @@ export function GameStream({
         className={videoClass}
         playsInline
         controls
-        style={!url || error || blocked ? { display: 'none' } : undefined}
+        style={(!live && !url) || error || blocked ? { display: 'none' } : undefined}
         onPlaying={(event) => {
           setBlocked(false);
           catchUpGameStream(event.currentTarget);
@@ -117,7 +200,7 @@ export function GameStream({
         onTimeUpdate={(event) => catchUpGameStream(event.currentTarget)}
         onError={() => setError((previous) => previous || 'Video playback failed.')}
       />
-      {error || blocked || !url ? (
+      {error || blocked || (!url && !live) ? (
         <div className={placeholderClass} role="status">
           {error ? (
             <>

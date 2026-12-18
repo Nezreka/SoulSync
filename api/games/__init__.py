@@ -187,7 +187,7 @@ def game_rating_allowed(age_rating: str | None, cap: int | None) -> bool:
 
 
 _WATCH_PATHS = re.compile(
-    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave)|hls/[^/]+|chat)|art/.+)$"
+    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave|rtc)|hls/[^/]+|chat)|art/.+)$"
 )
 
 

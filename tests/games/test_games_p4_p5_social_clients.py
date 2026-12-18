@@ -269,3 +269,43 @@ def test_lrps2_spike_and_p5_roku_exclusion_routes(tmp_path: Path, library: Games
         c.post(f"/api/games/sessions/{sid}/end", json={})
     finally:
         gamesapi._games_library = None
+
+
+def test_watch_rtc_separate_signaling_and_permissions(tmp_path, library, monkeypatch):
+    lib, game = _boot_ready_library(tmp_path, library)
+    monkeypatch.setattr(gamesapi, "_games_library", lib)
+    app = Flask(__name__)
+    app.register_blueprint(gamesapi.create_games_blueprint(), url_prefix="/api/games")
+    client = app.test_client()
+    res = client.post("/api/games/sessions/start", json={"game_id": game["id"], "client_kind": "desktop"})
+    sid = res.get_json()["session"]["id"]
+    host = lib.sessions.get_host(sid)
+    base = f"/api/games/sessions/{sid}/watch"
+    body = {"token": "a" * 32, "action": "offer", "sdp": "v=0"}
+    try:
+        host.watch_rtc = False
+        assert client.post(base + "/join", json={"prefer_rtc": True}).get_json()["watch_ice"] is None
+        assert host.watchers == 1
+        host.watch_rtc = True
+        calls = []
+        monkeypatch.setattr(host, "send_rpc", lambda cmd, **kw: calls.append((cmd, kw)) or {"ok": True})
+        assert client.post(base + "/rtc", json=body).status_code == 403
+        assert client.post(base + "/join", json={"prefer_rtc": True}).get_json()["watch_ice"] is not None
+        assert host.watchers == 0
+        client.post(base + "/join", json={"profile_id": 9, "client_kind": "roku"})
+        assert host.watchers == 1
+        assert client.post(base + "/rtc", json={**body, "sdp": "m=application 9"}).status_code == 400
+        assert client.post(base + "/rtc", json={**body, "profile_id": 9}).status_code == 200
+        assert calls[-1][0] == "watch_rtc"
+        assert calls[-1][1]["viewer"] == "1:" + body["token"]
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda pid: lib.sessions.join_watcher(sid, profile_id=pid, prefer_rtc=True), [3, 4]))
+        assert {v["profile_id"] for v in lib.sessions.get_session(sid)["viewers"]} == {1, 3, 4, 9}
+        assert host.watchers == 1
+        monkeypatch.setattr(lib.sessions, "get_permissions", lambda pid: {"can_watch": False})
+        assert client.post(base + "/rtc", json={**body, "action": "renew"}).status_code == 403
+        assert calls[-1][1]["action"] == "close"
+    finally:
+        lib.sessions.end_session(sid)

@@ -656,12 +656,50 @@ def register_routes(bp):
                 session_id,
                 profile_id=_profile_id(body),
                 client_kind=str(body.get("client_kind") or "desktop"),
+                prefer_rtc=body.get("prefer_rtc") is True,
             )
         except SessionPermissionError as exc:
             return jsonify({"error": str(exc)}), 403
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify({**res, "session": public_session(res["session"])})
+
+    @bp.route("/sessions/<session_id>/watch/rtc", methods=["POST"])
+    @device_playback
+    @signed_in
+    def games_session_watch_rtc(session_id: str):
+        from . import get_games_library, json_object_body
+
+        lib = get_games_library()
+        body, err = json_object_body()
+        if err is not None:
+            return err
+        action = body.get("action")
+        token = body.get("token")
+        if (action not in ("offer", "renew", "close") or not isinstance(token, str)
+                or len(token) != 32 or not token.isalnum()):
+            return jsonify({"error": "Invalid watch request"}), 400
+        host = lib.sessions.get_host(session_id)
+        if not host or not host.watch_rtc:
+            return jsonify({"ok": False}), 404
+        pid = _profile_id()
+        viewer = f"{pid}:{token}"
+        if action == "close":
+            return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="close"))
+        sess = lib.sessions.get_session(session_id)
+        if (not sess or not lib.sessions.get_permissions(pid).get("can_watch")
+                or not _watch_rating_ok(lib, sess)
+                or not any(v["profile_id"] == pid and v.get("transport") == "webrtc"
+                           for v in sess["viewers"])):
+            host.send_rpc("watch_rtc", viewer=viewer, action="close")
+            return jsonify({"error": "Watching this game is not allowed."}), 403
+        if action == "renew":
+            return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="renew"))
+        sdp = body.get("sdp")
+        if not isinstance(sdp, str) or not sdp or len(sdp) > 65536 or "m=application" in sdp:
+            return jsonify({"error": "Expected a media-only offer"}), 400
+        return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="offer", sdp=sdp,
+                                     ice_servers=lib.sessions.settings.ice_servers()))
 
     @bp.route("/sessions/<session_id>/watch/leave", methods=["POST"])
     @device_playback

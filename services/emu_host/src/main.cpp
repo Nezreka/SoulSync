@@ -482,7 +482,8 @@ public:
             }
         });
 
-        pc_->onDataChannel([this](std::shared_ptr<rtc::DataChannel> dc) {
+        // A watch peer never receives an input or rate-control callback.
+        if (input_handler_) pc_->onDataChannel([this](std::shared_ptr<rtc::DataChannel> dc) {
             {
                 std::lock_guard<std::mutex> dlk(mu_);
                 input_dc_ = dc;
@@ -935,9 +936,80 @@ private:
 
 /* ── Single-Encode FFmpeg + Opus + fMP4/LL-HLS Remux Pipeline ──────────── */
 
+// RPCs run on the command thread. Keep bridge addresses stable while the
+// encoder sends packets and libdatachannel dispatches track callbacks.
+class GamePeers : public WebRtcBridge {
+    struct Viewer {
+        WebRtcBridge bridge;
+        std::string id;
+        std::atomic<int64_t> until{0};
+    };
+    std::array<Viewer, 8> viewers_;
+    static int64_t now() {
+        return std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+public:
+    void set_keyframe_handler(std::function<void()> fn) {
+        WebRtcBridge::set_keyframe_handler(fn);
+        for (auto &v : viewers_) v.bridge.set_keyframe_handler(fn);
+    }
+    json watch(const json &req) {
+        const auto id = req.value("viewer", "");
+        const auto action = req.value("action", "");
+        if (id.empty()) return {{"ok", false}};
+        Viewer *free = nullptr;
+        for (auto &v : viewers_) {
+            if (v.until.load() <= now()) {
+                if (!v.id.empty()) {
+                    v.bridge.close();
+                    v.id.clear();
+                }
+                if (!free) free = &v;
+            } else if (v.id == id) {
+                if (action == "renew") {
+                    v.until = now() + 30;
+                    return {{"ok", true}};
+                }
+                if (action != "close" && action != "offer") return {{"ok", false}};
+                v.until = 0;
+                v.bridge.close();
+                v.id.clear();
+                if (action == "close") return {{"ok", true}};
+                free = &v;
+            }
+        }
+        if (!free || action != "offer") return {{"ok", false}};
+        auto result = free->bridge.handle_offer(req.value("sdp", ""), "offer",
+                                                req.value("ice_servers", json::array()));
+        if (result.value("ok", false)) {
+            free->id = id;
+            free->until = now() + 30;
+        } else free->bridge.close();
+        return result;
+    }
+    void send_h264(const uint8_t *data, size_t size, uint32_t pts) {
+        WebRtcBridge::send_h264(data, size, pts);
+        const auto t = now();
+        for (auto &v : viewers_) if (v.until.load() > t) v.bridge.send_h264(data, size, pts);
+    }
+    void send_opus(const uint8_t *data, size_t size, uint32_t pts) {
+        WebRtcBridge::send_opus(data, size, pts);
+        const auto t = now();
+        for (auto &v : viewers_) if (v.until.load() > t) v.bridge.send_opus(data, size, pts);
+    }
+    void close() {
+        for (auto &v : viewers_) {
+            v.until = 0;
+            v.bridge.close();
+        }
+        WebRtcBridge::close();
+    }
+};
+
 class MediaPipeline {
 public:
-    MediaPipeline(EncodeProfile &profile, WebRtcBridge &webrtc)
+    MediaPipeline(EncodeProfile &profile, GamePeers &webrtc)
         : profile_(profile), webrtc_(webrtc) {}
 
     ~MediaPipeline() { shutdown(); }
@@ -1841,7 +1913,7 @@ private:
     uint64_t hls_restarts_ = 0;
     mutable std::mutex mu_;
     EncodeProfile &profile_;
-    WebRtcBridge &webrtc_;
+    GamePeers &webrtc_;
     std::string hls_dir_;
     double core_audio_rate_ = 48000.0;
     std::atomic<bool> hls_aac_enabled_{false};
@@ -2174,6 +2246,7 @@ public:
     }
 
     // what this build can give a core, for the server (a 3D core on a host without 3D)
+    json watch_rpc(const json &req) { return webrtc_.watch(req); }
     static json caps() {
         auto apis = json::array();
 #ifdef SOULSYNC_HAS_GL
@@ -2182,7 +2255,11 @@ public:
 #ifdef SOULSYNC_VK
         apis.push_back("vulkan");
 #endif
-        return {{"hw_render", apis}};
+        json result = {{"hw_render", apis}};
+#ifdef SOULSYNC_WITH_WEBRTC
+        result["watch_rtc"] = true;
+#endif
+        return result;
     }
 
     json stats_json() const {
@@ -3012,7 +3089,7 @@ private:
     uint64_t test_reports_ = 0;
     DynamicRateControl drc_{};
     EncodeProfile encode_{};
-    WebRtcBridge webrtc_;
+    GamePeers webrtc_;
     MediaPipeline media_;
     bool serialization_ok_ = false;
     std::atomic<int> requested_run_ahead_{0};
@@ -3222,6 +3299,8 @@ int main(int argc, char **argv) {
             std::cout << session.load_state_rpc(req.value("path", ""), req.value("data_b64", "")).dump() << std::endl;
         } else if (cmd == "save_sram") {
             std::cout << session.save_sram_rpc().dump() << std::endl;
+        } else if (cmd == "watch_rtc") {
+            std::cout << session.watch_rpc(req).dump() << std::endl;
         } else if (cmd == "webrtc_offer") {
             json ice = req.contains("ice_servers") ? req["ice_servers"] : json::array();
             std::cout << session.webrtc_offer_rpc(

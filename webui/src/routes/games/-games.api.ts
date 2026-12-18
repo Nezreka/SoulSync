@@ -966,15 +966,30 @@ export async function restoreGameInsurance(
 export async function joinGameWatch(
   sessionId: string,
   clientKind = 'desktop',
+  preferRtc = false,
 ): Promise<{
   session: GamesSession;
   hls_url: string;
+  watch_ice?: RTCIceServer[] | null;
   can_request_control: boolean;
   can_join_coop: boolean;
 }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
-      json: { client_kind: clientKind },
+      json: { client_kind: clientKind, prefer_rtc: preferRtc },
+    }),
+  );
+}
+
+export function signalGameWatcher(
+  sessionId: string,
+  token: string,
+  action: 'offer' | 'renew' | 'close',
+  sdp?: string,
+): Promise<GameWebRtcAnswer> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/rtc`, {
+      json: { token, action, sdp },
     }),
   );
 }

@@ -8,9 +8,11 @@ const mock = vi.hoisted(() => ({
   destroy: vi.fn(),
   on: vi.fn(),
   join: vi.fn(),
+  signal: vi.fn(),
 }));
 vi.mock('../-games.api', () => ({
   joinGameWatch: mock.join,
+  signalGameWatcher: mock.signal,
   leaveGameWatch: async () => {},
 }));
 vi.mock('hls.js', () => ({
@@ -30,6 +32,7 @@ function mount() {
   );
 }
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -74,4 +77,47 @@ it('shows a denied playlist and retries with a new player', async () => {
   expect(screen.getByText(/access to this stream was denied/i)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
+});
+
+it('negotiates only receive tracks and switches to HLS on peer failure', async () => {
+  const add = vi.fn();
+  const close = vi.fn();
+  const remote = vi.fn();
+  let fail = () => {};
+  vi.stubGlobal('MediaStream', class {});
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class {
+      iceGatheringState = 'complete';
+      localDescription = { sdp: 'gathered' };
+      connectionState = 'new';
+      onconnectionstatechange = () => {};
+      constructor() {
+        fail = () => {
+          this.connectionState = 'failed';
+          this.onconnectionstatechange();
+        };
+      }
+      addTransceiver = add;
+      createOffer = async () => ({});
+      setLocalDescription = async () => {};
+      setRemoteDescription = remote;
+      close = close;
+    },
+  );
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  mock.signal.mockResolvedValue({ ok: true, sdp: 'answer' });
+  mock.join.mockResolvedValueOnce({ watch_ice: [], hls_url: '/stream.m3u8' });
+  mount();
+  await waitFor(() => expect(remote).toHaveBeenCalled());
+  expect(add.mock.calls).toEqual([
+    ['video', { direction: 'recvonly' }],
+    ['audio', { direction: 'recvonly' }],
+  ]);
+  expect(mock.signal).toHaveBeenCalledWith('one', expect.any(String), 'offer', 'gathered');
+  expect(mock.load).not.toHaveBeenCalled();
+  act(fail);
+  await waitFor(() => expect(mock.load).toHaveBeenCalled());
+  expect(close).toHaveBeenCalledOnce();
+  expect(mock.signal).toHaveBeenCalledWith('one', expect.any(String), 'close');
 });
