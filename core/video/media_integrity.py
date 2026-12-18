@@ -148,7 +148,7 @@ def probe_duration(path: str, *, run: Callable = subprocess.run) -> Optional[flo
     try:
         r = run([exe, "-v", "error", "-show_entries", "format=duration",
                  "-of", "default=nw=1:nk=1", str(path)],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         return float(str(r.stdout).strip().splitlines()[0])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
