@@ -6,6 +6,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -143,6 +144,16 @@ void retro_get_system_av_info(struct retro_system_av_info *info) {
 void retro_run(void) {
     if (g_poll) g_poll();
     if (g_input) {
+        if (getenv("SOULSYNC_TEST_P2_AXES")) {
+            static int reported = 0;
+            int x = g_input(1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X);
+            int y = g_input(1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
+            if (!reported && (x || y)) {
+                fprintf(stderr, "test P2 right stick %d %d\n", x, y);
+                fflush(stderr);
+                reported = 1;
+            }
+        }
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT))  g_state.box_x -= 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT)) g_state.box_x += 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP))    g_state.box_y -= 2;

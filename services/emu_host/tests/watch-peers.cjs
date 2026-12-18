@@ -10,6 +10,7 @@ const proc = spawn(
     windowsHide: true,
     env: {
       ...process.env,
+      SOULSYNC_TEST_P2_AXES: '1',
       PATH:
         resolve(__dirname, '../bin/windows-x86_64') +
         require('node:path').delimiter +
@@ -18,6 +19,8 @@ const proc = spawn(
   },
 );
 proc.stderr.pipe(process.stderr);
+let diagnostics = '';
+proc.stderr.on('data', (data) => { diagnostics += data; });
 const lines = require('node:readline')
   .createInterface({ input: proc.stdout })
   [Symbol.asyncIterator]();
@@ -34,11 +37,13 @@ async function rpc(msg) {
     browser = await chromium.launch({ channel: 'chrome', headless: true });
     const page = await browser.newPage();
     await rpc({ cmd: 'bind_slot', slot: 2, profile: 22 });
+    await rpc({ cmd: 'bind_slot', slot: 3, profile: 43 });
+    await rpc({ cmd: 'bind_slot', slot: 4, profile: 44 });
     const connect = async (viewer, slot, profile) => {
       const sdp = await page.evaluate(async (id) => {
         const pc = (window[id] = new RTCPeerConnection());
         for (const kind of ['video', 'audio']) pc.addTransceiver(kind, { direction: 'recvonly' });
-        if (['player', 'coop', 'guest'].includes(id)) {
+        if (['player', 'coop', 'third', 'fourth', 'guest'].includes(id)) {
           pc.acks = [];
           pc.dc = pc.createDataChannel('input');
           pc.dc.onmessage = (e) => {
@@ -72,10 +77,12 @@ async function rpc(msg) {
     await connect('first');
     await connect('second');
     await connect('coop', 2, 22);
-    const input = async (id, slot, seq, epoch, buttons_mask = 1) =>
+    await connect('third', 3, 43);
+    await connect('fourth', 4, 44);
+    const input = async (id, slot, seq, epoch, buttons_mask = 1, axes = []) =>
       page.evaluate(
         ([id, packet]) => window[id].dc.send(JSON.stringify(packet)),
-        [id, { slot, seq, epoch, buttons_mask }],
+        [id, { slot, seq, epoch, buttons_mask, axes }],
       );
     const ack = (id, slot, seq) =>
       page.waitForFunction(
@@ -98,7 +105,7 @@ async function rpc(msg) {
           ),
         ids,
       );
-    const all = ['player', 'first', 'second', 'coop'];
+    const all = ['player', 'first', 'second', 'coop', 'third', 'fourth'];
     await page.waitForTimeout(3500);
     const before = await sample(all);
     console.log('Decoded frames and received audio packets', before);
@@ -106,8 +113,13 @@ async function rpc(msg) {
     await input('coop', 1, 999, 1);
     await input('player', 2, 999, 1);
     await input('player', 1, 10, 1);
-    await input('coop', 2, 20, 1);
-    await Promise.all([ack('player', 1, 10), ack('coop', 2, 20)]);
+    await input('coop', 2, 20, 1, 1, [123, -456, -31000, 27456]);
+    await input('third', 3, 40, 1);
+    await input('fourth', 4, 50, 1);
+    await Promise.all([
+      ack('player', 1, 10), ack('coop', 2, 20),
+      ack('third', 3, 40), ack('fourth', 4, 50),
+    ]);
     await rpc({ cmd: 'handoff', epoch: 2, guest: 33 });
     await connect('guest', 1, 33);
     await page.waitForFunction(() => window.guest.dc.readyState === 'open');
@@ -129,8 +141,11 @@ async function rpc(msg) {
     await page.waitForTimeout(1500);
     const after = await sample(all);
     console.log('After first viewer leaves', after);
-    for (const i of [0, 2, 3]) assert.ok(after[i].every((n, j) => n > before[i][j]));
+    for (const i of [0, 2, 3, 4, 5]) assert.ok(after[i].every((n, j) => n > before[i][j]));
+    await rpc({ cmd: 'unbind_slot', slot: 4 });
+    await rpc({ cmd: 'unbind_slot', slot: 3 });
     await rpc({ cmd: 'unbind_slot', slot: 2 });
+    assert.match(diagnostics, /test P2 right stick -31000 27456/);
     assert.ok(!(await rpc({ cmd: 'player_status' })).connected.includes(2));
   } finally {
     proc.stdin.end();

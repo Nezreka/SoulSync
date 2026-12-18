@@ -5,6 +5,7 @@
 
 import g from './games-player.module.css';
 import { styles as k } from './kit';
+import { StickCalibration } from './stick-calibration';
 import { useGameControllers } from './use-game-controllers';
 
 const BUTTON_LABELS = [
@@ -159,6 +160,7 @@ export function ControllerModal({ onClose }: { onClose: () => void }) {
               Left stick: ({liveInput.axes[0].toFixed(2)}, {liveInput.axes[1].toFixed(2)}) · Right
               stick: ({liveInput.axes[2].toFixed(2)}, {liveInput.axes[3].toFixed(2)})
             </div>
+            <StickCalibration key={activeController.id + activeController.index} index={activeController.index} />
           </div>
         ) : null}
 

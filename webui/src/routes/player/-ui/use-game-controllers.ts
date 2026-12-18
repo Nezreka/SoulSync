@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { rightStick } from '../../games/-ui/right-stick';
 
 export type ControllerBrand = 'playstation' | 'xbox' | 'nintendo' | '8bitdo' | 'generic';
 export type ControllerTransport = 'bluetooth' | 'usb' | 'wireless';
@@ -106,7 +107,7 @@ function readConnectedControllers(): ConnectedController[] {
       name,
       brand,
       transport,
-      mapping: pad.mapping || 'standard',
+      mapping: pad.mapping || 'nonstandard',
       buttonsCount: pad.buttons.length,
       axesCount: pad.axes.length,
       hasRumble: typeof actuator?.playEffect === 'function',
@@ -200,13 +201,14 @@ export function useGameControllers(opts: { monitorLiveInput?: boolean } = {}) {
         setLiveInput(null);
         return;
       }
+      const [rx, ry] = rightStick(pad);
       setLiveInput({
         buttons: pad.buttons.slice(0, 16).map((b) => Boolean(b?.pressed)),
         axes: [
           Number((pad.axes[0] ?? 0).toFixed(2)),
           Number((pad.axes[1] ?? 0).toFixed(2)),
-          Number((pad.axes[2] ?? 0).toFixed(2)),
-          Number((pad.axes[3] ?? 0).toFixed(2)),
+          Number(rx.toFixed(2)),
+          Number(ry.toFixed(2)),
         ],
       });
     }, 33);

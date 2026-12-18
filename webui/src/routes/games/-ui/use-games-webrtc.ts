@@ -32,6 +32,7 @@ import {
 } from '../-games.api';
 import { InputLatencyMeter, intervalBufferMs, intervalLossPct } from './input-latency';
 import { bindKeyRelease } from './key-release';
+import { rightStick } from './right-stick';
 import { videoStart } from './video-start';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
@@ -281,11 +282,12 @@ export function useGamesWebRtc({
           if (chosen.buttons[gpIdx]?.pressed) mask |= 1 << retroBit;
         }
         const dz = deadzoneRef.current;
+        const [rx, ry] = rightStick(chosen);
         axes = [
           quantizeAxis(chosen.axes[0], dz),
           quantizeAxis(chosen.axes[1], dz),
-          quantizeAxis(chosen.axes[2], dz),
-          quantizeAxis(chosen.axes[3], dz),
+          quantizeAxis(rx, dz),
+          quantizeAxis(ry, dz),
         ];
       }
       return { mask, axes, pad: hasPad };
