@@ -20,7 +20,28 @@ Use a matching DAT for each system. Redump identifies complete disc dumps by has
 
 Build with Vulkan headers, loader and pkg-config. On Linux, expose /dev/dri/renderD* with render permissions and the correct Vulkan ICD. For NVIDIA containers use the NVIDIA Container Toolkit, GPU access and driver capabilities graphics,video,compute,utility. Ensure the container sees the matching driver ICD. Software Vulkan is suitable for a smoke test only. Run soulsync-emu-host --caps in the server environment. A Vulkan entry means the probe could create a headless context. Each core may have additional feature requirements.
 
-Run make test-vulkan in services/emu_host with a Vulkan driver. The host uses a single synchronous readback slot and coherent memory for 8-bit RGBA/BGRA images. This is a correctness baseline. Queue waits and CPU channel conversion may constrain frame rates.
+Run `make test-vulkan` in `services/emu_host` with a Vulkan driver. For timing, run
+`SOULSYNC_VK_BENCH=1 make test-vulkan` in a POSIX or MSYS2 shell. It reports median
+and p95 for 60 reads of a synthetic 720p image at each size after one warmup.
+Compare the same GPU, driver, power mode and background load. These numbers exclude
+game rendering, video encoding, network transit and display time.
+
+The host keeps one synchronous readback slot so the core can reuse its image
+when refresh returns. A fence covers the submitted batch and the queue lock
+is released before waiting. Readback prefers CPU-cached memory, invalidates
+noncoherent mappings after the fence and copies uncached mappings sequentially.
+Avoid per-pixel access to write-combined memory, even if it is host coherent.
+
+When the stream size differs from the image size, the host copies the core's
+8-bit RGBA/BGRA bytes into a reusable UNORM image and filters into a BGRA target
+on the GPU. The copy prevents unintended sRGB conversion. Unsupported formats
+for scaling or unavailable targets fall back to native-size readback and FFmpeg
+scaling. NVENC still receives frames through host memory.
+
+Readback time includes upstream GPU work pending at the fence. Encoding runs on
+a separate thread and may overlap the next frame. Do not subtract encode time
+from frame time to estimate core processing. Compare game FPS, send FPS and
+client FPS separately, and record cold startup separately from steady play.
 
 ## Hardware acceptance before release
 

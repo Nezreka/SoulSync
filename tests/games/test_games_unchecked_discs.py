@@ -43,7 +43,7 @@ def _download(tmp_path, system, path, **extra):
     ("psp", "cso", b"CISO" + bytes(12) + (2048).to_bytes(4, "little")),
     ("psx", "ecm", b"ECM\0"),
     ("psx", "pbp", b"\0PBP" + bytes(32) + (40).to_bytes(4, "little") + b"PSISOIMG"),
-    ("xbox", "xiso", bytes(65536) + b"MICROSOFT*XBOX*MEDIA"),
+    pytest.param("xbox", "xiso", bytes(65536) + b"MICROSOFT*XBOX*MEDIA", id="xbox-xiso"),
     ("ps2", "chd", None),
 ])
 def test_unchecked_disc_keeps_format_bytes_and_honest_status(tmp_path, no_tools, system, ext, prefix):

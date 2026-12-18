@@ -275,9 +275,10 @@ def test_media_in_place_is_served_from_its_root_and_survives_removal(env, tmp_pa
         video = next(f for f in fields if f["field"] == "art:video")
         assert video["value"].startswith("/api/games/media/") and video["source"] == "gamelist"
         assert video["in_place"] is True and video["status"] == "ok"
-        got = c.get(video["value"])
-        assert got.status_code == 200 and got.data == MP4
-        assert got.headers["X-Content-Type-Options"] == "nosniff"
+        # Release the streamed file before simulating an unmounted share on Windows.
+        with c.get(video["value"]) as got:
+            assert got.status_code == 200 and got.data == MP4
+            assert got.headers["X-Content-Type-Options"] == "nosniff"
         assert c.get("/api/games/media/../../etc/passwd").status_code == 404
         assert c.get("/api/games/media/" + "0" * 64).status_code == 404
 
@@ -294,7 +295,8 @@ def test_media_in_place_is_served_from_its_root_and_survives_removal(env, tmp_pa
         assert media_refs.summary(library.db)["total"] == 5
         moved.rename(root)
         assert media_refs.verify_refs(library.db)["counts"]["ok"] == 5
-        assert c.get(video["value"]).status_code == 200
+        with c.get(video["value"]) as restored:
+            assert restored.status_code == 200
     finally:
         gamesapi._games_library = None
 

@@ -163,7 +163,8 @@ struct DynamicRateControl {
 
 struct EncodeProfile {
     std::string video_codec = "h264";
-    std::string encoder_name = "none";
+    // The encoder thread selects a string literal, telemetry reads it concurrently.
+    std::atomic<const char *> encoder_name{"none"};
     int idr_interval_seconds = 2;
     int b_frames = 0;
     int audio_frame_ms = 10;
@@ -173,7 +174,6 @@ struct EncodeProfile {
     int scale_height = 720;
     int bitrate_kbps = 8000;
     bool high_quality = false;
-    bool hls_aac_transcode_active = false;
 };
 
 /* ── Base64 helpers for RPC save-state transfer ────────────────────────── */
@@ -951,15 +951,21 @@ public:
     // the size a 3D picture streams at (the GPU scales to it before readback):
     // the open encoder's, else the stream height at the core's display aspect
     std::pair<unsigned, unsigned> smooth_output_size(unsigned src_w, unsigned src_h) {
-        std::lock_guard<std::mutex> lk(video_mu_);
 #ifdef SOULSYNC_WITH_FFMPEG
-        if (vcodec_ctx_ && smooth_) return {static_cast<unsigned>(out_w_), static_cast<unsigned>(out_h_)};
-#endif
+        // Never stall the emulation thread behind a frame being encoded.
+        // Publish both dimensions together across quality changes.
+        const auto size = encoder_size_.load();
+        if (size) return {unsigned(size >> 32), unsigned(size)};
+        std::unique_lock<std::mutex> lk(video_mu_, std::try_to_lock);
+        if (!lk) return {src_w, src_h};
         double aspect = display_aspect_ > 0.1 ? display_aspect_
                                                : static_cast<double>(src_w) / std::max(1u, src_h);
         int h = stream_height_locked() & ~1;
         int w = static_cast<int>(std::lround(h * aspect)) & ~1;
         return {static_cast<unsigned>(std::max(64, w)), static_cast<unsigned>(std::max(64, h))};
+#else
+        return {src_w, src_h};
+#endif
     }
 
     double encode_ms() const { return encode_ms_.load(); }
@@ -1017,7 +1023,6 @@ public:
         // next refresh wave (with intra refresh there are no periodic IDRs)
         if (enabled && !hls_aac_enabled_.load()) force_key_.store(true);
         hls_aac_enabled_.store(enabled);
-        profile_.hls_aac_transcode_active = enabled;
 #ifdef SOULSYNC_WITH_FFMPEG
         if (!enabled && hls_ctx_) {
             close_hls_muxer_locked();
@@ -1055,8 +1060,11 @@ public:
             if (box_pending_) box_dropped_++;
             box_.resize(row * height);
             const auto *src = static_cast<const uint8_t *>(data);
-            for (unsigned y = 0; y < height; ++y) {
-                std::memcpy(box_.data() + row * y, src + static_cast<ptrdiff_t>(y) * pitch, row);
+            if (pitch == static_cast<ptrdiff_t>(row)) {
+                std::memcpy(box_.data(), src, row * height);
+            } else {
+                for (unsigned y = 0; y < height; ++y)
+                    std::memcpy(box_.data() + row * y, src + static_cast<ptrdiff_t>(y) * pitch, row);
             }
             box_w_ = width;
             box_h_ = height;
@@ -1144,7 +1152,7 @@ private:
             static_cast<int64_t>(std::llround(at * 90000.0)) - last_pts_90k_ < 90000 / stream_fps_locked() - 750)
             return;
 
-        av_frame_make_writable(yuv_frame_);
+        if (av_frame_make_writable(yuv_frame_) < 0) return;
         if (enc_pix_fmt_ == src_fmt && static_cast<int>(width) == out_w_ && static_cast<int>(height) == out_h_ &&
             pitch > 0) {
             // already the encoder's size and layout (a GPU-scaled 3D frame into
@@ -1162,10 +1170,10 @@ private:
                 smooth ? SWS_BICUBIC : SWS_POINT,
                 nullptr, nullptr, nullptr);
             if (!sws_ctx_) return;
-            const uint8_t *src_slices[1] = {static_cast<const uint8_t *>(data)};
-            int src_strides[1] = {static_cast<int>(pitch)};
-            sws_scale(sws_ctx_, src_slices, src_strides, 0, static_cast<int>(height),
-                      yuv_frame_->data, yuv_frame_->linesize);
+            const uint8_t *src_slices[4] = {static_cast<const uint8_t *>(data)};
+            int src_strides[4] = {static_cast<int>(pitch)};
+            if (sws_scale(sws_ctx_, src_slices, src_strides, 0, static_cast<int>(height),
+                          yuv_frame_->data, yuv_frame_->linesize) != out_h_) return;
         }
 
         // the frame's time is when it was emulated, on the media clock the
@@ -1426,6 +1434,7 @@ public:
         return last_key_bytes_;
     }
     bool intra_refresh() const { return intra_refresh_; }
+    bool hls_audio_enabled() const { return hls_aac_enabled_.load(); }
     json audio_clock_json() const {
         std::lock_guard<std::mutex> lk(mu_);
         return {{"lag_ms", std::round(audio_clock_.lag_ms() * 10) / 10},
@@ -1567,11 +1576,19 @@ private:
         }
 
         yuv_frame_ = av_frame_alloc();
+        if (!yuv_frame_) {
+            close_video_encoder_locked();
+            return false;
+        }
         yuv_frame_->format = enc_pix_fmt_;
         yuv_frame_->width = out_w_;
         yuv_frame_->height = out_h_;
-        if (av_frame_get_buffer(yuv_frame_, 32) < 0) return false;
         vpkt_ = av_packet_alloc();
+        if (!vpkt_ || av_frame_get_buffer(yuv_frame_, 32) < 0) {
+            close_video_encoder_locked();
+            return false;
+        }
+        if (smooth_) encoder_size_.store((uint64_t(out_w_) << 32) | uint32_t(out_h_));
         return true;
     }
 
@@ -1591,6 +1608,7 @@ private:
 
     // the encoder closed, to open again at a new size on the next frame
     void close_video_encoder_locked() {
+        encoder_size_.store(0);
         if (vcodec_ctx_) avcodec_free_context(&vcodec_ctx_);
         if (yuv_frame_) av_frame_free(&yuv_frame_);
         if (vpkt_) av_packet_free(&vpkt_);
@@ -1786,13 +1804,8 @@ private:
     int out_w_ = 640;
     int out_h_ = 480;
     bool smooth_ = false;
-    double display_aspect_ = 0.0;
-    std::atomic<double> encode_ms_{0.0};
-#ifdef SOULSYNC_WITH_FFMPEG
+    std::atomic<uint64_t> encoder_size_{0};
     AVPixelFormat enc_pix_fmt_ = AV_PIX_FMT_YUV420P;
-#endif
-    // the encoder's state (video_mu_), and the one-frame mailbox to it
-    mutable std::mutex video_mu_;
     std::mutex box_mu_;
     std::condition_variable box_cv_;
     std::vector<uint8_t> box_;
@@ -1802,7 +1815,6 @@ private:
     bool box_pending_ = false;
     int64_t box_index_ = 0;
     int64_t push_index_ = 0;
-    std::atomic<uint64_t> box_dropped_{0};
     std::atomic<bool> encoder_run_{false};
     std::thread encoder_thread_;
     int64_t last_pts_90k_ = -1;
@@ -1812,8 +1824,6 @@ private:
     int64_t audio_next_pos_ = 0;
     int64_t aac_base_ = 0;
     bool hls_reopen_ = false;
-    uint64_t hls_silence_samples_ = 0;
-    uint64_t hls_restarts_ = 0;
     int64_t hls_vpts_base_ = 0;
     int64_t opus_pts_48k_ = 0;
     int64_t aac_pts_ = 0;
@@ -1822,6 +1832,13 @@ private:
     std::vector<int16_t> aac_fifo_;
 #endif
 
+    // Public telemetry and display configuration also exist in minimal builds.
+    mutable std::mutex video_mu_;
+    double display_aspect_ = 0.0;
+    std::atomic<double> encode_ms_{0.0};
+    std::atomic<uint64_t> box_dropped_{0};
+    uint64_t hls_silence_samples_ = 0;
+    uint64_t hls_restarts_ = 0;
     mutable std::mutex mu_;
     EncodeProfile &profile_;
     WebRtcBridge &webrtc_;
@@ -1833,7 +1850,7 @@ private:
     std::atomic<uint64_t> aac_frames_encoded_{0};
     std::atomic<uint64_t> hls_packets_written_{0};
     double last_key_at_ = 0.0;
-    bool intra_refresh_ = false;
+    std::atomic<bool> intra_refresh_{false};
     std::atomic<bool> force_key_{false};
     mutable std::mutex key_mu_;
     KeyframeGate key_gate_{0.3};
@@ -2198,7 +2215,7 @@ public:
             {"native", true},
             {"core_loaded", game_loaded_.load()},
             {"video_codec", encode_.video_codec},
-            {"encoder", encode_.encoder_name},
+            {"encoder", encode_.encoder_name.load()},
             {"renderer", hw_active_ ? renderer_name_ : std::string("software")},
             {"idr_interval_s", encode_.idr_interval_seconds},
             {"b_frames", encode_.b_frames},
@@ -2211,7 +2228,7 @@ public:
             {"dropped_stale_epoch", dropped_stale_epoch_.load()},
             {"dropped_stale_seq", dropped_stale_seq_.load()},
             {"watchers", watcher_count_.load()},
-            {"hls_aac_transcode", encode_.hls_aac_transcode_active},
+            {"hls_aac_transcode", media_.hls_audio_enabled()},
             {"run_ahead_effective", effective_run_ahead(requested_run_ahead_.load())},
             {"frames_emulated", frames_emulated_.load()},
             {"frames_encoded", media_.encoded_frames()},
@@ -2229,8 +2246,8 @@ public:
             {"active_disc_index", active_disc_index_.load()},
             {"paused", paused_.load()},
             {"waiting_for_viewer", awaiting_viewer_.load()},
-            // per frame, averaged: the whole frame (the core's work, the
-            // readback and the encode all happen inside it), and the two parts
+            // Readback is inside the frame. Encoding runs on another thread
+            // and can overlap the next frame.
             {"frame_ms", std::round(frame_ms_.load() * 100) / 100},
             {"readback_ms", std::round(readback_ms_.load() * 100) / 100},
             {"encode_ms", std::round(media_.encode_ms() * 100) / 100},
@@ -2795,8 +2812,7 @@ private:
             bool read;
 #ifdef SOULSYNC_VK
             if (self->vulkan_) {
-                size = {width, height};
-                read = self->vk_.read_frame(width, height, &pixels, &stride);
+                read = self->vk_.read_frame(width, height, &pixels, &stride, &size);
             } else
 #endif
                 read = self->hw_.read_frame(width, height, &pixels, &stride, size.first, size.second);

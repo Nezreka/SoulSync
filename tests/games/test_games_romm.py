@@ -223,8 +223,8 @@ def test_rom_field_mapping() -> None:
     assert fields["genres"] == '["Adventure", "Platform"]' and fields["publisher"] == "Pub Co"
     assert romm.rom_ids(_rom(9, "x.sfc", name="X", data=b"abc"))["sha1"] == hashlib.sha1(b"abc").hexdigest()
     media = romm.rom_media(_rom(9, "x.sfc", name="X"), romm.RommClient(BASE, http=FakeHTTP()), "/mnt/romm-res")
-    assert media["manual"] == "/mnt/romm-res/roms/4/9/manual/9.pdf"
-    assert media["boxart"] == "/mnt/romm-res/roms/4/9/cover/big.png"
+    assert media["manual"] == str(Path("/mnt/romm-res/roms/4/9/manual/9.pdf"))
+    assert media["boxart"] == str(Path("/mnt/romm-res/roms/4/9/cover/big.png"))
 
 
 def test_a_test_aimed_elsewhere_never_carries_the_saved_secret(library: GamesLibrary) -> None:
