@@ -657,6 +657,40 @@ describe('match & import', () => {
     return view;
   }
 
+  it('matches an external torrent to a game on the chosen system', async () => {
+    mockAll();
+    let adopted: unknown;
+    server.use(
+      http.get('/api/clients/match/files', () => HttpResponse.json({ visible: true })),
+      http.get('/api/games/downloads/match-systems', () =>
+        HttpResponse.json({ systems: [{ code: 'ps2', name: 'PlayStation 2' }] }),
+      ),
+      http.get('/api/games/search', ({ request }) =>
+        HttpResponse.json({
+          results:
+            new URL(request.url).searchParams.get('system') === 'ps2'
+              ? [{ id: 42, name: 'Final Fantasy X', system: 'ps2', region: 'USA' }]
+              : [],
+        }),
+      ),
+      http.post('/api/games/downloads/adopt', async ({ request }) => {
+        adopted = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const view = render(<AdlClientsTab games />);
+    await waitFor(() => expect(pill(view.container, 'torrent')).not.toBeNull());
+    fireEvent.click(pill(view.container, 'torrent'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Match & import' }));
+    await screen.findByRole('option', { name: 'PlayStation 2' });
+    fireEvent.change(screen.getByLabelText('Game system'), { target: { value: 'ps2' } });
+    fireEvent.click(await screen.findByRole('radio', { name: /Final Fantasy X/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Match & import' }));
+    await waitFor(() =>
+      expect(adopted).toEqual({ source: 'torrent', client_ref: 'HASH2', game_id: 42 }),
+    );
+  });
+
   it('leads a download soulsync does not follow with match & import', async () => {
     mockAll();
     const { container } = await openTorrents();

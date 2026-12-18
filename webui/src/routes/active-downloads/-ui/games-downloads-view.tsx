@@ -1650,7 +1650,7 @@ export function GamesDownloadsView() {
           ) : null}
 
           {view === 'clients' ? (
-            <AdlClientsTab />
+            <AdlClientsTab games />
           ) : (
             <div className="adl-list dlc-stack" id="adl-list">
               {query.isPending ? (

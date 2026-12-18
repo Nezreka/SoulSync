@@ -1005,7 +1005,7 @@ class GamesAcquisition:
         it's filed or failed. only that file: inside the slskd folder, written
         after this download began, and no other games download using it. the
         folder is shared with music, so nothing else there is ever touched"""
-        if path is None or dl.get("source") != "soulseek":
+        if path is None or dl.get("adopted") or dl.get("source") != "soulseek":
             return False
         base = self._slskd_dir()
         try:
@@ -2400,7 +2400,7 @@ class GamesAcquisition:
         # left in slskd's list failed every later grab of the file at once)
         matches.sort(key=lambda t: str(t.get("requested_at") or ""), reverse=True)
         match = matches[0] if matches else None
-        if match is not None and _stale_transfer(match, dl):
+        if match is not None and not dl.get("adopted") and _stale_transfer(match, dl):
             match = None
         if match is None:
             local = self._find_slskd_file(fname)

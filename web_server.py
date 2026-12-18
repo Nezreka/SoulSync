@@ -26599,7 +26599,15 @@ def _client_known_items():
         from core.client_match import music_store
         return music_store().recent()
 
+    def _game_rows():
+        from api.games import peek_games_library
+        library = peek_games_library()
+        if not library:
+            return []
+        return library.db.list_active_downloads() + library.db.list_downloads(statuses=["completed"], limit=200)
+
     return compose_known(
+        game_rows=_game_rows,
         video_rows=_video_rows,
         music_tasks=_music_tasks,
         audiobook_rows=_audiobook_rows,

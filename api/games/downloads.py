@@ -223,6 +223,62 @@ def _status_filter(raw: str | None) -> list[str] | None:
 
 
 def register_routes(bp):
+    @bp.route("/downloads/match-systems", methods=["GET"])
+    @admin_only
+    def games_match_systems():
+        from . import get_games_library
+
+        return jsonify(systems=[{"code": s["code"], "name": s["name"]}
+                                for s in get_games_library().db.list_systems()])
+
+    @bp.route("/downloads/adopt", methods=["POST"])
+    @admin_only
+    def games_download_adopt():
+        from api.clients import external_transfer
+        from core.games.download_monitor import ensure_started
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or type(body.get("game_id")) is not int:
+            return jsonify(error="Choose a catalog game."), 400
+        game = library.db.get_game(body["game_id"])
+        if not game:
+            return jsonify(error="Game no longer in the catalog."), 404
+        source = body.get("source")
+        ref = str(body.get("client_ref") or "").strip()
+        username = str(body.get("username") or "")
+        filename = str(body.get("filename") or "")
+        if source == "soulseek":
+            if not username or not filename:
+                return jsonify(error="Choose one game file."), 400
+        elif source not in ("torrent", "usenet") or not ref:
+            return jsonify(error="Select a download."), 400
+        try:
+            transfer = external_transfer(source, ref, username, filename)
+        except Exception:
+            logger.exception("Game match could not refresh the client queue")
+            return jsonify(error="Could not refresh the download client."), 502
+        if not transfer:
+            return jsonify(error="Download already tracked or no longer available."), 409
+        key = f"{source}:{transfer['client_ref']}"
+        wish = library.db.get_wishlist_for_game(game["id"])
+        try:
+            row = library.db.create_download({
+                **transfer, "source": source, "game_id": game["id"], "system_code": game["system"],
+                "wishlist_id": wish["id"] if wish else None, "status": "downloading",
+                "ref_key": key, "tried_refs_json": json.dumps([key]), "adopted": 1,
+            }, require_untracked=True)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+        if wish:
+            library.db.update_wishlist_item(wish["id"], {"status": "downloading"})
+        ensure_started()
+        return jsonify(ok=True, download_id=row["id"])
+
     @bp.route("/downloads", methods=["GET"])
     @signed_in
     def games_downloads_list():
