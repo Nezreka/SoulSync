@@ -740,11 +740,19 @@ def spawn_emu_host(
             reason = NO_CORE_REASON
         if binary is not None and Path(core_path).is_file():
             hls_dir = Path(tempfile.mkdtemp(prefix=f"soulsync_hls_{session_id[:12]}_"))
-            # every path whole: the host runs from its own folder (its DLLs sit
+            # Xenia Edge reads config/<disc title ID>.config.toml relative to
+            # its working directory. Keep controller sign-ins per SoulSync
+            # profile, never in the shared host installation.
+            work_dir = binary.resolve().parent
+            if core_id == "xenia_edge" and system_dir:
+                xenia_dir = Path(system_dir).resolve() / "Xenia-Edge"
+                if (xenia_dir / "config").is_dir():
+                    work_dir = xenia_dir
+            # every path whole: the host normally runs from its own folder (its DLLs sit
             # beside it), where a relative one points nowhere. the PS2 core
             # looked for its BIOS under the host's folder and refused FF X
             cmd = [
-                str(binary),
+                str(binary.resolve()),
                 "--core", _whole(core_path),
                 "--rom", _whole(rom_launch_path),
                 "--hls-dir", str(hls_dir),
@@ -777,8 +785,7 @@ def spawn_emu_host(
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
-                    # its folder first: a Windows build's DLLs sit beside it
-                    cwd=str(binary.resolve().parent),
+                    cwd=str(work_dir),
                     # no console window flashing up on a Windows server
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
