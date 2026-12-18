@@ -1271,6 +1271,21 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_download_adopt",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/downloads/adopt",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_downloads_blocklist",
    "marks": {
     "_soulsync_access": [
@@ -1312,6 +1327,21 @@
     "POST"
    ],
    "rule": "/api/games/downloads/clear-failed",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_match_systems",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/downloads/match-systems",
    "strict_slashes": true
   },
   {
