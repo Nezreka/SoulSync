@@ -152,7 +152,7 @@ function PlayerGamePlayPage() {
   const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
 
-  const { streamState, statusMessage, liveTelemetry, unavailable } = useGamesWebRtc({
+  const { retryVideo, streamState, statusMessage, liveTelemetry, unavailable } = useGamesWebRtc({
     sessionId: sessionId ?? '',
     handoffEpoch: sess?.handoff_epoch ?? 1,
     slot: initialSlot ?? 1,
@@ -498,10 +498,19 @@ function PlayerGamePlayPage() {
             autoPlay
             playsInline
             muted={false}
-            hidden={streamState !== 'live'}
+            style={
+              streamState === 'live'
+                ? undefined
+                : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
+            }
           />
           {streamState !== 'live' ? (
             <div className={st.viewportPlaceholder}>
+              {retryVideo && (
+                <button type="button" onClick={retryVideo}>
+                  Play
+                </button>
+              )}
               <GameStageMessage
                 state={streamState}
                 unavailable={unavailable}

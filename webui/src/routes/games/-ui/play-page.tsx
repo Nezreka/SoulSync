@@ -53,7 +53,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     refetchInterval: 3000,
   });
 
-  const { streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable } =
+  const { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable } =
     useGamesWebRtc({
       sessionId,
       handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
@@ -216,10 +216,19 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               autoPlay
               playsInline
               muted={false}
-              hidden={streamState !== 'live'}
+              style={
+                streamState === 'live'
+                  ? undefined
+                  : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
+              }
             />
             {streamState !== 'live' ? (
               <div className={styles.viewportPlaceholder}>
+                {retryVideo && (
+                  <button type="button" onClick={retryVideo}>
+                    Play
+                  </button>
+                )}
                 <GameStageMessage
                   state={streamState}
                   unavailable={unavailable}
