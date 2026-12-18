@@ -4131,6 +4131,18 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
 
+### Video grab limits (`core/video/acq_guard.py`, #2838, admin only)
+
+What stops a wished movie or episode grabbing forever. Every automatic grab (the wishlist runs, RSS sync, the next-release retry) goes through it; a search you start skips the waits and the breaker.
+- Each wished movie or episode gets 5 downloads (`video_wish_attempts`, survives restarts). After a grab the next automatic one waits 2 hours, then 4, 8 ... up to a week. A wish out of downloads stops with a reason (`video_wish_stopped` rings the bell once) until you search it yourself or reset it. A season pack counts for each of its episodes. A download that lands clears its items.
+- Every release grabbed for a wish is kept (`video_wish_blocklist`, by info hash and by release name) and never grabbed for that wish again.
+- Breaker: 20 automatic grabs in 60 minutes pauses automatic video grabs for 12 hours or until resumed (`video_downloads_paused` rings the bell; stored in `video_settings` `video_acq_breaker`).
+- A torrent or usenet download that finished but whose files weren't found or placed by the stall timeout is `import_failed` and parked (`video_import_parked`): its items aren't searched while it waits, and its import is tried again 1, 4 and 12 hours later before anything else is grabbed. Placing it by hand or removing the row lets go of it. An episode is also never searched while a season pack of its season downloads.
+- `GET /api/video/downloads/guard`: `{paused: null | {paused_at, until, reason, count, window_min}, wishes: [{wish_key, attempts, budget, last_grab_at, next_try_at, stopped_reason, stopped_at, blocked_count}], parked: [{download_id, title, release_title, status, retries, max_retries, next_retry_at, last_error}], limits: {budget, breaker_max, breaker_window_min, breaker_pause_hours}}`. A `wish_key` is `movie:<tmdb>`, `movie:<tmdb>:<library>`, `episode:<show tmdb>:<season>:<episode>`.
+- `POST /api/video/downloads/guard/resume` lifts the breaker. `GET /api/video/downloads/guard/blocklist?wish_key=` lists the releases grabbed for one wish (`{items: [{entry, release, reason, created_at}]}`). `POST /api/video/downloads/guard/reset` `{wish_key, clear_blocklist?: false}` gives a wish a fresh budget.
+- The disk guard counts what's still downloading: the library drive's free space less the bytes the running downloads still have to write, less this release, against `min_free_disk_gb` (0 still turns the guard off).
+- qBittorrent: an add it answers with `pending_count` (it is fetching the .torrent from the indexer URL itself) or doesn't answer at all is accepted, not refused. Each URL add carries its own tag (removed once the torrent is found); until the torrent exists the download's ref is `tag:<tag>` and it is tracked by that tag, so the next release is never added next to it.
+
 ### Games (`api/games/`, all under `/api/games`)
 
 The games side keeps its own database (`games_library.db` in the data folder, `GAMES_DATABASE_PATH`). Play is server-hosted: each session runs one native game host (`services/emu_host`) that streams over WebRTC.

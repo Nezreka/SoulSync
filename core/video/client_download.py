@@ -542,13 +542,41 @@ def _list_files(source: str, ref: str, client_id: Optional[str] = None):
         return None
 
 
+PENDING_PREFIX = "tag:"
+
+
+def resolve_pending_ref(dl: dict) -> Optional[str]:
+    """the hash for a row whose torrent client took the add but hadn't made
+    the torrent yet (ref ``tag:...``, #2838), once the client has it; None
+    while it's still pending or for any other row"""
+    ref = str(dl.get("client_ref") or "")
+    if str(dl.get("source") or "").lower() != "torrent" or not ref.startswith(PENDING_PREFIX):
+        return None
+    try:
+        from core.torrent_clients import get_adapter_for_client
+        adapter = get_adapter_for_client(str(dl.get("client_id") or "").strip() or None)
+        fn = getattr(adapter, "_hash_for", None) if adapter is not None else None
+        found = str(fn(ref)) if fn else ref
+    except Exception:   # noqa: BLE001 - asked again next tick
+        logger.debug("pending ref lookup failed for %s", ref, exc_info=True)
+        return None
+    return found if found and not found.startswith(PENDING_PREFIX) else None
+
+
 def process_active_client_download(dl: dict, organizer=None, import_pack=None) -> dict:
     """Production entry: poll the real client + resolve + find the video for one torrent/usenet row."""
     get_status, resolve_path = row_seams(dl)
     client_id = str(dl.get("client_id") or "").strip() or None
+    resolved = resolve_pending_ref(dl)
+    if resolved:
+        # the pending add has its torrent now: the row tracks it by its hash
+        dl = {**dl, "client_ref": resolved}
 
     def list_files(src, ref):
         return _list_files(src, ref, client_id=client_id)
-    return process_client_download(dl, get_status=get_status, resolve_path=resolve_path,
-                                   find_video=find_video_file, organizer=organizer,
-                                   import_pack=import_pack, list_files=list_files)
+    patch = process_client_download(dl, get_status=get_status, resolve_path=resolve_path,
+                                    find_video=find_video_file, organizer=organizer,
+                                    import_pack=import_pack, list_files=list_files)
+    if resolved and isinstance(patch, dict) and patch and not patch.get("_missing"):
+        patch["client_ref"] = resolved
+    return patch

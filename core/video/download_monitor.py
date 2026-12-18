@@ -1740,7 +1740,12 @@ def _now():
 
 def _grace_key(dl):
     ref = str(dl.get("client_ref") or "")
-    if str(dl.get("source") or "") != "usenet" or not ref:
+    if not ref:
+        return None
+    # a usenet job, or a torrent the client took but is still fetching
+    # (ref ``tag:...``, #2838): a miss means "still being added"
+    if str(dl.get("source") or "") != "usenet" and not (
+            str(dl.get("source") or "") == "torrent" and ref.startswith("tag:")):
         return None
     return (dl.get("id"), ref)
 
@@ -1858,7 +1863,7 @@ def block_and_retry_failed(db) -> dict:
     return {"blocked": blocked, "searching": len(rows)}
 
 
-def _search_again_now(db, dl, *, wait: bool = False) -> bool:
+def _search_again_now(db, dl, *, wait: bool = False, automatic: bool = False) -> bool:
     """Run the wishlist search for this download's item now, for every profile
     that has it wished. The search ranks under that wish's profile and the
     blocklist drops what already failed, so the next best release is grabbed.
@@ -1890,8 +1895,11 @@ def _search_again_now(db, dl, *, wait: bool = False) -> bool:
         keep["video_library_id"] = int(copy_scope["video_library_id"] or 0)
     handled = False
     for pid in profiles or [1]:
+        # ``automatic``: the next-release retry, which the wishlist guards
+        # (budget, grabbed releases, the breaker) hold like the drain (#2838)
         res = manual_search(scope, int(tmdb_id), season_number=sn, episode_number=en,
-                            profile_id=int(pid), **({"wait": True} if wait else {}), **keep) or {}
+                            profile_id=int(pid), **({"wait": True} if wait else {}),
+                            **({"automatic": True} if automatic else {}), **keep) or {}
         if not wait:
             continue
         if res.get("grabbed") or (res.get("skipped") and not res.get("queued")):
@@ -2509,6 +2517,11 @@ def _next_release_plan(db, dl, err) -> dict | None:
     if kind == "youtube" or not tmdb_id or not (dl.get("username") and dl.get("filename")):
         return None
     _blocklist_release(db, dl, "Download failed: %s" % err)
+    if not _automatic_search_on(db, kind, tmdb_id, dl):
+        # its library searches only when you ask (#2029): the next release
+        # is grabbed on its own no more than the wishlist run would (#2838)
+        return {"gave_up": "%s · its library searches only when you ask, so nothing else "
+                           "was grabbed" % err}
     try:
         failed = db.recent_failed_release_count(
             media_source=dl.get("media_source"), media_id=dl.get("media_id"),
@@ -2522,12 +2535,25 @@ def _next_release_plan(db, dl, err) -> dict | None:
     return {"retry": True}
 
 
+def _automatic_search_on(db, kind, tmdb_id, dl) -> bool:
+    """may the item's library be searched on its own (#2029 auto_search)?
+    can't tell: yes, as before"""
+    try:
+        from core.video.libraries import allows_automatic, choose
+        lib = choose(db, "movie" if kind == "movie" else "show", tmdb_id=tmdb_id,
+                     explicit_id=dl.get("video_library_id"), title=dl.get("title"))
+        return allows_automatic(lib, False)
+    except Exception:  # noqa: BLE001 - unreadable: the old behaviour
+        logger.debug("video download %s: library auto search unreadable", dl.get("id"), exc_info=True)
+        return True
+
+
 def _next_release_now(db, dl, err) -> bool:
     """Search the item again and grab what ranks next. When nothing is taken
     the row says so and the failure is announced, since that one needs a person.
     True when something was grabbed (or the item is already in hand)."""
     try:
-        grabbed = _search_again_now(db, dl, wait=True)
+        grabbed = _search_again_now(db, dl, wait=True, automatic=True)
     except Exception:  # noqa: BLE001
         logger.exception("video download %s: next-release search failed", dl.get("id"))
         grabbed = False
@@ -2708,6 +2734,49 @@ def _spawn_requery(dl_id) -> None:
 _TERMINAL = ("completed", "cancelled", "import_failed")
 
 
+def _guard_keys(db, dl) -> list:
+    from core.video import acq_guard
+    kind, tmdb_id, sn, en, _ctx = _wishlist_ids(db, dl)
+    return acq_guard.download_keys(kind, tmdb_id, sn, en, dl.get("video_library_id"))
+
+
+def _guard_landed(db, dl) -> None:
+    """a download landed: its items' attempt budget and grabbed releases
+    start clean (#2838). best effort"""
+    try:
+        from core.video import acq_guard
+        acq_guard.clear_landed(db, _guard_keys(db, dl))
+    except Exception:  # noqa: BLE001 - bookkeeping never fails an import
+        logger.debug("video download %s: guard clear failed", dl.get("id"), exc_info=True)
+
+
+def _park_for_import(db, dl, why) -> bool:
+    """a torrent / usenet download that finished but whose files weren't
+    found or placed (#2838): import_failed, parked. its items aren't
+    searched while it waits, and its import is tried again (the files are
+    still there) before anything is grabbed again. it used to fail, go back
+    on the wishlist and be grabbed again every hour until the disk filled.
+    False when it can't be parked (the old failure path runs)"""
+    if str(dl.get("source") or "") not in ("torrent", "usenet"):
+        return False
+    try:
+        from core.video import acq_guard
+        keys = _guard_keys(db, dl)
+        if not keys:
+            return False
+        state = acq_guard.park(db, dl["id"], keys, why)
+        if state.get("next_retry_at"):
+            hours = max(1, int((state["next_retry_at"] - time.time() + 3599) // 3600))
+            tail = " · the import is tried again in about %dh, nothing new is grabbed meanwhile" % hours
+        else:
+            tail = " · the import was tried again %d times, import it by hand" % state.get("retries", 0)
+        settle_outcome(db, dl, {"status": "import_failed", "progress": 100.0, "error": why + tail})
+        return True
+    except Exception:  # noqa: BLE001 - the old failure path still runs
+        logger.exception("video download %s: parking for import failed", dl.get("id"))
+        return False
+
+
 def settle_outcome(db, dl, upd) -> None:
     """Persist an import's outcome on its row and do what a finished row does:
     clear the wishlist rows it satisfies, snapshot it into history and fire the
@@ -2727,6 +2796,7 @@ def settle_outcome(db, dl, upd) -> None:
     if upd.get("status") == "completed":
         _own_landed(db, dl, upd)
         _wishlist_obtained(db, dl, upd)
+        _guard_landed(db, dl)
     # Snapshot terminal outcomes into the permanent history (survives the
     # queue cleanup; powers the History modal + smart post-download scan).
     if upd.get("status") in _TERMINAL:
@@ -2930,6 +3000,11 @@ def _tick(db) -> bool:
                                     nothing_playable=_junk)
                 if _junk and dl.get("username") and dl.get("filename"):
                     _blocklist_release(db, dl, _why)
+                if _at_completion and not _junk and _park_for_import(db, dl, _why):
+                    # finished, its files just not found or placed (#2838): it
+                    # waits for its import (tried again a few times), and its
+                    # episodes aren't searched again while it does
+                    continue
                 _fail_or_retry(db, dl, _why,
                                allow_retry=not _at_completion or bool(_junk),
                                client_failure=dl.get("source") in ("torrent", "usenet"))

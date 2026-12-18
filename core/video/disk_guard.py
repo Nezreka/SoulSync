@@ -79,8 +79,39 @@ def scratch_floor(needed_gb: float | None) -> float:
     return max(SCRATCH_MIN_GB, needed * SCRATCH_SIZE_MARGIN)
 
 
+def release_gb(release: dict | None) -> float | None:
+    """a release's size in GB, or None when it doesn't say"""
+    try:
+        size = float((release or {}).get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        return None
+    return size / 1024 ** 3 if size > 0 else None
+
+
+_IN_FLIGHT = ("queued", "downloading", "searching")
+
+
+def in_flight_gb(rows) -> float:
+    """GB the downloads already running still have to write (#2838): each
+    one's size less what it has, for the rows still downloading. a guard
+    that only looked at free space let the wishlist start one season pack
+    after another, every one fitting on its own, until the drive filled"""
+    total = 0.0
+    for r in rows or []:
+        if str(r.get("status") or "") not in _IN_FLIGHT or str(r.get("source") or "") == "youtube":
+            continue
+        try:
+            size = float(r.get("size_bytes") or 0)
+            done = min(100.0, max(0.0, float(r.get("progress") or 0)))
+        except (TypeError, ValueError):
+            continue
+        if size > 0:
+            total += size * (1.0 - done / 100.0)
+    return total / 1024 ** 3
+
+
 def check_room(target_dir: str, settings: dict | None,
-               needed_gb: float | None = None) -> dict:
+               needed_gb: float | None = None, in_flight_gb: float | None = None) -> dict:
     """``{ok, free, floor, where}`` across BOTH drives a download touches.
 
     ``where`` names the one that is short ('library' or 'scratch') so the caller
@@ -93,9 +124,14 @@ def check_room(target_dir: str, settings: dict | None,
     download being assembled (see :func:`scratch_floor`), so pass ``needed_gb``
     when the release size is known.
 
-    Same on/off switch as before: a library floor of 0 disables the guard
-    entirely, and an unreadable filesystem answers "has room". A probe error
-    must never wedge downloads.
+    ``in_flight_gb`` is what the downloads already running still have to
+    write (:func:`in_flight_gb`, #2838). It is spoken for: the library is
+    judged by its free space less that, and less this release when its size
+    is known.
+
+    Same on/off switch as before: a library floor of 0 disables the floor,
+    and an unreadable filesystem answers "has room". A probe error must
+    never wedge downloads.
     """
     out = {"ok": True, "free": None, "floor": 0.0, "where": None}
     try:
@@ -103,13 +139,23 @@ def check_room(target_dir: str, settings: dict | None,
     except (TypeError, ValueError):
         floor = 0
     out["floor"] = floor
+    try:
+        coming = max(0.0, float(in_flight_gb or 0))
+    except (TypeError, ValueError):
+        coming = 0.0
+    try:
+        this_one = max(0.0, float(needed_gb or 0))
+    except (TypeError, ValueError):
+        this_one = 0.0
     if floor <= 0:
         return out
 
     lib = free_gb(target_dir)
     if lib is not None:
         out["free"], out["where"] = lib, "library"
-        if lib < floor:
+        if coming:
+            out["in_flight"] = coming
+        if lib - coming - this_one < floor:
             out["ok"] = False
             return out
 
@@ -156,7 +202,13 @@ def shortfall_message(res: dict, target_dir: str) -> str:
     floor = res.get("floor") or 0
     where = "the temporary/working drive (%s)" % scratch_dir() \
         if res.get("where") == "scratch" else target_dir
-    return "Only %.1f GB free on %s — under your %.0f GB minimum" % (free or 0, where, floor)
+    coming = res.get("in_flight") or 0
+    head = "Only %.1f GB free on %s" % (free or 0, where)
+    if coming:
+        head += " and %.1f GB still downloading" % coming
+    if not floor:
+        return head + " — this one won't fit"
+    return head + " — under your %.0f GB minimum" % floor
 
 
 def has_room(target_dir: str, settings: dict | None) -> tuple[bool, float | None]:

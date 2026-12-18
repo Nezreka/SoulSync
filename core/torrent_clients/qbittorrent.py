@@ -41,6 +41,34 @@ def _magnet_hash(url_or_magnet) -> Optional[str]:
     return m.group(1).lower() if m else None
 
 
+#: a ref for an add qBittorrent took but hasn't made a torrent for yet
+#: (``pending_count``, or no answer): the add's tag, resolved to the hash by
+#: every call that takes a ref (#2838)
+PENDING_PREFIX = "tag:"
+ADD_PENDING_WAIT = 45      # seconds an add that's pending is waited for
+ADD_UNANSWERED_WAIT = 15   # seconds an add that got no answer is looked for
+ADD_POLL_SECONDS = 1.0
+_PENDING_HASHES: dict = {}
+_PENDING_LOCK = threading.Lock()
+
+
+class PendingRef(str):
+    """an accepted add whose torrent qBittorrent is still making. a plain
+    str to every caller; its hash comes from the tag once it exists"""
+
+
+def add_tag() -> str:
+    import uuid
+    return "soulsync-" + uuid.uuid4().hex[:12]
+
+
+def _count(payload: dict, key: str) -> int:
+    try:
+        return int(payload.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 # qBittorrent's native state strings. Mapped onto the adapter-uniform
 # set in ``_map_state``. See https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-4.1)#torrent-list
 _QBIT_STATE_MAP = {
@@ -249,19 +277,43 @@ class QBittorrentAdapter:
         # whether the URL was actually accepted or registered, and
         # category-filtered lookups race the add (qBit hasn't
         # categorised the new torrent yet on the first poll). Diffing
-        # before / after is the only reliable way to recover the hash.
+        # before / after recovers the hash; the add's own tag (below)
+        # tells this add apart from one another thread made meanwhile.
         before = self._all_hashes()
         if before is None:
             return None
+        # every add carries its own tag, so the torrent it makes is found
+        # by the tag even when qBittorrent fetches the URL later (#2838).
+        # the tag comes off again once the hash is known
+        # (a magnet names its hash already: no tag needed)
+        expected = _magnet_hash(url_or_magnet)
+        tag = None if expected else add_tag()
         data = {'urls': url_or_magnet, 'category': cat}
+        if tag:
+            data['tags'] = tag
         if save_path or self._save_path:
             data['savepath'] = save_path or self._save_path
         self._apply_start_flags(data)
         resp = self._call('POST', '/api/v2/torrents/add', data=data)
-        if not resp or not resp.ok:
+        if resp is None:
+            # no answer at all (a timeout, a dropped connection), right after
+            # qBittorrent answered the hash read above. the add may well have
+            # gone in: before, this read as a refusal and the next release was
+            # added next to it (#2838). look for it, and if it isn't there yet
+            # it is still pending, never refused
+            found = self._resolve_added(before, expected, tag, ADD_UNANSWERED_WAIT)
+            if found:
+                logger.info("qBittorrent didn't answer the add, but the torrent is there: %s",
+                            found[:12])
+                return found
+            if expected:
+                logger.warning("qBittorrent didn't answer the add; tracking it by its hash")
+                return expected
+            logger.warning("qBittorrent didn't answer the add; tracking it by its tag until it shows up")
+            return PendingRef(PENDING_PREFIX + tag)
+        if not resp.ok:
             logger.warning("qBittorrent /torrents/add returned HTTP %s body=%r",
-                           resp.status_code if resp else 'no-response',
-                           (resp.text[:200] if resp else ''))
+                           resp.status_code, (resp.text or '')[:200])
             return None
 
         body = (resp.text or '').strip()
@@ -277,25 +329,39 @@ class QBittorrentAdapter:
                     if added_ids:
                         added_hash = str(added_ids[0]).lower()
                         logger.info("qBittorrent registered torrent hash: %s", added_hash)
+                        self._drop_tag(added_hash, tag)
                         return added_hash
 
                     # Success reported without an explicit ID list:
-                    if payload.get('success_count', 0) > 0:
-                        expected = _magnet_hash(url_or_magnet)
+                    if _count(payload, 'success_count') > 0:
                         if expected:
                             return expected
-                        new_hash = self._poll_for_new_hash(before)
-                        if new_hash:
-                            return new_hash
+                        found = self._resolve_added(before, expected, tag, 5)
+                        if found:
+                            return found
+
+                    # pending: qBittorrent took the request and is still
+                    # fetching the .torrent from the URL (what it answers when
+                    # SoulSync hands it the indexer's link). that's accepted,
+                    # not refused: wait for it, then track it by its tag (#2838)
+                    if _count(payload, 'pending_count') > 0:
+                        if expected:
+                            return expected
+                        found = self._resolve_added(before, expected, tag, ADD_PENDING_WAIT)
+                        if found:
+                            logger.info("qBittorrent registered torrent hash: %s (after fetching it)",
+                                        found)
+                            return found
+                        logger.info("qBittorrent is still fetching the torrent; tracking it by its tag")
+                        return PendingRef(PENDING_PREFIX + tag)
 
                     # Duplicate / existing check:
-                    existing = _magnet_hash(url_or_magnet)
-                    if existing and existing in {h.lower() for h in before}:
+                    if expected and expected in {h.lower() for h in before}:
                         logger.info("qBittorrent already holds %s — adopting the existing "
-                                    "torrent instead of reporting a failed add", existing[:12])
-                        return existing
+                                    "torrent instead of reporting a failed add", expected[:12])
+                        return expected
 
-                    if payload.get('failure_count', 0) > 0:
+                    if _count(payload, 'failure_count') > 0:
                         logger.warning("qBittorrent /torrents/add rejected torrent: %r", payload)
                         return None
             except Exception as json_err:
@@ -309,28 +375,98 @@ class QBittorrentAdapter:
             # time). If the magnet names a hash we already have, the caller's intent
             # — "this release is in the client, track it" — is already satisfied, so
             # hand back the existing hash instead of a failure.
-            existing = _magnet_hash(url_or_magnet)
-            if existing and existing in {h.lower() for h in before}:
+            if expected and expected in {h.lower() for h in before}:
                 logger.info("qBittorrent already holds %s — adopting the existing "
-                            "torrent instead of reporting a failed add", existing[:12])
-                return existing
+                            "torrent instead of reporting a failed add", expected[:12])
+                return expected
             logger.warning("qBittorrent /torrents/add unexpected body: %r", resp.text[:200])
             return None
-        expected = _magnet_hash(url_or_magnet)
         if expected:
             return expected
-        new_hash = self._poll_for_new_hash(before)
-        if not new_hash:
+        new_hash = self._hash_by_tag(tag) or self._poll_for_new_hash(before)
+        if new_hash:
+            self._drop_tag(new_hash, tag)
+        else:
             # Same adoption rule on the silent-duplicate path: some builds answer
             # 'Ok.' to a duplicate and simply never add a row.
-            existing = _magnet_hash(url_or_magnet)
-            if existing and existing in {h.lower() for h in before}:
-                logger.info("qBittorrent already holds %s — adopting it", existing[:12])
-                return existing
             logger.error("qBittorrent accepted the request but no new torrent appeared — "
                          "URL may have been rejected (bad magnet, unreachable HTTPS, "
                          "duplicate hash, etc.)")
         return new_hash
+
+    def _hash_by_tag(self, tag: Optional[str]) -> Optional[str]:
+        """the hash of the one torrent carrying this add's tag, or None.
+        a qBittorrent too old to filter by tag answers with every torrent,
+        so only a torrent that really carries the tag counts"""
+        if not tag:
+            return None
+        resp = self._call('GET', '/api/v2/torrents/info', params={'tag': tag})
+        if not resp or not resp.ok:
+            return None
+        try:
+            items = resp.json() or []
+        except Exception:  # noqa: BLE001 - unreadable: not found yet
+            return None
+        hits = [str(i.get('hash')).lower() for i in items
+                if isinstance(i, dict) and i.get('hash')
+                and tag in [t.strip() for t in str(i.get('tags') or '').split(',')]]
+        return hits[0] if len(hits) == 1 else None
+
+    def _resolve_added(self, before: set, expected: Optional[str], tag: Optional[str],
+                       wait: float) -> Optional[str]:
+        """the torrent one add made: by the magnet's hash, by the add's tag,
+        or (a qBittorrent without tags) the one new hash. polls up to
+        ``wait`` seconds. the tag comes off once it's found"""
+        known = {h.lower() for h in (before or set())}
+        deadline = time.monotonic() + max(0.0, float(wait))
+        while True:
+            current = self._all_hashes()
+            if current is not None:
+                current = {h.lower() for h in current}
+                if expected and expected in current:
+                    self._drop_tag(expected, tag)
+                    return expected
+                by_tag = self._hash_by_tag(tag)
+                if by_tag:
+                    self._drop_tag(by_tag, tag)
+                    return by_tag
+                new = current - known
+                if len(new) == 1 and not expected:
+                    found = next(iter(new))
+                    self._drop_tag(found, tag)
+                    return found
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(ADD_POLL_SECONDS)
+
+    def _drop_tag(self, torrent_hash: str, tag: Optional[str]) -> None:
+        """take an add's tag off its torrent and out of qBittorrent's tag
+        list. best effort: a leftover tag is only a label"""
+        if not tag:
+            return
+        try:
+            self._call('POST', '/api/v2/torrents/removeTags', data={'hashes': torrent_hash, 'tags': tag})
+            self._call('POST', '/api/v2/torrents/deleteTags', data={'tags': tag})
+        except Exception:  # noqa: BLE001
+            logger.debug("qBittorrent tag %s not removed", tag, exc_info=True)
+
+    def _hash_for(self, torrent_id) -> str:
+        """a pending add's ref (``tag:...``) as the hash of the torrent it
+        made, once qBittorrent has it; any other ref as it is"""
+        ref = str(torrent_id or "")
+        if not ref.startswith(PENDING_PREFIX):
+            return ref
+        tag = ref[len(PENDING_PREFIX):]
+        with _PENDING_LOCK:
+            known = _PENDING_HASHES.get(tag)
+        if known:
+            return known
+        found = self._hash_by_tag(tag)
+        if found:
+            with _PENDING_LOCK:
+                _PENDING_HASHES[tag] = found
+            return found
+        return ref
 
     def _all_hashes(self) -> Optional[set]:
         """Return the set of every torrent hash qBit currently tracks,
@@ -415,13 +551,20 @@ class QBittorrentAdapter:
         return await run_control(self._get_status_sync, torrent_id)
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
-        return board_of(self).get(torrent_id)
+        ref = self._hash_for(torrent_id)
+        if ref.startswith(PENDING_PREFIX):
+            return None
+        return board_of(self).get(ref)
 
     async def get_status_checked(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
         return await run_control(self._get_status_checked_sync, torrent_id)
 
     def _get_status_checked_sync(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
-        return board_of(self).query(torrent_id)
+        ref = self._hash_for(torrent_id)
+        if ref.startswith(PENDING_PREFIX):
+            # read fine, the torrent just isn't made yet
+            return None, True
+        return board_of(self).query(ref)
 
     def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
         """One torrents/info read for every watched hash (the board's fetch).
@@ -543,6 +686,7 @@ class QBittorrentAdapter:
         return await run_control(self._remove_sync, torrent_id, delete_files)
 
     def _remove_sync(self, torrent_id: str, delete_files: bool) -> bool:
+        torrent_id = self._hash_for(torrent_id)
         resp = self._call('POST', '/api/v2/torrents/delete', data={
             'hashes': torrent_id,
             'deleteFiles': 'true' if delete_files else 'false',
@@ -554,6 +698,7 @@ class QBittorrentAdapter:
         return await run_control(self._pause_sync, torrent_id)
 
     def _pause_sync(self, torrent_id: str) -> bool:
+        torrent_id = self._hash_for(torrent_id)
         ok = self._stop_start('/api/v2/torrents/stop', '/api/v2/torrents/pause', torrent_id)
         forget_torrent(self, torrent_id)   # the next poll reads it paused, not the old snapshot
         return ok
@@ -562,6 +707,7 @@ class QBittorrentAdapter:
         return await run_control(self._resume_sync, torrent_id)
 
     def _resume_sync(self, torrent_id: str) -> bool:
+        torrent_id = self._hash_for(torrent_id)
         return self._stop_start('/api/v2/torrents/start', '/api/v2/torrents/resume', torrent_id)
 
     def _stop_start(self, v5_path: str, v4_path: str, torrent_id: str) -> bool:
@@ -582,6 +728,7 @@ class QBittorrentAdapter:
         return await run_control(self._list_files_sync, torrent_id)
 
     def _list_files_sync(self, torrent_id: str) -> Optional[List[str]]:
+        torrent_id = self._hash_for(torrent_id)
         resp = self._call('GET', '/api/v2/torrents/files', params={'hash': torrent_id})
         if resp is None or not resp.ok:
             return None
@@ -601,6 +748,7 @@ class QBittorrentAdapter:
 
     def _set_wanted_files_sync(self, torrent_id: str, keep: List[str], only: bool) -> bool:
         from core.downloads.torrent_file_pick import same_file
+        torrent_id = self._hash_for(torrent_id)
         files = None
         # a just-added torrent can list no files for a moment
         for _ in range(10):
@@ -644,6 +792,7 @@ class QBittorrentAdapter:
 
     def _set_share_limits_sync(self, torrent_id: str, ratio_limit: float,
                                seeding_time_limit: int) -> bool:
+        torrent_id = self._hash_for(torrent_id)
         resp = self._call('POST', '/api/v2/torrents/setShareLimits', data={
             'hashes': torrent_id,
             'ratioLimit': ratio_limit,

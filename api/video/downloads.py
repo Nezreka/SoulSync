@@ -1444,6 +1444,47 @@ def register_routes(bp):
         from . import get_video_db
         return jsonify({"success": True, "removed": get_video_db().clear_video_blocklist()})
 
+    # ── the grab guards (#2838, core/video/acq_guard.py) ─────────────────────
+    @bp.route("/downloads/guard", methods=["GET"])
+    def video_downloads_guard():
+        """the breaker's pause, each wished item's attempts (stopped ones say
+        why), and the finished downloads parked for an import retry"""
+        from . import get_video_db
+        from core.video import acq_guard
+        return jsonify({"success": True, **acq_guard.overview(get_video_db())})
+
+    @bp.route("/downloads/guard/resume", methods=["POST"])
+    def video_downloads_guard_resume():
+        """automatic video grabs start again after the breaker paused them"""
+        from . import get_video_db
+        from core.video import acq_guard
+        acq_guard.resume(get_video_db())
+        return jsonify({"success": True})
+
+    @bp.route("/downloads/guard/blocklist", methods=["GET"])
+    def video_downloads_guard_blocklist():
+        """the releases already grabbed for one wished item (?wish_key=)"""
+        from . import get_video_db
+        from core.video import acq_guard
+        key = str(request.args.get("wish_key") or "").strip()
+        if not key:
+            return jsonify({"success": False, "error": "wish_key is required"}), 400
+        return jsonify({"success": True, "items": acq_guard.wish_blocklist(get_video_db(), key)})
+
+    @bp.route("/downloads/guard/reset", methods=["POST"])
+    def video_downloads_guard_reset():
+        """a fresh attempt budget for one wished item. Body: {wish_key,
+        clear_blocklist?} (clear_blocklist also lets it grab the releases
+        it already tried)"""
+        from . import get_video_db
+        from core.video import acq_guard
+        body = request.get_json(silent=True) or {}
+        key = str(body.get("wish_key") or "").strip()
+        if not key:
+            return jsonify({"success": False, "error": "wish_key is required"}), 400
+        acq_guard.reset(get_video_db(), [key], clear_blocklist=bool(body.get("clear_blocklist")))
+        return jsonify({"success": True})
+
     @bp.route("/downloads/history", methods=["GET"])
     def video_downloads_history():
         """Paged permanent history of grabs (movies + episodes + YouTube). ?kind=

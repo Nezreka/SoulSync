@@ -6129,6 +6129,114 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.video_downloads_guard",
+   "marks": {
+    "_soulsync_access": [
+     "perm",
+     [
+      "movies.access",
+      "tv.access"
+     ]
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/downloads/guard": [
+      "perm",
+      [
+       "movies.access",
+       "tv.access"
+      ]
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/downloads/guard",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.video_downloads_guard_blocklist",
+   "marks": {
+    "_soulsync_access": [
+     "perm",
+     [
+      "movies.access",
+      "tv.access"
+     ]
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/downloads/guard/blocklist": [
+      "perm",
+      [
+       "movies.access",
+       "tv.access"
+      ]
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/downloads/guard/blocklist",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.video_downloads_guard_reset",
+   "marks": {
+    "_soulsync_access": [
+     "perm",
+     [
+      "movies.access",
+      "tv.access"
+     ]
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/downloads/guard/reset": [
+      "perm",
+      [
+       "movies.access",
+       "tv.access"
+      ]
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/downloads/guard/reset",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.video_downloads_guard_resume",
+   "marks": {
+    "_soulsync_access": [
+     "perm",
+     [
+      "movies.access",
+      "tv.access"
+     ]
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/downloads/guard/resume": [
+      "perm",
+      [
+       "movies.access",
+       "tv.access"
+      ]
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/downloads/guard/resume",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.video_downloads_history",
    "marks": {
     "_soulsync_access": [
