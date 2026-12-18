@@ -319,15 +319,18 @@ def test_webrtc_signaling_and_hls_segment_serving(
     seen = {}
     real = host.negotiate_webrtc_offer
 
-    def spy(sdp, sdp_type="offer", ice_servers=None, audio_sync=True):
+    def spy(sdp, sdp_type="offer", ice_servers=None, audio_sync=True, native_sync=False):
+        seen["native_sync"] = native_sync
         seen["audio_sync"] = audio_sync
-        return real(sdp, sdp_type, ice_servers=ice_servers, audio_sync=audio_sync)
+        return real(sdp, sdp_type, ice_servers=ice_servers, audio_sync=audio_sync, native_sync=native_sync)
 
     monkeypatch.setattr(host, "negotiate_webrtc_offer", spy)
     client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n", "audio_sync": False})
     assert seen["audio_sync"] is False
     client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n"})
-    assert seen["audio_sync"] is True
+    assert seen == {"audio_sync": True, "native_sync": False}
+    client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n", "native_sync": True})
+    assert seen == {"audio_sync": True, "native_sync": True}
 
     ice = client.post(
         f"/api/games/sessions/{sid}/webrtc/ice",

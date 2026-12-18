@@ -172,6 +172,7 @@ struct EncodeProfile {
     double frame_rate = 0.0;
     int scale_height = 720;
     int bitrate_kbps = 8000;
+    bool high_quality = false;
     bool hls_aac_transcode_active = false;
 };
 
@@ -428,15 +429,15 @@ public:
     // receiver never holds the picture back to line the sound up (the Android
     // app: its audio layer reports a fixed 75 ms guess to WebRTC's sync)
     json handle_offer(const std::string &sdp, const std::string &type,
-                      const json &ice_servers, bool audio_sync = true) {
+                      const json &ice_servers, bool audio_sync = true, bool native_sync = false) {
 #ifndef SOULSYNC_WITH_WEBRTC
-        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync;
+        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync; (void)native_sync;
         return {{"ok", false}, {"error", "built without libdatachannel WebRTC support"}};
 #else
         std::unique_lock<std::mutex> lk(mu_);
         close_locked();
-        // Only pace the independent low-latency audio track (native gameplay).
-        pace_audio_ = !audio_sync;
+        // Native sync keeps packet pacing but lets WebRTC align video to audio.
+        pace_audio_ = !audio_sync || native_sync;
         audio_stream_id_ = audio_sync ? std::string(kStreamId) : std::string(kStreamId) + "-audio";
 
         rtc::Configuration cfg;
@@ -526,7 +527,7 @@ public:
 
         // Answerer flow: attach H.264 + Opus RTP packetizers onto the browser's
         // negotiated recvonly transceivers via onTrack before setRemoteDescription(offer).
-        pc_->onTrack([this](std::shared_ptr<rtc::Track> track) {
+        pc_->onTrack([this, native_sync](std::shared_ptr<rtc::Track> track) {
             auto desc = track->description();
             if (desc.type() == "video") {
                 int pt = 96;
@@ -552,7 +553,7 @@ public:
                 // the Android app had nothing, and buffered frames by its jitter
                 for (int id : desc.extIds()) {
                     const auto *ext = desc.extMap(id);
-                    if (ext && ext->uri == kPlayoutDelayUri && id > 0 && id < 15) {
+                    if (!native_sync && ext && ext->uri == kPlayoutDelayUri && id > 0 && id < 15) {
                         cfg->playoutDelayId = static_cast<uint8_t>(id);
                         cfg->playoutDelayMin = 0;
                         cfg->playoutDelayMax = 0;
@@ -1514,7 +1515,7 @@ private:
 
             AVDictionary *opts = nullptr;
             if (std::strcmp(name, "h264_nvenc") == 0) {
-                av_dict_set(&opts, "preset", "p1", 0);
+                av_dict_set(&opts, "preset", profile_.high_quality ? "p3" : "p1", 0);
                 av_dict_set(&opts, "tune", "ull", 0);
                 av_dict_set(&opts, "zerolatency", "1", 0);
                 av_dict_set(&opts, "forced-idr", "1", 0);
@@ -1909,10 +1910,11 @@ public:
         hls_dir_ = hls_dir;
     }
 
-    void set_stream_config(int stream_fps, int scale_height, int bitrate_kbps) {
+    void set_stream_config(int stream_fps, int scale_height, int bitrate_kbps, bool high_quality) {
+        encode_.high_quality = high_quality;
         encode_.stream_fps = std::clamp(stream_fps, 25, 120);
         encode_.scale_height = std::clamp(scale_height, 240, 2160);
-        encode_.bitrate_kbps = std::clamp(bitrate_kbps, 500, 30000);
+        encode_.bitrate_kbps = std::clamp(bitrate_kbps, 500, high_quality ? 55000 : 30000);
         drc_.stream_fps = static_cast<double>(encode_.stream_fps);
         std::lock_guard<std::mutex> lk(rate_mu_);
         rate_.set_ceiling(encode_.bitrate_kbps);
@@ -2146,8 +2148,8 @@ public:
     }
 
     json webrtc_offer_rpc(const std::string &sdp, const std::string &type,
-                          const json &ice_servers, bool audio_sync = true) {
-        return webrtc_.handle_offer(sdp, type, ice_servers, audio_sync);
+                          const json &ice_servers, bool audio_sync = true, bool native_sync = false) {
+        return webrtc_.handle_offer(sdp, type, ice_servers, audio_sync, native_sync);
     }
 
     json webrtc_ice_rpc(const std::string &candidate, const std::string &mid) {
@@ -3023,6 +3025,7 @@ int main(int argc, char **argv) {
     int stream_fps = 60;
     int scale_height = 720;
     int bitrate_kbps = 8000;
+    bool high_quality = false;
     bool no_emulate = false;
     bool list_options = false;
     bool wait_for_viewer = true;
@@ -3052,6 +3055,7 @@ int main(int argc, char **argv) {
         else if (arg == "--run-ahead") run_ahead = std::stoi(next_val());
         else if (arg == "--stream-fps") stream_fps = std::stoi(next_val());
         else if (arg == "--scale-height") scale_height = std::stoi(next_val());
+        else if (arg == "--high-quality") high_quality = true;
         else if (arg == "--bitrate-kbps") bitrate_kbps = std::stoi(next_val());
         else if (arg == "--no-emulate") no_emulate = true;
         else if (arg == "--options") options_path = next_val();
@@ -3061,7 +3065,7 @@ int main(int argc, char **argv) {
 
     soulsync::EmuHostSession session;
     session.set_directories(system_dir, save_dir, sram_path, hls_dir);
-    session.set_stream_config(stream_fps, scale_height, bitrate_kbps);
+    session.set_stream_config(stream_fps, scale_height, bitrate_kbps, high_quality);
     session.set_requested_run_ahead(run_ahead);
     session.set_emulate(!no_emulate);
     session.set_wait_for_viewer(wait_for_viewer);
@@ -3206,7 +3210,7 @@ int main(int argc, char **argv) {
             json ice = req.contains("ice_servers") ? req["ice_servers"] : json::array();
             std::cout << session.webrtc_offer_rpc(
                 req.value("sdp", ""), req.value("type", "offer"), ice,
-                req.value("audio_sync", true)).dump() << std::endl;
+                req.value("audio_sync", true), req.value("native_sync", false)).dump() << std::endl;
         } else if (cmd == "webrtc_ice") {
             std::cout << session.webrtc_ice_rpc(
                 req.value("candidate", ""), req.value("mid", "")).dump() << std::endl;

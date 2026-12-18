@@ -666,6 +666,7 @@ class GamesSessionManager:
             allow_native=self._allow_native_host,
             stream_height=stream_height,
             bitrate_kbps=self.settings.stream_bitrate_kbps,
+            high_quality=self.settings.high_quality_stream,
             core_options=options,
         )
 
@@ -769,7 +770,8 @@ class GamesSessionManager:
         }
 
     def negotiate_webrtc_offer(
-        self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True
+        self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True,
+        native_sync: bool = False,
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -778,7 +780,8 @@ class GamesSessionManager:
         if host is None:
             raise ValueError("session is not running")
         return host.negotiate_webrtc_offer(
-            sdp, sdp_type, ice_servers=self.settings.ice_servers(), audio_sync=audio_sync
+            sdp, sdp_type, ice_servers=self.settings.ice_servers(), audio_sync=audio_sync,
+            native_sync=native_sync,
         )
 
     def add_webrtc_ice(

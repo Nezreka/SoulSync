@@ -286,6 +286,7 @@ class EmuHostHandle:
         sdp_type: str = "offer",
         ice_servers: list[dict[str, Any]] | None = None,
         audio_sync: bool = True,
+        native_sync: bool = False,
     ) -> dict[str, Any]:
         """Forward browser WebRTC SDP offer to the native sidecar (libdatachannel)."""
         if not self.is_native:
@@ -302,6 +303,7 @@ class EmuHostHandle:
             ice_servers=ice_servers or [],
             # false: the sound in a stream of its own, no lip sync holding the picture back
             audio_sync=bool(audio_sync),
+            native_sync=bool(native_sync and audio_sync),
         )
 
     def add_webrtc_ice(self, candidate: str, mid: str = "") -> dict[str, Any]:
@@ -719,6 +721,7 @@ def spawn_emu_host(
     allow_native: bool = True,
     stream_height: int | None = None,
     bitrate_kbps: int | None = None,
+    high_quality: bool = False,
     core_options: dict[str, str] | None = None,
 ) -> EmuHostHandle:
     """Spawn a per-session native emu-host binary when available, else control simulator."""
@@ -752,6 +755,8 @@ def spawn_emu_host(
                 cmd.extend(["--sram-path", _whole(sram_path)])
             if stream_height:
                 cmd.extend(["--scale-height", str(int(stream_height))])
+            if high_quality:
+                cmd.append("--high-quality")
             if bitrate_kbps:
                 cmd.extend(["--bitrate-kbps", str(int(bitrate_kbps))])
             if core_options:

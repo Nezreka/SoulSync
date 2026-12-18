@@ -878,6 +878,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
   const [maxSessions, setMaxSessions] = useState(2);
   const [runAhead, setRunAhead] = useState(true);
   const [streamRes, setStreamRes] = useState('1080');
+  const [highQuality, setHighQuality] = useState(false);
   const [enhanced, setEnhanced] = useState(true);
   const [intro, setIntro] = useState(true);
 
@@ -890,6 +891,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
       setMaxSessions(play.max_concurrent_sessions ?? 2);
       setRunAhead(play.default_run_ahead_tier1 ?? true);
       setStreamRes(String(play.stream_resolution ?? 1080));
+      setHighQuality(play.high_quality_stream ?? false);
       setEnhanced(play.enhanced_graphics ?? true);
       setIntro(play.console_intro ?? true);
     }
@@ -899,6 +901,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
     play?.max_concurrent_sessions,
     play?.default_run_ahead_tier1,
     play?.stream_resolution,
+    play?.high_quality_stream,
     play?.enhanced_graphics,
     play?.console_intro,
   ]);
@@ -982,10 +985,24 @@ export function GamesQualityView({ open }: { open: boolean }) {
             value={streamRes}
             onChange={(e) => setStreamRes(e.target.value)}
             options={[
-              { value: '720', label: '720p · 8 Mbps' },
-              { value: '1080', label: '1080p · 15 Mbps (recommended)' },
-              { value: '1440', label: '1440p · 25 Mbps' },
+              { value: '720', label: highQuality ? '720p · 16 Mbps' : '720p · 8 Mbps' },
+              {
+                value: '1080',
+                label: highQuality ? '1080p · 35 Mbps' : '1080p · 15 Mbps (recommended)',
+              },
+              { value: '1440', label: highQuality ? '1440p · 55 Mbps' : '1440p · 25 Mbps' },
             ]}
+          />
+        </Row>
+        <Row
+          label="High bitrate streaming"
+          htmlFor="games-high-quality"
+          help="Raise the video bitrate ceiling for new sessions on all devices. Best on a fast home network. NVIDIA GPUs use a higher quality preset. Turn off if frames drop."
+        >
+          <Switch
+            id="games-high-quality"
+            checked={highQuality}
+            onChange={(e) => setHighQuality(e.target.checked)}
           />
         </Row>
         <Row
@@ -1008,9 +1025,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
         </Row>
         <Row
           label="Stream encode profile"
-          help="H.264 with no B-frames and a 2 s keyframe, encoded on the GPU where there is one (NVIDIA, AMD, Intel), 10 ms Opus audio for players, and AAC for watchers."
+          help="H.264 with no B-frames, encoded on the GPU where there is one (NVIDIA, AMD, Intel), 10 ms Opus audio for players, and AAC for watchers."
         >
-          <Tag accent>H.264 · 2 s IDR · 0 B-frames</Tag>
+          <Tag accent>H.264 · 0 B-frames</Tag>
         </Row>
       </Card>
 
@@ -1025,6 +1042,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
               max_concurrent_sessions: maxSessions,
               default_run_ahead_tier1: runAhead,
               stream_resolution: Number(streamRes) || 1080,
+              high_quality_stream: highQuality,
               enhanced_graphics: enhanced,
               console_intro: intro,
             })
