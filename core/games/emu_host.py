@@ -450,37 +450,51 @@ class EmuHostHandle:
         self.active_disc_index = max(0, int(disc_index))
         self.send_rpc("swap_disc", disc_index=self.active_disc_index)
 
-    def hls_playlist_m3u8(self) -> str:
-        """Return live fMP4/LL-HLS playlist from the sidecar when ready, else stub playlist."""
-        base_url = f"/api/games/sessions/{self.session_id}/hls"
-        if self.hls_dir is not None:
-            live = self.hls_dir / "index.m3u8"
-            if live.is_file():
-                try:
-                    raw = live.read_text(encoding="utf-8")
-                    out_lines: list[str] = []
-                    for line in raw.splitlines():
-                        stripped = line.strip()
-                        if stripped.startswith("#EXT-X-MAP:URI=\"") and stripped.endswith("\""):
-                            fname = stripped[len('#EXT-X-MAP:URI="'):-1]
-                            fname = Path(fname).name
-                            out_lines.append(f'#EXT-X-MAP:URI="{base_url}/{fname}"')
-                        elif stripped and not stripped.startswith("#") and "/" not in stripped:
-                            out_lines.append(f"{base_url}/{stripped}")
-                        else:
-                            out_lines.append(line)
-                    return "\n".join(out_lines) + "\n"
-                except OSError as exc:
-                    logger.debug("Could not read live HLS playlist for %s: %s", self.session_id, exc)
-        return (
-            "#EXTM3U\n"
-            "#EXT-X-VERSION:7\n"
-            "#EXT-X-TARGETDURATION:2\n"
-            "#EXT-X-MEDIA-SEQUENCE:1\n"
-            f'#EXT-X-MAP:URI="{base_url}/init.mp4"\n'
-            "#EXTINF:2.000,\n"
-            f"{base_url}/seg_00000.m4s\n"
-        )
+    def hls_playlist_m3u8(self, timeout: float = 5.0) -> str | None:
+        """Wait for the muxer's first complete segment without inventing sequence numbers."""
+        if self.hls_dir is None:
+            return None
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                playlist = self._live_playlist()
+                if playlist:
+                    return playlist
+            except OSError:
+                # The muxer may rotate a segment between reading and checking it.
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(remaining, 0.1))
+
+    def _live_playlist(self) -> str | None:
+        assert self.hls_dir is not None
+        raw = (self.hls_dir / "index.m3u8").read_text(encoding="utf-8")
+        # The last watcher leaving closes the muxer. Its final playlist remains
+        # on disk until a new watcher gets a fresh segment.
+        if not raw.startswith("#EXTM3U") or "#EXT-X-ENDLIST" in raw:
+            return None
+        base = f"/api/games/sessions/{self.session_id}/hls"
+        lines = []
+        has_init = has_media = False
+        for line in raw.splitlines():
+            line = line.strip()
+            is_map = line.startswith('#EXT-X-MAP:URI="') and line.endswith('"')
+            if not is_map and (not line or line.startswith("#")):
+                lines.append(line)
+                continue
+            name = Path(line[len('#EXT-X-MAP:URI="'):-1] if is_map else line).name
+            path = self.resolve_hls_segment(name)
+            if path is None or not path.stat().st_size:
+                return None
+            if is_map:
+                has_init = True
+                lines.append(f'#EXT-X-MAP:URI="{base}/{name}"')
+            else:
+                has_media = True
+                lines.append(f"{base}/{name}")
+        return "\n".join(lines) + "\n" if has_init and has_media else None
 
     def resolve_hls_segment(self, filename: str) -> Path | None:
         """Safely resolve a single HLS segment or init file inside ``self.hls_dir``."""

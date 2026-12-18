@@ -264,8 +264,8 @@ def test_lrps2_spike_and_p5_roku_exclusion_routes(tmp_path: Path, library: Games
         roku_watch = c.post(f"/api/games/sessions/{sid}/watch/join", json={"profile_id": 9, "client_kind": "roku"})
         assert roku_watch.status_code == 200
         hls = c.get(f"/api/games/sessions/{sid}/hls/index.m3u8")
-        assert hls.status_code == 200
-        assert "#EXTM3U" in hls.get_data(as_text=True)
+        assert hls.status_code == 503
+        assert hls.headers["Retry-After"] == "1"
         c.post(f"/api/games/sessions/{sid}/end", json={})
     finally:
         gamesapi._games_library = None

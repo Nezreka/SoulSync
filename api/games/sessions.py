@@ -8,7 +8,7 @@ from core.games.bios import BiosNotReadyError
 from core.games.clients import ClientCapabilityError
 from core.games.cores import CoreNotInstalledError
 from core.games.sessions import QUICK_ACTIONS, ConcurrencyLimitError, SessionPermissionError
-from core.permissions import signed_in
+from core.permissions import signed_in
 from core.connect.device_access import device_playback
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
@@ -756,7 +756,10 @@ def register_routes(bp):
         host = get_games_library().sessions.get_host(session_id)
         if host is None:
             return jsonify({"error": "no live stream for this session"}), 404
-        resp = Response(host.hls_playlist_m3u8(), mimetype="application/vnd.apple.mpegurl")
+        playlist = host.hls_playlist_m3u8()
+        if playlist is None:
+            return jsonify({"error": "Stream starting"}), 503, {"Retry-After": "1", "Cache-Control": "no-store"}
+        resp = Response(playlist, mimetype="application/vnd.apple.mpegurl")
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         return resp
 
