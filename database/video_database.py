@@ -3333,6 +3333,13 @@ class VideoDatabase:
                     "DELETE FROM seasons WHERE show_id=? AND id NOT IN "
                     "(SELECT DISTINCT season_id FROM episodes WHERE show_id=? AND season_id IS NOT NULL)",
                     (item_id, item_id))
+                # the season posters the old match filled in (TMDB's, never
+                # the server's own): kept, one show's seasons wore another's
+                # art, the 1987 and 2012 TMNT side by side (#2856)
+                if service == "tmdb":
+                    conn.execute(
+                        "UPDATE seasons SET poster_url=NULL WHERE show_id=? "
+                        "AND poster_url LIKE 'https://image.tmdb.org/%'", (item_id,))
             conn.commit()
             return True
         finally:
@@ -6500,6 +6507,12 @@ class VideoDatabase:
         return re.split(r"[\\/]", str(path or ""))[-1]
 
     @staticmethod
+    def _show_files(item: dict) -> list:
+        """every episode file a scanned show lists"""
+        return [f for se in item.get("seasons") or [] for ep in se.get("episodes") or []
+                for f in ep.get("files") or ([ep["file"]] if ep.get("file") else []) if isinstance(f, dict)]
+
+    @staticmethod
     def _folder_name(path) -> str:
         """the folder a file sits in, by name, whichever separator"""
         parts = [p for p in re.split(r"[\\/]", str(path or "")) if p]
@@ -7379,6 +7392,24 @@ class VideoDatabase:
         # no id from the server yet (a title it hasn't matched, or matched in
         # another language): the very file soulsync placed, by name and size,
         # is the same movie, never a second card (#2642)
+        if table == "shows":
+            # a show's files are its episodes': one of them is enough (#2855)
+            for f in VideoDatabase._show_files(item):
+                name, size = VideoDatabase._file_name(f.get("relative_path") or f.get("path")), f.get("size_bytes")
+                if not name or not size or size < _SAME_FILE_MIN_BYTES:
+                    continue
+                for r in conn.execute(
+                        "SELECT e.show_id, f.relative_path FROM media_files f "
+                        "JOIN episodes e ON e.id = f.episode_id JOIN shows s ON s.id = e.show_id "
+                        "WHERE f.size_bytes=? AND s.server_id LIKE 'ss:%' AND s.server_source IN (?, 'soulsync') "
+                        "ORDER BY e.show_id", (size, server_source)).fetchall():
+                    if VideoDatabase._file_name(r["relative_path"]) == name:
+                        conn.execute("UPDATE shows SET server_source=?, server_id=? WHERE id=?",
+                                     (server_source, sid, r["show_id"]))
+                        logger.info("video scan: %s took over soulsync's show row %s by its file",
+                                    server_source, r["show_id"])
+                        return
+            return
         if table != "movies":
             return
         files = item.get("files") or ([item["file"]] if item.get("file") else [])
@@ -12463,6 +12494,51 @@ class VideoDatabase:
                                   f"WHERE id IN ({ph}) AND has_file=1", chunk).rowcount
             conn.commit()
             return n
+        finally:
+            conn.close()
+
+    def shows_sharing_a_file(self, server_source: str) -> list:
+        """show rows of one server whose episode files another row of it
+        already holds, the one to forget from each pair (#2855, the shows'
+        #2642): soulsync's own row ("ss:") when one server show has every one
+        of its files by name and size, else a row whose every path another
+        row lists too (the server listing one folder twice). a row with an
+        episode file of its own is never forgotten. rows only, files untouched"""
+        conn = self._get_connection()
+        try:
+            paths: dict = {}
+            named: dict = {}
+            ss: set = set()
+            for r in conn.execute(
+                    "SELECT s.id, s.server_id, f.relative_path, f.size_bytes FROM shows s "
+                    "JOIN episodes e ON e.show_id = s.id JOIN media_files f ON f.episode_id = e.id "
+                    "WHERE s.server_source=? OR (s.server_source='soulsync' AND s.server_id LIKE 'ss:%')",
+                    (server_source,)):
+                if str(r["server_id"]).startswith("ss:"):
+                    ss.add(r["id"])
+                if r["relative_path"]:
+                    paths.setdefault(r["id"], set()).add(r["relative_path"])
+                    named.setdefault(r["id"], set()).add((self._file_name(r["relative_path"]), r["size_bytes"]))
+            servers = [i for i in paths if i not in ss]
+            drop: set = set()
+            # one folder listed twice: a row whose every path another row has
+            holders: dict = {}
+            for sid in servers:
+                for p in paths[sid]:
+                    holders.setdefault(p, set()).add(sid)
+            for sid in sorted(servers, reverse=True):
+                others = set.intersection(*(holders[p] for p in paths[sid])) - {sid} - drop
+                if others and any(paths[o] >= paths[sid] for o in others):
+                    drop.add(sid)
+            # soulsync's row beside the server's: every big file of it held by
+            # one server show, by name and size
+            for sid in ss:
+                mine = {(n, z) for n, z in named.get(sid, ()) if z and z >= _SAME_FILE_MIN_BYTES}
+                if not mine or mine != named.get(sid, set()):
+                    continue
+                if any(o not in drop and mine <= named[o] for o in servers):
+                    drop.add(sid)
+            return sorted(drop)
         finally:
             conn.close()
 

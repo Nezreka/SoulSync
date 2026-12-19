@@ -346,6 +346,23 @@ _TEMP_PATTERNS = (
 _TEMP_MAX_AGE = 3600  # only reap temps older than an hour (a live transfer is never idle that long)
 
 
+_TEMP_SWEEP_EVERY = 3600   # the stale-temp sweep runs hourly, not only at start
+
+
+def _tidy_temps(db_provider, last_sweep: float) -> None:
+    """each pass: delete the temps a failed import couldn't (still open then);
+    hourly: sweep the library folders for older litter. never raises"""
+    try:
+        from core.video.importer import retry_stuck_temps
+        retry_stuck_temps()
+        if time.monotonic() - last_sweep >= _TEMP_SWEEP_EVERY:
+            db = db_provider()
+            if db is not None:
+                _sweep_import_temps(db)
+    except Exception:   # noqa: BLE001 - tidying never stops the monitor
+        logger.debug("video import temp tidy failed", exc_info=True)
+
+
 def _sweep_import_temps(db) -> int:
     """Delete stale import temp files left by crashed imports.
 
@@ -632,6 +649,16 @@ def _record_pack_episode(db, ep_dl, patch):
         return None
 
 
+def keep_seasons(want, wanted, several) -> set:
+    """the seasons a pack grabbed for season ``want`` puts in: that one, the
+    others you follow when it names several, and specials when you follow
+    them (#2764)"""
+    keep = {want} | (set(wanted) if several else set())
+    if 0 in wanted:
+        keep.add(0)
+    return keep
+
+
 def _make_pack_importer(db, organize):
     """Import a finished season pack by fanning its folder out to the ORDINARY
     per-episode import, one episode at a time.
@@ -671,14 +698,25 @@ def _make_pack_importer(db, organize):
         # likewise, unless you placed the pack by hand (#2764)
         wanted = set(show.get("wanted_seasons") or ())
         if want is not None and not by_hand:
-            keep = {want} | (wanted if several else set())
-            if 0 in wanted:
-                keep.add(0)
+            keep = keep_seasons(want, wanted, several)
             for key in [k for k in claimed if k[0] not in keep]:
                 info = claimed.pop(key)
                 skipped.append({"path": info["path"], "unplaced": True, "not_monitored": True,
                                 "why": "season %d isn't monitored or wished, left in the download"
                                        % key[0]})
+        # a bonus file that is one of the show's specials by its title ('Extras/
+        # Gold Fever.mkv' for S00E12 "Gold Fever") goes in as that special,
+        # when specials go in at all (#2857)
+        if extras and show.get("specials") and (want is None or by_hand or 0 in keep_seasons(want, wanted, several)):
+            from core.video.extras import special_for
+            show_title = dl.get("title") or _pack_ctx(dl).get("title")
+            for x in list(extras):
+                n = special_for(x.get("path"), show["specials"], show_title)
+                if n is not None and (0, n) not in claimed:
+                    claimed[(0, n)] = {"path": x["path"], "size_bytes": x.get("size_bytes"), "named": False}
+                    extras.remove(x)
+                    logger.info("pack %s: %s is special S00E%02d by its title", dl.get("id"),
+                                os.path.basename(x["path"]), n)
         # a file named like the show ('Show (2019) - 12') is never a movie
         show_key = _title_key(dl.get("title") or _pack_ctx(dl).get("title"))
         for m in [m for m in movies if show_key and _title_key(m.get("title")) == show_key]:
@@ -815,7 +853,8 @@ def _pack_show_context(db, dl) -> dict:
     anime's by absolute number) and {wanted_seasons}: the seasons you follow,
     monitored in the library or with an episode on the wishlist. {} when the
     show isn't known; never raises"""
-    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set(), "anime": False}
+    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set(), "anime": False,
+           "specials": []}
     try:
         _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
         tmdb_id = _as_int(tmdb_id)
@@ -831,12 +870,15 @@ def _pack_show_context(db, dl) -> dict:
             if shows:
                 first = shows[0]
                 # counted the way db.episode_absolute_number counts
-                for s, e, air in conn.execute(
-                        "SELECT season_number, episode_number, air_date FROM episodes "
+                for s, e, air, title, has_file in conn.execute(
+                        "SELECT season_number, episode_number, air_date, title, has_file FROM episodes "
                         "WHERE show_id = ? AND episode_number IS NOT NULL "
                         "ORDER BY season_number, episode_number", (first,)):
                     if air:
                         out["air_dates"].setdefault(str(air)[:10], (s, e))
+                    if s == 0 and title and not has_file:
+                        # the specials an unnumbered bonus file may be (#2857)
+                        out["specials"].append({"episode_number": e, "title": title})
                     if s and s > 0:
                         n += 1
                         out["absolute_map"][n] = (s, e)
@@ -2675,6 +2717,7 @@ def _requery_worker(dl_id) -> None:
                     avail = hit.get("peers") or 0
                 v = judge(parse_release(name), name, profile, formats,
                           avail=avail, size_bytes=hit.get("size_bytes") or 0,
+                          indexer_priority=hit.get("indexer_priority"),
                           scope=ctx.get("scope") or "movie",
                           want_season=ctx.get("season"), want_episode=ctx.get("episode"),
                           want_year=ctx.get("year"),
@@ -3131,9 +3174,13 @@ def _run(db_provider, stop_event: threading.Event | None = None) -> None:
             requeue_runtime_rejects(db)
     except Exception:
         logger.exception("video runtime-reject requeue failed")
+    last_sweep = time.monotonic()
     while not stop_event.is_set():
         _wake_event.clear()
         worked = False
+        _tidy_temps(db_provider, last_sweep)
+        if time.monotonic() - last_sweep >= _TEMP_SWEEP_EVERY:
+            last_sweep = time.monotonic()
         try:
             db = db_provider()
             if db is not None:

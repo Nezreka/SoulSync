@@ -848,7 +848,7 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     covers and how much of it you have (``cover``)."""
     from core.video.custom_formats import load_formats
     from core.video.release_parse import parse_release, search_title
-    from core.video.release_rank import apply_formats, rank_values, scope_fit, sort_by_scope
+    from core.video.release_rank import apply_formats, indexer_line, rank_values, scope_fit, sort_by_scope
     from core.video.quality_eval import evaluate_release
     # Custom formats (P3): loaded once per evaluation batch; scored per hit
     # under THIS profile's overrides. Failure = no formats, never a 500.
@@ -925,10 +925,13 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
         avail = hit.get("availability")
         if avail is None:
             avail = hit.get("seeders") if hit.get("seeders") is not None else (hit.get("peers") or 0)
-        rank = rank_values(verdict, avail, hit.get("size_bytes") or 0)
+        rank = rank_values(verdict, avail, hit.get("size_bytes") or 0, hit.get("indexer_priority"))
         # a pack search ranks the pack you asked for over single episodes (#2748)
         fit = scope_fit(parsed, scope, want_season)
         breakdown = list(verdict.get("breakdown") or [])
+        prio_line = indexer_line(hit.get("indexer_priority"))
+        if prio_line:
+            breakdown.append(prio_line)
         if fit is not None:
             breakdown.insert(0, {"group": "scope", "points": 0, "label": _fit_label(parsed, scope, fit)})
         results.append({
@@ -959,6 +962,7 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
             "download_url": hit.get("download_url"), "magnet_uri": hit.get("magnet_uri"),
             "protocol": hit.get("protocol"),
             "indexer_id": hit.get("indexer_id"), "guid": hit.get("guid"),
+            "indexer_priority": hit.get("indexer_priority"),
             # Where the release LIVES, for sources whose magnet costs an extra fetch
             # (EXT.to). Without it every EXT.to hit rendered as "Result only" and had
             # nothing a grab could resolve from.

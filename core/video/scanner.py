@@ -363,6 +363,7 @@ class VideoLibraryScanner:
 
             # ── Shows ── (skipped entirely on a movie-only scan)
             seen_shows: set[str] = set()
+            show_paths: set[str] = set()
             shows = 0
             episodes = 0
             removed_s = 0
@@ -378,6 +379,12 @@ class VideoLibraryScanner:
                         continue
                     # episodes (or copies) that are only in the bin aren't the show's
                     show = strip_soulsync_files(show)
+                    # the same folder listed again under another id (two server
+                    # libraries over one folder): one show, one card (#2855)
+                    paths = _show_file_paths(show)
+                    if paths and paths <= show_paths:
+                        continue
+                    show_paths |= paths
                     # In DELTA mode the source only returned shows that changed since the
                     # last scan, so re-upsert every one (apply the change). Only the
                     # recent-window fallback uses the 'skip fully-present + early-stop'
@@ -477,6 +484,14 @@ class VideoLibraryScanner:
                         logger.info("video scan: forgot %d movie row(s) holding a file another row has", n)
                 except Exception:   # noqa: BLE001 - never fails the scan itself
                     logger.debug("video scan: duplicate movie cleanup failed", exc_info=True)
+            if do_shows:
+                try:
+                    twins = self.db.shows_sharing_a_file(server)
+                    if twins:
+                        n = self.db.drop_title_rows("show", twins)
+                        logger.info("video scan: forgot %d show row(s) whose files another row has", n)
+                except Exception:   # noqa: BLE001 - never fails the scan itself
+                    logger.debug("video scan: duplicate show cleanup failed", exc_info=True)
                 # a copy the server still lists at a path its file moved away
                 # from (#2663): no copy at all, while the moved one is there
                 try:
@@ -566,6 +581,15 @@ def _file_paths(item: dict) -> set:
         p = (f.get("relative_path") or f.get("path")) if isinstance(f, dict) else f
         if p:
             out.add(str(p))
+    return out
+
+
+def _show_file_paths(item: dict) -> set:
+    """the full paths of a scanned show's episode files"""
+    out = set()
+    for se in item.get("seasons") or []:
+        for ep in se.get("episodes") or []:
+            out |= _file_paths(ep)
     return out
 
 

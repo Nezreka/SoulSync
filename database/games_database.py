@@ -76,7 +76,9 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v19: game_wishlist.grab_count / search_misses / stopped_reason / stopped_at
 #      and game_wish_blocklist (a wish's attempt budget, its search wait and
 #      what failed for it, never tried again: the Dec 17 Zelda loop).
-SCHEMA_VERSION = 19
+# v20: a NES rom's .nes and .unh (headerless) forms are one alt group, so
+#      a game with either filed is owned (the Dec 17 Zelda regrab loop).
+SCHEMA_VERSION = 20
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -323,6 +325,9 @@ class GamesDatabase:
             refresh_catalog_groups(conn)
         if prev_version < 10:
             _drop_placeholder_states(conn)
+        if 9 <= prev_version < 20:
+            # a NES game's .nes and .unh are one rom (v20)
+            refresh_catalog_groups(conn)
         # downloads saved under a console alias ("gamecube" for "gc") looked
         # for a catalog that doesn't exist and failed every verify. cheap and
         # idempotent, so it runs every start
@@ -1951,7 +1956,12 @@ def _drop_placeholder_states(conn: sqlite3.Connection) -> int:
 
 _DISC_TOKEN_RE = re.compile(r"\s*\(Disc\s*(\d+)\)", re.IGNORECASE)
 # one cartridge image in another byte order: any one of them is the game
-_ALT_EXTS = {"z64", "v64", "n64"}
+# one rom in any of these forms: an N64 cart in its three byte orders, a NES
+# rom with its iNES header (.nes) or without it (.unh). the NES DAT lists
+# every game both ways and a download brings one: wanting both kept Zelda
+# unowned and its wish grabbing it every hour (Dec 17)
+_ALT_FAMILIES = ({"z64", "v64", "n64"}, {"nes", "unh"})
+_ALT_EXTS = set().union(*_ALT_FAMILIES)
 
 
 def refresh_catalog_groups(conn: sqlite3.Connection, system_id: int | None = None) -> None:
@@ -1975,9 +1985,10 @@ def refresh_catalog_groups(conn: sqlite3.Connection, system_id: int | None = Non
                                        rom_where[1]).fetchall():
         stem, _, ext = str(name).rpartition(".")
         if stem and ext.lower() in _ALT_EXTS:
-            by_stem.setdefault((int(gid), stem), []).append(int(rid))
+            family = next(i for i, f in enumerate(_ALT_FAMILIES) if ext.lower() in f)
+            by_stem.setdefault((int(gid), stem, family), []).append(int(rid))
     alt = []
-    for (_gid, stem), rids in by_stem.items():
+    for (_gid, stem, _family), rids in by_stem.items():
         group = f"{stem}#cart" if len(rids) > 1 else None
         alt.extend((group, rid) for rid in rids)
     conn.executemany("UPDATE game_roms SET alt_group = ? WHERE id = ?", alt)

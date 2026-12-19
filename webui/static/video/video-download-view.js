@@ -1222,7 +1222,9 @@
     }
 
     var WHY_GROUPS = [['scope', 'What it covers'], ['quality', 'Quality'], ['formats', 'Custom formats'],
-        ['tiebreak', 'Tie-breaks']];
+        ['tiebreak', 'Tie-breaks'], ['indexer', 'Indexer']];
+    // the groups that are an order, not points (#2858: Prowlarr's priority)
+    var WHY_ORDER = { scope: 'first', indexer: 'lower wins a tie' };
 
     // "Why this rank": every factor and its points, grouped in the order they
     // are compared. A group only counts when everything above it ties.
@@ -1235,10 +1237,10 @@
             if (!rows.length) return '';
             var total = rows.reduce(function (t, b) { return t + (Number(b.points) || 0); }, 0);
             return '<div class="vdl-why-group"><div class="vdl-why-head"><span>' + esc(g[1]) + '</span>' +
-                (g[0] === 'scope' ? '' : '<b>' + esc(pts(total)) + '</b>') + '</div>' +
+                (WHY_ORDER[g[0]] ? '' : '<b>' + esc(pts(total)) + '</b>') + '</div>' +
                 rows.map(function (b) {
                     return '<div class="vdl-why-row"><span>' + esc(b.label) + '</span>' +
-                        '<em>' + (g[0] === 'scope' ? 'first' : Number(b.points) ? esc(pts(Number(b.points)))
+                        '<em>' + (WHY_ORDER[g[0]] ? WHY_ORDER[g[0]] : Number(b.points) ? esc(pts(Number(b.points)))
                             : 'closer wins') + '</em></div>';
                 }).join('') + '</div>';
         }).join('');
@@ -1247,7 +1249,7 @@
             '<summary>Why this rank</summary>' + groups +
             '<div class="vdl-why-foot">Compared in this order: ' +
                 (lines.some(function (b) { return b && b.group === 'scope'; }) ? 'what it covers, then ' : '') +
-                'quality, then custom formats, then tie-breaks, ' +
+                'quality, then custom formats, then tie-breaks, then the indexer\'s Prowlarr priority, ' +
                 'then ' + esc(avail) + ', then the bigger file.</div>' +
             '</details>';
     }

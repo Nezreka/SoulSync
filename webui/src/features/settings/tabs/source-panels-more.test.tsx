@@ -144,9 +144,24 @@ describe('Prowlarr', () => {
     routes['GET /api/prowlarr/indexers'] = () => ({
       success: true,
       indexers: [
-        { id: 3, name: 'Tracker', protocol: 'torrent', privacy: 'private', enable: true },
+        // Prowlarr's order, not the name's (#2858): Capped sorts last by priority
+        {
+          id: 9,
+          name: 'Capped',
+          protocol: 'usenet',
+          enable: true,
+          resting_until: RESTING,
+          priority: 40,
+        },
         { id: 7, name: 'NZB', protocol: 'usenet', enable: false },
-        { id: 9, name: 'Capped', protocol: 'usenet', enable: true, resting_until: RESTING },
+        {
+          id: 3,
+          name: 'Tracker',
+          protocol: 'torrent',
+          privacy: 'private',
+          enable: true,
+          priority: 1,
+        },
       ],
     });
     act(() => store.hydrate({ prowlarr: { search_min_gap_seconds: 0 } }));
@@ -170,7 +185,8 @@ describe('Prowlarr', () => {
     // a disabled indexer is dimmed; each says its id, name, privacy and kind
     expect(cards()[1].className).toMatch(/itemOff/);
     expect(cards()[0].className).not.toMatch(/itemOff/);
-    expect(cards()[0].textContent).toBe('#3TrackerprivateTorrent');
+    expect(cards()[0].textContent).toBe('#3TrackerprivateTorrentPriority ');
+    expect(cards().map((c) => c.querySelector('input')!.value)).toEqual(['1', '25', '40']);
     // one turned down a download with a 429: it says until when
     expect(cards()[0].querySelector('[data-indexer-resting]')).toBeNull();
     expect(cards()[2].querySelector('[data-indexer-resting]')!.textContent).toBe(
@@ -183,6 +199,35 @@ describe('Prowlarr', () => {
     expect(saved()).toEqual({
       prowlarr: { search_min_gap_seconds: 2, max_searches_per_minute: 5 },
     });
+  });
+
+  it('sets an indexer priority in Prowlarr and reorders the list (#2858)', async () => {
+    const sent: unknown[] = [];
+    routes['POST /api/test-connection'] = () => ({ success: true, message: 'ok' });
+    routes['GET /api/prowlarr/indexers'] = () => ({
+      success: true,
+      indexers: [
+        { id: 3, name: 'Alpha', protocol: 'torrent', enable: true, priority: 10 },
+        { id: 4, name: 'Beta', protocol: 'torrent', enable: true, priority: 20 },
+      ],
+    });
+    routes['POST /api/prowlarr/indexers/4/priority'] = (body: unknown) => {
+      sent.push(body);
+      return { success: true, priority: 5 };
+    };
+    act(() => store.hydrate({ prowlarr: {} }));
+    render(<ProwlarrPanel store={store} />);
+    fireEvent.click(document.getElementById('prowlarr-test-btn')!);
+    const names = () =>
+      [...document.querySelectorAll<HTMLElement>('#prowlarr-indexer-list [data-indexer]')].map(
+        (c) => c.textContent!.replace(/^#\d+/, '').split(/(torrent|Torrent)/)[0],
+      );
+    await waitFor(() => expect(names()).toEqual(['Alpha', 'Beta']));
+    const beta = document.querySelectorAll<HTMLInputElement>('#prowlarr-indexer-list input')[1];
+    fireEvent.change(beta, { target: { value: '5' } });
+    fireEvent.blur(beta);
+    await waitFor(() => expect(names()).toEqual(['Beta', 'Alpha']));
+    expect(sent).toEqual([{ priority: 5 }]);
   });
 });
 

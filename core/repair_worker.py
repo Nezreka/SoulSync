@@ -613,6 +613,20 @@ def _stable_finding_payload(details) -> dict:
     return {k: v for k, v in dict(details or {}).items() if k not in _VOLATILE_FINDING_KEYS}
 
 
+def _acoustid_identity(details, entity_id) -> dict:
+    """#2853: an AcoustID mismatch is this file (the path, plus its inode
+    added by the caller) holding something other than this expected track.
+    what AcoustID answered (the candidate, its score, the similarities) moves
+    between lookups and is not a new problem"""
+    return {"acoustid_expected_track": str(entity_id or "")}
+
+
+# finding types whose identity is a few stable facts, not their details
+_FINDING_IDENTITY = {
+    'acoustid_mismatch': _acoustid_identity,
+}
+
+
 
 # how many of a type's newest open rows are read for its covers, and how many
 # distinct covers the inbox row shows
@@ -2657,6 +2671,9 @@ class RepairWorker:
                 # One release pair is one decision; its catalogue rows change
                 # in the background and must not undo a dismissal.
                 fingerprint_payload = {'pair_key': enriched_details['pair_key']}
+            identity_of = _FINDING_IDENTITY.get(finding_type)
+            if identity_of is not None:
+                fingerprint_payload = identity_of(enriched_details, entity_id)
             # "a new file may surface a dismissed finding again": a new file
             # is a new inode (an import moves a replacement into place). size
             # and mtime change on every in-place tag write, so with them a
@@ -2698,15 +2715,21 @@ class RepairWorker:
             if file_identity is not None:
                 enriched_details["_file_identity"] = file_identity
 
-            def _same_problem(old: dict) -> bool:
+            def _same_problem(old: dict, old_entity_id=None) -> bool:
                 """the stored row and this one describe the same problem,
                 judged on the stable fields only. a row stored before this
                 rule is judged the same way from its details; the file
                 identity counts only when the stored row recorded one."""
                 if finding_type == 'native_duplicate_releases' and enriched_details.get('pair_key'):
                     return old.get('pair_key') == enriched_details.get('pair_key')
-                mine = _stable_finding_payload(enriched_details)
-                theirs = _stable_finding_payload(old)
+                if identity_of is not None:
+                    # a row dismissed under the old full-details fingerprint
+                    # is judged by the same few facts (#2853)
+                    mine = identity_of(enriched_details, entity_id)
+                    theirs = identity_of(old, entity_id if old_entity_id is None else old_entity_id)
+                else:
+                    mine = _stable_finding_payload(enriched_details)
+                    theirs = _stable_finding_payload(old)
                 if finding_type == 'expired_download':
                     # G08-3: its catalogue links were wrong (a history id read
                     # as a track id); a dismissal made under them still holds
@@ -2729,7 +2752,7 @@ class RepairWorker:
                     details = {}
                 fingerprint = details.get("_dedup_fingerprint")
                 return (not fingerprint or fingerprint in same_fingerprints
-                        or _same_problem(details))
+                        or _same_problem(details, row[4] if len(row) > 4 else None))
 
             # A file finding is keyed by its concrete path, not merely by its
             # parent track: multiple active files for one track are independent
@@ -2737,7 +2760,7 @@ class RepairWorker:
             # its snapshot is refreshed in place.
             if file_path is not None:
                 cursor.execute("""
-                    SELECT id, status, resolved_at, details_json
+                    SELECT id, status, resolved_at, details_json, entity_id
                     FROM repair_findings
                     WHERE job_id=? AND finding_type=?
                       AND status IN ('pending','resolved','dismissed')
@@ -2761,7 +2784,7 @@ class RepairWorker:
                                       " THEN json_extract(details_json,'$.combined_name') END=?")
                     subject_params = (entity_type, entity_id, enriched_details['combined_name'])
                 cursor.execute(f"""
-                    SELECT id, status, resolved_at, details_json
+                    SELECT id, status, resolved_at, details_json, entity_id
                     FROM repair_findings
                     WHERE job_id=? AND finding_type=?
                       AND status IN ('pending','resolved','dismissed')
@@ -2843,7 +2866,7 @@ class RepairWorker:
                 # resolved finding observes dev's recurrence grace, then may
                 # become pending again if the problem truly returned.
                 if (not old_fingerprint or old_fingerprint in same_fingerprints
-                        or _same_problem(old_details)) \
+                        or _same_problem(old_details, previous[4])) \
                         and self._within_recurrence_grace(resolved_at):
                     return False
 

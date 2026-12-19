@@ -5715,14 +5715,34 @@ def prowlarr_indexers_endpoint():
                 'protocol': idx.protocol,
                 'enable': idx.enable,
                 'privacy': idx.privacy,
+                'priority': idx.priority,
                 'resting_until': int(resting[idx.id]) if idx.id in resting else None,
             }
             for idx in indexers
         ]
+        # Prowlarr's own order (#2858): priority 1 first, then the name
+        items.sort(key=lambda i: (i['priority'], str(i['name'] or '').lower()))
         return jsonify({"success": True, "indexers": items})
     except Exception as e:
         logger.error(f"prowlarr indexers fetch error: {e}")
         return jsonify({"success": False, "error": str(e), "indexers": []}), 500
+
+
+@app.route('/api/prowlarr/indexers/<int:indexer_id>/priority', methods=['POST'])
+@admin_only
+def prowlarr_indexer_priority_endpoint(indexer_id):
+    """Set an indexer's priority in Prowlarr itself (#2858). Body {priority}:
+    1 to 50, 1 searched and preferred first. SoulSync's release ranking reads
+    it back, so the order lives in one place."""
+    from core.prowlarr_client import ProwlarrClient, ProwlarrSearchError
+    data = request.get_json(silent=True) or {}
+    try:
+        value = ProwlarrClient().set_indexer_priority(indexer_id, data.get('priority'))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except ProwlarrSearchError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
+    return jsonify({"success": True, "id": indexer_id, "priority": value})
 
 
 @app.route('/api/settings/path-preview', methods=['POST'])

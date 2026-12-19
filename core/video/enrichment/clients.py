@@ -212,7 +212,7 @@ class TMDBClient:
             logger.exception("TMDB test failed")
             return False, "Could not reach TMDB"
 
-    def match(self, kind, title, year, known_id=None, imdb_id=None, tvdb_id=None):
+    def match(self, kind, title, year, known_id=None, imdb_id=None, tvdb_id=None, _followed=False):
         """{"id", "metadata"} for a library title, or None when TMDB can't
         say which title it is.
 
@@ -225,9 +225,12 @@ class TMDBClient:
         import requests
         tmdb_id = _int(known_id)
         meta = {}
+        by_name = False
+        other_show = None
         if tmdb_id is None:
             tmdb_id = self.find_by_ids(kind, imdb_id, tvdb_id)
         if tmdb_id is None:
+            by_name = True
             if not title:
                 return None
             tmdb_id, overview = self.search_pick(kind, title, year)
@@ -302,6 +305,17 @@ class TMDBClient:
                 if ert:
                     meta["runtime_minutes"] = ert[0]
                 meta["tvdb_id"] = _int(ext.get("tvdb_id"))
+                # a TMDB show that links another TVDB series than the row's is
+                # another show of the same name (the 1987 and 2012 TMNT, #2856):
+                # its seasons, art and episodes would land on this one. the
+                # row's tvdb id names the show unless the year says otherwise
+                theirs = meta["tvdb_id"]
+                ours = _int(tvdb_id)
+                if ours and theirs and ours != theirs:
+                    their_year = str(dr.get("first_air_date") or "")[:4]
+                    year_says_wrong = _int(year) is not None and not _years_agree(year, their_year)
+                    if by_name or year_says_wrong:
+                        other_show = (theirs, ours)
                 # The FULL season list (poster may be None) — drives both the
                 # season-poster backfill and the episode cascade (so missing
                 # episodes/seasons get represented, not just what's on the server).
@@ -320,6 +334,19 @@ class TMDBClient:
                 meta["logo_url"] = self.LOGO + logo
         except Exception:
             logger.exception("TMDB details fetch failed for %s", title or tmdb_id)
+        if other_show is not None:
+            # outside the try: a failed lookup here must fail the match (the
+            # worker retries), never fall through to the other show
+            theirs, ours = other_show
+            alt = None if _followed else self.find_by_ids(kind, None, ours)
+            if alt is not None and alt != tmdb_id:
+                logger.info("TMDB %s is TVDB %s, not the show's %s: following TVDB to TMDB %s",
+                            tmdb_id, theirs, ours, alt)
+                return self.match(kind, title, year, known_id=alt, imdb_id=imdb_id,
+                                  tvdb_id=tvdb_id, _followed=True)
+            logger.info("TMDB %s is TVDB %s, not the show's %s: no match for %s",
+                        tmdb_id, theirs, ours, title)
+            return None
         return {"id": tmdb_id, "metadata": {k: v for k, v in meta.items() if v}}
 
     def find_by_ids(self, kind, imdb_id=None, tvdb_id=None):
