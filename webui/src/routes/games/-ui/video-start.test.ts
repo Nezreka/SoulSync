@@ -1,5 +1,6 @@
 import { afterEach, it, expect, vi } from 'vitest';
 
+import { NETWORK_FAILED } from './use-games-webrtc';
 import { videoStart } from './video-start';
 
 function setup() {
@@ -79,4 +80,29 @@ it('ignores stale errors and timers without clearing the next session', async ()
   await vi.advanceTimersByTimeAsync(20000);
   expect(update).not.toHaveBeenCalled();
   expect(video.srcObject).toBe(next);
+});
+it('says the network never connected, with the server\'s fix, in place of a bare timeout (#2852)', () => {
+  vi.useFakeTimers();
+  const update = vi.fn();
+  const stream = { getVideoTracks: vi.fn(() => [{}]) } as unknown as MediaStream;
+  let reason: string | null = 'Publish a UDP port range';
+  const startup = videoStart(stream, update, () => reason);
+  startup.wait();
+  vi.advanceTimersByTime(15000);
+  expect(update.mock.calls[0][0]).toBe('Publish a UDP port range');
+  // connected after all: the generic diagnosis comes back
+  reason = null;
+  startup.wait();
+  vi.advanceTimersByTime(15000);
+  expect(update.mock.calls[1][0]).toContain('No video arrived');
+  // video that arrived is never blamed on the network
+  startup.stats(100, 0);
+  reason = 'network';
+  startup.wait();
+  vi.advanceTimersByTime(15000);
+  expect(update.mock.calls[2][0]).toContain('no frames decoded');
+});
+it('falls back to plain words when the server had no hint', () => {
+  expect(NETWORK_FAILED('the server fix')).toBe('the server fix');
+  expect(NETWORK_FAILED(null)).toContain('Stream UDP ports');
 });

@@ -838,7 +838,35 @@ class GamesSessionManager:
 
     def negotiate_webrtc_offer(
         self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True,
-        native_sync: bool = False, profile_id: int | None = None,
+        native_sync: bool = False, profile_id: int | None = None, client_address: str = "",
+    ) -> dict[str, Any]:
+        """the host's answer, made reachable through Docker's bridge network (#2852):
+        ``client_address`` is the IPv4 the device reached SoulSync at"""
+        res = self._negotiate_webrtc_offer(
+            session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
+            native_sync=native_sync, profile_id=profile_id, ports=self.settings.stream_udp_ports,
+        )
+        return self.reachable_answer(res, client_address)
+
+    def reachable_answer(self, res: Any, client_address: str = "") -> Any:
+        """a host's WebRTC answer with the published-port copies of its candidates,
+        and the network hint when a device can't reach it (#2852; play and watch)"""
+        if not isinstance(res, dict) or not res.get("ok") or not res.get("sdp"):
+            return res
+        from core.games.stream_network import advertise, unreachable_hint
+
+        ports = self.settings.stream_udp_ports
+        address = self.settings.stream_advertise_address or client_address
+        res = dict(res)
+        res["sdp"] = advertise(str(res["sdp"]), address, ports)
+        hint = unreachable_hint(str(res["sdp"]), client_address, ports)
+        if hint:
+            res["network_hint"] = hint
+        return res
+
+    def _negotiate_webrtc_offer(
+        self, session_id: str, *, sdp: str, sdp_type: str, audio_sync: bool,
+        native_sync: bool, profile_id: int | None, ports: tuple[int, int] | None,
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -852,10 +880,11 @@ class GamesSessionManager:
                 raise ValueError("Update the game host to support remote controllers.")
             return host.send_rpc("webrtc_offer", peer_slot=slot, peer_profile=profile_id,
                                  sdp=sdp, type=sdp_type, ice_servers=self.settings.ice_servers(),
-                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync)
+                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync,
+                                 **({"port_range": list(ports)} if ports else {}))
         return host.negotiate_webrtc_offer(
             sdp, sdp_type, ice_servers=self.settings.ice_servers(), audio_sync=audio_sync,
-            native_sync=native_sync,
+            native_sync=native_sync, port_range=ports,
         )
 
     def add_webrtc_ice(

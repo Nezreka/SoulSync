@@ -248,6 +248,15 @@ The game's system draws in 3D and this server's game host can't yet. Update the 
 
 The game host started but the game didn't. The message under it is the host's own reason, for example a core that failed to load or a missing BIOS file.
 
+## "The stream couldn't reach your device" (Docker)
+
+The game started, but its picture travels over UDP, and in Docker's bridge network the game host only knows its container address. Publish a UDP port range and tell SoulSync about it:
+
+1. In your compose file, under \`ports:\`, add \`- "50000-50019:50000-50019/udp"\` and recreate the container.
+2. In **Settings → Connections → Games → Streaming from Docker**, set **Stream UDP ports** to \`50000-50019\`.
+
+SoulSync then offers the stream on the address you open it at. If that's a name or a proxy, set **Stream address** to the server's LAN IP. Twenty ports cover twenty streams at once (players and watchers together). Compose users can set \`SOULSYNC_GAMES_UDP_PORTS\` and \`SOULSYNC_GAMES_ADVERTISE_ADDRESS\` instead. Or skip all of it and run the container with \`network_mode: host\`.
+
 ## "Maximum concurrent sessions reached"
 
 Park or End one of the games listed, or raise the limit (Quality → Games).

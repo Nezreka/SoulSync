@@ -131,6 +131,11 @@ function quantizeAxis(v: number | undefined, deadzone = 0.08): number {
   return Math.round(clamped * 32767);
 }
 
+/** the stream's network path never came up: the server's own fix when it has one */
+export const NETWORK_FAILED = (hint: string | null) =>
+  hint ??
+  "The stream couldn't connect over the network. If SoulSync runs in Docker, publish a UDP port range and set it in Settings > Games > Stream UDP ports, or use host networking.";
+
 export function useGamesWebRtc({
   sessionId,
   handoffEpoch,
@@ -167,6 +172,8 @@ export function useGamesWebRtc({
   rumbleRef.current = rumbleEnabled;
 
   useEffect(() => {
+    // no session yet (the route still resolving): nothing to ask the server about
+    if (!sessionId) return;
     if (typeof window === 'undefined' || typeof RTCPeerConnection === 'undefined') {
       setStreamState('simulator');
       setStatusMessage('Browser WebRTC unavailable in this environment.');
@@ -344,11 +351,26 @@ export function useGamesWebRtc({
         lowLatency(aTrans.receiver as ChromiumReceiver);
 
         const remoteStream = new MediaStream();
-        startup = videoStart(remoteStream, (message, retry) => {
-          if (cancelled) return;
-          setRetryVideo(() => retry);
-          setStatusMessage(message);
-          setStreamState(message ? 'error' : 'live');
+        // the network never connected: say why (the server's hint, #2852) in place of a bare timeout
+        let networkHint: string | null = null;
+        const notConnected = () => {
+          const ice = pc?.iceConnectionState;
+          return ice === 'connected' || ice === 'completed' ? null : NETWORK_FAILED(networkHint);
+        };
+        startup = videoStart(
+          remoteStream,
+          (message, retry) => {
+            if (cancelled) return;
+            setRetryVideo(() => retry);
+            setStatusMessage(message);
+            setStreamState(message ? 'error' : 'live');
+          },
+          notConnected,
+        );
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (cancelled || pc?.iceConnectionState !== 'failed') return;
+          setStatusMessage(NETWORK_FAILED(networkHint));
+          setStreamState('error');
         });
         // each shown frame's RTP timestamp and when it's on screen: the other
         // half of press to screen (Chromium, Safari; Firefox has no rtpTimestamp)
@@ -433,6 +455,7 @@ export function useGamesWebRtc({
           return;
         }
         if (cancelled) return;
+        networkHint = answer.network_hint ?? null;
         startup.wait();
         await pc.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
 

@@ -42,6 +42,11 @@ export interface GamesPlaySettings {
   turn_url: string | null;
   turn_username: string | null;
   turn_credential_configured: boolean;
+  /** streaming through Docker's bridge network (#2852): saved, and in force (an env var fills a blank) */
+  stream_udp_ports?: string;
+  stream_advertise_address?: string;
+  stream_udp_ports_effective?: string;
+  stream_advertise_address_effective?: string;
 }
 
 export interface GamesSetup {
@@ -112,6 +117,8 @@ export interface GamesSettingsBody {
   turn_url?: string;
   turn_username?: string;
   turn_credential?: string;
+  stream_udp_ports?: string;
+  stream_advertise_address?: string;
 }
 
 export interface GamesSystemStat {

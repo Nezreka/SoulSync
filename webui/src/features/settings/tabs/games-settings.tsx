@@ -398,14 +398,23 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
   const [turnUrl, setTurnUrl] = useState('');
   const [turnUser, setTurnUser] = useState('');
   const [turnCred, setTurnCred] = useState('');
+  const [udpPorts, setUdpPorts] = useState('');
+  const [streamAddress, setStreamAddress] = useState('');
   const [cleared, setCleared] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (setup?.play) {
       setTurnUrl(setup.play.turn_url ?? '');
       setTurnUser(setup.play.turn_username ?? '');
+      setUdpPorts(setup.play.stream_udp_ports ?? '');
+      setStreamAddress(setup.play.stream_advertise_address ?? '');
     }
-  }, [setup?.play?.turn_url, setup?.play?.turn_username]);
+  }, [
+    setup?.play?.turn_url,
+    setup?.play?.turn_username,
+    setup?.play?.stream_udp_ports,
+    setup?.play?.stream_advertise_address,
+  ]);
 
   if (!open) return null;
 
@@ -418,6 +427,8 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
     const payload: Record<string, unknown> = {
       turn_url: turnUrl.trim(),
       turn_username: turnUser.trim(),
+      stream_udp_ports: udpPorts.trim(),
+      stream_advertise_address: streamAddress.trim(),
     };
     const entries: Array<[string, string]> = [
       ['igdb_client_id', igdbId],
@@ -617,6 +628,31 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             onChange={(e) => setTurnCred(e.target.value)}
             placeholder={
               setup?.play?.turn_credential_configured ? 'Saved — leave blank to keep' : 'Optional'
+            }
+          />
+        </Row>
+      </Card>
+
+      <Card
+        title="Streaming from Docker"
+        hint="In Docker's bridge network a game streams from UDP ports your devices can't reach. Publish a range on the container (-p 50000-50019:50000-50019/udp) and enter it here, or run with host networking and leave this blank."
+      >
+        <Row label="Stream UDP ports" htmlFor="games-udp-ports" field>
+          <TextField
+            id="games-udp-ports"
+            value={udpPorts}
+            onChange={(e) => setUdpPorts(e.target.value)}
+            placeholder={setup?.play?.stream_udp_ports_effective || '50000-50019'}
+          />
+        </Row>
+        <Row label="Stream address" htmlFor="games-stream-address" field>
+          <TextField
+            id="games-stream-address"
+            value={streamAddress}
+            onChange={(e) => setStreamAddress(e.target.value)}
+            placeholder={
+              setup?.play?.stream_advertise_address_effective ||
+              'Blank: the address you open SoulSync at'
             }
           />
         </Row>
