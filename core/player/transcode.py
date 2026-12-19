@@ -250,7 +250,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
          height: Optional[int] = None, audio: int = 0, burn: Optional[int] = None,
          delay_ms: int = 0, codec_facts: Optional[Dict[str, Any]] = None,
          copyable: Optional[tuple] = None, hevc: bool = False, ten_bit: bool = False,
-         show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None) -> Plan:
+         show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None,
+         can_tonemap: bool = True) -> Plan:
     """copy what a browser plays, convert the rest. unknown counts as
     convert: a guess that fails is a silent picture. a quality below the
     source's own height converts the video too (it has to shrink), and HDR
@@ -266,7 +267,10 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     the encoder makes it): up to 4K (``uhd``; False when this server
     couldn't keep a 4K one up lately) and, with ``ten_bit`` (the encoder
     takes 10-bit) and ``show_hdr`` (the screen shows HDR), HDR10 and HLG
-    kept as HDR. pace_key: what a 4K conversion is timed as."""
+    kept as HDR. pace_key: what a 4K conversion is timed as. can_tonemap:
+    the ffmpeg that would run this has both filters tone mapping needs;
+    without them an HDR conversion still goes ahead, unmapped, and the
+    plan says so instead of claiming a mapping that never runs."""
     from core.video.direct_play import _norm, stream_verdicts
     facts = codec_facts or {}
     if copyable is not None:
@@ -329,9 +333,15 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     delay_ms = max(-MAX_DELAY_MS, min(MAX_DELAY_MS, int(delay_ms or 0)))
     if delay_ms:
         reasons.append(f"sound moved {'later' if delay_ms > 0 else 'earlier'} by {abs(delay_ms)} ms")
+    # the plan's tonemap means it will really happen: an HDR picture this
+    # ffmpeg can't map still converts (it plays, washed out), but the plan
+    # says so rather than reporting a mapping that never runs
+    wants_tonemap = bool(hdr) and not copy_video and not keep_hdr
+    if wants_tonemap and not can_tonemap:
+        reasons.append("HDR not tone mapped (this ffmpeg can't)")
     out_codec = "hevc" if hevc and not copy_video else "h264"
     return Plan(copy_video, copy_audio, reasons, quality=quality,
-                tonemap=bool(hdr) and not copy_video and not keep_hdr, audio=max(0, int(audio or 0)), burn=burn,
+                tonemap=wants_tonemap and can_tonemap, audio=max(0, int(audio or 0)), burn=burn,
                 delay_ms=delay_ms, src_codec=(facts.get("codec") or _norm(video_codec) or None),
                 src_bit_depth=facts.get("bit_depth"), src_pix_fmt=facts.get("pix_fmt"),
                 deinterlace=interlaced and not copy_video, out_codec=out_codec,
@@ -370,6 +380,13 @@ def has_filter(ffmpeg: str, name: str) -> bool:
         except Exception:  # noqa: BLE001 - can't tell: no
             _filters[key] = False
     return _filters[key]
+
+
+def can_tonemap(ffmpeg: str) -> bool:
+    """can this ffmpeg tone map HDR to SDR: the chain needs zscale (which
+    reads the HDR picture) and the tonemap filter (which maps it) both —
+    one without the other is a command ffmpeg refuses"""
+    return has_filter(ffmpeg, "zscale") and has_filter(ffmpeg, "tonemap")
 
 
 # HDR kept as HDR: the source's transfer, in bt2020 (the HDR10 and HLG
@@ -528,8 +545,8 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
 def command(ffmpeg: str, source: str, p: Plan, start: float = 0.0,
             enc: Optional[tuple] = None, can_tonemap: bool = False) -> List[str]:
     """build()'s command alone. ``enc`` is encoder()'s answer (the CPU's when
-    left out); ``can_tonemap``: this ffmpeg has zscale (without it HDR plays,
-    untouched)."""
+    left out); ``can_tonemap``: this ffmpeg can tone map (zscale and the
+    tonemap filter; without them HDR plays, untouched)."""
     return build(ffmpeg, source, p, start, enc, can_tonemap).cmd
 
 

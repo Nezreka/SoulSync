@@ -279,12 +279,24 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
                 copyable = (plays[1] & TS_VIDEO, plays[2])
     info = source.private
     audio_codec = info.get("audio_codec")
+    burn_dropped = False
     if audio or burn is not None:
         from api.player_tracks import source_tracks
         found = source_tracks(source)
         tracks = found[0]["audio"] if found else []
         if audio < len(tracks):
             audio_codec = tracks[audio]["codec"]
+        if burn is not None and found is not None:
+            # a burn names a subtitle by its number among the file's own
+            # (a sidecar is never in that count, and only a picture
+            # subtitle can be drawn in). anything else — a text subtitle,
+            # a sidecar's place in the longer list, a number past the
+            # end — makes a filter graph ffmpeg refuses and a stream that
+            # never starts: plan without the burn, and say so below
+            own = [s for s in found[0].get("subtitles") or [] if not s.get("external")]
+            if not (0 <= burn < len(own)) or own[burn].get("kind") != "image":
+                burn = None
+                burn_dropped = True
     vcodec = info.get("video_codec")
     copy_candidate = (_norm(vcodec) in copyable[0]) if copyable else stream_verdicts(vcodec, None)["video"] == "yes"
     facts = _video_facts(source) if copy_candidate and burn is None else {}
@@ -300,10 +312,21 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
             from core.player import pace
             key = _pace_key(enc_key, vcodec, info.get("dynamic_range"), info.get("height"))
             uhd = not pace.too_slow(key)
-    return T.plan(vcodec, audio_codec, quality=quality,
-                  hdr=info.get("dynamic_range"), height=info.get("height"), audio=audio, burn=burn,
-                  delay_ms=delay_ms, codec_facts=facts, copyable=copyable,
-                  hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key)
+    # the tone map gate, asked once here so the plan's tonemap means the
+    # mapping will really run (has_filter keeps the answer per ffmpeg).
+    # no ffmpeg at all: nothing converts anyway, so the plan keeps the
+    # story it would tell with one
+    ffmpeg = T.ffmpeg_path()
+    p = T.plan(vcodec, audio_codec, quality=quality,
+               hdr=info.get("dynamic_range"), height=info.get("height"), audio=audio, burn=burn,
+               delay_ms=delay_ms, codec_facts=facts, copyable=copyable,
+               hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key,
+               can_tonemap=T.can_tonemap(ffmpeg) if ffmpeg else True)
+    if burn_dropped:
+        from dataclasses import replace
+        p = replace(p, reasons=[*p.reasons,
+                                "subtitle burn ignored: not an embedded picture subtitle"])
+    return p
 
 
 def _int_arg(name):
@@ -896,20 +919,30 @@ def _add_cast_cors(resp):
 
 
 _CAST_NATIVE_VIDEO_MIMES = {"video/mp4"}
-_CAST_PROBE_CACHE: dict[str, tuple[str, str, float | None]] = {}
+_CAST_PROBE_CACHE: dict = {}
 
 
 def _probe_cast_media(source) -> tuple[str, str, float | None]:
-    """Return (video_codec, audio_codec, duration_seconds) via ffprobe, cached per file path."""
+    """Return (video_codec, audio_codec, duration_seconds) via ffprobe.
+
+    a probe that taught us something is kept under the file as it is now
+    (tracks.file_key: path, size, mtime), the way every other probe cache
+    here is keyed — a file replaced at the same path is probed again. a
+    probe that taught us nothing (ffprobe failed, timed out, read
+    nothing) is not kept at all: kept, one transient hiccup would fix
+    this title's cast plan to the fallback until the server restarts."""
     if source.mode != "file" or not source.path:
         v = str((source.private or {}).get("video_codec") or (source.verdict or {}).get("video") or "").lower()
         a = str((source.private or {}).get("audio_codec") or (source.verdict or {}).get("audio") or "").lower()
         return v, a, source.duration
-    hit = _CAST_PROBE_CACHE.get(source.path)
+    from core.player import tracks as K
+    key = K.file_key(source.path, ("cast", source.path))
+    hit = _CAST_PROBE_CACHE.get(key)
     if hit is not None:
         return hit
     v_codec, a_codec = "", ""
     dur: float | None = source.duration
+    learned = False
     try:
         import json as _json
         import subprocess
@@ -934,6 +967,7 @@ def _probe_cast_media(source) -> tuple[str, str, float | None]:
                     d = float(raw_dur)
                     if d > 0:
                         dur = d
+                        learned = True
                 except (TypeError, ValueError):
                     pass
             for st in data.get("streams") or []:
@@ -943,11 +977,13 @@ def _probe_cast_media(source) -> tuple[str, str, float | None]:
                     v_codec = cname
                 elif ctype == "audio" and not a_codec:
                     a_codec = cname
+            learned = learned or bool(v_codec or a_codec)
     except Exception as exc:  # noqa: BLE001
         logger.debug("ffprobe cast media probe failed for %s: %s", source.path, exc)
-    if len(_CAST_PROBE_CACHE) > 500:
-        _CAST_PROBE_CACHE.clear()
-    _CAST_PROBE_CACHE[source.path] = (v_codec, a_codec, dur)
+    if learned:
+        if len(_CAST_PROBE_CACHE) > 500:
+            _CAST_PROBE_CACHE.clear()
+        _CAST_PROBE_CACHE[key] = (v_codec, a_codec, dur)
     return v_codec, a_codec, dur
 
 
@@ -1077,10 +1113,14 @@ def create_cast_token():
 
 
 def _resolve_cast_source(item_type: str, item_id: str):
-    """Verify signed cast token, hydrate profile context, and resolve playable source."""
+    """Verify signed cast token, hydrate profile context, and resolve playable source.
+
+    answers (profile, the token's part, source, error): the part rides
+    along because a token is minted per part, and a session keyed without
+    it would serve one part's stream for another."""
     verified = _verify_cast_token(request.args.get("ct", ""), item_type, item_id)
     if verified is None:
-        return None, None, (_add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401)
+        return None, None, None, (_add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401)
     pid, part = verified
     from core import permission_store
     from database.music_database import get_database
@@ -1093,11 +1133,11 @@ def _resolve_cast_source(item_type: str, item_id: str):
     try:
         source = resolve(item_type, item_id, part)
     except Refused as e:
-        return None, None, (_add_cast_cors(_refused(e)[0]), e.status)
+        return None, None, None, (_add_cast_cors(_refused(e)[0]), e.status)
     except Exception:  # noqa: BLE001
         logger.exception("cast source resolve failed for %s %s", item_type, item_id)
-        return None, None, (_add_cast_cors(jsonify({"success": False, "error": "failed"})), 500)
-    return pid, source, None
+        return None, None, None, (_add_cast_cors(jsonify({"success": False, "error": "failed"})), 500)
+    return pid, part, source, None
 
 
 @bp.route("/api/player/cast-hls/<item_type>/<path:item_id>/index.m3u8", methods=["GET", "OPTIONS"])
@@ -1106,7 +1146,7 @@ def cast_hls_playlist(item_type, item_id):
     """Serve a deterministic VOD HLS playlist with exact duration for Chromecast."""
     if request.method == "OPTIONS":
         return _add_cast_cors(make_response("", 204))
-    pid, source, err = _resolve_cast_source(item_type, item_id)
+    pid, _part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     _, _, dur_sec = _probe_cast_media(source)
@@ -1129,7 +1169,7 @@ def cast_hls_segment(item_type, item_id, seg_idx):
         return _add_cast_cors(make_response("", 204))
     if seg_idx < 0:
         return _add_cast_cors(jsonify({"success": False, "error": "bad_segment"})), 400
-    pid, source, err = _resolve_cast_source(item_type, item_id)
+    pid, part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     from core.player import transcode as T
@@ -1139,7 +1179,9 @@ def cast_hls_segment(item_type, item_id, seg_idx):
         return _add_cast_cors(jsonify({"success": False, "error": "no_ffmpeg"})), 503
     p = _cast_plan(source)
     origin = source.path if source.mode == "file" else source.url
-    session_key = f"cast-hls:{pid}:{item_type}:{item_id}"
+    # the token's part is in the key, as the token-HLS key has it: without
+    # it, part 2 of an item would be served part 1's session's segments
+    session_key = f"cast-hls:{pid}:{item_type}:{item_id}:{part or ''}"
     data = get_segment_bytes(
         session_key=session_key,
         seg_idx=seg_idx,
@@ -1147,7 +1189,7 @@ def cast_hls_segment(item_type, item_id, seg_idx):
         source_origin=origin,
         plan=p,
         enc=T.encoder(ffmpeg),
-        can_tonemap=T.has_filter(ffmpeg, "zscale"),
+        can_tonemap=T.can_tonemap(ffmpeg),
     )
     if not data:
         return _add_cast_cors(jsonify({"success": False, "error": "segment_unavailable"})), 504
@@ -1194,7 +1236,7 @@ def cast_stream(item_type, item_id):
                 start_sec = 0.0
             p = _cast_plan(source)
             origin = source.path if source.mode == "file" else source.url
-            job = T.build(ffmpeg, origin, p, start_sec, T.encoder(ffmpeg), T.has_filter(ffmpeg, "zscale"))
+            job = T.build(ffmpeg, origin, p, start_sec, T.encoder(ffmpeg), T.can_tonemap(ffmpeg))
             try:
                 body = T.stream(job, owner=f"cast-{pid}")
             except T.Busy:
@@ -1242,7 +1284,7 @@ def token_stream(item_type, item_id):
     is resolved again under it. served exactly as /api/player/stream
     serves it — no cast plan, no conversion of the picture. playable
     mints the token into its stream_url (docs/roku-stream-urls.md)"""
-    pid, source, err = _resolve_cast_source(item_type, item_id)
+    pid, _part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     stopped = _admin_stopped(item_type, item_id)
@@ -1380,7 +1422,7 @@ def _send_transcode(item_type, item_id, source):
     p = _plan_for(source, quality, _int_arg("audio") or 0, _int_arg("burn"),
                   _int_arg("delay") or 0)
     origin = source.path if source.mode == "file" else source.url
-    job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.has_filter(ffmpeg, "zscale"),
+    job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.can_tonemap(ffmpeg),
                   duration=duration)
     from flask import g
     if not preview:
@@ -1454,7 +1496,7 @@ def token_transcode(item_type, item_id):
     converter address into stream_url when it converts"""
     if item_type not in VIDEO_TYPES:
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
-    _pid, source, err = _resolve_cast_source(item_type, item_id)
+    _pid, _part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     stopped = _admin_stopped(item_type, item_id)
@@ -1470,7 +1512,7 @@ def token_transcode(item_type, item_id):
 def token_transcode_start(item_type, item_id):
     """transcode_start for the token-transcode route: where a converted
     stream asked to start at ?t= really starts. the same ?ct= as the stream"""
-    _pid, source, err = _resolve_cast_source(item_type, item_id)
+    _pid, _part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     return _transcode_start_answer(source)
@@ -1506,7 +1548,7 @@ def token_transcode_hls(item_type, item_id):
     segments, each carrying this request's query (token and picks)"""
     if item_type not in VIDEO_TYPES:
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
-    _pid, source, err = _resolve_cast_source(item_type, item_id)
+    _pid, _part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     stopped = _admin_stopped(item_type, item_id)
@@ -1540,7 +1582,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
     if seg_idx < 0:
         return jsonify({"success": False, "error": "bad_segment"}), 400
-    pid, source, err = _resolve_cast_source(item_type, item_id)
+    pid, _part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     stopped = _admin_stopped(item_type, item_id)
@@ -1583,7 +1625,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
     H.close_others(prefix, key)
     try:
         data = H.get_segment_bytes(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
-                                   plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.has_filter(ffmpeg, "zscale"),
+                                   plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.can_tonemap(ffmpeg),
                                    **({"preview_end_seg": preview_end_seg} if preview else {}))
     except H.Busy:
         return jsonify({"success": False, "error": "busy", "preview": True,

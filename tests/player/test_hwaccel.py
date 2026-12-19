@@ -39,7 +39,7 @@ def test_nvenc_decodes_scales_and_encodes_on_the_card():
     assert cmd == HEAD + ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i", "in.mkv", *MAP,
                           "-vf", "scale_cuda=w=-2:h='min(720,ih)':format=nv12", "-c:v", "h264_nvenc",
                           "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0",
-                          "-profile:v", "high", "-maxrate", "4M", "-bufsize", "4M", *GOP, *TAIL_COPY_AUDIO]
+                          "-profile:v", "high", "-maxrate", "4M", "-bufsize", "8000k", *GOP, *TAIL_COPY_AUDIO]
     # original: quality led, no ceiling
     orig = T.command("ffmpeg", "in.mkv", hevc10("original"), 0, H.make("nvenc"))
     assert "-maxrate" not in orig and orig[orig.index("-b:v") + 1] == "0"
@@ -93,6 +93,23 @@ def test_amf_and_the_pi():
     assert "-hwaccel" not in pi
     assert pi[pi.index("-vf") + 1] == "scale=-2:'min(720,ih)',format=yuv420p,format=yuv420p"
     assert pi[pi.index("-c:v") + 1:pi.index("-g")] == ["h264_v4l2m2m", "-b:v", "4000k"]
+
+
+def test_a_capped_rate_gets_twice_its_size_in_vbv_buffer():
+    """a buffer the size of the cap itself starves a busy scene (one second
+    of headroom at most) and the picture pulses: the cpu and nvenc hold
+    twice the cap, the way videotoolbox always did"""
+    cpu = H.rate_args(H.make("cpu"), "8M", 1080)
+    assert cpu[cpu.index("-maxrate") + 1] == "8M"
+    assert cpu[cpu.index("-bufsize") + 1] == "16000k"
+    nv = H.rate_args(H.make("nvenc"), "20M", 2160)
+    assert nv[nv.index("-maxrate") + 1] == "20M"
+    assert nv[nv.index("-bufsize") + 1] == "40000k"
+    # videotoolbox unchanged: its buffer was already twice its rate
+    vt = H.rate_args(H.make("videotoolbox"), None, 1080)
+    assert vt[vt.index("-bufsize") + 1] == "16000k"
+    # uncapped, the cpu gets no rate words at all
+    assert "-maxrate" not in H.rate_args(H.make("cpu"), None, 1080)
 
 
 # ── when the GPU decodes ────────────────────────────────────────────────

@@ -436,7 +436,7 @@ def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None, cpu_decode: boo
     if cpu_decode:
         plan = plan.cpu_decoded()
     enc = (enc if enc is not None else T.encoder(ffmpeg)) if not plan.copy_video else ("libx264", "CPU", [], "")
-    tonemap = plan.tonemap and T.has_filter(ffmpeg, "zscale")
+    tonemap = plan.tonemap and T.can_tonemap(ffmpeg)
     pre, on_gpu, _dec = T.gpu_input(enc, plan, tonemap)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *pre]
     cmd += ["-i", job.input, "-map", "0:v:0", "-map", "0:a:0?"]
@@ -467,7 +467,7 @@ def _convert_video(ffmpeg: str, job: Job, out: str, progress: Callable[[float], 
     except RuntimeError as e:
         if enc.key == "cpu":
             raise
-        _pre, _gpu, hw_decode = T.gpu_input(enc, plan, plan.tonemap and T.has_filter(ffmpeg, "zscale"))
+        _pre, _gpu, hw_decode = T.gpu_input(enc, plan, plan.tonemap and T.can_tonemap(ffmpeg))
         err = str(e)
         _unlink(out)
         if hw_decode is not None and (hwaccel.decode_refused(err) or not hwaccel.encoder_failed(err, enc)):

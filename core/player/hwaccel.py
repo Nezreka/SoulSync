@@ -167,6 +167,14 @@ def _rate(bits: int) -> str:
     return f"{bits // 1000}k"
 
 
+def _bufsize(cap: str) -> str:
+    """the VBV buffer for a capped rate: twice the cap, so a busy scene can
+    spend what the quiet ones saved (a buffer the size of the cap itself
+    starves it, and the picture pulses)"""
+    bits = _cap_bits(cap)
+    return _rate(bits * 2) if bits else cap
+
+
 # what a bitrate-only encoder aims for when the quality has no cap
 _DEFAULT_TARGET = {2160: 20_000_000, 1080: 8_000_000, 720: 4_000_000, 480: 1_500_000}
 
@@ -187,11 +195,11 @@ def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21", ten_bit
     profile = ["-profile:v", ("main10" if ten_bit else "main") if hevc else "high"]
     if key == "cpu":
         out = ["-preset", "veryfast", "-crf", crf, "-profile:v", "high"]
-        return out + (["-maxrate", cap, "-bufsize", cap] if cap else [])
+        return out + (["-maxrate", cap, "-bufsize", _bufsize(cap)] if cap else [])
     if key == "nvenc":
         # vbr + cq with -b:v 0: quality led, maxrate the ceiling
         out = ["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", *profile]
-        return out + (["-maxrate", cap, "-bufsize", cap] if cap else [])
+        return out + (["-maxrate", cap, "-bufsize", _bufsize(cap)] if cap else [])
     target = bits or _DEFAULT_TARGET.get(max_h) or _DEFAULT_TARGET[1080]
     vbr = ["-b:v", _rate(target * 3 // 4), "-maxrate", _rate(target), "-bufsize", _rate(target)]
     if key == "qsv":

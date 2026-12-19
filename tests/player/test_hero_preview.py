@@ -428,7 +428,7 @@ def test_a_preview_stream_is_kept_out_of_server_activity(route, item, monkeypatc
     source = SimpleNamespace(mode="file", path="/x.mkv", mime="video/x-matroska", extra={})
     import core.player.playable as playable
     monkeypatch.setattr(playable, "resolve", lambda *a, **k: source)
-    monkeypatch.setattr(PS, "_resolve_cast_source", lambda t, i: (1, source, None))
+    monkeypatch.setattr(PS, "_resolve_cast_source", lambda t, i: (1, None, source, None))
     app = Flask(__name__)
     app.secret_key = "test"
     app.register_blueprint(PS.bp)
