@@ -33,6 +33,36 @@ def test_a_smaller_quality_shrinks_and_hdr_is_tonemapped():
     assert T.plan("h264", "aac", quality="8k").quality == "original"
 
 
+def test_can_tonemap_needs_both_filters(monkeypatch):
+    """zscale alone can read the HDR picture but not map it: the gate is
+    both filters, the way chapter thumbs always asked"""
+    have = {"zscale": True, "tonemap": False}
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: have[name])
+    assert T.can_tonemap("ffmpeg") is False
+    have["tonemap"] = True
+    assert T.can_tonemap("ffmpeg") is True
+    have["zscale"] = False
+    assert T.can_tonemap("ffmpeg") is False
+
+
+def test_a_plan_that_cannot_tonemap_says_so():
+    """the plan's tonemap means the mapping will really run: without the
+    filters the picture still converts, and the plan (and what the player
+    is told) says it went unmapped"""
+    p = T.plan("hevc", "aac", hdr="HDR10", can_tonemap=False)
+    assert p.tonemap is False
+    assert "HDR not tone mapped (this ffmpeg can't)" in p.reasons
+    assert p.public()["tonemap"] is False
+    assert "HDR not tone mapped (this ffmpeg can't)" in p.public()["reasons"]
+    mapped = T.plan("hevc", "aac", hdr="HDR10")
+    assert mapped.tonemap is True
+    assert not any("not tone mapped" in r for r in mapped.reasons)
+    # a copied HDR picture is left alone either way: nothing to confess
+    copied = T.plan("h264", "aac", hdr="HDR10", can_tonemap=False)
+    assert copied.tonemap is False
+    assert not any("not tone mapped" in r for r in copied.reasons)
+
+
 def test_the_command():
     cpu = ("libx264", "CPU", [], "")
     copy = T.command("ffmpeg", "/m/a.mkv", T.plan("h264", "ac3"), 0, cpu)
@@ -44,7 +74,7 @@ def test_the_command():
     assert seek == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", "754.500",
                     "-i", "/m/a.mkv", "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
                     "-vf", "scale=-2:'min(720,ih)',format=yuv420p", "-c:v", "libx264",
-                    "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-maxrate", "4M", "-bufsize", "4M",
+                    "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-maxrate", "4M", "-bufsize", "8000k",
                     "-g", "48", "-keyint_min", "48", "-sc_threshold", "0", "-c:a", "copy",
                     "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
     hdr = T.plan("hevc", "aac", hdr="HDR10")
@@ -272,7 +302,8 @@ def test_start_snaps_only_when_the_video_is_copied(client, monkeypatch):
 
 def test_another_audio_track_or_burned_subtitles_always_convert(client, monkeypatch):
     import api.player_tracks as R
-    tracks = {"audio": [{"codec": "aac"}, {"codec": "ac3"}], "subtitles": []}
+    tracks = {"audio": [{"codec": "aac"}, {"codec": "ac3"}],
+              "subtitles": [{"external": False, "kind": "image", "codec": "hdmv_pgs_subtitle"}]}
     monkeypatch.setattr(R, "source_tracks", lambda s: (tracks, "x", "ffmpeg", "k"))
     jp = client.get("/api/player/playable/movie/fine?audio=1").get_json()
     assert jp["url"].endswith("&audio=1") and jp["transcode"]["audio"] == "aac"

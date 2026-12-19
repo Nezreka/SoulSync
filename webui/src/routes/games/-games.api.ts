@@ -964,7 +964,8 @@ export async function completeGamePreflight(
 }
 
 export async function takeGameControl(sessionId: string, controller: boolean) {
-  if (!controller) throw new Error('Connect a controller and press a button before taking control.');
+  if (!controller)
+    throw new Error('Connect a controller and press a button before taking control.');
   const started = performance.now();
   await beginGamePreflight(sessionId, 'desktop');
   const result = await completeGamePreflight(sessionId, {
@@ -975,8 +976,10 @@ export async function takeGameControl(sessionId: string, controller: boolean) {
   return result;
 }
 
-export function returnGameControl(sessionId: string): Promise<{session: GamesSession}> {
-  return readJson(apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, {json: {}}));
+export function returnGameControl(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, { json: {} }),
+  );
 }
 
 export async function restoreGameInsurance(

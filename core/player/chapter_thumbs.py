@@ -679,7 +679,7 @@ def _default_probe(ffmpeg: str, path: str) -> Dict[str, Any]:
 
 def _can_tonemap(ffmpeg: str) -> bool:
     from core.player import transcode
-    return transcode.has_filter(ffmpeg, "zscale") and transcode.has_filter(ffmpeg, "tonemap")
+    return transcode.can_tonemap(ffmpeg)
 
 
 _worker: Optional[ChapterThumbWorker] = None
