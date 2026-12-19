@@ -18,6 +18,7 @@ import { arrangeNav } from '../-lib/nav-order';
 import {
   playerSettingsQuery,
   profilesQuery,
+  currentProfileQuery,
   playerLibrariesQuery,
   watchingNowQuery,
   type PlayerAccentColor,
@@ -483,6 +484,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
   const mainRef = useRef<HTMLElement>(null);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const { data: profiles } = useQuery(profilesQuery());
+  const { data: current } = useQuery(currentProfileQuery());
   const { data: playerSettings } = useQuery(playerSettingsQuery());
   const accentChoice = playerSettings?.settings.accent_color ?? 'emerald';
   const accentTokens = ACCENT_PALETTE[accentChoice] ?? ACCENT_PALETTE.emerald;
@@ -514,9 +516,18 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
 
   // decided once per entry, when the profile list is in
   useEffect(() => {
-    if (gate !== null || !profiles) return;
-    setGate(gateNeeded(profiles, profileId));
-  }, [profiles, profileId, gate]);
+    if (gate !== null || !profiles || !current) return;
+    setGate(
+      gateNeeded(
+        profiles,
+        profileId,
+        Date.now(),
+        globalThis.sessionStorage,
+        globalThis.localStorage,
+        !!current.login_mode,
+      ),
+    );
+  }, [profiles, current, profileId, gate]);
 
   // each page starts at the top, and a remote lands on its first control
   useEffect(() => {

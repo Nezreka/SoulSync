@@ -217,7 +217,92 @@ def device_pick_list():
                         "message": "This device already has its profile."}), 409
     from core.connect.pick import pick_list
     profiles = pick_list(get_database(), dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
-    return jsonify({"success": True, "profiles": profiles})
+    return jsonify({"success": True, "profiles": profiles, "sign_in": _sign_in_view(profiles)})
+
+
+def _sign_in_view(profiles):
+    """how this device gets a profile (#2846), beside its pick list"""
+    from core.connect.pick import sign_in_view
+    from core.security.oidc_only import is_on
+    return sign_in_view(login_mode=bool(_require_login_enabled()), sso_only=bool(is_on(config_manager)),
+                        guest=any(p.get("guest") for p in profiles))
+
+
+def _profile_out(profile):
+    return {
+        "id": int(profile["id"]),
+        "name": profile.get("name"),
+        "avatar_color": profile.get("avatar_color"),
+        "avatar_url": profile.get("avatar_url"),
+        "guest": bool(profile.get("is_guest")),
+    }
+
+
+@bp.route("/api/devices/me/sign-in", methods=["POST"])
+@device_only
+@device_pick
+def device_sign_in():
+    """{username, password}: the device signs in as that account (#2846), the
+    web's own sign-in (api/login.py) with its lockout and its one answer for
+    a wrong name or password, so nobody learns who is on the server. a device
+    at its pick takes the account; a device already on a profile switches to it."""
+    from core.security.oidc_only import is_on
+    if is_on(config_manager):
+        return jsonify({"success": False, "error": "sso_only",
+                        "message": "This server signs in with single sign-on only. "
+                                   "Ask the admin for an invite code made for your account."}), 403
+    dev = _device()
+    if dev is None:
+        return _no_device()
+    body = request.get_json(silent=True) or {}
+    username = str(body.get("username") or "").strip()
+    password = str(body.get("password") or "")
+    if not username or not password:
+        return jsonify({"success": False, "error": "Username and password required"}), 400
+    from api.login import login_limiter
+    ip, now = request.remote_addr or "unknown", time.time()
+    locked, retry_after = login_limiter.is_locked(ip, username, now)
+    if locked:
+        return (jsonify({"success": False, "error": "Too many attempts. Wait a moment and try again."}),
+                429, {"Retry-After": str(retry_after)})
+    db = get_database()
+    found = db.get_profile_by_name(username)
+    profile = db.get_profile(found["id"]) if found else None
+    if profile and profile.get("disabled") and not profile.get("is_admin"):
+        profile = None
+    if not profile or profile.get("is_guest") or not db.verify_profile_password(profile["id"], password):
+        login_limiter.record_failure(ip, username, now)
+        return jsonify({"success": False, "error": "Invalid username or password"}), 401
+    login_limiter.record_success(ip, username)
+    from core.connect.pick import may_use
+    # past the password, saying why is fine: it's their own account
+    if not may_use(db, profile, dev.get("kind") or ""):
+        return jsonify({"success": False, "error": "not_allowed",
+                        "message": "This account isn't allowed to use SoulSync apps. Ask the admin."}), 403
+    from core.connect import device_tokens as T
+    if dev.get("profile_id") is None:
+        if not T.pick_profile(db, dev["id"], profile["id"]):
+            return jsonify({"success": False, "error": "device_pick_expired",
+                            "message": "No one signed in in time. Pair this device again."}), 409
+        _audit("device_paired", detail=dev.get("name"), target_id=profile["id"], target_name=profile.get("name"))
+    elif not T.switch_profile(db, dev["id"], profile["id"]):
+        return jsonify({"success": False, "error": "switch_failed",
+                        "message": "Could not switch profile on this device."}), 409
+    return jsonify({"success": True, "profile": _profile_out(profile)})
+
+
+@bp.route("/api/devices/me/sign-out", methods=["POST"])
+@device_only
+@device_playback
+def device_sign_out():
+    """the device leaves its account and is back at sign-in (#2846); pairing stays"""
+    dev = _device()
+    if dev is None:
+        return _no_device()
+    from core.connect import device_tokens as T
+    if not T.sign_out(get_database(), dev["id"]):
+        return jsonify({"success": False, "error": "Not signed in"}), 409
+    return jsonify({"success": True, "seconds_to_sign_in": T.PICK_WINDOW})
 
 
 @bp.route("/api/devices/me/profile", methods=["POST"])
@@ -270,10 +355,16 @@ def device_switch_profiles():
     from core.connect.pick import pick_list
     db = get_database()
     current_pid = dev.get("profile_id")
-    profiles = pick_list(db, dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
+    login_mode = bool(_require_login_enabled())
+    profiles = pick_list(db, dev.get("kind") or "", login_mode=login_mode)
+    if login_mode and current_pid is not None and not any(p.get("id") == current_pid for p in profiles):
+        # the account it's signed in as; anyone else signs in themselves (#2846)
+        me = db.get_profile(current_pid)
+        if me:
+            profiles.insert(0, {**_profile_out(me), "needs": None})
     for p in profiles:
         p["active"] = (p.get("id") == current_pid)
-    return jsonify({"success": True, "profiles": profiles})
+    return jsonify({"success": True, "profiles": profiles, "sign_in": _sign_in_view(profiles)})
 
 
 @bp.route("/api/devices/me/switch-profile", methods=["POST"])

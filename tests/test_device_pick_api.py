@@ -142,9 +142,12 @@ def test_login_mode_asks_for_the_password(db, people, monkeypatch):
                         lambda k, d=None: True if k == "security.require_login" else real_get(k, d))
     db.set_profile_password(people["adult"], "goodpass1")
     token, _ = _new_device(db)
-    # the device still reaches its pick with no session, through the login gate
-    listed = _anon().get("/api/devices/me/profiles", headers=_dev(token)).get_json()["profiles"]
-    assert next(p for p in listed if p["id"] == people["adult"])["needs"] == "password"
+    # the device still reaches its pick with no session, through the login gate,
+    # and the list names nobody: it signs in instead (#2846)
+    body = _anon().get("/api/devices/me/profiles", headers=_dev(token)).get_json()
+    assert not any(p["id"] == people["adult"] for p in body["profiles"])
+    assert body["sign_in"]["required"] is True
+    # an older app's pick by id still takes the password
     r = _pick(token, people["adult"])
     assert r.status_code == 401 and r.get_json().get("password_required")
     assert _pick(token, people["adult"], password="wrong").status_code == 401

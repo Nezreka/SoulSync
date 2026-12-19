@@ -162,6 +162,19 @@ def switch_profile(db, device_id: int, profile_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def sign_out(db, device_id: int, *, now: Optional[float] = None) -> bool:
+    """the device leaves its profile and is back at its pick (a sign-in in
+    login mode, #2846), with a fresh PICK_WINDOW to make it in; its token stays"""
+    now = time.time() if now is None else now
+    with _conn(db) as conn:
+        cur = conn.execute(
+            "UPDATE device_tokens SET profile_id = NULL, pick_deadline = ? "
+            "WHERE id = ? AND profile_id IS NOT NULL AND revoked_at IS NULL",
+            (now + PICK_WINDOW, device_id))
+        conn.commit()
+        return cur.rowcount > 0
+
+
 def revoke(db, device_id: int) -> bool:
     with _conn(db) as conn:
         cur = conn.execute("UPDATE device_tokens SET revoked_at = CURRENT_TIMESTAMP "

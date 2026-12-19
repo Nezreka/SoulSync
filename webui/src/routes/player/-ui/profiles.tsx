@@ -48,14 +48,18 @@ export function offeredProfiles(profiles: readonly PlayerProfile[]): PlayerProfi
   return profiles.filter((p) => !(p.disabled && !p.is_admin));
 }
 
-/** should the gate show for this profile on entering /player? */
+/** should the gate show for this profile on entering /player?
+ *  never in login mode (#2846): whoever signed in is who's watching, even an
+ *  admin, who can list every profile but shouldn't get a wall of them here */
 export function gateNeeded(
   profiles: readonly PlayerProfile[],
   currentId: number | null,
   now = Date.now(),
   session: Storage | undefined = globalThis.sessionStorage,
   local: Storage | undefined = globalThis.localStorage,
+  loginMode = false,
 ): boolean {
+  if (loginMode) return false;
   if (offeredProfiles(profiles).length <= 1 || currentId === null) return false;
   if (readStore(session, PASSED_KEY) === String(currentId)) return false;
   const openAs = Number(readStore(local, OPEN_AS_KEY));
@@ -297,8 +301,9 @@ export function ProfileChip({
   const [switchTo, setSwitchTo] = useState<PlayerProfile | 'pick' | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const me = profiles.find((p) => p.id === currentId);
-  const others = offeredProfiles(profiles).filter((p) => p.id !== currentId);
   const loginMode = !!current.data?.login_mode;
+  // login mode: someone else signs in as themselves, never picked from a list (#2846)
+  const others = loginMode ? [] : offeredProfiles(profiles).filter((p) => p.id !== currentId);
 
   useEffect(() => {
     if (!open) return;

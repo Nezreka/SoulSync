@@ -30,6 +30,8 @@ OPTED_IN = {
     "devices.device_me": A.PICK,
     "devices.device_pick_list": A.PICK,
     "devices.device_pick_profile": A.PICK,
+    # login mode: the device signs in as an account, at its pick or to switch (#2846)
+    "devices.device_sign_in": A.PICK,
     # music apps: every Subsonic method is one route; the methods themselves
     # are pinned in tests/subsonic/test_methods.py
     "subsonic.rest": A.PLAYBACK,
@@ -309,6 +311,7 @@ OPTED_IN = {
     "links.link_action_web": A.PLAYBACK,
     "devices.device_switch_profiles": A.PLAYBACK,
     "devices.device_switch_profile": A.PLAYBACK,
+    "devices.device_sign_out": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
     "player.list_watch_parties": A.PLAYBACK,
     "player.create_watch_party": A.PLAYBACK,
