@@ -2084,9 +2084,12 @@ export type WatchlistKind = 'movie' | 'show' | 'youtube';
 
 export interface WatchlistItem {
   item_type: WatchlistKind;
+  /** a library id, a youtube id, or "tmdb:<id>" for a title you don't own (#2845) */
   item_id: string;
   meta?: ProgressMeta | null;
   added_at: number;
+  /** the tmdb id when the server knows it */
+  tmdb_id?: number | null;
 }
 
 export const watchlistQuery = () =>
@@ -2108,6 +2111,113 @@ export async function addToWatchlist(
 export async function removeFromWatchlist(item_type: WatchlistKind, item_id: string) {
   await apiClient.delete('player/watchlist', { searchParams: { item_type, item_id } });
 }
+
+// ── watchlist sync with plex, jellyfin and emby (#2845) ─────────────────
+
+export type WatchlistService = 'plex' | 'jellyfin';
+export type SyncDirection = 'import' | 'export' | 'both';
+
+export interface WatchlistSyncCounts {
+  added_here: number;
+  removed_here: number;
+  added_there: number;
+  removed_there: number;
+  not_on_service?: number;
+  waiting: number;
+  held: number;
+  here: number;
+  there: number;
+}
+
+export interface WatchlistSyncService {
+  service: WatchlistService;
+  available: boolean;
+  connected: boolean;
+  account: string;
+  direction: SyncDirection;
+  auto: boolean;
+  last_run: number | null;
+  last_ok: number | null;
+  last_error: string | null;
+  counts: WatchlistSyncCounts | null;
+  synced_once: boolean;
+  holds: string;
+  can_use_server_account?: boolean;
+  uses_server_account?: boolean;
+  user_set?: boolean;
+}
+
+export interface WatchlistSyncStatus {
+  enabled: boolean;
+  is_admin: boolean;
+  services: WatchlistSyncService[];
+}
+
+export interface SyncTitle {
+  kind: 'movie' | 'show';
+  tmdb_id: number;
+  title: string;
+  year: number | null;
+}
+
+export interface WatchlistSyncResult {
+  status: 'ok' | 'partial' | 'error' | 'preview';
+  error?: string;
+  counts?: WatchlistSyncCounts & { here?: number; there?: number };
+  warnings?: string[];
+  errors?: string[];
+  first_sync?: boolean;
+  to_watchlist?: SyncTitle[];
+  off_watchlist?: SyncTitle[];
+  to_service?: SyncTitle[];
+  off_service?: SyncTitle[];
+  held?: number;
+  services?: WatchlistSyncService[];
+}
+
+export const watchlistSyncQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'watchlist-sync'],
+    queryFn: () => apiClient.get('player/watchlist/sync').json<WatchlistSyncStatus>(),
+    staleTime: 30_000,
+  });
+
+export const setWatchlistSyncEnabled = (enabled: boolean) =>
+  apiClient
+    .put('player/watchlist/sync/enabled', { json: { enabled } })
+    .json<{ enabled: boolean }>();
+
+export const startPlexWatchlistPin = () =>
+  apiClient.post('player/watchlist/sync/plex/pin').json<{ pin_id: number; url: string }>();
+
+export const checkPlexWatchlistPin = (pinId: number) =>
+  apiClient
+    .post(`player/watchlist/sync/plex/pin/${pinId}`)
+    .json<{ connected: boolean; services?: WatchlistSyncService[] }>();
+
+export const connectWatchlistService = (service: WatchlistService, serverAccount = false) =>
+  apiClient
+    .post(`player/watchlist/sync/${service}/connect`, { json: { server_account: serverAccount } })
+    .json<{ services: WatchlistSyncService[] }>();
+
+export const updateWatchlistSync = (
+  service: WatchlistService,
+  body: { direction?: SyncDirection; auto?: boolean },
+) =>
+  apiClient
+    .put(`player/watchlist/sync/${service}`, { json: body })
+    .json<{ services: WatchlistSyncService[] }>();
+
+export const disconnectWatchlistService = (service: WatchlistService) =>
+  apiClient.delete(`player/watchlist/sync/${service}`).json<{ services: WatchlistSyncService[] }>();
+
+export const runWatchlistSync = (
+  service: WatchlistService,
+  body: { preview?: boolean; force?: boolean } = {},
+) =>
+  apiClient
+    .post(`player/watchlist/sync/${service}/run`, { json: body, timeout: 120_000 })
+    .json<WatchlistSyncResult>();
 
 export interface ArtistQueueRow {
   track_id: number;

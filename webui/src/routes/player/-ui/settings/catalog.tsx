@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 
 import {
   BellIcon,
+  BookmarkIcon,
   CamcorderIcon,
   DownloadIcon,
   GearIcon,
@@ -29,6 +30,7 @@ export type SectionId =
   | 'look'
   | 'sidebar'
   | 'notifications'
+  | 'watchlist'
   | 'sharing'
   | 'setup'
   | 'downloads'
@@ -60,6 +62,7 @@ export const SECTION_IDS: readonly SectionId[] = [
   'look',
   'sidebar',
   'notifications',
+  'watchlist',
   'sharing',
   'setup',
   'downloads',
@@ -139,6 +142,16 @@ const YOU: SectionInfo[] = [
     inside: 'New episodes, films, quiet hours',
     description:
       'What the bell and your phone tell you about: new episodes of your shows, good films, requests and invites. Quiet hours and a daily digest keep it calm.',
+    scope: 'This profile',
+  },
+  {
+    id: 'watchlist',
+    group: 'you',
+    icon: <BookmarkIcon />,
+    title: 'Watchlist sync',
+    inside: 'Plex, Jellyfin, Emby',
+    description:
+      'Keep your watchlist in step with your own Plex watchlist or your Jellyfin or Emby favorites. Nothing is downloaded or asked for.',
     scope: 'This profile',
   },
   {

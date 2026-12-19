@@ -1186,16 +1186,33 @@ def get_watchlist():
     if pid is None:
         return _signed_out()
     try:
-        return jsonify({"success": True, "items": _link_youtube(watchlist.list_items(player_db(), pid))})
+        items = watchlist.list_items(player_db(), pid)
+        items = watchlist.resolve_owned(items, _watchlist_library().library_for)
+        return jsonify({"success": True, "items": _link_youtube(items)})
     except Exception:  # noqa: BLE001
         return _failed("watchlist read")
+
+
+def _watchlist_library():
+    from core.player.watchlist_sync import Library
+    return Library(get_video_db)
+
+
+def _watchlist_changed(pid):
+    """a link that exports takes the edit over soon (#2845)"""
+    try:
+        from core.player import watchlist_sync
+        watchlist_sync.nudge(pid)
+    except Exception:  # noqa: BLE001
+        logger.debug("watchlist sync nudge skipped", exc_info=True)
 
 
 @bp.route("/api/player/watchlist", methods=["PUT"])
 @device_playback
 @self_only
 def add_to_watchlist():
-    """{item_type: movie|show|youtube, item_id, meta?}"""
+    """{item_type: movie|show|youtube, item_id, meta?}. a movie or show you
+    don't own goes on by its tmdb id: item_id "tmdb:<id>" (#2845)"""
     from core.player import watchlist
     pid = _profile()
     if pid is None:
@@ -1203,6 +1220,7 @@ def add_to_watchlist():
     body = request.get_json(silent=True) or {}
     try:
         item = watchlist.add(player_db(), pid, body.get("item_type"), body.get("item_id"), body.get("meta"))
+        _watchlist_changed(pid)
         return jsonify({"success": True, "item": item})
     except watchlist.WatchlistError as e:
         return _bad(e)
@@ -1219,12 +1237,280 @@ def remove_from_watchlist():
     if pid is None:
         return _signed_out()
     try:
-        removed = watchlist.remove(player_db(), pid, request.args.get("item_type"), request.args.get("item_id"))
+        kind, ident = request.args.get("item_type"), request.args.get("item_id")
+        removed = watchlist.remove(player_db(), pid, kind, ident)
+        # a title saved by tmdb id goes out under its library id once owned:
+        # taking it off by that id takes the tmdb row too
+        if kind in ("movie", "show") and watchlist.tmdb_of(ident) is None and str(ident or "").isdigit():
+            tmdb = _watchlist_library().tmdb_for(kind, [ident]).get(int(ident))
+            if tmdb:
+                removed = watchlist.remove_title(player_db(), pid, kind, tmdb) > 0 or removed
+        if removed:
+            _watchlist_changed(pid)
         return jsonify({"success": True, "removed": removed})
     except watchlist.WatchlistError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("watchlist remove")
+
+
+# ── watchlist sync with plex, jellyfin and emby (#2845) ─────────────────
+
+# a plex pin belongs to the profile that asked for it: plex hands its token to
+# whoever checks the pin, so another profile must never be able to check it
+_wl_pins: dict = {}
+_wl_pins_lock = threading.Lock()
+_WL_PIN_TTL = 15 * 60
+
+
+def _wl_service(service):
+    from core.player.watchlist_sync import SERVICES
+    return service if service in SERVICES else None
+
+
+def _wl_view(pid):
+    """what the settings card shows, per service"""
+    from core.player import watchlist_remotes, watchlist_sync
+    db = player_db()
+    links = {l["service"]: l for l in watchlist_sync.list_links(db, pid)}
+    from core.video.sources import video_jellyfin_config, video_plex_config
+    plex_ok = bool((video_plex_config() or {}).get("base_url"))
+    jelly_ok = bool((video_jellyfin_config() or {}).get("base_url"))
+    jelly_user = watchlist_remotes.jellyfin_user_for(pid) if jelly_ok else ""
+    out = []
+    for service, available in (("plex", plex_ok), ("jellyfin", jelly_ok)):
+        link = links.get(service)
+        row = {
+            "service": service,
+            "available": available,
+            "connected": link is not None,
+            "account": (link or {}).get("account_name") or "",
+            "direction": (link or {}).get("direction") or watchlist_sync.DEFAULT_DIRECTION,
+            "auto": bool((link or {}).get("auto", True)),
+            "last_run": (link or {}).get("last_run"),
+            "last_ok": (link or {}).get("last_ok"),
+            "last_error": (link or {}).get("last_error"),
+            "counts": (link or {}).get("last_counts"),
+            "synced_once": bool((link or {}).get("synced_once")),
+            # plex's watchlist holds anything; favorites only what the server has
+            "holds": "any title" if service == "plex" else "titles on the server",
+        }
+        if service == "plex":
+            row["can_use_server_account"] = available and _is_player_admin()
+            row["uses_server_account"] = (link or {}).get("token_source") == "server"
+        else:
+            row["user_set"] = bool(jelly_user)
+        out.append(row)
+    return out
+
+
+def _wl_gate():
+    """(profile id, None) or (None, error response)"""
+    from core.player import watchlist_remotes
+    pid = _profile()
+    if pid is None:
+        return None, _signed_out()
+    if _is_guest(pid):
+        return None, (jsonify({"success": False, "error": "The guest profile doesn't keep a watchlist"}), 403)
+    if not watchlist_remotes.sync_allowed():
+        return None, (jsonify({"success": False, "error": "Watchlist sync is turned off on this server",
+                               "code": "watchlist_sync_off"}), 403)
+    return pid, None
+
+
+@bp.route("/api/player/watchlist/sync", methods=["GET"])
+@device_playback
+@self_only
+def watchlist_sync_status():
+    """{enabled, is_admin, services: [{service, available, connected, account,
+    direction, auto, last_run, last_ok, last_error, counts, ...}]}"""
+    from core.player import watchlist_remotes
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    enabled = watchlist_remotes.sync_allowed()
+    try:
+        services = _wl_view(pid) if enabled and not _is_guest(pid) else []
+        return jsonify({"success": True, "enabled": enabled, "is_admin": _is_player_admin(), "services": services})
+    except Exception:  # noqa: BLE001
+        return _failed("watchlist sync status", "Couldn't read the watchlist sync settings")
+
+
+@bp.route("/api/player/watchlist/sync/enabled", methods=["PUT"])
+@device_playback
+@self_only
+def watchlist_sync_enabled():
+    """admins: {enabled} turns the feature on or off for everyone"""
+    if not _is_player_admin():
+        return jsonify({"success": False, "error": "Only an admin can change this"}), 403
+    from core.settings import config_manager
+    enabled = bool((request.get_json(silent=True) or {}).get("enabled"))
+    config_manager.set("player.watchlist_sync_enabled", enabled)
+    return jsonify({"success": True, "enabled": enabled})
+
+
+@bp.route("/api/player/watchlist/sync/plex/pin", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_plex_pin():
+    """start connecting this profile's own plex account: {pin_id, url}. the
+    url is plex's page that approves it; then poll the check route"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    from core.player import watchlist_remotes
+    from core.security import plex_signin
+    try:
+        pin = plex_signin.start_pin(watchlist_remotes.plex_client_id())
+    except Exception:  # noqa: BLE001
+        logger.warning("watchlist sync: plex pin failed", exc_info=True)
+        return jsonify({"success": False, "error": "Couldn't reach Plex. Try again in a moment."}), 502
+    now = time.time()
+    with _wl_pins_lock:
+        for k in [k for k, v in _wl_pins.items() if now - v[1] > _WL_PIN_TTL]:
+            _wl_pins.pop(k, None)
+        _wl_pins[int(pin["id"])] = (pid, now)
+    return jsonify({"success": True, "pin_id": int(pin["id"]), "url": pin["url"]})
+
+
+@bp.route("/api/player/watchlist/sync/plex/pin/<int:pin_id>", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_plex_check(pin_id):
+    """{connected: false} until the pin is approved, then the link"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    with _wl_pins_lock:
+        owner = _wl_pins.get(int(pin_id))
+    if not owner or owner[0] != pid or time.time() - owner[1] > _WL_PIN_TTL:
+        return jsonify({"success": False, "error": "That Plex sign-in expired. Start again."}), 404
+    from core.player import watchlist_remotes, watchlist_sync
+    from core.security import plex_signin
+    from core.settings import config_manager
+    cid = watchlist_remotes.plex_client_id()
+    try:
+        token = plex_signin.check_pin(cid, int(pin_id))
+    except Exception:  # noqa: BLE001
+        logger.warning("watchlist sync: plex pin check failed", exc_info=True)
+        return jsonify({"success": False, "error": "Couldn't reach Plex. Try again in a moment."}), 502
+    if not token:
+        return jsonify({"success": True, "connected": False})
+    with _wl_pins_lock:
+        _wl_pins.pop(int(pin_id), None)
+    name = _plex_account_name(cid, token)
+    enc = config_manager._encrypt_value(token)
+    if not enc:
+        return _failed("watchlist sync token save", "Couldn't keep the Plex sign-in")
+    watchlist_sync.connect(player_db(), pid, "plex", account_name=name, token_enc=enc, token_source="account")
+    return jsonify({"success": True, "connected": True, "services": _wl_view(pid)})
+
+
+def _plex_account_name(cid, token):
+    import requests as _rq
+    from core.security import plex_signin
+    try:
+        r = _rq.get("https://plex.tv/api/v2/user", headers=plex_signin._headers(cid, token),
+                    timeout=plex_signin.TIMEOUT)
+        if r.ok:
+            data = r.json() or {}
+            return str(data.get("username") or data.get("title") or data.get("email") or "Plex account")
+    except Exception:  # noqa: BLE001
+        logger.debug("plex account name read failed", exc_info=True)
+    return "Plex account"
+
+
+@bp.route("/api/player/watchlist/sync/<service>/connect", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_connect(service):
+    """jellyfin / emby: link the user this profile is set to. plex, admins:
+    {server_account: true} uses the plex account the server is set up with"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_remotes, watchlist_sync
+    if service == "plex":
+        if not _is_player_admin():
+            return jsonify({"success": False, "error": "Connect your own Plex account with Connect Plex"}), 403
+        if not watchlist_remotes.server_plex_token():
+            return _bad("This server has no Plex account set up")
+        watchlist_sync.connect(player_db(), pid, "plex", account_name="the server's Plex account",
+                               token_source="server")
+    else:
+        uid = watchlist_remotes.jellyfin_user_for(pid)
+        if not uid:
+            return _bad("Your profile isn't set to a Jellyfin or Emby user yet. An admin sets it in "
+                        "Settings > Profiles.")
+        name = watchlist_remotes.jellyfin_user_name(uid) or "your user"
+        watchlist_sync.connect(player_db(), pid, "jellyfin", account_name=name, token_source="user")
+    return jsonify({"success": True, "services": _wl_view(pid)})
+
+
+@bp.route("/api/player/watchlist/sync/<service>", methods=["PUT"])
+@device_playback
+@self_only
+def watchlist_sync_update(service):
+    """{direction?: import|export|both, auto?: bool}"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_sync
+    body = request.get_json(silent=True) or {}
+    try:
+        watchlist_sync.update(player_db(), pid, service, direction=body.get("direction"), auto=body.get("auto"))
+    except watchlist_sync.SyncError as e:
+        return _bad(e)
+    return jsonify({"success": True, "services": _wl_view(pid)})
+
+
+@bp.route("/api/player/watchlist/sync/<service>", methods=["DELETE"])
+@device_playback
+@self_only
+def watchlist_sync_disconnect(service):
+    """forget the link and its token. the watchlist itself stays as it is"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_sync
+    watchlist_sync.disconnect(player_db(), pid, service)
+    return jsonify({"success": True, "services": _wl_view(pid)})
+
+
+@bp.route("/api/player/watchlist/sync/<service>/run", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_run(service):
+    """{preview?: bool, force?: bool}. preview says what would move and moves
+    nothing; force lets held removals through (Sync anyway)"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_remotes, watchlist_sync
+    body = request.get_json(silent=True) or {}
+    try:
+        result = watchlist_sync.run(player_db(), pid, service, remote_for=watchlist_remotes.remote_for,
+                                    library=_watchlist_library(), dry_run=bool(body.get("preview")),
+                                    force=bool(body.get("force")))
+    except watchlist_sync.SyncError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("watchlist sync run", "The sync failed")
+    if result.get("status") == "busy":
+        return jsonify({"success": False, "error": "A sync is already running", "code": "busy"}), 409
+    return jsonify({"success": result.get("status") != "error", **result, "services": _wl_view(pid)})
 
 
 def _home_libraries():

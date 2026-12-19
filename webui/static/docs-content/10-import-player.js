@@ -562,6 +562,28 @@ The line above the comments says how many people reacted while watching, with wh
 `
         },
         {
+            id: 'player-watchlist-sync',
+            title: 'Watchlist Sync (Plex, Jellyfin, Emby)',
+            lede: 'Your watchlist kept in step with your own Plex watchlist or your Jellyfin or Emby favorites.',
+            body: `
+Open **Settings \u2192 Watchlist sync** in the player. Everyone links their own account, so each person's list stays theirs.
+
+- **Plex**: **Connect Plex** opens Plex's own page to approve SoulSync (your password stays with Plex). Admins can also pick **Use the server's Plex account**. A Plex watchlist holds any title, so titles you don't own come over too.
+- **Jellyfin or Emby**: uses the favorites of the user your profile is set to (an admin sets it in Settings \u2192 Profiles). Favorites only hold titles the server has, so a title it doesn't have waits and goes over once it does.
+- **Direction**: **Bring in** (the default) brings changes made there here, **Send out** sends changes made here there, **Both ways** does both.
+- **Sync on its own** syncs every 30 minutes and soon after you change your watchlist. **Sync now** runs it right away.
+
+How it stays safe:
+
+- Titles match by TMDB id, never by name.
+- Only changes move: a title added on one side since the last sync is added on the other, one removed is removed. A title you removed doesn't come back.
+- The first sync (and the first after you change the direction) shows what would change first, and a first sync never removes anything.
+- If Plex or the server can't be read, nothing changes. If a whole list empties at once, the removals wait for **Sync anyway**.
+- A title you don't own sits on your watchlist with a **Not in your library** tag and opens its title page. Saving it never downloads or requests it; **Request** on that page still does that. When the library gets it, it shows as a normal title and you're told it arrived.
+- An admin can turn watchlist sync off for everyone in the same section.
+`
+        },
+        {
             id: 'psocial-reviews',
             title: 'Ratings and Reviews',
             lede: 'Half stars on anything you play, and what you thought.',

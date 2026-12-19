@@ -1218,7 +1218,17 @@ Each profile keeps a watchlist of things to watch later, shared by all its scree
 
 - `GET /api/player/watchlist`: `{items: [{item_type, item_id, meta, added_at}]}`, newest first.
 - `PUT /api/player/watchlist` with `{item_type, item_id, meta?}`: adds it, or keeps its place and refreshes `meta` if it's already there. `item_type` is `movie` or `show` (by library id) or `youtube` (by video id). `meta` takes `title`, `subtitle`, `artwork`, `backdrop` and `href`, mostly for YouTube; links from SoulSync's image cache aren't kept, since they expire.
-- `DELETE /api/player/watchlist?item_type=&item_id=`: takes it off.
+- `DELETE /api/player/watchlist?item_type=&item_id=`: takes it off. Taking off a library id also takes off the same title saved by its TMDB id.
+- A movie or show you don't own is saved by its TMDB id: `item_id` `"tmdb:<id>"`, with `meta` for its title, year (`subtitle`), poster (`artwork`) and `href`. Nothing is requested or downloaded. Once the library has it, `GET` returns it under its library id; every movie or show row saved by TMDB id carries `tmdb_id`.
+
+Watchlist sync with each profile's own Plex watchlist or Jellyfin / Emby favorites (#2845). Everything is per profile; a device uses the playback token.
+
+- `GET /api/player/watchlist/sync`: `{enabled, is_admin, services: [{service: plex|jellyfin, available, connected, account, direction: import|export|both, auto, last_run, last_ok, last_error, counts, synced_once, holds, can_use_server_account?, uses_server_account?, user_set?}]}`.
+- `PUT /api/player/watchlist/sync/enabled` `{enabled}`: admins only, turns the feature on or off for everyone (`player.watchlist_sync_enabled`).
+- `POST /api/player/watchlist/sync/plex/pin`: `{pin_id, url}`, open `url` to approve SoulSync on Plex. Then poll `POST /api/player/watchlist/sync/plex/pin/<pin_id>` until `{connected: true}`. A pin only answers the profile that started it; the account token is kept encrypted.
+- `POST /api/player/watchlist/sync/<service>/connect`: `jellyfin` links the Jellyfin / Emby user the profile is set to; `plex` (admins) uses the server's own Plex account.
+- `PUT /api/player/watchlist/sync/<service>` `{direction?, auto?}`. `DELETE` forgets the link and its token; the watchlist itself stays.
+- `POST /api/player/watchlist/sync/<service>/run` `{preview?, force?}`: `preview` returns `{to_watchlist, off_watchlist, to_service, off_service, warnings, first_sync}` and changes nothing; otherwise `{status, counts, warnings, errors}`. Removals from a list that emptied at once are held (`counts.held`) until `force`. `409` with `code: busy` while one runs; `403` with `code: watchlist_sync_off` when the admin turned it off.
 
 A watchlist holds up to 1000 titles. Draw only what your catalog has: a title that left the library, or one over a kids profile's rating cap, stays on the list but isn't shown. The home layout's `watchlist` row is this list.
 
