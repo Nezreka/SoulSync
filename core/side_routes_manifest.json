@@ -2713,6 +2713,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_session_return_control",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/sessions/<session_id>/return-control",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_session_save_state",
    "marks": {
     "_soulsync_access": [
@@ -2773,6 +2789,22 @@
     "POST"
    ],
    "rule": "/api/games/sessions/<session_id>/watch/leave",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_session_watch_rtc",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/sessions/<session_id>/watch/rtc",
    "strict_slashes": true
   },
   {
