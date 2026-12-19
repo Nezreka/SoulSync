@@ -40,9 +40,9 @@ import {
   syncGamesDat,
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
-import { ImportMatch } from './import-match';
 import { CollectionSetup } from './collection-setup';
 import styles from './games-import.module.css';
+import { ImportMatch } from './import-match';
 import { IndexJobPanel } from './index-job-panel';
 import { useActiveGamesJobs } from './use-games-jobs';
 

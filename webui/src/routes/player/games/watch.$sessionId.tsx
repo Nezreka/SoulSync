@@ -11,7 +11,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { GameStream } from '@/routes/games/-ui/game-stream';
 import {
   takeGameControl,
   fetchGameChat,
@@ -21,6 +20,7 @@ import {
   postGameChat,
 } from '@/routes/games/-games.api';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
+import { GameStream } from '@/routes/games/-ui/game-stream';
 
 import { profilesQuery } from '../-player.api';
 import { ControllerModal } from '../-ui/controller-modal';
