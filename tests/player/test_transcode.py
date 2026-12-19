@@ -507,6 +507,89 @@ def test_interlaced_video_is_deinterlaced_not_copied():
     assert small.deinterlace and small.reasons == ["H264 video to H.264 at 720p"]
 
 
+def test_a_converting_plan_with_interlaced_facts_deinterlaces():
+    # a broadcast mpeg-2 picture converts whatever the client is: with its
+    # facts in hand the plan deinterlaces, and the picture's pixel format
+    # rides along for the decode checks
+    p = T.plan("mpeg2video", "mp2", codec_facts={"interlaced": True, "pix_fmt": "yuv420p",
+                                                 "bit_depth": 8, "codec": "mpeg2video"})
+    assert p.copy_video is False and p.deinterlace is True
+    assert p.src_pix_fmt == "yuv420p"
+    cpu = ("libx264", "CPU", [], "")
+    assert "bwdif" in " ".join(T.command("ffmpeg", "x.mpg", p, 0, cpu))
+
+
+# ── §7: a file's facts reach every plan; a relay's gate is unchanged ────
+
+def _facts_probe(**video):
+    """a parsed probe whose picture is an interlaced broadcast stream"""
+    from core.player import tracks as K
+    st = {"codec_type": "video", "codec_name": "mpeg2video", "field_order": "tt",
+          "pix_fmt": "yuv420p", "bits_per_raw_sample": "8", "width": 1920, "height": 1080}
+    st.update(video)
+    return K.parse_probe({"streams": [st, {"codec_type": "audio", "codec_name": "mp2"}],
+                          "format": {"format_name": "mpegts", "bit_rate": "8000000"}})
+
+
+def _plan_with_facts(monkeypatch, source, facts, burn=None, subs=None):
+    """_plan_for with the source's probe already read, and a count of how
+    often the facts were fetched: (the plan, the count)"""
+    import api.player_tracks as PT
+    import api.player_stream as PS
+    from core.player import tracks as K
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
+    monkeypatch.setattr(PT, "source_tracks",
+                        lambda s: ({"audio": [{"codec": "mp2"}], "subtitles": subs or [],
+                                    "chapters": []}, "/x", "ffmpeg", "k"))
+    monkeypatch.setattr(K, "cached", lambda key: facts)
+    fetched = []
+    real = PS._video_facts
+    monkeypatch.setattr(PS, "_video_facts", lambda s: fetched.append(1) or real(s))
+    return PS._plan_for(source, "original", 0, burn), len(fetched)
+
+
+def _file_source(codec="mpeg2video"):
+    return Source("file", "video/mp2t", path="/x.mpg", duration=120.0, extra={},
+                  private={"video_codec": codec, "audio_codec": "mp2", "height": 1080})
+
+
+def _relay_source(codec="mpeg2video"):
+    return Source("relay", "video/mp2t", url="http://server/x.mpg", duration=120.0, extra={},
+                  private={"video_codec": codec, "audio_codec": "mp2", "height": 1080})
+
+
+def test_a_file_that_always_converts_still_gets_its_facts(monkeypatch):
+    # mpeg-2 is never a copy candidate, so the old gate never fetched its
+    # facts and its plans never deinterlaced. a file's facts are now
+    # fetched for every plan, and the pixel format rides along
+    p, fetched = _plan_with_facts(monkeypatch, _file_source(), _facts_probe())
+    assert fetched == 1
+    assert p.deinterlace is True and p.copy_video is False
+    assert p.src_pix_fmt == "yuv420p"
+
+
+def test_a_burned_in_file_gets_its_facts_too(monkeypatch):
+    # a burn closed the old gate as well, so burn + interlaced lost the
+    # deinterlacing. the burn names an embedded picture subtitle, so it
+    # is kept — and the plan deinterlaces under it
+    subs = [{"external": False, "kind": "image", "codec": "hdmv_pgs_subtitle"}]
+    p, fetched = _plan_with_facts(monkeypatch, _file_source("h264"),
+                                  _facts_probe(codec_name="h264"), burn=0, subs=subs)
+    assert fetched == 1 and p.burn == 0
+    assert p.deinterlace is True
+
+
+def test_a_relayed_source_keeps_the_old_gate(monkeypatch):
+    # a relayed picture is planned exactly as before: no facts fetched
+    # for a plan that wouldn't have probed today (the media server's url
+    # is never probed fresh for it), and a copy candidate's still fetched
+    p, fetched = _plan_with_facts(monkeypatch, _relay_source(), _facts_probe())
+    assert fetched == 0 and p.deinterlace is False
+    p, fetched = _plan_with_facts(monkeypatch, _relay_source("h264"),
+                                  _facts_probe(codec_name="h264"))
+    assert fetched == 1 and p.deinterlace is True
+
+
 def test_build_keeps_a_cpu_twin_only_for_gpu_jobs():
     from core.player import hwaccel
     hevc = T.plan("hevc", "aac", quality="720p")

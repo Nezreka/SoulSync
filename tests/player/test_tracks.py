@@ -155,3 +155,18 @@ def test_the_probe_says_when_the_picture_is_interlaced():
     assert video("bb")["interlaced"] is True
     assert "interlaced" not in video("progressive")
     assert "interlaced" not in video(None)
+
+
+def test_the_probe_keeps_the_pixel_format():
+    # the plan reads the picture's pixel format out of the probed facts —
+    # the 10-bit and 4:2:2 calls hang on it (transcode._too_deep,
+    # hwaccel.can_decode) — so the parsed video entry keeps what the
+    # probe asked for, and says None when the header didn't
+    def video(fmt):
+        st = {"codec_type": "video", "codec_name": "h264", "bits_per_raw_sample": "10"}
+        if fmt is not None:
+            st["pix_fmt"] = fmt
+        return K.parse_probe({"streams": [st]})["video"][0]
+    assert video("yuv420p10le")["pix_fmt"] == "yuv420p10le"
+    assert video("yuv422p")["pix_fmt"] == "yuv422p"
+    assert video(None)["pix_fmt"] is None

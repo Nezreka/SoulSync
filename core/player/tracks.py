@@ -83,7 +83,8 @@ def parse_probe(data: Dict[str, Any]) -> Dict[str, Any]:
             video.append({"codec": codec, "profile": st.get("profile") or None,
                           "width": _num(st.get("width")), "height": _num(st.get("height")),
                           "fps": _fps(st.get("avg_frame_rate") or st.get("r_frame_rate")),
-                          "bit_depth": _bit_depth(st), "transfer": st.get("color_transfer") or None,
+                          "bit_depth": _bit_depth(st), "pix_fmt": st.get("pix_fmt") or None,
+                          "transfer": st.get("color_transfer") or None,
                           "bitrate": _num(st.get("bit_rate")),
                           # broadcast recordings (1080i hdtv): copied into the
                           # converter's mp4 they stutter on a tv, so they're

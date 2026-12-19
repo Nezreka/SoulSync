@@ -89,8 +89,9 @@ def _transcode_url(item_type: str, item_id: str, part, quality: str) -> str:
 
 
 def _video_facts(source) -> dict:
-    """the picture's codec, bit depth, profile, bitrate and interlacing, from the file's
-    header (probed once, shared with the tracks route). {} when unknown"""
+    """the picture's codec, bit depth, profile, pixel format, bitrate and
+    interlacing, from the file's header (probed once, shared with the
+    tracks route). {} when unknown"""
     try:
         from api.player_tracks import source_tracks
         from core.player import tracks as K
@@ -102,7 +103,7 @@ def _video_facts(source) -> dict:
     if not full:
         return {}
     video = (full.get("video") or [{}])[0]
-    out = {k: video.get(k) for k in ("codec", "bit_depth", "profile")}
+    out = {k: video.get(k) for k in ("codec", "bit_depth", "profile", "pix_fmt")}
     if video.get("interlaced"):
         out["interlaced"] = True
     fmt = full.get("format") or {}
@@ -299,7 +300,15 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
                 burn_dropped = True
     vcodec = info.get("video_codec")
     copy_candidate = (_norm(vcodec) in copyable[0]) if copyable else stream_verdicts(vcodec, None)["video"] == "yes"
-    facts = _video_facts(source) if copy_candidate and burn is None else {}
+    # a file on this box: its facts are fetched for every plan, copied or
+    # converted, burned or not — a plan that never sees them never
+    # deinterlaces and books a 10-bit picture as 8. a relayed source keeps
+    # the old gate, so no plan probes the media server's url fresh when
+    # it wouldn't have today
+    if source.mode == "file":
+        facts = _video_facts(source)
+    else:
+        facts = _video_facts(source) if copy_candidate and burn is None else {}
     # HEVC out: the device asked for it (through playable) and plays it,
     # and this server's encoder makes it. 4K unless this kind of 4K source
     # was too slow to convert here lately (core/player/pace)

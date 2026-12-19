@@ -74,6 +74,8 @@ def clips(tmp_path_factory):
         "gop10": _make(d / "gop10.mkv", "testsrc2=size=640x360:rate=24:duration=40", "-c:v", "libx264",
                        "-preset", "ultrafast", "-g", "240", "-keyint_min", "240", "-sc_threshold", "0",
                        "-c:a", "ac3"),
+        "mpeg2i": _make(d / "mpeg2i.mkv", "testsrc2=size=720x480:rate=25:duration=3", "-c:v", "mpeg2video",
+                        "-flags", "+ildct+ilme", "-top", "1", "-c:a", "mp2"),
     }
 
 
@@ -101,6 +103,27 @@ def test_hevc_10_bit_becomes_8_bit_h264_at_720p(clips, tmp_path):
     assert _run(_to_file(T.command(FFMPEG, clips["hevc10"], p, 0, hwaccel.CPU), out)).returncode == 0
     v = _video(_probe(out))
     assert (v["codec_name"], v["pix_fmt"], int(v["height"])) == ("h264", "yuv420p", 720)
+
+
+def test_an_interlaced_broadcast_rip_is_deinterlaced_end_to_end(clips, tmp_path):
+    """§7: an mpeg-2 broadcast recording always converts, so the old facts
+    gate never fetched its facts and it was encoded with the fields woven
+    in. planned through _plan_for on the real file, it deinterlaces, and
+    what comes out is progressive"""
+    import api.player_stream as PS
+    from core.player.playable import Source
+    src = Source("file", "video/x-matroska", path=clips["mpeg2i"], duration=3.0,
+                 extra={}, private={"video_codec": "mpeg2video", "audio_codec": "mp2", "height": 480})
+    p = PS._plan_for(src, "original")
+    assert p.deinterlace is True and p.copy_video is False
+    assert p.src_pix_fmt == "yuv420p"
+    cmd = T.command(FFMPEG, clips["mpeg2i"], p, 0, hwaccel.CPU)
+    assert "bwdif" in " ".join(cmd)
+    out = tmp_path / "o.mp4"
+    assert _run(_to_file(cmd, out)).returncode == 0
+    info = _run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,field_order",
+                 "-of", "json", str(out)]).stdout
+    assert _video(json.loads(info)).get("field_order") not in ("tt", "bb", "tb", "bt")
 
 
 def test_hi10p_is_seen_and_converted(clips, tmp_path):
