@@ -233,6 +233,16 @@ export function fetchGameCompanyDetail(
   );
 }
 
+export function importReviewedGame(
+  folder: string,
+  system: string,
+  selection: { relative_path: string; sha1: string; game_id: number },
+) {
+  return readJson<{ name: string; moved: boolean; unchecked: boolean }>(
+    apiClient.post('games/import', { json: { folder, system, selection }, timeout: 900_000 }),
+  );
+}
+
 export async function importGamesFolder(
   folder: string,
   system?: string,
@@ -240,7 +250,7 @@ export async function importGamesFolder(
   return readJson<GamesImportReport>(
     apiClient.post('games/import', {
       json: { folder, ...(system ? { system } : {}) },
-      timeout: 120_000,
+      timeout: 900_000,
     }),
   );
 }

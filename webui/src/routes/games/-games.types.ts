@@ -774,6 +774,8 @@ export interface GamesChatMessage {
 }
 
 export interface GamesImportReport {
+  moved?: number;
+  warnings?: string[];
   system: string;
   library_folder: string;
   imported: Array<{ source: string; filed_as: string }>;
@@ -864,6 +866,9 @@ export interface GamesFileSearchResponse {
 }
 
 export interface GamesImportScanItem {
+  system?: string | null;
+  relative_path?: string;
+  compatible_systems?: string[];
   filename: string;
   entry: string;
   status:

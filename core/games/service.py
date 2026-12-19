@@ -2634,15 +2634,21 @@ class GamesLibrary:
         library_root = self.settings.library_folder
         if not library_root:
             raise ValueError("no games library folder is configured")
-        source = Path(source_folder)
+        source = Path(source_folder).resolve()
         if not source.is_dir():
             raise ValueError(f"import folder is not a directory: {source_folder}")
         from core.games.systems import get_system_spec
 
         spec = get_system_spec(system)
         canonical_system = spec.code if spec is not None else system
-        self.ensure_system_dat(canonical_system)
-        report = import_folder(self.db, source, library_root, canonical_system, exclusions=self.settings.scan_exclusions)
+        if canonical_system != "auto":
+            self.ensure_system_dat(canonical_system)
+        inbox = self.settings.import_folder
+        move = bool(inbox and source == Path(inbox).resolve())
+        if move and Path(library_root).resolve().is_relative_to(source):
+            raise ValueError("Choose separate library and import folders.")
+        report = import_folder(self.db, source, library_root, canonical_system,
+                               exclusions=self.settings.scan_exclusions, move=move)
 
         def skipped_entry(result: ScanResult) -> dict:
             return {
@@ -2658,6 +2664,8 @@ class GamesLibrary:
             "imported": [
                 {"source": str(src), "filed_as": str(dest)} for src, dest in report.imported
             ],
+            "moved": len(report.moved),
+            "warnings": report.warnings,
             "already_present": [str(dest) for dest in report.already_present],
             "skipped": [skipped_entry(result) for result in report.skipped],
             "failed": [
@@ -2685,7 +2693,7 @@ class GamesLibrary:
         Hashes every ROM/zip entry in ``source_folder`` against ``system``'s
         DAT catalog without copying, moving, or writing a single file.
         """
-        source = Path(source_folder)
+        source = Path(source_folder).resolve()
         if not source.is_dir():
             raise ValueError(f"import folder is not a directory: {source_folder}")
         from core.games.systems import get_system_spec
@@ -2694,7 +2702,8 @@ class GamesLibrary:
         canonical_system = spec.code if spec is not None else system
         if phase is not None:
             phase("Preparing the catalog")
-        self.ensure_system_dat(canonical_system)
+        if canonical_system != "auto":
+            self.ensure_system_dat(canonical_system)
         if phase is not None:
             phase("Hashing and matching")
         results = scan_folder(
@@ -2717,6 +2726,8 @@ class GamesLibrary:
             "trained": 0,
             "unknown": 0,
         }
+        from core.games.import_review import review
+
         for res in results:
             already_owned = False
             if res.status == "verified" and res.rom_id is not None:
@@ -2725,6 +2736,7 @@ class GamesLibrary:
             if effective_status in counts:
                 counts[effective_status] += 1
             items.append({
+                "system": res.system or (system if system != "auto" else None),
                 "filename": res.path.name,
                 "entry": res.entry_name,
                 "status": effective_status,
@@ -2739,6 +2751,7 @@ class GamesLibrary:
                 "size": res.hashes.size if res.hashes else None,
                 "sha1": res.hashes.sha1 if res.hashes else None,
                 "crc32": res.hashes.crc32 if res.hashes else None,
+                **(review(self.db, source, res) if res.status not in ("verified", "addon") else {}),
             })
         return {
             "system": system,

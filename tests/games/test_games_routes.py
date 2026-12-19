@@ -450,6 +450,25 @@ def test_import_scan_preview_is_read_only_and_requires_system(client, tmp_path) 
     assert rom_path.exists()
 
 
+def test_reviewed_import_requires_the_scanned_file(client, tmp_path):
+    c, lib = client
+    root = tmp_path / "inbox"
+    root.mkdir()
+    path = root / "mystery.sfc"
+    path.write_bytes(b"unverified")
+    lib.settings.update({"library_folder": str(tmp_path / "games"), "import_folder": str(root)})
+    body = {"folder": str(root), "system": "auto"}
+    item, = c.post("/api/games/import/scan", json=body).get_json()["items"]
+    selection = {"relative_path": item["relative_path"], "sha1": item["sha1"],
+                 "game_id": lib.search_catalog("Alpha")[0]["id"]}
+    assert c.post("/api/games/import", json={**body, "selection": {}}).status_code == 400
+    assert path.exists()
+    response = c.post("/api/games/import", json={**body, "selection": selection})
+    assert response.status_code == 200
+    assert response.get_json()["unchecked"] and response.get_json()["moved"]
+    assert not path.exists()
+
+
 def test_import_unverified_list_and_delete(client, tmp_path) -> None:
     c, lib = client
     game_id = lib.search_catalog("Alpha")[0]["id"]

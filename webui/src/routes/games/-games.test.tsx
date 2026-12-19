@@ -211,7 +211,7 @@ describe('games routes', () => {
     });
   });
 
-  it('the dedicated import page names a system outright — no auto-detect — defaulting to SNES', async () => {
+  it('the import page defaults to matching across installed systems', async () => {
     mockReadyApis();
     const importSpy = vi.spyOn(gamesApi, 'importGamesFolder').mockResolvedValue({
       system: 'snes',
@@ -235,20 +235,85 @@ describe('games routes', () => {
     expect(screen.queryByLabelText('System')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Organize new games into my library/ }));
     const select = screen.getByLabelText('System') as HTMLSelectElement;
-    // M3: the old "Auto-detect system" option promised detection that
-    // does not exist; the picker names the system, starting at SNES.
-    expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+    expect(Array.from(select.options).map((option) => option.textContent)).toContain(
       'Auto-detect system',
     );
-    expect(select.value).toBe('snes');
+    expect(select.value).toBe('auto');
 
     fireEvent.change(screen.getByPlaceholderText('/path/to/roms'), {
       target: { value: '/roms-loose' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => {
-      expect(importSpy).toHaveBeenCalledWith('/roms-loose', 'snes');
+      expect(importSpy).toHaveBeenCalledWith('/roms-loose', 'auto');
     });
+  });
+
+  it('shows the detected console and only imports a suggested copy after approval', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGamesJobs').mockResolvedValue({ jobs: [] });
+    vi.spyOn(gamesApi, 'fetchGamesUnverifiedFiles').mockResolvedValue({ items: [], count: 0 });
+    vi.spyOn(gamesApi, 'scanGamesImportFolder').mockResolvedValue({
+      system: 'auto',
+      library_folder_configured: true,
+      counts: {
+        total: 1,
+        verified: 0,
+        already_owned: 0,
+        unknown: 1,
+        hack: 0,
+        translation: 0,
+        trained: 0,
+        bad_dump: 0,
+      },
+      items: [
+        {
+          status: 'unknown',
+          raw_status: 'unknown',
+          game_id: 19,
+          game_name: 'Fable',
+          filename: 'Fable.iso',
+          entry: 'Fable.iso',
+          relative_path: 'incoming/Fable.iso',
+          sha1: 'a'.repeat(40),
+          crc32: null,
+          size: 123,
+          reason: 'Likely match.',
+          header_stripped: false,
+          system: 'xbox',
+          compatible_systems: ['xbox'],
+          rom_name: null,
+          region: null,
+          revision: null,
+        },
+      ],
+    });
+    const accept = vi.spyOn(gamesApi, 'importReviewedGame').mockResolvedValue({
+      name: 'Fable',
+      moved: false,
+      unchecked: true,
+    });
+    window.localStorage.setItem('games.import.mode', 'organize');
+    renderGamesRoute(['/games/import']);
+    fireEvent.change(await screen.findByPlaceholderText('/path/to/roms'), {
+      target: { value: '/incoming' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview scan' }));
+    expect(await screen.findByText('Fable')).toBeInTheDocument();
+    expect(screen.getByText('Microsoft Xbox')).toBeInTheDocument();
+    expect(accept).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Change match' }));
+    expect(screen.getByLabelText('Match console')).toHaveValue('xbox');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import as unverified' }));
+    await waitFor(() =>
+      expect(accept).toHaveBeenCalledWith('/incoming', 'auto', {
+        relative_path: 'incoming/Fable.iso',
+        sha1: 'a'.repeat(40),
+        game_id: 19,
+      }),
+    );
+    window.localStorage.removeItem('games.import.mode');
   });
 
   it('saves a credential exactly as typed — whitespace and all', async () => {

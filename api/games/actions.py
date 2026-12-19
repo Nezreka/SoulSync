@@ -8,8 +8,8 @@ These mutate the library or spend the user's metadata-service quota,
 so they are admin-only, the posture the other sides use for management
 surfaces (api/video's access table; core.profile_context.admin_only).
 
-Import names its system outright: there is no auto-detection (a scan
-matches against ONE system's DAT), so a missing/empty system is a 400
+Import accepts a specific system or auto for all installed catalogs.
+A missing/empty system is a 400
 asking for one — never a silent default to some system the user did
 not pick. Bodies must be JSON objects when present; anything else is
 a 400, not a 500 from a .get() on a list.
@@ -107,7 +107,17 @@ def register_routes(bp):
                 "error": "a system is required — pick the system these roms belong to"
             }), 400
         try:
-            report = library.run_import(folder, system)
+            from core.games.scan_jobs import invalidate_previews
+
+            if "selection" in body:
+                from core.games.import_review import accept
+
+                if not isinstance(body["selection"], dict) or not library.settings.library_folder:
+                    raise ValueError("Choose a file, game and library folder.")
+                report = accept(library, folder, system, body["selection"])
+            else:
+                report = library.run_import(folder, system)
+            invalidate_previews(folder)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         except Exception:
