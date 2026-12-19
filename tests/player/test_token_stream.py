@@ -546,6 +546,105 @@ def test_no_known_length_means_no_playlist(route, monkeypatch):
     assert client.get(_hls_url(client)).status_code == 404
 
 
+# ── the cast HLS (chromecast): a session is per part ────────────────────
+
+def _cast_hls(monkeypatch, state):
+    """ffmpeg here and the cast segment session faked, for the cast
+    routes: what each segment was asked for (key, index) is recorded"""
+    from core.player import hls_cast as H
+    from core.player import transcode as T
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", "CPU", [], ""))
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: False)
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("hevc", "ac3", 120.0))
+    segs = []
+
+    def fake_segment(session_key, seg_idx, ffmpeg, source_origin, plan, enc=None, can_tonemap=False):
+        segs.append((session_key, seg_idx))
+        return b"TS%d" % seg_idx
+    monkeypatch.setattr(H, "get_segment_bytes", fake_segment)
+    return segs
+
+
+def _cast_token(client, part=None):
+    from urllib.parse import parse_qs, urlsplit
+    q = f"?part={part}" if part is not None else ""
+    body = client.get(f"/api/player/playable/movie/5{q}").get_json()
+    assert body["success"], body
+    return parse_qs(urlsplit(body["stream_url"]).query)["ct"][0]
+
+
+def test_two_parts_of_one_item_get_different_cast_sessions(route, monkeypatch):
+    """the cast token is minted per part, and part 2 resolved under its
+    own token: without the part in the session key it was served part 1's
+    segments from part 1's session"""
+    client, state, _ = route
+    segs = _cast_hls(monkeypatch, state)
+    t1, t2 = _cast_token(client, part=1), _cast_token(client, part=2)
+    r = client.get(f"/api/player/cast-hls/movie/5/seg/0.ts?ct={t1}")
+    assert r.status_code == 200 and r.get_data() == b"TS0"
+    r = client.get(f"/api/player/cast-hls/movie/5/seg/0.ts?ct={t2}")
+    assert r.status_code == 200 and r.get_data() == b"TS0"
+    assert segs[0][0] == "cast-hls:1:movie:5:1"
+    assert segs[1][0] == "cast-hls:1:movie:5:2"
+    assert segs[0][0] != segs[1][0]
+    # the same part again is the same session
+    client.get(f"/api/player/cast-hls/movie/5/seg/1.ts?ct={t1}")
+    assert segs[2] == (segs[0][0], 1)
+
+
+# ── a burn the converter can't draw is dropped, never fatal ─────────────
+
+def _plan_with_subs(monkeypatch, subs, burn):
+    """_plan_for for an hevc file whose subtitle list is subs, asked to
+    burn subs[burn]"""
+    import api.player_tracks as PT
+    from core.player import transcode as T
+    from core.player.playable import Source
+    src = Source("file", "video/mp4", path="/x.mkv", duration=120.0,
+                 verdict={"verdict": "no"}, extra={},
+                 private={"video_codec": "hevc", "audio_codec": "aac", "height": 1080})
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
+    monkeypatch.setattr(PT, "source_tracks",
+                        lambda source: ({"audio": [{"codec": "aac"}], "subtitles": subs,
+                                         "chapters": []}, "/x.mkv", "ffmpeg", ("file", "/x.mkv")))
+    return PS._plan_for(src, "original", 0, burn)
+
+
+def test_a_burn_naming_a_text_subtitle_is_dropped_and_said_so(monkeypatch):
+    p = _plan_with_subs(monkeypatch,
+                        [{"external": False, "kind": "text", "codec": "subrip"}], 0)
+    assert p.burn is None
+    assert "subtitle burn ignored: not an embedded picture subtitle" in p.reasons
+    assert "subtitle burn ignored: not an embedded picture subtitle" in p.public()["reasons"]
+
+
+def test_a_burn_counted_with_the_sidecars_is_dropped(monkeypatch):
+    """the sidecar's place in the longer list names nothing in the file:
+    ffmpeg would be handed a subtitle stream that isn't there"""
+    subs = [{"external": False, "kind": "text", "codec": "subrip"},
+            {"external": True, "kind": "text", "codec": "srt", "path": "/x.en.srt"}]
+    p = _plan_with_subs(monkeypatch, subs, 1)
+    assert p.burn is None
+    assert "subtitle burn ignored: not an embedded picture subtitle" in p.reasons
+
+
+def test_a_burn_past_the_end_is_dropped(monkeypatch):
+    p = _plan_with_subs(monkeypatch,
+                        [{"external": False, "kind": "image", "codec": "hdmv_pgs_subtitle"}], 3)
+    assert p.burn is None
+    assert "subtitle burn ignored: not an embedded picture subtitle" in p.reasons
+
+
+def test_a_burn_naming_an_embedded_picture_subtitle_is_kept(monkeypatch):
+    p = _plan_with_subs(monkeypatch,
+                        [{"external": False, "kind": "text", "codec": "subrip"},
+                         {"external": False, "kind": "image", "codec": "hdmv_pgs_subtitle"}], 1)
+    assert p.burn == 1
+    assert p.copy_video is False  # a burn always converts
+    assert not any("burn ignored" in r for r in p.reasons)
+
+
 def test_the_hls_routes_only_convert_video(route, monkeypatch):
     client, state, _ = route
     _hls(monkeypatch, state)
