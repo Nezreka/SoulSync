@@ -51,7 +51,7 @@
   min-width: 0;
 }
 .content option {
-  background: var(--bg-1);
+  background: var(--bg-raised);
 }
 .content button,
 .close,
