@@ -351,3 +351,73 @@ def test_av1_is_converted_for_hls_even_when_the_device_decodes_it(monkeypatch, t
     cmd = seen["cmd"]
     assert "copy" not in cmd[cmd.index("-c:v") + 1]
     assert cmd[cmd.index("-c:a") + 1] == "aac"
+
+
+# ── the cast probe: what's learned is kept, a failure isn't ─────────────
+
+def _cast_source(path, duration=None):
+    from types import SimpleNamespace
+    return SimpleNamespace(mode="file", path=str(path), duration=duration,
+                           private={}, verdict={}, extra={})
+
+
+def _probe_setup(monkeypatch, tmp_path, answer):
+    """_probe_cast_media with ffprobe's answer scripted: answer() is the
+    JSON text, or raises. returns the list of probe calls made"""
+    import subprocess
+
+    import api.player_stream as PS
+    monkeypatch.setattr(PS, "_CAST_PROBE_CACHE", {})
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    calls = []
+
+    def fake_check_output(*a, **k):
+        calls.append(1)
+        return answer()
+    monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+    media = tmp_path / "m.mkv"
+    media.write_bytes(b"x" * 64)
+    return PS, _cast_source(media), calls
+
+
+def test_a_failed_cast_probe_is_not_kept(monkeypatch, tmp_path):
+    """one transient ffprobe hiccup must not fix a title's cast plan to
+    the fallback until the server restarts: a failed probe is asked again"""
+    import subprocess
+
+    def timed_out():
+        raise subprocess.TimeoutExpired("ffprobe", 8)
+    PS, src, calls = _probe_setup(monkeypatch, tmp_path, timed_out)
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert len(calls) == 2
+    assert PS._CAST_PROBE_CACHE == {}
+
+
+def test_a_cast_probe_that_learned_nothing_is_not_kept(monkeypatch, tmp_path):
+    PS, src, calls = _probe_setup(monkeypatch, tmp_path,
+                                  lambda: '{"streams": [], "format": {}}')
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert len(calls) == 2
+    assert PS._CAST_PROBE_CACHE == {}
+
+
+def test_a_learned_cast_probe_is_kept_until_the_file_changes(monkeypatch, tmp_path):
+    import os
+    PS, src, calls = _probe_setup(
+        monkeypatch, tmp_path,
+        lambda: '{"streams": [{"codec_type": "video", "codec_name": "hevc"},'
+                ' {"codec_type": "audio", "codec_name": "ac3"}],'
+                ' "format": {"duration": "95.5"}}')
+    assert PS._probe_cast_media(src) == ("hevc", "ac3", 95.5)
+    assert PS._probe_cast_media(src) == ("hevc", "ac3", 95.5)
+    assert len(calls) == 1  # the second answer came from the cache
+    # the file replaced at the same path (a better rip): probed again,
+    # because the cache is keyed on the file as it is now
+    path = Path(src.path)
+    path.write_bytes(b"y" * 128)
+    st = path.stat()
+    os.utime(path, (st.st_atime, st.st_mtime + 5))
+    assert PS._probe_cast_media(src) == ("hevc", "ac3", 95.5)
+    assert len(calls) == 2
