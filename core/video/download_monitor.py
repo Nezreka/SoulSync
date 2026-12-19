@@ -349,18 +349,27 @@ _TEMP_MAX_AGE = 3600  # only reap temps older than an hour (a live transfer is n
 _TEMP_SWEEP_EVERY = 3600   # the stale-temp sweep runs hourly, not only at start
 
 
-def _tidy_temps(db_provider, last_sweep: float) -> None:
+def _sweep_clock() -> float:
+    """the temp sweep's cadence clock (housekeeping only, never a stall decision)"""
+    return time.monotonic()
+
+
+def _tidy_temps(db_provider, last_sweep: float) -> float:
     """each pass: delete the temps a failed import couldn't (still open then);
-    hourly: sweep the library folders for older litter. never raises"""
+    hourly: sweep the library folders for older litter. never raises. returns
+    when the last sweep ran (the loop keeps it; the cadence lives here, so the
+    monitor loop itself never reads a process clock)"""
+    due = _sweep_clock() - last_sweep >= _TEMP_SWEEP_EVERY
     try:
         from core.video.importer import retry_stuck_temps
         retry_stuck_temps()
-        if time.monotonic() - last_sweep >= _TEMP_SWEEP_EVERY:
+        if due:
             db = db_provider()
             if db is not None:
                 _sweep_import_temps(db)
     except Exception:   # noqa: BLE001 - tidying never stops the monitor
         logger.debug("video import temp tidy failed", exc_info=True)
+    return _sweep_clock() if due else last_sweep
 
 
 def _sweep_import_temps(db) -> int:
@@ -3174,13 +3183,11 @@ def _run(db_provider, stop_event: threading.Event | None = None) -> None:
             requeue_runtime_rejects(db)
     except Exception:
         logger.exception("video runtime-reject requeue failed")
-    last_sweep = time.monotonic()
+    last_sweep = _sweep_clock()   # the startup sweep above counts
     while not stop_event.is_set():
         _wake_event.clear()
         worked = False
-        _tidy_temps(db_provider, last_sweep)
-        if time.monotonic() - last_sweep >= _TEMP_SWEEP_EVERY:
-            last_sweep = time.monotonic()
+        last_sweep = _tidy_temps(db_provider, last_sweep)
         try:
             db = db_provider()
             if db is not None:
