@@ -34,7 +34,7 @@ def test_the_state_says_whether_it_is_the_full_preparation(monkeypatch):
     def credits(database, config_manager=None, *, progress=None, **kw):
         seen.append(post_import.preparation_state()["full"])
 
-    def precache(database, config_manager, *, progress=None):
+    def precache(database, config_manager, *, progress=None, wait=None):
         seen.append(post_import.preparation_state()["full"])
         return {"artists": "ok"}
 

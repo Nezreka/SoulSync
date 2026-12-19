@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -178,11 +179,15 @@ def music_task_known(tasks: Iterable[Dict[str, Any]]) -> Dict[str, Dict[Any, Dic
 
 def compose_known(*, video_rows, music_tasks, audiobook_rows,
                   torrent_plugin, usenet_plugin,
-                  music_matches=lambda: []) -> Dict[str, Dict[Any, Dict[str, str]]]:
+                  music_matches=lambda: [], game_rows=lambda: []) -> Dict[str, Dict[Any, Dict[str, str]]]:
     """Every label, from getters. Best effort per source: one that fails never
     hides another's labels."""
     known: Dict[str, Dict[Any, Dict[str, str]]] = {"torrent": {}, "usenet": {}, "slskd": {}}
     parts = (
+        ("games", lambda: video_known(
+            {**row, "kind": "game", "title": row.get("game_name") or row.get("release_title")}
+            for row in game_rows()
+        )),
         ("video", lambda: video_known(video_rows())),
         ("music", lambda: music_task_known(music_tasks())),
         ("audiobook", lambda: audiobook_known(audiobook_rows())),
@@ -708,9 +713,37 @@ _MUSIC_WORDS = ("flac", "mp3", "320kbps", "320", "v0", "24bit", "16bit", "24-96"
                 "16-44", "alac", "lossless", "discography", "vinyl", "cdda")
 
 
+# words that say a whole SHOW, whatever else the name carries: the french
+# INTEGRALE, and 'complete series' in the languages packs are named in
+_SHOW_PACK_WORDS = re.compile(
+    r"(?<![a-z0-9])(?:l['’ ._-]?)?int[eé]grale(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:complete|compl[eè]te)[ ._-]+(?:series|seasons|serie)(?![a-z0-9])"
+    r"|(?<![a-z0-9])s[eé]rie[ ._-]+(?:compl[eèé]te|completa)(?![a-z0-9])"
+    r"|(?<![a-z0-9])komplette[ ._-]+serie(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:all[ ._-]+seasons|toutes[ ._-]+les[ ._-]+saisons)(?![a-z0-9])", re.I)
+# a bare 'complete' word with no year: 'Show.Complete.1080p.WEB'. never
+# 'Collection' alone, that is as often a set of films
+_BARE_COMPLETE = re.compile(r"(?<![a-z0-9])(?:complete|compl[eè]te|completa|komplett)(?![a-z0-9])", re.I)
+
+
+def _reads_as_show_pack(raw: str, parsed: Dict[str, Any]) -> bool:
+    """a whole-show pack, not a box set of films or a complete album: a
+    season range, INTEGRALE or 'complete series', or a bare complete word
+    after a title with no film year ('A.Complete.Unknown.2024' is a film,
+    'Das.Boot.1981.Komplett' too)"""
+    if not parsed.get("is_series_pack"):
+        return False
+    if parsed.get("season_end") is not None:
+        return True
+    if _SHOW_PACK_WORDS.search(raw):
+        return True
+    return bool(_BARE_COMPLETE.search(raw)) and not parsed.get("year")
+
+
 def suggest_from_name(name: str) -> Dict[str, Any]:
     """{kind, query, year, season, episode}: a guess the user corrects. kind is
-    None when nothing in the name says what it is."""
+    None when nothing in the name says what it is; 'series' is a whole-show
+    pack."""
     import re
     from core.video.release_parse import parse_release, search_title
 
@@ -721,13 +754,20 @@ def suggest_from_name(name: str) -> Dict[str, Any]:
     query = search_title(raw) or raw
     season, episode, year = parsed.get("season"), parsed.get("episode"), parsed.get("year")
 
-    if season is not None and episode is not None:
+    book = any(w in words or (" " in w and w in lowered) for w in _BOOK_WORDS)
+    music = any(w in words for w in _MUSIC_WORDS)
+    if not book and not music and _reads_as_show_pack(raw, parsed):
+        # the whole show (INTEGRALE, S01-S05, 'Complete Series'): every
+        # episode in it is matched from its file name. read as a movie
+        # before (#2755)
+        kind, season, episode = "series", None, None
+    elif season is not None and episode is not None:
         kind = "episode"
     elif season is not None:
         kind = "season"
-    elif any(w in words or (" " in w and w in lowered) for w in _BOOK_WORDS):
+    elif book:
         kind = "audiobook"
-    elif any(w in words for w in _MUSIC_WORDS):
+    elif music:
         kind = "album"
     elif parsed.get("resolution") or parsed.get("codec"):
         kind = "movie"

@@ -68,7 +68,10 @@ from core.audiobook_client import (
     AudiobookItem,
     dedupe_across_shelves,
     get_audiobook_client,
+    marketplace_language,
+    marketplaces_for_language,
 )
+from core.audiobook_language import language_facets, language_key, language_matches
 from core.audiobook_database import get_audiobook_db
 from utils.logging_config import get_logger
 from core.permissions import requires
@@ -173,6 +176,49 @@ def _profile() -> int:
     from .helpers import acting_profile_id
 
     return acting_profile_id(request)
+
+
+def _profile_names() -> Dict[int, str]:
+    """{profile id: name}, for the admin's everyone view"""
+    try:
+        from core.media_accounts import profile_names
+        return profile_names()[0]
+    except Exception:  # noqa: BLE001 - the books show without names then
+        logger.debug("profile names for the audiobook wishlist failed", exc_info=True)
+        return {}
+
+
+# what someone else's interest in a book is, in the order one wins over another
+_HOUSEHOLD_RANK = {"awaiting_selection": 0, "pending": 1, "grabbed": 2, "searching": 3, "wanted": 4,
+                   "failed": 5}
+
+
+def _household(db, me: int) -> Dict[str, Dict[str, Any]]:
+    """for an admin (#2636): the books another profile already asked for or
+    wants, so a book page says so instead of offering a second acquisition.
+    {asin: {state, profile_id, name}}. a book in the library is the library's"""
+    found: list = []
+    try:
+        from core.requests.media import open_book_requests
+        found += open_book_requests()
+    except Exception:  # noqa: BLE001 - the wishlists still say
+        logger.debug("open book requests unreadable", exc_info=True)
+    try:
+        found += [{"asin": r["asin"], "profile_id": int(r.get("profile_id") or 0), "status": r.get("status")}
+                  for r in db.get_wishlist(None) if r.get("status") in _HOUSEHOLD_RANK]
+    except Exception:  # noqa: BLE001
+        logger.debug("household wishlists unreadable", exc_info=True)
+    names = _profile_names()
+    out: Dict[str, Dict[str, Any]] = {}
+    for f in found:
+        if not f["asin"] or f["profile_id"] == int(me):
+            continue
+        rank = _HOUSEHOLD_RANK.get(str(f["status"]), 9)
+        have = out.get(f["asin"])
+        if have is None or rank < _HOUSEHOLD_RANK.get(have["state"], 9):
+            out[f["asin"]] = {"state": f["status"], "profile_id": f["profile_id"],
+                              "name": names.get(f["profile_id"], "")}
+    return out
 
 
 def _download_denied():
@@ -355,6 +401,14 @@ _HOME_WORKERS = 4
 _HOME_OVERFETCH = 3
 
 
+# A language-filtered search reads this many full catalogue pages per page of
+# results. A storefront returns its own language first and translations after,
+# so the books in another language sit deep in the list: one page of 50 can
+# hold none of them while the next three hold a dozen. Three is 150 results,
+# cached like every catalogue call, and no deeper than a person page reads.
+_LANGUAGE_SCAN_PAGES = 3
+
+
 def create_audiobooks_blueprint() -> Blueprint:
     bp = Blueprint("audiobooks_api", __name__, url_prefix="/api/audiobooks")
 
@@ -370,31 +424,83 @@ def create_audiobooks_blueprint() -> Blueprint:
         ``type`` picks the field: keywords, title, author or narrator. The
         response reports which source answered so the UI can avoid promising
         narrator data that an Apple-sourced result does not carry.
+
+        ``language`` (optional) keeps only books in that language, by each
+        book's own catalogue language. Any spelling works: "de", "deu",
+        "german", "Deutsch". A storefront mixes translations into its results,
+        so a filtered search reads a window of three full catalogue pages to
+        find enough of them. ``facets=1`` reads the same window without a
+        language, so the ``languages`` counts are the same whichever language
+        is chosen; the results are then the first ``limit`` of it.
         """
         query = (request.args.get("q") or "").strip()
+        language = language_key(request.args.get("language"))
         if not query:
-            return jsonify({"success": True, "query": "", "results": [], "source": "audible"})
+            return jsonify({"success": True, "query": "", "results": [], "source": "audible",
+                            "language": language, "languages": [],
+                            "complete": True, "has_more": False})
 
         search_type = (request.args.get("type") or "keywords").strip().lower()
         if search_type not in SEARCH_TYPES:
             search_type = "keywords"
 
         client = get_audiobook_client()
-        items, source = client.search_with_fallback(
-            query,
-            search_type=search_type,
-            limit=_limit(20),
-            marketplace=_marketplace(),
-            page=_page(),
-            sort=_sort(),
-        )
+        marketplace = _marketplace()
+        windowed = bool(language) or (request.args.get("facets") or "").strip().lower() in ("1", "true")
+        complete, has_more = True, None
+        if windowed:
+            window = client.search_window(
+                query,
+                search_type=search_type,
+                marketplace=marketplace,
+                first_page=(_page() - 1) * _LANGUAGE_SCAN_PAGES + 1,
+                pages=_LANGUAGE_SCAN_PAGES,
+                sort=_sort(),
+            )
+            pool, source = window.items, window.source
+            complete, has_more = window.complete, window.has_more
+        else:
+            pool, source = client.search_with_fallback(
+                query,
+                search_type=search_type,
+                limit=_limit(20),
+                marketplace=marketplace,
+                page=_page(),
+                sort=_sort(),
+            )
+        # Apple reports no language, so a filter there could only empty the
+        # page. Its results come back whole and the response says the filter
+        # did not apply.
+        applies = source == "audible"
+        if language and applies:
+            items = [item for item in pool if language_matches(item.language, language)]
+        elif windowed and not language:
+            items = pool[:_limit(20)]
+        else:
+            items = pool
+        results = _items(items)
+        for payload in results:
+            payload["language_key"] = language_key(payload.get("language"))
         return jsonify({
             "success": True,
             "query": query,
             "type": search_type,
             "page": _page(),
             "source": source,
-            "results": _items(items),
+            "results": results,
+            "language": language,
+            "language_applies": applies,
+            "languages": language_facets(
+                (item.language for item in pool) if applies else (), selected=language or None,
+            ),
+            # False when a catalogue page the window needed did not answer:
+            # an empty filtered page then means "could not read it all", not
+            # "nothing in this language"
+            "complete": complete,
+            "has_more": has_more,
+            "storefront": marketplace,
+            "storefront_language": language_key(marketplace_language(marketplace)),
+            "language_storefronts": marketplaces_for_language(language) if language else [],
         })
 
     # ------------------------------------------------------------------
@@ -646,11 +752,26 @@ def create_audiobooks_blueprint() -> Blueprint:
         a hundred round trips to answer what one already answers.
         """
         db = get_audiobook_db()
+        # an admin's view of every profile's books (#2640): who wants each, and
+        # the same actions on their behalf (?profile_id= on each call)
+        from .helpers import may_name_profile
+        can_all = bool(may_name_profile(request))
+        everyone = can_all and request.args.get("everyone") in ("1", "true", "yes")
+        whose = None if everyone else _profile()
+        items = db.get_wishlist(whose)
+        if everyone:
+            names = _profile_names()
+            for item in items:
+                item["profile_name"] = names.get(int(item.get("profile_id") or 0), "")
         payload = {
             "success": True,
-            "items": db.get_wishlist(_profile()),
-            "counts": db.wishlist_counts(_profile()),
+            "items": items,
+            "counts": db.wishlist_counts(whose),
+            "everyone": everyone,
+            "can_see_everyone": can_all,
         }
+        if can_all:
+            payload["household"] = _household(db, _profile())
         # books this profile asked an admin for (#2188), so they read Requested
         if _asks_first():
             from core.profile_context import get_current_profile_id

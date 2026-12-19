@@ -1,7 +1,7 @@
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openWishlistInspector } from '@/features/downloads/inspector-modal';
+import { openWrongSongSearch } from '@/routes/library/-ui/interactive-search-host';
 import { server } from '@/test/msw';
 
 import type { AdlDownload, AdlQuarantineEntry } from './-adl.types';
@@ -30,7 +30,7 @@ import {
   unverifiedWrongSong,
 } from './-adl.verif-actions';
 
-vi.mock('@/features/downloads/inspector-modal', () => ({ openWishlistInspector: vi.fn() }));
+vi.mock('@/routes/library/-ui/interactive-search-host', () => ({ openWrongSongSearch: vi.fn() }));
 
 let toasts: { message: string; type?: string }[] = [];
 let confirmCalls: Record<string, unknown>[] = [];
@@ -191,13 +191,25 @@ describe('nothing destructive happens without a confirmation', () => {
 // ── Single actions ────────────────────────────────────────────────────────
 
 describe('single unverified actions', () => {
-  it('fills the player before requesting playback', async () => {
+  it('fills the player before requesting playback and tags review plays so stats ignore them', async () => {
     ok('/api/verification/:id/play');
     await unverifiedPlay(dl(), '42');
     expect(window.setTrackInfo).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Xtal', artist: 'Aphex Twin', is_library: true }),
+      expect.objectContaining({
+        title: 'Xtal',
+        artist: 'Aphex Twin',
+        is_library: true,
+        play_context: { type: 'review' },
+      }),
     );
     expect(window.startAudioPlayback).toHaveBeenCalled();
+  });
+
+  it('omits review play_context when playing a normal verified download row', async () => {
+    ok('/api/verification/:id/play');
+    await unverifiedPlay(dl(), '42', { review: false });
+    const info = vi.mocked(window.setTrackInfo!).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(info.play_context).toBeUndefined();
   });
 
   it('hides the loader and says so when playback fails', async () => {
@@ -216,11 +228,14 @@ describe('single unverified actions', () => {
     );
   });
 
-  it('streams a comparison candidate and releases the busy flag', async () => {
+  it('streams a comparison candidate with review context and releases the busy flag', async () => {
     ok('/api/verification/:id/compare-stream', { success: true, result: { filename: 'a.mp3' } });
     const setBusy = vi.fn();
     await unverifiedCompare('42', setBusy);
-    expect(window.startStream).toHaveBeenCalledWith({ filename: 'a.mp3' });
+    expect(window.startStream).toHaveBeenCalledWith({
+      filename: 'a.mp3',
+      play_context: { type: 'review' },
+    });
     expect(setBusy).toHaveBeenNthCalledWith(1, true);
     expect(setBusy).toHaveBeenLastCalledWith(false);
   });
@@ -254,19 +269,26 @@ describe('single unverified actions', () => {
 });
 
 describe('single quarantine actions', () => {
-  it('marks the player title as quarantined', async () => {
+  it('marks the player title as quarantined and tags quarantine play_context so stats ignore it', async () => {
     // So it cannot be mistaken for the imported copy.
     ok('/api/quarantine/:id/play');
     await quarantinePlayEntry(entry());
     expect(window.setTrackInfo).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Xtal (quarantined)' }),
+      expect.objectContaining({
+        title: 'Xtal (quarantined)',
+        play_context: { type: 'quarantine' },
+      }),
     );
   });
 
-  it('names the track it is searching for', async () => {
-    ok('/api/quarantine/:id/compare-stream', { success: true, result: {} });
+  it('names the track it is searching for and tags quarantine compare stream context', async () => {
+    ok('/api/quarantine/:id/compare-stream', { success: true, result: { filename: 'cmp.flac' } });
     await quarantineCompare(entry(), vi.fn());
     expect(toasts[0].message).toContain('Xtal');
+    expect(window.startStream).toHaveBeenCalledWith({
+      filename: 'cmp.flac',
+      play_context: { type: 'quarantine' },
+    });
   });
 
   it('opens the audit modal for a never-imported file', async () => {
@@ -297,6 +319,18 @@ describe('single quarantine actions', () => {
     ok('/api/quarantine/:id/recover');
     await quarantineRecoverEntry(entry({ has_full_context: false }), vi.fn());
     expect(toasts[0].message).toContain('Import page');
+  });
+
+  it('surfaces the server error message when approve returns HTTP 4xx/5xx', async () => {
+    server.use(
+      http.post('/api/quarantine/:id/approve', () =>
+        HttpResponse.json({ success: false, error: 'Admin access required' }, { status: 403 }),
+      ),
+    );
+    const onDone = vi.fn();
+    await quarantineApproveEntry(entry(), onDone);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(toasts[0]).toEqual({ message: 'Admin access required', type: 'error' });
   });
 });
 
@@ -478,7 +512,7 @@ describe('wrong song', () => {
     // TheHomeGuy: deleting a wrong grab told SoulSync nothing about which
     // song he meant. now the asked-for song goes back on the wishlist and
     // the interactive search opens on it.
-    vi.mocked(openWishlistInspector).mockClear();
+    vi.mocked(openWrongSongSearch).mockClear();
     const track = { id: 'sp-1', name: 'Dead or Alive', artist: 'Lil Yee', album: 'Alive' };
     const calls = ok('/api/verification/:id/wrong-song', { success: true, wishlist_track: track });
     const onDone = vi.fn();
@@ -489,20 +523,20 @@ describe('wrong song', () => {
     expect(String(confirmCalls[0].message)).toContain('"Dead or Alive" by Lil Yee');
     expect(calls).toHaveLength(1);
     expect(onDone).toHaveBeenCalledTimes(1);
-    expect(openWishlistInspector).toHaveBeenCalledWith(track);
+    expect(openWrongSongSearch).toHaveBeenCalledWith(track);
   });
 
   it('does nothing when the dialog is declined', async () => {
-    vi.mocked(openWishlistInspector).mockClear();
+    vi.mocked(openWrongSongSearch).mockClear();
     confirmAnswer = false;
     const calls = ok('/api/verification/:id/wrong-song');
     await unverifiedWrongSong('42', 'it', vi.fn());
     expect(calls).toHaveLength(0);
-    expect(openWishlistInspector).not.toHaveBeenCalled();
+    expect(openWrongSongSearch).not.toHaveBeenCalled();
   });
 
   it('says why when the server refuses, and opens no search', async () => {
-    vi.mocked(openWishlistInspector).mockClear();
+    vi.mocked(openWrongSongSearch).mockClear();
     server.use(
       http.post('/api/verification/:id/wrong-song', () =>
         HttpResponse.json(
@@ -518,6 +552,6 @@ describe('wrong song', () => {
       type: 'error',
     });
     expect(onDone).not.toHaveBeenCalled();
-    expect(openWishlistInspector).not.toHaveBeenCalled();
+    expect(openWrongSongSearch).not.toHaveBeenCalled();
   });
 });

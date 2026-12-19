@@ -819,7 +819,13 @@ class WebUIDownloadMonitor:
                         if has_completion and not has_error:
                             expected_size = live_info.get('size', 0)
                             transferred = live_info.get('bytesTransferred', 0)
-                            if expected_size > 0 and transferred < expected_size:
+                            # only soulseek knows the exact size: a streaming source
+                            # reports Completed once its download has finished, and its
+                            # size can be an estimate (yt-dlp's total_bytes_estimate) the
+                            # file never reaches - the task then sat in 'downloading'
+                            # forever and its wishlist batch never ended
+                            if (expected_size > 0 and transferred < expected_size
+                                    and task.get('username') not in _STREAMING_SOURCE_NAMES):
                                 if not task.get('_incomplete_warned'):
                                     logger.debug("Monitor: %s state=%s but bytes incomplete (%s/%s) - waiting", task_id, state, transferred, expected_size)
                                     task['_incomplete_warned'] = True

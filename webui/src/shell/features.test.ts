@@ -161,6 +161,41 @@ describe('the pre-paint replay in index.html', () => {
     new Function(source)();
     expect(document.querySelectorAll('.nav-feature-hidden')).toHaveLength(0);
   });
+
+  it('3-way side toggle hides games or video individually and matches pre-paint replay', () => {
+    const THREE_SIDES = `
+      <div class="side-toggle">
+        <button class="side-toggle-btn" data-side-target="music"></button>
+        <button class="side-toggle-btn" data-side-target="video"></button>
+        <button class="side-toggle-btn" data-side-target="games"></button>
+      </div>
+      <nav class="sidebar-nav games-nav">
+        <a class="nav-button" data-games-page="games-dashboard"></a>
+        <a class="nav-button" data-games-page="games-tools"></a>
+      </nav>`;
+    document.body.innerHTML = THREE_SIDES;
+    applyFeatures(['games'], ['games-dashboard', 'games-tools']);
+    expect(
+      document
+        .querySelector('[data-side-target="games"]')
+        ?.classList.contains('nav-feature-hidden'),
+    ).toBe(true);
+    expect(
+      document
+        .querySelector('[data-side-target="video"]')
+        ?.classList.contains('nav-feature-hidden'),
+    ).toBe(false);
+    expect(document.querySelector('.side-toggle')?.classList.contains('nav-feature-hidden')).toBe(
+      false,
+    );
+    expect(document.querySelector('.side-toggle')?.getAttribute('data-visible-sides')).toBe('2');
+
+    applyFeatures(['video', 'games'], ['games-dashboard', 'games-tools']);
+    expect(document.querySelector('.side-toggle')?.classList.contains('nav-feature-hidden')).toBe(
+      true,
+    );
+    expect(document.querySelector('.side-toggle')?.getAttribute('data-visible-sides')).toBe('1');
+  });
 });
 
 describe('load and save', () => {

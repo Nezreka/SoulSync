@@ -68,7 +68,11 @@ def test_every_ffmpeg_text_mode_call_tolerates_bad_bytes():
             src = path.read_text(encoding="utf-8", errors="replace")
             if "ffmpeg" not in src and "ffprobe" not in src:
                 continue
-            for i, line in enumerate(src.splitlines(), 1):
-                if re.search(r"\btext=True\b", line) and "errors=" not in line:
+            lines = src.splitlines()
+            for i, line in enumerate(lines, 1):
+                if not re.search(r"\btext=True\b", line):
+                    continue
+                # a call with one argument a line carries errors= nearby
+                if not any("errors=" in near for near in lines[max(0, i - 6):i + 5]):
                     offenders.append(f"{path.relative_to(root)}:{i}")
     assert offenders == []

@@ -173,6 +173,19 @@ def parse_title_identity(kind, d):
     return out
 
 
+def pick_clean_backdrop(backdrops):
+    """the file_path of the best backdrop with no language (no words in it):
+    best rated, then most voted, then widest. None when there's none"""
+    clean = [b for b in backdrops or []
+             if not b.get("iso_639_1") and b.get("file_path")
+             and (b.get("width") or 0) >= 1280 and (b.get("aspect_ratio") or 1.78) >= 1.6]
+    if not clean:
+        return None
+    clean.sort(key=lambda b: (-(b.get("vote_average") or 0), -(b.get("vote_count") or 0),
+                              -(b.get("width") or 0)))
+    return clean[0]["file_path"]
+
+
 class TMDBClient:
     BASE = "https://api.themoviedb.org/3"
     IMG = "https://image.tmdb.org/t/p/original"
@@ -232,6 +245,19 @@ class TMDBClient:
                                      "append_to_response": "external_ids,credits,images",
                                      "include_image_language": "en,null"},
                              timeout=15)
+        if getattr(_resp, "status_code", 200) == 404 and _int(known_id) == tmdb_id:
+            # the id the row carries has no page on TMDB (retired or merged).
+            # that is no match: answering it with empty metadata stamped the
+            # row matched and up to date with no artwork (#2662). the row's
+            # own imdb/tvdb id may name the title TMDB keeps now; it is only
+            # offered, the person picks it in Fix match.
+            alt = None
+            try:
+                alt = self.find_by_ids(kind, imdb_id, tvdb_id)
+            except Exception:   # noqa: BLE001 - a suggestion, never a blocker
+                logger.debug("find for a gone tmdb id %s failed", tmdb_id, exc_info=True)
+            return {"id": None, "gone_id": tmdb_id,
+                    "alt_id": alt if alt is not None and alt != tmdb_id else None}
         if _resp.status_code != 404:
             _resp.raise_for_status()
         try:
@@ -430,6 +456,10 @@ class TMDBClient:
             "api_key": self.api_key, "include_image_language": "en,null",
             "append_to_response": "videos,watch/providers,similar,recommendations,images,keywords,reviews," + creds},
             timeout=15)
+        if getattr(r, "status_code", 200) == 404:
+            # an id TMDB no longer has: nothing to show, and the empty answer is
+            # cached like any other so the page doesn't ask again per view (#2662)
+            return {}
         r.raise_for_status()
         out = self._parse_extras(kind, r.json() or {}, region)
         self._fill_collection(out)
@@ -498,6 +528,22 @@ class TMDBClient:
         r.raise_for_status()
         logo = self._pick_logo((r.json() or {}).get("logos") or [])
         return (self.LOGO + logo) if logo else None
+
+    def clean_backdrop(self, kind, tmdb_id):
+        """the best backdrop with no words in it (TMDB marks those with no
+        language) for a movie/show, or None. the episode cards draw the title
+        logo on it, so a backdrop with the title printed in already would
+        show it twice. one light /images call"""
+        if not self.api_key or tmdb_id is None:
+            return None
+        import requests
+        path = ("/movie/" if kind == "movie" else "/tv/") + str(tmdb_id) + "/images"
+        r = requests.get(self.BASE + path,
+                         params={"api_key": self.api_key, "include_image_language": "null"},
+                         timeout=15)
+        r.raise_for_status()
+        best = pick_clean_backdrop((r.json() or {}).get("backdrops") or [])
+        return (self.IMG + best) if best else None
 
     def _fill_collection(self, out):
         """Second call: pull the films of a movie collection (franchise)."""

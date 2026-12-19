@@ -33,7 +33,9 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from core.automation.deps import AutomationDeps
 from core.owner_gate import OwnerGate, quality_kw
-from core.video.discovery_gaps import filmography_gaps
+from core.sides import lazy_module
+
+_gaps = lazy_module("core.video.discovery_gaps")   # when it runs (#2783)
 
 
 # How far ahead we monitor UPCOMING films. A film releasing within a year lands on the
@@ -143,7 +145,7 @@ def select_person_movie_gaps(credits: List[Dict[str, Any]], owned_ids: Iterable,
     relevant = [c for c in (credits or []) if is_relevant_movie_credit(c)]
     ignored = _int_set(ignored_ids)
     out: List[Dict[str, Any]] = []
-    for g in filmography_gaps(owned_ids, relevant, kinds=("movie",)):
+    for g in _gaps.filmography_gaps(owned_ids, relevant, kinds=("movie",)):
         if int(g['tmdb_id']) in ignored:
             continue
         gd = str(g.get('date') or '')[:10]

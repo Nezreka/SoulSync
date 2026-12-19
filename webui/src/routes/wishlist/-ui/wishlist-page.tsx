@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -14,6 +20,7 @@ import type {
   WishlistAlbumGroup,
   WishlistArtistGroup,
   WishlistBulkAction,
+  WishlistTracksResponse,
 } from '../-wishlist.types';
 
 import { isVideoMedia } from '../-video.types';
@@ -23,12 +30,14 @@ import {
   removeWishlistAlbum,
   removeWishlistTrack,
   setWishlistRetryProfile,
+  WISHLIST_ARTIST_IMAGE_CHUNK,
   WISHLIST_QUERY_KEY,
+  wishlistArtistImagesQueryOptions,
   wishlistArtistPhotosQueryOptions,
   wishlistCycleQueryOptions,
   wishlistRetryProfileQueryOptions,
   wishlistStatsQueryOptions,
-  wishlistTracksQueryOptions,
+  wishlistTrackPagesQueryOptions,
 } from '../-wishlist.api';
 import {
   buildArtistImageFallbackMap,
@@ -167,30 +176,15 @@ function MusicWishlistPage() {
   const lidarrWholeAlbum = lidarrOptionQuery.data?.available
     ? (wholeAlbumChoice ?? lidarrOptionQuery.data.default)
     : undefined;
-  const albumsQuery = useQuery(wishlistTracksQueryOptions(profileId, 'albums'));
-  const singlesQuery = useQuery(wishlistTracksQueryOptions(profileId, 'singles'));
+  // a page at a time, the next asked once the last answered (#2649)
+  const albumsQuery = useTrackPages(profileId, 'albums');
+  const singlesQuery = useTrackPages(profileId, 'singles');
   const photosQuery = useQuery(wishlistArtistPhotosQueryOptions(profileId));
 
   // The server counts every wanted track. Tracks by artists filed as audiobooks
   // are shown under Audiobooks instead, so they are taken out of the music
   // figures below (see routedGroups).
   const currentCycle = cycleQuery.data?.cycle || 'albums';
-
-  const artistImages = useMemo(
-    () =>
-      buildArtistImageMap(
-        [albumsQuery.data ?? {}, singlesQuery.data ?? {}],
-        photosQuery.data ?? [],
-      ),
-    [albumsQuery.data, singlesQuery.data, photosQuery.data],
-  );
-
-  // Painted only when a primary photo fails to load, which for a Library-v2
-  // artist means the local artwork build is still cold.
-  const artistImageFallbacks = useMemo(
-    () => buildArtistImageFallbackMap([albumsQuery.data ?? {}, singlesQuery.data ?? {}]),
-    [albumsQuery.data, singlesQuery.data],
-  );
 
   const allGroups = useMemo(() => {
     const parse = (rows: unknown[] | undefined, type: 'album' | 'single') =>
@@ -221,9 +215,102 @@ function MusicWishlistPage() {
     0,
   );
   const routedSingleTracks = routedGroups.reduce((sum, group) => sum + group.singles.length, 0);
-  const albumCount = Math.max(0, (statsQuery.data?.albums ?? 0) - routedAlbumTracks);
-  const singleCount = Math.max(0, (statsQuery.data?.singles ?? 0) - routedSingleTracks);
-  const total = Math.max(0, (statsQuery.data?.total ?? 0) - routedAlbumTracks - routedSingleTracks);
+
+  // what the list holds, from the tracks themselves (#2689): the stats are a
+  // separate read that can be slow or fail, and a missing answer is not zero.
+  // the page used to say "your wishlist is empty" when the stats hadn't come
+  const tracksReady = albumsQuery.data !== undefined && singlesQuery.data !== undefined;
+  const tracksFailed =
+    (albumsQuery.isError && albumsQuery.data === undefined) ||
+    (singlesQuery.isError && singlesQuery.data === undefined);
+  const listedAlbumTracks = groups.reduce(
+    (sum, group) => sum + group.albums.reduce((n, album) => n + album.tracks.length, 0),
+    0,
+  );
+  const listedSingleTracks = groups.reduce((sum, group) => sum + group.singles.length, 0);
+  const stats = statsQuery.data;
+  const albumCount = stats
+    ? Math.max(0, (stats.albums ?? 0) - routedAlbumTracks)
+    : listedAlbumTracks;
+  const singleCount = stats
+    ? Math.max(0, (stats.singles ?? 0) - routedSingleTracks)
+    : listedSingleTracks;
+  const total = stats
+    ? Math.max(0, (stats.total ?? 0) - routedAlbumTracks - routedSingleTracks)
+    : listedAlbumTracks + listedSingleTracks;
+  // empty only once every page is in: a first page of nothing with more to
+  // come is still loading
+  const tracksComplete = tracksReady && !albumsQuery.hasMore && !singlesQuery.hasMore;
+  const listState: 'loading' | 'failed' | 'empty' | 'ready' = tracksFailed
+    ? 'failed'
+    : !tracksReady
+      ? 'loading'
+      : listedAlbumTracks + listedSingleTracks === 0
+        ? tracksComplete
+          ? 'empty'
+          : 'loading'
+        : 'ready';
+  const tracksExpected = (albumsQuery.expected ?? 0) + (singlesQuery.expected ?? 0);
+  const tracksLoaded = albumsQuery.loaded + singlesQuery.loaded;
+  const retryList = () => {
+    void albumsQuery.refetch();
+    void singlesQuery.refetch();
+    void statsQuery.refetch();
+  };
+
+  // the artists' photos (#2690): the biggest orbs first, a chunk at a time,
+  // each chunk asked once the last one answered, while the list is already up
+  const imageChunks = useMemo(() => {
+    const names = [...allGroups].sort((a, b) => b.total - a.total).map((g) => g.name);
+    const out: string[][] = [];
+    for (let i = 0; i < names.length; i += WISHLIST_ARTIST_IMAGE_CHUNK) {
+      out.push(names.slice(i, i + WISHLIST_ARTIST_IMAGE_CHUNK));
+    }
+    return out;
+  }, [allGroups]);
+  const [imageChunksAllowed, setImageChunksAllowed] = useState(1);
+  const imageQueries = useQueries({
+    queries: imageChunks.map((names, i) => ({
+      ...wishlistArtistImagesQueryOptions(profileId, names),
+      enabled: i < imageChunksAllowed,
+    })),
+  });
+  const imageChunksFetched = imageQueries.filter((q) => q.isFetched).length;
+  useEffect(() => {
+    if (imageChunksFetched >= imageChunksAllowed && imageChunksAllowed < imageChunks.length) {
+      setImageChunksAllowed((n) => n + 1);
+    }
+  }, [imageChunksFetched, imageChunksAllowed, imageChunks.length]);
+  const imageMaps = imageQueries.map((q) => q.data);
+  const imageMapsKey = imageQueries.map((q) => q.dataUpdatedAt).join(',');
+
+  const artistImages = useMemo(
+    () =>
+      buildArtistImageMap(
+        [
+          albumsQuery.data ?? {},
+          singlesQuery.data ?? {},
+          ...imageMaps.filter((m): m is NonNullable<typeof m> => m !== undefined),
+        ],
+        photosQuery.data ?? [],
+      ),
+    // imageMapsKey stands for imageMaps (a fresh array each render)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [albumsQuery.data, singlesQuery.data, photosQuery.data, imageMapsKey],
+  );
+
+  // Painted only when a primary photo fails to load, which for a Library-v2
+  // artist means the local artwork build is still cold.
+  const artistImageFallbacks = useMemo(
+    () =>
+      buildArtistImageFallbackMap([
+        albumsQuery.data ?? {},
+        singlesQuery.data ?? {},
+        ...imageMaps.filter((m): m is NonNullable<typeof m> => m !== undefined),
+      ]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [albumsQuery.data, singlesQuery.data, imageMapsKey],
+  );
 
   const visibleGroups = useMemo(
     () => filterWishlistGroups(groups, search.q, search.failing),
@@ -267,13 +354,21 @@ function MusicWishlistPage() {
   );
   const failingTotal = failingIds.length;
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+  // a read already going is joined, never cancelled and asked again (#2649):
+  // with a run landing a track every few seconds, each refresh aborted the
+  // list read the server was still working on and started another, so a big
+  // wishlist stacked copies of the same minute-long read and never drew
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY }, { cancelRefetch: false });
 
   // a file linked from a row's "use a file I have" takes the row off
   useEffect(
     () =>
       onUseFileLinked(() => {
-        void queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+        void queryClient.invalidateQueries(
+          { queryKey: WISHLIST_QUERY_KEY },
+          { cancelRefetch: false },
+        );
       }),
     [queryClient],
   );
@@ -717,7 +812,42 @@ function MusicWishlistPage() {
               </div>
             )}
 
-            {total === 0 ? (
+            {listState === 'ready' && (albumsQuery.hasMore || singlesQuery.hasMore) ? (
+              albumsQuery.isError || singlesQuery.isError ? (
+                <div className="wlp-triage" role="alert">
+                  <span className="wlp-triage-text">
+                    <strong>Some of your wishlist didn’t load.</strong> Showing {tracksLoaded} of{' '}
+                    {tracksExpected} tracks.
+                  </span>
+                  <div className="wlp-triage-actions">
+                    <button type="button" className="wlp-btn wlp-btn--sm" onClick={retryList}>
+                      Try again
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="pgf-status" role="status" aria-live="polite">
+                  Loading {tracksLoaded} of {tracksExpected} tracks…
+                </p>
+              )
+            ) : null}
+
+            {listState === 'loading' ? (
+              <div className="wlp-empty" role="status" aria-live="polite">
+                <h3>Loading your wishlist…</h3>
+                <p>A big wishlist takes a moment.</p>
+              </div>
+            ) : listState === 'failed' ? (
+              <div className="wlp-empty" role="alert">
+                <h3>Your wishlist didn’t load</h3>
+                <p>
+                  The server didn’t answer in time or had a problem. Nothing was lost; try again.
+                </p>
+                <button type="button" className="wlp-btn" onClick={retryList}>
+                  Try again
+                </button>
+              </div>
+            ) : listState === 'empty' ? (
               <div className="wlp-empty">
                 <div className="wlp-empty-icon" aria-hidden="true">
                   <svg
@@ -1039,4 +1169,32 @@ function MusicWishlistPage() {
       {exporting ? <WishlistExportDialog side="music" onClose={() => setExporting(false)} /> : null}
     </div>
   );
+}
+
+/**
+ * one category's tracks, a page at a time (#2649): the pages so far as one
+ * answer, and the next page asked once the last one answered, never two at
+ * once. a page that fails stops the paging; the page offers Try again
+ */
+function useTrackPages(profileId: number, category: 'albums' | 'singles') {
+  const query = useInfiniteQuery(wishlistTrackPagesQueryOptions(profileId, category));
+  const { data, hasNextPage, isFetching, isError, fetchNextPage } = query;
+  useEffect(() => {
+    if (hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, isError, fetchNextPage]);
+  const merged = useMemo<WishlistTracksResponse | undefined>(() => {
+    if (!data) return undefined;
+    const [first] = data.pages;
+    return { ...first, tracks: data.pages.flatMap((page) => page.tracks ?? []) };
+  }, [data]);
+  const loaded = merged?.tracks?.length ?? 0;
+  return {
+    data: merged,
+    isError,
+    hasMore: Boolean(hasNextPage),
+    // the server's count of the category, while pages are still coming
+    expected: typeof merged?.total === 'number' ? merged.total : undefined,
+    loaded,
+    refetch: () => query.refetch({ cancelRefetch: false }),
+  };
 }

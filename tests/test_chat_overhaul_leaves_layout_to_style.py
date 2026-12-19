@@ -56,10 +56,14 @@ def _final_pass():
 def test_the_final_pass_outranks_the_overhaul():
     """the overhaul loads later, so a bare .chat-cat here lost to its
     .chat-cat { display: flex } and the phone channel row showed every category."""
+    # the page's own padding sits on the React host that holds #chat-page
+    # (chat.js's #chat-page was the .page itself; the React root sits inside)
+    host = "#webui-react-root:has(> #chat-page)"
     bare = []
     for selectors, _ in _rules(_final_pass()):
         for sel in selectors:
-            if sel and not sel.startswith("@") and not sel.startswith("#chat-page"):
+            if (sel and not sel.startswith("@") and not sel.startswith("#chat-page")
+                    and sel != host):
                 bare.append(sel)
     assert not bare, f"final-pass selectors without #chat-page: {bare}"
 

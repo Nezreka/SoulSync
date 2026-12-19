@@ -42,6 +42,7 @@ export const STEP_LABELS: Record<StepId, string> = {
   sources: 'Download sources',
   metadata: 'Metadata and accounts',
   video: 'Movies and TV',
+  games: 'Games',
   library: 'Make it yours',
   ready: 'Ready',
 };
@@ -55,6 +56,7 @@ export const FOLDER_INFO: Record<FolderKey, { name: string; hint: string }> = {
   youtube: { name: 'YouTube', hint: 'Followed channels' },
   podcasts: { name: 'Podcasts', hint: 'Downloaded episodes' },
   audiobooks: { name: 'Audiobooks', hint: 'Downloaded books' },
+  games: { name: 'Games library', hint: 'Verified ROMs organized by system' },
 };
 
 export function hasMusic(purposes: Purpose[]): boolean {
@@ -65,11 +67,16 @@ export function hasVideo(purposes: Purpose[]): boolean {
   return purposes.includes('video');
 }
 
+export function hasGames(purposes: Purpose[]): boolean {
+  return purposes.includes('games');
+}
+
 /** the steps this install walks through, in order */
 export function visibleSteps(purposes: Purpose[]): StepId[] {
   const steps: StepId[] = ['account', 'purpose', 'server', 'folders'];
   if (hasMusic(purposes)) steps.push('sources', 'metadata');
   if (hasVideo(purposes)) steps.push('video');
+  if (hasGames(purposes)) steps.push('games');
   if (hasMusic(purposes)) steps.push('library');
   steps.push('ready');
   return steps;
@@ -78,12 +85,13 @@ export function visibleSteps(purposes: Purpose[]): StepId[] {
 export function folderRows(purposes: Purpose[]): FolderKey[] {
   const rows: FolderKey[] = [];
   const any = (...p: Purpose[]) => p.some((x) => purposes.includes(x));
-  if (any('music', 'video', 'youtube')) rows.push('download');
+  if (any('music', 'video', 'youtube', 'games')) rows.push('download');
   if (any('music')) rows.push('library', 'staging');
   if (any('video')) rows.push('movies', 'tv');
   if (any('youtube')) rows.push('youtube');
   if (any('podcasts')) rows.push('podcasts');
   if (any('audiobooks')) rows.push('audiobooks');
+  if (any('games')) rows.push('games');
   return rows;
 }
 
@@ -97,6 +105,7 @@ export function emptyDraft(env?: Partial<Environment>): Draft {
     youtube: '',
     podcasts: '',
     audiobooks: '',
+    games: '',
     ...env?.folders,
   };
   return {
@@ -130,6 +139,12 @@ export function emptyDraft(env?: Partial<Environment>): Draft {
       tmdbKey: '',
       prowlarr: { url: '', apiKey: '' },
       client: { kind: 'qbittorrent', url: '', username: '', password: '', apiKey: '' },
+    },
+    games: {
+      igdbClientId: '',
+      igdbClientSecret: '',
+      screenscraperUser: '',
+      screenscraperPassword: '',
     },
     follows: [],
     playlistUrl: '',
@@ -322,6 +337,18 @@ export function buildVideoDownloadConfig(d: Draft): Record<string, unknown> | nu
       out.download_mode = d.video.client.kind === 'qbittorrent' ? 'torrent' : 'usenet';
   }
   if (youtube && d.folders.youtube.trim()) out.youtube_path = d.folders.youtube.trim();
+  return Object.keys(out).length ? out : null;
+}
+
+/** POST /api/games/settings, or null when Games wasn't picked or nothing was filled */
+export function buildGamesSetupPayload(d: Draft): Record<string, string> | null {
+  if (!hasGames(d.purposes)) return null;
+  const out: Record<string, string> = {};
+  if (d.folders.games.trim()) out.library_folder = d.folders.games.trim();
+  if (d.games.igdbClientId.trim()) out.igdb_client_id = d.games.igdbClientId.trim();
+  if (d.games.igdbClientSecret.trim()) out.igdb_client_secret = d.games.igdbClientSecret.trim();
+  if (d.games.screenscraperUser.trim()) out.screenscraper_user = d.games.screenscraperUser.trim();
+  if (d.games.screenscraperPassword) out.screenscraper_password = d.games.screenscraperPassword;
   return Object.keys(out).length ? out : null;
 }
 

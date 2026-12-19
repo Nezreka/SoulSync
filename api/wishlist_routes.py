@@ -142,7 +142,8 @@ def get_wishlist_stats():
                 automation_engine.get_system_automation_next_run_seconds if automation_engine else None
             ),
         )
-        payload, status_code = _wishlist_get_wishlist_stats(runtime)
+        payload, status_code = _wishlist_get_wishlist_stats(
+            runtime, light=request.args.get('light') in ('1', 'true'))
         return jsonify(payload), status_code
     except Exception as e:
         logger.error(f"Error getting wishlist stats: {e}")
@@ -364,12 +365,43 @@ def get_wishlist_tracks():
     try:
         category = request.args.get('category', None)  # None = all tracks
         limit = request.args.get('limit', type=int, default=None)  # None = no limit
+        # #2690: a page (offset, limit), a search (q), failing only, one
+        # artist; view=compact sends only what the page draws, images=0
+        # leaves the artist photos to /api/wishlist/artist-images. without
+        # them the answer is as it always was
+        offset = max(0, request.args.get('offset', type=int, default=0) or 0)
         runtime = _build_wishlist_route_runtime()
-        payload, status_code = _wishlist_get_wishlist_tracks(runtime, category=category, limit=limit)
+        payload, status_code = _wishlist_get_wishlist_tracks(
+            runtime, category=category, limit=limit, offset=offset,
+            q=(request.args.get('q') or '').strip() or None,
+            failing=request.args.get('failing') in ('1', 'true'),
+            artist=(request.args.get('artist') or '').strip() or None,
+            compact=request.args.get('view') == 'compact',
+            images=request.args.get('images') != '0',
+            # #2649: the rows leave out the market lists and the album's
+            # whole tracklist; view=full sends them as stored
+            full=request.args.get('view') == 'full',
+        )
         return jsonify(payload), status_code
     except Exception as e:
         logger.error(f"Error getting wishlist tracks: {e}")
         return jsonify({"error": str(e)}), 500
+
+
+@bp.route('/api/wishlist/artist-images', methods=['POST'])
+@requires("music.access")
+def get_wishlist_artist_images():
+    """{names: [...]} (up to 300): those artists' photos and CDN stand-ins,
+    as /api/wishlist/tracks maps them (#2690)"""
+    try:
+        from core.wishlist.routes import artist_images_for_names
+        body = request.get_json(silent=True) or {}
+        names = body.get('names') if isinstance(body.get('names'), list) else []
+        payload, status_code = artist_images_for_names(_build_wishlist_route_runtime(), names)
+        return jsonify(payload), status_code
+    except Exception as e:
+        logger.error(f"Error getting wishlist artist images: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 @bp.route('/api/wishlist/export', methods=['GET'])
 @requires("music.access")
@@ -618,6 +650,27 @@ def remove_batch_from_wishlist():
         return jsonify(payload), status_code
     except Exception as e:
         logger.error(f"Error batch removing from wishlist: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@bp.route('/api/wishlist/from-playlist/<int:mirror_id>', methods=['GET', 'POST'])
+@requires("music.access")
+def wishlist_from_playlist(mirror_id):
+    """how many songs this playlist's syncs put on your wishlist (GET), and
+    take them off (POST): a Favorite Tracks of 5000 had no way back but one
+    at a time. they go on the ignore list like any removal, so the next
+    sync doesn't put them straight back"""
+    try:
+        from core.wishlist_service import get_wishlist_service
+        runtime = _build_wishlist_route_runtime()
+        ids = get_wishlist_service().database.wishlist_ids_from_mirror(mirror_id, runtime.profile_id)
+        if request.method == 'GET':
+            return jsonify({"success": True, "count": len(ids)})
+        if not ids:
+            return jsonify({"success": True, "removed": 0, "message": "Nothing from this playlist is on your wishlist"})
+        payload, status_code = _wishlist_remove_batch_from_wishlist(runtime, ids)
+        return jsonify(payload), status_code
+    except Exception as e:
+        logger.error(f"Error removing a playlist's songs from the wishlist: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 @bp.route('/api/wishlist/ignore-list', methods=['GET'])

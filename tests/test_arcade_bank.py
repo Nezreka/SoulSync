@@ -100,7 +100,10 @@ class TestBank:
 
 class TestWiring:
     _API = (_ROOT / "api" / "chat.py").read_text(encoding="utf-8")
-    _CHAT_JS = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
+    # the slot machine is the React chat page's since the handover
+    _CHAT = _ROOT / "webui" / "src" / "routes" / "chat"
+    _SLOTS = (_CHAT / "-ui" / "chat-arcade-slots.tsx").read_text(encoding="utf-8")
+    _SLOT_RULES = (_CHAT / "-chat.slots.ts").read_text(encoding="utf-8")
 
     def test_the_bank_is_per_profile(self):
         assert 'db.get_arcade_bank(int(getattr(g, "profile_id", 1) or 1))' in self._API
@@ -113,11 +116,14 @@ class TestWiring:
     def test_the_stake_is_debited_before_the_win_is_paid(self):
         # Two calls rather than one net adjustment: a spin interrupted halfway
         # should cost the stake, not silently pay out.
-        assert "Debit first, then settle the win" in self._CHAT_JS
+        assert "debit first, then settle the" in self._SLOTS
+        assert (self._SLOTS.index("arcadeBankDelta(-stake)")
+                < self._SLOTS.index("arcadeBankDelta(win)"))
 
     def test_slots_are_not_on_the_protocol_bus(self):
         # A solo pull is nobody else's business and would only be room noise.
-        assert "The slot machine is solo" in self._CHAT_JS
+        assert "not on the bus: a solo pull is nobody else's business" in self._SLOT_RULES
+        assert "sendProtocol" not in self._SLOTS and "protocol(" not in self._SLOTS
 
     def test_the_ui_says_the_money_is_not_worth_anything(self):
-        assert "cannot be staked against another player" in self._CHAT_JS
+        assert "cannot be staked against" in self._SLOTS

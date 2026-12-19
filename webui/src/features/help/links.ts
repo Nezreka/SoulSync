@@ -7,11 +7,13 @@ export const DISCORD_URL = 'https://discord.gg/wGvKqVQwmy';
 export const GITHUB_ISSUES_URL = 'https://github.com/Nezreka/SoulSync/issues';
 
 export function goToPage(pageId: string, options?: Record<string, unknown>): void {
-  // video pages are the video side's own (video-side.js); its nav button knows the way
-  if (pageId.startsWith('video-')) {
-    const safe = pageId.replace(/[^\w-]/g, '');
-    document.querySelector<HTMLElement>(`.nav-button[data-video-page="${safe}"]`)?.click();
-    return;
+  // video and games pages are their side's own; its nav button knows the way
+  for (const side of ['video', 'games']) {
+    if (pageId.startsWith(`${side}-`)) {
+      const safe = pageId.replace(/[^\w-]/g, '');
+      document.querySelector<HTMLElement>(`.nav-button[data-${side}-page="${safe}"]`)?.click();
+      return;
+    }
   }
   void window.navigateToPage?.(pageId, options);
 }

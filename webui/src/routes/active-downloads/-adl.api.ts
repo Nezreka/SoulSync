@@ -570,7 +570,15 @@ export function slskdClientCancel(
 // A download in the client that SoulSync didn't send, matched by hand and then
 // handed to the same tracking the matching grab would have written.
 
-export type MatchKind = 'album' | 'track' | 'movie' | 'episode' | 'season' | 'audiobook';
+export type MatchKind =
+  | 'game'
+  | 'album'
+  | 'track'
+  | 'movie'
+  | 'episode'
+  | 'season'
+  | 'series'
+  | 'audiobook';
 
 export interface MatchSuggestion {
   kind: MatchKind | null;
@@ -681,6 +689,22 @@ export function adoptAudiobook(body: {
   return submitMatch(() => apiClient.post('audiobooks/adopt', { json: body }));
 }
 
+export function gameMatchSystems() {
+  return readJson<{ systems: { code: string; name: string }[] }>(
+    apiClient.get('games/downloads/match-systems'),
+  );
+}
+
+export function adoptGame(body: {
+  source: 'torrent' | 'usenet' | 'soulseek';
+  game_id: number;
+  client_ref: string;
+  username?: string;
+  filename?: string;
+}) {
+  return submitMatch(() => apiClient.post('games/downloads/adopt', { json: body }));
+}
+
 export function adoptVideo(body: {
   source: 'torrent' | 'usenet' | 'soulseek';
   client_ref: string;
@@ -696,7 +720,7 @@ export function adoptVideo(body: {
   release_title: string;
   size_bytes: number;
   search_ctx: {
-    scope: 'movie' | 'episode' | 'season';
+    scope: 'movie' | 'episode' | 'season' | 'series';
     title: string;
     year?: string | number | null;
     season?: number | null;

@@ -33,11 +33,17 @@ export interface SuggestedTrack extends UserPlaylistTrack {
 
 export async function fetchPlaylistSuggestions(
   playlistId: number,
-): Promise<{ tracks: SuggestedTrack[]; based_on: string[] }> {
-  const data = await send<{ tracks?: SuggestedTrack[]; based_on?: string[] }>(
-    `/api/user-playlists/${playlistId}/suggestions`,
-  );
-  return { tracks: data.tracks ?? [], based_on: data.based_on ?? [] };
+): Promise<{ tracks: SuggestedTrack[]; based_on: string[]; from_listening: boolean }> {
+  const data = await send<{
+    tracks?: SuggestedTrack[];
+    based_on?: string[];
+    from_listening?: boolean;
+  }>(`/api/user-playlists/${playlistId}/suggestions`);
+  return {
+    tracks: data.tracks ?? [],
+    based_on: data.based_on ?? [],
+    from_listening: Boolean(data.from_listening),
+  };
 }
 
 export interface UserPlaylistSummary {
@@ -356,6 +362,25 @@ export async function setKeepServerEdits(playlistId: number, on: boolean): Promi
     `/api/mirrored-playlists/${playlistId}/preferences`,
     json('PATCH', { keep_server_edits: on }),
   );
+}
+
+/** how many songs this playlist's syncs put on your wishlist */
+export async function fetchPlaylistWishlistCount(playlistId: number): Promise<number> {
+  const data = await send<{ count?: number }>(`/api/wishlist/from-playlist/${playlistId}`);
+  return Number(data.count ?? 0);
+}
+
+/** take every song this playlist's syncs put on your wishlist off it */
+export async function removePlaylistWishlist(playlistId: number): Promise<number> {
+  const data = await send<{ removed?: number }>(`/api/wishlist/from-playlist/${playlistId}`, {
+    method: 'POST',
+  });
+  return Number(data.removed ?? 0);
+}
+
+/** in "Sync all playlists" or left out (a mirror identify made starts out) */
+export async function setAutoSync(playlistId: number, on: boolean): Promise<void> {
+  await send(`/api/mirrored-playlists/${playlistId}/preferences`, json('PATCH', { auto_sync: on }));
 }
 
 export async function setPrivatePlays(playlistId: number, on: boolean): Promise<void> {

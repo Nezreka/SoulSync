@@ -32,6 +32,7 @@ from core.imports.context import get_import_source_ids, get_provider_source_ids
     ("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d", "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d"),
     ("explicit_artist", ""), ("Explicit_Album", ""), ("auto_import", ""),
     ("from_sync_modal", ""), ("staging", ""), ("library_v2", ""), ("wishlist_album", ""),
+    ("wishlist", ""),
     ("_name_some album", ""), ("lib2-track:55", ""), ("lib2-album:9", ""),
     ("explicit_artist::1121691992", ""), ("::1121691992", ""),
     ("", ""), (None, ""), ("   ", ""),

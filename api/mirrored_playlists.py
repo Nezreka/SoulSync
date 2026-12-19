@@ -805,7 +805,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
         data = request.get_json() or {}
         if not ({'organize_by_playlist', 'quality_profile_id', 'sync_mode', 'rotating',
                  'allow_uncatalogued', 'private_plays', 'curated', 'keep_removed',
-                 'keep_server_edits'} & set(data)):
+                 'keep_server_edits', 'auto_sync'} & set(data)):
             return jsonify({"error": "No supported preference supplied"}), 400
 
         database = get_database()
@@ -892,6 +892,13 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             if not _up.is_user_playlist(playlist):
                 return jsonify({"error": "Only your own playlists take edits back from the server"}), 400
 
+        # in "sync all playlists" or not (a mirror identify made starts out)
+        auto_sync = None
+        if 'auto_sync' in data:
+            auto_sync = parse_strict_bool(data.get('auto_sync'))
+            if auto_sync is None:
+                return jsonify({"error": "Invalid auto_sync"}), 400
+
         # Both fields are validated and written in ONE transaction: a rejected
         # Quality Profile used to leave the already-committed organize toggle
         # behind while the response said 400 (P2-02).
@@ -907,6 +914,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             curated=curated,
             keep_removed=keep_removed,
             keep_server_edits=keep_server_edits,
+            auto_sync=auto_sync,
         )
         if allow_uncatalogued is not None and outcome == 'ok':
             from core.playlists import uncatalogued

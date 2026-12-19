@@ -63,16 +63,18 @@ export function lbImportSpec(card: LbCardData, target: LbMirrorTarget): ImportSp
 /** where each card's mirror is filed, resolved once per playlist */
 const targetCache = new Map<string, LbMirrorTarget>();
 
-async function resolveTarget(card: LbCardData): Promise<LbMirrorTarget> {
+async function resolveTarget(card: LbCardData, sameTitle = 0): Promise<LbMirrorTarget> {
   const cached = targetCache.get(card.mbid);
   if (cached) return cached;
   let series = null;
-  try {
-    series = await detectLbSeries(card.title);
-  } catch {
-    // no series answer files it under its own mbid, like the old mirror did
+  if (!sameTitle) {
+    try {
+      series = await detectLbSeries(card.title);
+    } catch {
+      // no series answer files it under its own mbid, like the old mirror did
+    }
   }
-  const target = resolveLbMirrorTarget(card.mbid, card.title, card.creator, series);
+  const target = resolveLbMirrorTarget(card.mbid, card.title, card.creator, series, sameTitle);
   targetCache.set(card.mbid, target);
   return target;
 }
@@ -92,8 +94,19 @@ function useLbTargets(cards: LbCardData[]): ReadonlyMap<string, LbMirrorTarget> 
   const ids = cards.map((c) => c.mbid).join('|');
   useEffect(() => {
     let alive = true;
+    // cards sharing one title, numbered in list order (#2291)
+    const seen = new Map<string, number>();
+    const total = new Map<string, number>();
+    for (const c of cards) total.set(c.title, (total.get(c.title) ?? 0) + 1);
+    const place = new Map<string, number>();
+    for (const c of cards) {
+      if ((total.get(c.title) ?? 0) < 2) continue;
+      const n = (seen.get(c.title) ?? 0) + 1;
+      seen.set(c.title, n);
+      place.set(c.mbid, n);
+    }
     void mapWithConcurrency(cards, 6, async (card) => {
-      const target = await resolveTarget(card);
+      const target = await resolveTarget(card, place.get(card.mbid) ?? 0);
       if (alive) setTargets((prev) => new Map(prev).set(card.mbid, target));
     });
     return () => {

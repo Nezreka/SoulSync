@@ -159,8 +159,14 @@ def make_wishlist_batch_row(
     album_context: Optional[Dict[str, Any]] = None,
     artist_context: Optional[Dict[str, Any]] = None,
     extra_fields: Optional[Dict[str, Any]] = None,
+    tracks: Optional[list] = None,
 ) -> Dict[str, Any]:
     """Single source of truth for a wishlist ``download_batches`` row.
+
+    ``tracks`` are the wishlist rows this batch downloads. The row keeps only
+    their keys and indexes (``wishlist_rows``), so the download window can show
+    this batch's songs before its tasks exist instead of the whole wishlist
+    (#2782).
 
     The auto and manual wishlist flows used to build this ~20-field dict in four
     separate places, which let their batch shapes silently drift apart. They now
@@ -193,9 +199,27 @@ def make_wishlist_batch_row(
         'artist_context': artist_context,
         'wishlist_run_id': run_id,
     }
+    if tracks is not None:
+        row['wishlist_rows'] = wishlist_batch_rows(tracks)
     if extra_fields:
         row.update(extra_fields)
     return row
+
+
+def wishlist_batch_rows(tracks: list) -> list:
+    """The wishlist rows a batch holds, as ``{"key", "index"}``: the key is
+    the row's ``spotify_track_id`` (what ``/api/wishlist/tracks`` returns), the
+    index is the row's place in the run, the ``track_index`` its tasks get."""
+    rows = []
+    for i, track in enumerate(tracks or []):
+        if not isinstance(track, dict):
+            continue
+        key = track.get('spotify_track_id') or track.get('id')
+        if not key:
+            continue
+        index = track.get('_original_index', i)
+        rows.append({'key': str(key), 'index': index if isinstance(index, int) else i})
+    return rows
 
 
 def _run_wishlist_cycle(
@@ -312,6 +336,7 @@ def _run_wishlist_cycle(
                     album_context=group.album_context,
                     artist_context=group.artist_context,
                     extra_fields=extra_fields,
+                    tracks=group.tracks,
                 )
             if auto_initiated:
                 logger.info(
@@ -422,6 +447,7 @@ def _run_wishlist_cycle(
                         phase='queued',
                         run_id=run_id,
                         extra_fields=batch_extra,
+                        tracks=batch_tracks,
                     )
                 submitted.append(batch_id)
                 residual_total += batch_count
@@ -1234,6 +1260,62 @@ def max_tracks_per_cycle() -> int:
         return _DEFAULT_MAX_TRACKS_PER_CYCLE
 
 
+# how many turns in a row a category holding nothing but retries gives up to
+# the other one, which still has never-tried tracks; on the next turn it plays
+RETRY_ONLY_TURNS_DEFERRED = 3
+_deferred_turns: Dict[str, int] = {}
+
+
+def _never_tried(track) -> bool:
+    try:
+        return int(track.get('retry_count') or 0) == 0
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def pick_wishlist_turn(stored_cycle: str, due_tracks: list, *,
+                       deferred: Optional[Dict[str, int]] = None,
+                       limit: int = RETRY_ONLY_TURNS_DEFERRED,
+                       category_filter=filter_wishlist_tracks_by_category) -> str:
+    """the category an automatic cycle plays: the stored turn, unless every
+    due track in it has failed before while the other category still holds
+    never-tried ones; then the other category plays instead, at most
+    ``limit`` turns in a row, so the retries still come round.
+
+    the turns alternate albums/singles whatever is in them: with thousands
+    of never-tried album tracks queued and only failed singles left, every
+    singles turn was a batch of retries that took 2-4 hours to fail again
+    while the albums waited (dec 16: 3 hours, 3 downloads)."""
+    if stored_cycle not in ('albums', 'singles'):
+        return stored_cycle
+    deferred = _deferred_turns if deferred is None else deferred
+    other = 'singles' if stored_cycle == 'albums' else 'albums'
+    this_tracks, _ = category_filter(due_tracks, stored_cycle)
+    if this_tracks and not any(_never_tried(t) for t in this_tracks):
+        other_tracks, _ = category_filter(due_tracks, other)
+        if any(_never_tried(t) for t in other_tracks) and deferred.get(stored_cycle, 0) < limit:
+            deferred[stored_cycle] = deferred.get(stored_cycle, 0) + 1
+            return other
+    deferred[stored_cycle] = 0
+    return stored_cycle
+
+
+def turn_candidates(tracks: list, automation_id, release_filter=None) -> list:
+    """the tracks a scheduled run would really search: the release types it
+    skips (#2685) are left out, or a category of never-tried compilations the
+    run skips anyway took the turn from the retries and played nothing"""
+    if automation_id is None:
+        return tracks
+    try:
+        from core.settings import config_manager as _cfg
+        from core.wishlist import release_filter as _rf
+        kept, _ = _rf.split(tracks, _rf.rules_for(_cfg, release_filter))
+        return kept
+    except Exception as exc:  # noqa: BLE001 - the turn rule just sees every track
+        logger.debug("release filter for the wishlist turn skipped: %s", exc)
+        return tracks
+
+
 def cap_cycle_tracks(tracks: list, cap: int) -> list:
     """the ``cap`` least-tried tracks (ties keep their order); all of them
     when ``cap`` is 0 or they fit"""
@@ -1914,8 +1996,19 @@ def process_wishlist_automatically(
     apply_backoff=None,
     track_ids: Optional[Iterable[str]] = None,
     profile_ids: Optional[Iterable[int]] = None,
+    category: Optional[str] = None,
+    release_filter: Optional[str] = None,
 ):
     """Run automatic Wishlist processing, optionally within an exact scope.
+
+    ``category`` 'albums' or 'singles' (a Process Wishlist action set to one)
+    processes only that category on every run and leaves the shared
+    albums/singles cycle alone; 'all' or unset keeps the alternating cycle
+    (#2686).
+
+    ``release_filter`` overrides the Wishlist's release-type setting for this
+    run ('all', 'watchlist' or 'custom'; core/wishlist/release_filter). Only
+    a scheduled run is filtered: one you start yourself takes everything.
 
     ``track_ids`` is used by a single-playlist Pipeline run. In that mode the
     processor reads and dispatches only matching Wishlist rows, skips global
@@ -1928,6 +2021,7 @@ def process_wishlist_automatically(
     """
     logger = runtime.logger
     scoped = track_ids is not None
+    fixed_category = category if category in ('albums', 'singles') and not scoped else None
     requested_track_ids = _normalize_track_scope(track_ids or ())
     requested_profile_ids = {
         int(profile_id) for profile_id in (profile_ids or ())
@@ -2147,14 +2241,36 @@ def process_wishlist_automatically(
 
                 # A playlist run must cover every one of its tracks in this
                 # invocation. The timer retains its alternating category cycle.
-                current_cycle = 'playlist' if scoped else get_wishlist_cycle(
+                current_cycle = 'playlist' if scoped else (fixed_category or get_wishlist_cycle(
                     lambda: music_database
-                )
+                ))
+                if not scoped and not fixed_category and _backoff:
+                    _turn = pick_wishlist_turn(
+                        current_cycle, turn_candidates(wishlist_tracks, automation_id, release_filter))
+                    if _turn != current_cycle:
+                        logger.info(
+                            f"[Auto-Wishlist] {current_cycle} turn holds only retries while "
+                            f"{_turn} has never-tried tracks: playing {_turn} this cycle "
+                            f"({_deferred_turns.get(current_cycle, 0)}/{RETRY_ONLY_TURNS_DEFERRED} "
+                            f"turns deferred)")
+                        current_cycle = _turn
                 filtered_tracks = wishlist_tracks
                 if not scoped:
                     filtered_tracks, _ = filter_wishlist_tracks_by_category(
                         wishlist_tracks, current_cycle
                     )
+                if not scoped and automation_id is not None:
+                    # the release types a scheduled run retries (#2685): the
+                    # rest stay wished, unsearched and uncounted
+                    from core.settings import config_manager as _cfg
+                    from core.wishlist import release_filter as _rf
+                    filtered_tracks, _left_out = _rf.split(
+                        filtered_tracks, _rf.rules_for(_cfg, release_filter))
+                    if _left_out:
+                        _said = ', '.join(f'{n} {why}' for why, n in sorted(_left_out.items()))
+                        logger.info(f"[Auto-Wishlist] Release types this run skips: {_said}")
+                        runtime.update_automation_progress(
+                            automation_id, log_line=f'Skipped by release type: {_said}', log_type='info')
 
                 logger.info(f"[Auto-Wishlist] Current cycle: {current_cycle}")
                 logger.info(f"[Auto-Wishlist] Filtered {len(filtered_tracks)}/{len(wishlist_tracks)} tracks for '{current_cycle}' category")
@@ -2162,6 +2278,13 @@ def process_wishlist_automatically(
                                                    log_line=f'Cycle: {current_cycle} — {len(filtered_tracks)} tracks to process', log_type='info')
 
                 # If no tracks in this category, skip to next cycle immediately
+                if len(filtered_tracks) == 0 and fixed_category:
+                    # an action set to one category waits for its own turn:
+                    # it never switches, and never moves the shared cycle
+                    logger.info(f"[Auto-Wishlist] No {fixed_category} tracks to process")
+                    runtime.update_automation_progress(
+                        automation_id, log_line=f'No {fixed_category} tracks to process', log_type='info')
+                    return
                 if len(filtered_tracks) == 0 and not scoped:
                     next_cycle = 'singles' if current_cycle == 'albums' else 'albums'
 
@@ -2255,6 +2378,9 @@ def process_wishlist_automatically(
                     'wishlist_scope': 'playlist',
                     'toggle_wishlist_cycle': False,
                 } if scoped else {FULL_RUN_KEY: True}
+                if fixed_category:
+                    # one category every run: the shared cycle stays where it is
+                    _cycle_extra['toggle_wishlist_cycle'] = False
                 _runtime_profile = runtime.profile_id
                 if len(_track_profiles) == 1:
                     # one profile's tracks: dispatched under THAT profile, which

@@ -15,11 +15,14 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 _started = False
 _lock = threading.Lock()
+_thread: Optional[threading.Thread] = None
+_stop_event = threading.Event()
 
 #: A cycle never attempts more than this many rows (before backoff filtering).
 DEFAULT_BATCH = 10
@@ -952,8 +955,9 @@ def _load_settings(db) -> dict:
             return {}
 
 
-def _run(db_provider) -> None:
-    while True:
+def _run(db_provider, stop_event: Optional[threading.Event] = None) -> None:
+    stop_event = stop_event or threading.Event()
+    while not stop_event.is_set():
         try:
             from core.video import background_gate
             db = db_provider() if not background_gate.paused() else None
@@ -968,23 +972,53 @@ def _run(db_provider) -> None:
             logger.exception("subtitle worker cycle raised")
             interval = DEFAULT_INTERVAL_MIN
         try:
-            time.sleep(max(1, int(interval)) * 60)
+            wait_s = max(1, int(interval)) * 60
         except (TypeError, ValueError):
-            time.sleep(DEFAULT_INTERVAL_MIN * 60)
+            wait_s = DEFAULT_INTERVAL_MIN * 60
+        stop_event.wait(wait_s)
 
 
 def ensure_started(db_provider) -> None:
     """Start the worker thread once (idempotent). Call when the video subsystem
     starts (alongside the download monitor). Settings are loaded from the DB
     each cycle, so changes take effect without a restart."""
-    global _started
+    global _started, _thread, _stop_event
+    from core import sides
+    if sides.is_off("video"):   # the video side is off (#2783)
+        return
     with _lock:
         if _started:
             return
+        if _thread is not None and _thread.is_alive():
+            return   # the last loop is still finishing its pass (review L1)
         _started = True
-        threading.Thread(target=_run, args=(db_provider,),
-                         daemon=True, name="subtitle-wanted-worker").start()
+        _stop_event = threading.Event()
+        _thread = threading.Thread(target=_run, args=(db_provider, _stop_event),
+                                   daemon=True, name="subtitle-wanted-worker")
+        _thread.start()
 
 
-__all__ = ["ensure_started", "run_cycle", "run_upgrade_cycle", "row_eligible",
+def stop(timeout: float = 5.0) -> bool:
+    """stop the loop (#2783). a cycle in flight finishes first; True when gone."""
+    global _started, _thread
+    with _lock:
+        t = _thread
+        _stop_event.set()
+        _started = False
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    # a loop still finishing its pass stays the running one (review L1): a
+    # quick off and on must not start a second loop beside it
+    with _lock:
+        if _thread is t and (t is None or not t.is_alive()):
+            _thread = None
+    return t is None or not t.is_alive()
+
+
+def is_running() -> bool:
+    t = _thread
+    return bool(t is not None and t.is_alive())
+
+
+__all__ = ["ensure_started", "stop", "run_cycle", "run_upgrade_cycle", "row_eligible",
            "backoff_hours", "quota_ok", "subtitle_gaps", "queue_gaps"]

@@ -1813,6 +1813,12 @@ const _AUTO_CTX_VIDEO = {
     // which repaints itself on this event.
     onSaved: function () { document.dispatchEvent(new CustomEvent('soulsync:automations-changed')); return null; },
 };
+const _AUTO_CTX_GAMES = {
+    ids: _AUTO_CTX_MUSIC.ids,
+    blocksUrl: '/api/games/automations/blocks',
+    ownedBy: 'games',
+    onSaved: function () { document.dispatchEvent(new CustomEvent('soulsync:automations-changed')); return null; },
+};
 let _autoBuilderCtx = _AUTO_CTX_MUSIC;
 
 
@@ -2087,17 +2093,87 @@ const VIDEO_HUB_REFERENCE = {
     thenActions: null,
 };
 
-// Side-aware hub data: the video page reuses the same hub builder against its
-// own datasets. ONE switch — everything downstream reads through these.
+// ── Games Automation Hub content ──────────────────────────────────────────────
+const GAMES_HUB_GROUPS = [];
+const GAMES_HUB_RECIPES = [
+    {
+        id: 'g-verify-alert', icon: '✅', name: 'Notify on Verified ROM Filed',
+        desc: 'Get a Discord/Telegram alert the moment a downloaded ROM passes DAT hash verification and lands in your library.',
+        category: 'Alerts',
+        when: { type: 'games_download_verified', config: {} },
+        do: { type: 'notify_only', config: {} },
+    },
+    {
+        id: 'g-fail-alert', icon: '❌', name: 'Alert on Failed Hash Verification',
+        desc: 'Know when a game download fails DAT hash verification across every configured source.',
+        category: 'Alerts',
+        when: { type: 'games_download_failed', config: {} },
+        do: { type: 'notify_only', config: {} },
+    },
+    {
+        id: 'g-watchlist-notify', icon: '👁️', name: 'Watchlist Match Digest',
+        desc: 'Receive a note whenever a watched developer, publisher, series, or DAT rule adds new games to your Wishlist.',
+        category: 'Watchlist',
+        when: { type: 'games_watchlist_scan_completed', config: {} },
+        do: { type: 'notify_only', config: {} },
+    },
+];
+const GAMES_HUB_GUIDES = [
+    {
+        id: 'g-how-it-works', icon: '🎮', title: 'How Games Automations Work',
+        body: 'Built-in Games automations drain your Games Wishlist through your Download Hierarchy (Prowlarr Torrent/Usenet & Soulseek), extract only wanted titles from cartridge full sets, hash-verify every file against No-Intro/Redump DATs before filing, clean up owned wishlist items, scan watched studios & series, sweep completed torrents once seed goals are met, and back up server-side SRAM saves.',
+    },
+];
+const GAMES_HUB_TIPS = [
+    { icon: '🛡️', title: 'DAT-Verified Only', text: 'Unverified dumps are never filed as verified — failed hashes automatically retry from the next source.' },
+    { icon: '💾', title: 'Save Backups Stay Active', text: 'Scheduled SRAM save backups keep running even if you pause Games acquisition automations with the master switch.' },
+];
+const GAMES_HUB_REFERENCE = {
+    triggers: [
+        {
+            group: 'Games Events', items: [
+                { type: 'games_download_verified', label: 'Game Verified & Filed', desc: 'When a downloaded ROM passes DAT hash verification and is filed.' },
+                { type: 'games_download_failed', label: 'Game Download Failed', desc: 'When a game fails download or DAT verification across all sources.' },
+                { type: 'games_rom_imported', label: 'ROM Folder Imported', desc: 'When a ROM folder import completes.' },
+                { type: 'games_wishlist_processed', label: 'Games Wishlist Processed', desc: 'When a Games wishlist pass finishes.' },
+                { type: 'games_watchlist_scan_completed', label: 'Games Watchlist Scan Done', desc: 'When a Games watchlist scan finishes.' },
+                { type: 'games_save_backed_up', label: 'Game Saves Backed Up', desc: 'When scheduled SRAM backups finish.' },
+            ]
+        },
+    ],
+    actions: [
+        {
+            group: 'Games Acquisition & Watchlist', items: [
+                { type: 'games_process_wishlist', label: 'Process Games Wishlist', desc: 'Search Prowlarr & Soulseek for monitored wishlisted games.' },
+                { type: 'games_clean_wishlist', label: 'Clean Up Games Wishlist', desc: 'Remove owned/fulfilled games (and optionally stale not-found rows) from wishlist.' },
+                { type: 'games_scan_watchlist', label: 'Scan Games Watchlist', desc: 'Match watched developers, publishers, series, scene & DAT rules and wishlist missing games.' },
+                { type: 'games_seeding_sweep', label: 'Games Seeding Sweep', desc: 'Release completed game torrents once seed ratio/time goals are reached.' },
+                { type: 'games_clean_downloads', label: 'Clean Up Game Downloads', desc: 'Take finished game downloads off the list after a few days (failed checks stay hidden so they are never grabbed again).' },
+            ]
+        },
+        {
+            group: 'Games Maintenance', items: [
+                { type: 'games_backup_saves', label: 'Backup Game Saves', desc: 'Create timestamped server-side SRAM save backups.' },
+                { type: 'games_audit_health', label: 'Games Library Health Audit', desc: 'Check filed ROMs for hash drift and verify required BIOS files.' },
+                { type: 'games_sync_dats', label: 'Sync Game Catalogs (DATs)', desc: 'Fetch fresh No-Intro and Redump catalogs; one console failing never stops the rest.' },
+            ]
+        },
+    ],
+    thenActions: null,
+};
+
+// Side-aware hub data: the video and games pages reuse the same hub builder
+// against their own datasets.
 function _hubIsVideo() { return document.body.getAttribute('data-side') === 'video'; }
-function _hubGroups() { return _hubIsVideo() ? VIDEO_HUB_GROUPS : AUTO_HUB_GROUPS; }
-function _hubRecipes() { return _hubIsVideo() ? VIDEO_HUB_RECIPES : AUTO_HUB_RECIPES; }
-function _hubGuides() { return _hubIsVideo() ? VIDEO_HUB_GUIDES : AUTO_HUB_GUIDES; }
-function _hubTips() { return _hubIsVideo() ? VIDEO_HUB_TIPS : AUTO_HUB_TIPS; }
+function _hubIsGames() { return document.body.getAttribute('data-side') === 'games'; }
+function _hubGroups() { return _hubIsVideo() ? VIDEO_HUB_GROUPS : _hubIsGames() ? GAMES_HUB_GROUPS : AUTO_HUB_GROUPS; }
+function _hubRecipes() { return _hubIsVideo() ? VIDEO_HUB_RECIPES : _hubIsGames() ? GAMES_HUB_RECIPES : AUTO_HUB_RECIPES; }
+function _hubGuides() { return _hubIsVideo() ? VIDEO_HUB_GUIDES : _hubIsGames() ? GAMES_HUB_GUIDES : AUTO_HUB_GUIDES; }
+function _hubTips() { return _hubIsVideo() ? VIDEO_HUB_TIPS : _hubIsGames() ? GAMES_HUB_TIPS : AUTO_HUB_TIPS; }
 function _hubReference() {
-    if (!_hubIsVideo()) return AUTO_HUB_REFERENCE;
-    // THEN actions are generic — share the music reference's list.
-    return { ...VIDEO_HUB_REFERENCE, thenActions: AUTO_HUB_REFERENCE.thenActions };
+    if (_hubIsVideo()) return { ...VIDEO_HUB_REFERENCE, thenActions: AUTO_HUB_REFERENCE.thenActions };
+    if (_hubIsGames()) return { ...GAMES_HUB_REFERENCE, thenActions: AUTO_HUB_REFERENCE.thenActions };
+    return AUTO_HUB_REFERENCE;
 }
 
 // Resolve a builder element through the active context (music vs video ids).
@@ -2107,7 +2183,9 @@ function _bEl(key) { return document.getElementById(_autoBuilderCtx.ids[key]); }
 // video card opens the VIDEO builder (on the video page) instead of hijacking
 // the hidden music page's builder.
 function editAutomation(id) {
-    if (document.body.getAttribute('data-side') === 'video') return showVideoAutomationBuilder(id);
+    const side = document.body.getAttribute('data-side');
+    if (side === 'video') return showVideoAutomationBuilder(id);
+    if (side === 'games') return showGamesAutomationBuilder(id);
     return showAutomationBuilder(id);
 }
 
@@ -2139,6 +2217,12 @@ const _autoIcons = {
     start_database_update: '\uD83D\uDDC4\uFE0F', start_database_update_hourly: '\uD83D\uDDC4\uFE0F',
     sync_downloaded_playlists: '\uD83D\uDD04', run_duplicate_cleaner: '\uD83D\uDDC2\uFE0F',
     clear_quarantine: '\uD83D\uDDD1\uFE0F', library_cleanup: '\uD83D\uDDD1\uFE0F', cleanup_wishlist: '\uD83E\uDDF9',
+    games_process_wishlist: '\uD83C\uDFAE', games_clean_wishlist: '\uD83E\uDDF9',
+    games_scan_watchlist: '\uD83D\uDC41\uFE0F', games_seeding_sweep: '\uD83C\uDF31', games_clean_downloads: '\u2705',
+    games_backup_saves: '\uD83D\uDCBE', games_audit_health: '\uD83D\uDEE1\uFE0F', games_sync_dats: '\uD83D\uDCDA',
+    games_download_verified: '\u2705', games_download_failed: '\u274C',
+    games_rom_imported: '\uD83D\uDCE5', games_wishlist_processed: '\u2705',
+    games_watchlist_scan_completed: '\u2705', games_save_backed_up: '\uD83D\uDCBE',
     update_discovery_pool: '\uD83E\uDDED', start_quality_scan: '\uD83D\uDCCA',
     run_repair_job: '\uD83D\uDD27',
     backup_database: '\uD83D\uDCBE',
@@ -2939,7 +3023,7 @@ async function loadAutomations() {
         // Hide video-app automations on the MUSIC page: they live in the shared automation
         // engine (music_library.db, owned_by='video') but belong to the separate video
         // automations page. Pure no-op for anyone without the video side — they have no such rows.
-        const automations = (Array.isArray(payload) ? payload : []).filter(a => a.owned_by !== 'video');
+        const automations = (Array.isArray(payload) ? payload : []).filter(a => a.owned_by !== 'video' && a.owned_by !== 'games');
         if (!automations.length) {
             list.innerHTML = ''; empty.style.display = '';
             if (statsBar) { statsBar.innerHTML = ''; renderAutomationsMasterToggle(statsBar, 'music'); }
@@ -3441,7 +3525,7 @@ function _buildHubReference() {
 async function useHubRecipe(recipeId) {
     const t = _hubRecipes().find(r => r.id === recipeId);
     if (!t) return;
-    await (_hubIsVideo() ? showVideoAutomationBuilder() : showAutomationBuilder());
+    await (_hubIsVideo() ? showVideoAutomationBuilder() : _hubIsGames() ? showGamesAutomationBuilder() : showAutomationBuilder());
     _bEl('name').value = t.name;
     _autoBuilder.when = { type: t.when.type, config: JSON.parse(JSON.stringify(t.when.config)) };
     _autoBuilder.do = { type: t.do.type, config: JSON.parse(JSON.stringify(t.do.config)) };
@@ -3482,6 +3566,7 @@ async function deployHubGroup(groupId) {
                 enabled: true,
             };
             if (_hubIsVideo()) payload.owned_by = 'video';
+            else if (_hubIsGames()) payload.owned_by = 'games';
 
             // Inject notification config for automations that need it
             if (auto.needs_notify && notifyConfig) {
@@ -4329,6 +4414,14 @@ function showVideoAutomationBuilder(editId) {
     _autoBuilderCtx = _AUTO_CTX_VIDEO;
     return _openAutomationBuilder(editId);
 }
+
+// Games entry point — sets the games context (games-scoped blocks +
+// owned_by='games'), then opens the SAME shared builder.
+function showGamesAutomationBuilder(editId) {
+    _autoBuilderCtx = _AUTO_CTX_GAMES;
+    return _openAutomationBuilder(editId);
+}
+window.showGamesAutomationBuilder = showGamesAutomationBuilder;
 
 async function _openAutomationBuilder(editId) {
     // Clear BOTH builders' sidebar/canvas first so stale cfg-* ids from a

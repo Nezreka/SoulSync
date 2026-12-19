@@ -7,10 +7,12 @@
 
 import type { ReactNode } from 'react';
 
+import { useSidesOff } from '@/platform/features';
 import { useHasAccess, useMyPermissions } from '@/platform/shell/my-permissions';
 
 import {
   BookIcon,
+  GamepadIcon,
   GuideIcon,
   HomeIcon,
   MovieIcon,
@@ -32,25 +34,33 @@ export interface SectionAccess {
   video: boolean;
   podcasts: boolean;
   audiobooks: boolean;
+  games: boolean;
   isAdmin: boolean;
 }
 
 export function useSections(): SectionAccess {
   const music = useHasAccess('music');
-  const movies = useHasAccess('movies');
-  const tv = useHasAccess('tv');
-  const podcasts = useHasAccess('podcasts');
-  const audiobooks = useHasAccess('books');
+  // a side off for the whole server (#2783) leaves the nav, admins' too
+  const off = useSidesOff();
+  const videoOn = !off.includes('video');
+  const movies = useHasAccess('movies') && videoOn;
+  const tv = useHasAccess('tv') && videoOn;
+  const podcasts = useHasAccess('podcasts') && !off.includes('podcasts');
+  const audiobooks = useHasAccess('books') && !off.includes('audiobooks');
+  const games = useHasAccess('games') && !off.includes('games');
   const { isAdmin } = useMyPermissions();
-  return { music, movies, tv, video: movies || tv, podcasts, audiobooks, isAdmin };
+  return { music, movies, tv, video: movies || tv, podcasts, audiobooks, games, isAdmin };
 }
 
-export type NavGroup = 'main' | 'watch' | 'listen';
+// 'foot': drawn at the bottom of the sidebar with Users & Downloads and
+// Settings, not in the groups above (still in the phone's More sheet)
+export type NavGroup = 'main' | 'watch' | 'listen' | 'play' | 'foot';
 
 export const NAV_GROUPS: { id: NavGroup; label?: string }[] = [
   { id: 'main' },
   { id: 'watch', label: 'Watch' },
   { id: 'listen', label: 'Listen' },
+  { id: 'play', label: 'Play' },
 ];
 
 export interface NavEntry {
@@ -121,7 +131,7 @@ export const NAV: NavEntry[] = [
     to: '/player/ratings',
     label: 'Your ratings',
     short: 'Ratings',
-    group: 'main',
+    group: 'foot',
     icon: <StarIcon />,
     visible: () => true,
   },
@@ -196,5 +206,12 @@ export const NAV: NavEntry[] = [
     short: 'Books',
     icon: <BookIcon />,
     visible: (a) => a.audiobooks,
+  },
+  {
+    to: '/player/games',
+    label: 'Games',
+    group: 'play',
+    icon: <GamepadIcon />,
+    visible: (a) => a.games,
   },
 ];

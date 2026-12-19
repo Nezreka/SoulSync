@@ -47,6 +47,7 @@ import {
   vdlRowType,
   vdlStatusOf,
 } from '../-vdl.helpers';
+import { vdlImportNote, vdlPackFacts, vdlTransferLine } from '../-vdl.import-note';
 import { DlButton, DlIcon, DlLead, DlMore, DlSheet, copyText } from './dl-parts';
 
 /* ── shared actions ────────────────────────────────────────────────────── */
@@ -595,6 +596,7 @@ function VdlSheet({
   const target = openTarget(d);
   const peer = ctx.peer;
   const backups = vdlBackups(d);
+  const note = vdlImportNote(d.import_note);
   const availability = peer
     ? [
         peer.slots != null ? (peer.slots > 0 ? 'free slot' : 'no free slot') : '',
@@ -624,6 +626,9 @@ function VdlSheet({
         ['Attempts', Number(d.attempts) > 1 ? `${d.attempts}` : ''],
         [vdlRowType(d) === 'movie' ? 'Director' : 'Creator', m.director || ''],
         ['Path', d.dest_path || '', { mono: true, copy: d.dest_path || undefined }],
+        // how it went in (#2763) and, for a pack, what went where (#2764)
+        ['Placed', vdlTransferLine(note)],
+        ...vdlPackFacts(note).map(([k, v]): DlFact => [k, v]),
       ];
 
   const needsImport = d.status === 'import_failed' && canImport;
@@ -703,7 +708,7 @@ function VdlGroup({
   const rows = vdlGroupRows(members);
   const first = pack || members[0];
   const c0 = vdlParseCtx(first);
-  const counted = vdlTallyEpisodes(episodes);
+  const counted = vdlTallyEpisodes(episodes, pack);
   const total = counted.length;
   let done = 0;
   let act = 0;

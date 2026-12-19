@@ -36,7 +36,8 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
                             resolve_path: Callable[[Any], Any],
                             find_video: Callable[[Any, Any], Any],
                             organizer: Optional[Callable] = None,
-                            import_pack: Optional[Callable] = None) -> dict:
+                            import_pack: Optional[Callable] = None,
+                            list_files: Optional[Callable[[str, str], Any]] = None) -> dict:
     """Next-state patch for a torrent/usenet download. ``get_status(source, ref)`` returns the
     client's status object (or None if it forgot the job), ``resolve_path`` maps its reported
     save_path to a locally-readable one, ``find_video(root, name)`` returns the main video file
@@ -47,7 +48,11 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
     ``find_video`` is the wrong shape for it: a pack finishes as a FOLDER of episodes, and
     narrowing it to one file means one episode is judged and the rest are abandoned on disk.
     It returns None when the job turns out not to be a folder after all (some 'packs' are a
-    single file), so the ordinary path still runs."""
+    single file), so the ordinary path still runs.
+
+    ``list_files(source, ref)`` returns the torrent's own files under its save
+    folder (or None): asked only when the content isn't found by its path or
+    name, so a folder named unlike the torrent still imports (#2824)."""
     ref = dl.get("client_ref")
     if not ref:
         return {"_missing": True}
@@ -124,6 +129,8 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
         if packed is not None:
             return _with_job_dir(packed, job_dir)
     src = find_video(save, name) if save else None
+    if not src and list_files is not None and str(dl.get("source") or "").lower() == "torrent":
+        src = video_from_files(dl, status, resolve_path, list_files)
     if not src:
         if dl.get("dest_path"):
             return {"status": "completed", "progress": 100.0, "dest_path": dl.get("dest_path")}
@@ -136,6 +143,8 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
         junk = nothing_playable(save, name) if save else None
         if junk:
             patch["_nothing_playable"] = junk
+        else:
+            _say_not_found(dl, status, save, name)
         return patch
     if organizer is not None:
         patch = organizer(dl, src)
@@ -179,6 +188,30 @@ def current_job_file(dl: dict, *, get_status: Optional[Callable[[str, str], Any]
     return str(src) if src and os.path.exists(str(src)) else None
 
 
+def current_job_dir(dl: dict, *, get_status: Optional[Callable[[str, str], Any]] = None,
+                    resolve_path: Optional[Callable[[Any], Any]] = None) -> Optional[str]:
+    """The FOLDER a torrent/usenet job's content is in now, asked fresh from
+    the client, or None (no client job, the client forgot it, or the job is a
+    single file). Never the shared download folder: a pack placed by hand
+    (#2755) imports everything in what this returns."""
+    if str(dl.get("source") or "").lower() not in ("torrent", "usenet") or not dl.get("client_ref"):
+        return None
+    row_status, row_resolve = row_seams(dl)
+    status = (get_status or row_status)(str(dl.get("source") or ""), str(dl.get("client_ref")))
+    if status is None or getattr(status, "moving", False) is True:
+        return None
+    save, name = _job_content(dl, status, resolve_path or row_resolve)
+    if not save:
+        return None
+    if (name is None and not getattr(status, "content_path", None)
+            and str(dl.get("source") or "").lower() != "usenet"):
+        # a torrent with no content path and no job name: ``save`` is the
+        # shared download folder, every job's files. never a pack's own. (a
+        # usenet client reports the job's own folder, see _job_content)
+        return None
+    return find_content_dir(save, name)
+
+
 def _job_content(dl: dict, status: Any, resolve_path: Callable[[Any], Any]):
     """(root, name) of THIS job's finished content, as the client reports it
     right now: ``name`` is None when ``root`` is already the job's own file or
@@ -194,6 +227,18 @@ def _job_content(dl: dict, status: Any, resolve_path: Callable[[Any], Any]):
     if content:
         save = resolve_path(content)
         name = None                                          # already this job's own content
+        if save and _is_shared_root(content, save, status, resolve_path):
+            # a resolver that couldn't map the job's own folder fell back to
+            # the whole download folder. walking that imports whichever
+            # neighbour is largest: look under the save folder instead
+            save = None
+        if not save or not os.path.exists(str(save)):
+            # the content path didn't map, but the save folder does (the one
+            # every name-scoped grab resolves through): the content is the
+            # same folder or file under it (#2824)
+            under = _under_save(content, getattr(status, "save_path", None), resolve_path)
+            if under:
+                save = under
     else:
         reported = getattr(status, "save_path", None) or getattr(status, "incomplete_path", None)
         save = resolve_path(reported)
@@ -207,6 +252,87 @@ def _job_content(dl: dict, status: Any, resolve_path: Callable[[Any], Any]):
                 and not _scoped_content(save, name):
             name = None
     return save, name
+
+
+def _is_shared_root(content, resolved, status, resolve_path) -> bool:
+    """True when ``content`` names the job's own file or folder inside the
+    save folder, yet resolved to the save folder itself"""
+    save_path = getattr(status, "save_path", None)
+    c = str(content or "").replace("\\", "/").rstrip("/").lower()
+    b = str(save_path or "").replace("\\", "/").rstrip("/").lower()
+    if not b or c == b or not c.startswith(b + "/"):
+        return False
+    try:
+        root = resolve_path(save_path)
+        return bool(root) and os.path.isdir(str(root)) and \
+            os.path.normcase(os.path.abspath(str(root))) == os.path.normcase(os.path.abspath(str(resolved)))
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def _under_save(content, save_path, resolve_path) -> Optional[str]:
+    """``content`` (the client's path to the job's own file or folder) found
+    under the client's save folder as this process reads it, or None"""
+    c = str(content or "").replace("\\", "/").rstrip("/")
+    b = str(save_path or "").replace("\\", "/").rstrip("/")
+    if not c or not b or not c.lower().startswith(b.lower() + "/"):
+        return None
+    rel = [p for p in c[len(b) + 1:].split("/") if p]
+    if not rel or ".." in rel:
+        return None
+    root = resolve_path(save_path)
+    if not root or not os.path.isdir(str(root)):
+        return None
+    cand = os.path.join(str(root), *rel)
+    return cand if os.path.exists(cand) else None
+
+
+def video_from_files(dl: dict, status: Any, resolve_path: Callable[[Any], Any],
+                     list_files: Callable[[str, str], Any]) -> Optional[str]:
+    """The main video among THIS torrent's own files, asked of the client by
+    hash and found under its save folder, or None. Never a neighbour's file:
+    only paths the client lists for this torrent are looked at (#2824)."""
+    try:
+        files = list_files(str(dl.get("source") or ""), str(dl.get("client_ref")))
+    except Exception:   # noqa: BLE001 - can't ask: nothing found this tick
+        logger.debug("file list failed for %s", dl.get("client_ref"), exc_info=True)
+        return None
+    if not files:
+        return None
+    root = resolve_path(getattr(status, "save_path", None) or getattr(status, "incomplete_path", None))
+    if not root or not os.path.isdir(str(root)):
+        return None
+    best, best_size = None, -1
+    for rel in files:
+        parts = [p for p in str(rel or "").replace("\\", "/").split("/") if p]
+        if not parts or ".." in parts or not _is_video(parts[-1]) or "sample" in parts[-1].lower():
+            continue
+        path = os.path.join(str(root), *parts)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue
+        if size > best_size:
+            best, best_size = path, size
+    if best:
+        logger.info("video download %s: found %s from the client's file list",
+                    dl.get("id"), best)
+    return best
+
+
+# a finished download whose file isn't found is said once, not every tick
+_not_found_said: set = set()
+
+
+def _say_not_found(dl: dict, status: Any, save, name) -> None:
+    key = dl.get("id")
+    if key in _not_found_said:
+        return
+    _not_found_said.add(key)
+    logger.info("video download %s: finished in the client, but no video found at %s "
+                "(client reports %s). waiting for it", key,
+                os.path.join(str(save), str(name)) if save and name else save,
+                getattr(status, "content_path", None) or getattr(status, "save_path", None))
 
 
 def _usenet_job_dir(dl: dict, save, name, job_name=None) -> Optional[str]:
@@ -402,9 +528,55 @@ def row_seams(dl: dict):
     return status, resolve
 
 
+def _list_files(source: str, ref: str, client_id: Optional[str] = None):
+    """The torrent's own files from the client that owns it, or None"""
+    if source != "torrent":
+        return None
+    try:
+        from core.torrent_clients import get_adapter_for_client
+        adapter = get_adapter_for_client(client_id)
+        fn = getattr(adapter, "list_files", None) if adapter is not None else None
+        return _run(fn(ref)) if fn else None
+    except Exception:   # noqa: BLE001 - can't ask this tick
+        logger.debug("file list failed for %s %s", source, ref, exc_info=True)
+        return None
+
+
+PENDING_PREFIX = "tag:"
+
+
+def resolve_pending_ref(dl: dict) -> Optional[str]:
+    """the hash for a row whose torrent client took the add but hadn't made
+    the torrent yet (ref ``tag:...``, #2838), once the client has it; None
+    while it's still pending or for any other row"""
+    ref = str(dl.get("client_ref") or "")
+    if str(dl.get("source") or "").lower() != "torrent" or not ref.startswith(PENDING_PREFIX):
+        return None
+    try:
+        from core.torrent_clients import get_adapter_for_client
+        adapter = get_adapter_for_client(str(dl.get("client_id") or "").strip() or None)
+        fn = getattr(adapter, "_hash_for", None) if adapter is not None else None
+        found = str(fn(ref)) if fn else ref
+    except Exception:   # noqa: BLE001 - asked again next tick
+        logger.debug("pending ref lookup failed for %s", ref, exc_info=True)
+        return None
+    return found if found and not found.startswith(PENDING_PREFIX) else None
+
+
 def process_active_client_download(dl: dict, organizer=None, import_pack=None) -> dict:
     """Production entry: poll the real client + resolve + find the video for one torrent/usenet row."""
     get_status, resolve_path = row_seams(dl)
-    return process_client_download(dl, get_status=get_status, resolve_path=resolve_path,
-                                   find_video=find_video_file, organizer=organizer,
-                                   import_pack=import_pack)
+    client_id = str(dl.get("client_id") or "").strip() or None
+    resolved = resolve_pending_ref(dl)
+    if resolved:
+        # the pending add has its torrent now: the row tracks it by its hash
+        dl = {**dl, "client_ref": resolved}
+
+    def list_files(src, ref):
+        return _list_files(src, ref, client_id=client_id)
+    patch = process_client_download(dl, get_status=get_status, resolve_path=resolve_path,
+                                    find_video=find_video_file, organizer=organizer,
+                                    import_pack=import_pack, list_files=list_files)
+    if resolved and isinstance(patch, dict) and patch and not patch.get("_missing"):
+        patch["client_ref"] = resolved
+    return patch

@@ -6,6 +6,7 @@ lets the user place them by hand:
 
   GET  /api/video/import/failed          → the queue of unplaced downloads
   POST /api/video/import/<id>/place      → force-import to the user's chosen identity
+                                           (scope "pack": the whole pack, #2755)
   POST /api/video/import/<id>/dismiss    → drop the row (optionally delete the file)
 
 The identity picker on the page reuses the existing /api/video/search (TMDB, with a
@@ -69,7 +70,124 @@ def _failed_view(row):
         "scope": c.get("scope"),
         "season": c.get("season"),
         "episode": c.get("episode"),
+        # a season or whole-show pack: it can be placed whole, every file
+        # matched to its episode by its name (#2755)
+        "is_pack": _is_pack(row),
     }
+
+
+def _is_pack(row) -> bool:
+    from core.video.season_pack import is_pack_download
+    try:
+        return bool(is_pack_download(row))
+    except Exception:   # noqa: BLE001 - a flag on a list, never a 500
+        return False
+
+
+def _pack_folder(row):
+    """the pack's own folder, asked of its download client, or None"""
+    try:
+        from core.video.client_download import current_job_dir
+        return current_job_dir(row)
+    except Exception:   # noqa: BLE001 - a client hiccup is "can't find it"
+        logger.debug("finding the pack folder of %s failed", row.get("id"), exc_info=True)
+        return None
+
+
+# the outcome of each hand placement of a pack, for the place modal to poll:
+# {dl_id: {"state": running|done, "success", "imported", "failed", "error"}}
+_pack_results: dict = {}
+# how a placement's work runs: None = its own thread. tests set a runner
+_RUNNER = None
+
+
+def _place_pack(db, dl_id, row, body, *, run=None):
+    """Place a whole pack as the picked show (#2755): every file in the
+    pack's folder is matched to its episode by its name and imported the way
+    a pack grab imports, under the identity you picked. ``season`` keeps it
+    to one season; none takes every season the names carry. The title check
+    is off: you said whose it is.
+
+    It runs in the background like the monitor's own pack import. The row is
+    claimed first (import_failed -> importing, one statement), so a second
+    request (a reload, another tab) gets 409 instead of importing the same
+    files again. The row keeps its old identity until the import placed
+    something; a pack that placed nothing goes back to Needs a hand as it
+    was. ``run`` is the seam tests use to run the work inline."""
+    import threading
+    from core.video import download_monitor as mon
+    from .downloads import _target_for
+    if not _is_pack(row):
+        return jsonify({"success": False, "error": "This download isn't a pack."}), 400
+    if body.get("media_id") in (None, "") or not body.get("title"):
+        return jsonify({"success": False, "error": "Pick the show first."}), 400
+    season = body.get("season")
+    try:
+        season = int(season) if season not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "The season isn't a number."}), 400
+    folder = _pack_folder(row)
+    if not folder:
+        return jsonify({"success": False,
+                        "error": "Couldn't find the pack's folder in the download client."}), 410
+    with mon.hand_placing_lock:
+        mon.hand_placing.add(dl_id)
+    if not db.claim_import_failed_for_placing(dl_id):
+        with mon.hand_placing_lock:
+            mon.hand_placing.discard(dl_id)
+        return jsonify({"success": False, "error": "This pack is already being placed."}), 409
+    title, year = body.get("title"), body.get("year")
+    ctx = {"scope": "season" if season is not None else "series", "season": season,
+           "title": title, "year": year, "picked_by_user": True,
+           "user_initiated": True, "import_policy": "user_replace"}
+    target = _target_for(db, "show", {"media_id": body.get("media_id"), "media_source": "tmdb",
+                                      "video_library_id": body.get("video_library_id"),
+                                      "title": title})
+    identity = {"title": title, "year": year, "media_id": str(body.get("media_id")),
+                "media_source": "tmdb", "search_ctx": json.dumps(ctx), "target_dir": target}
+    _pack_results[dl_id] = {"state": "running"}
+
+    def work():
+        imported = failed = 0
+        error = None
+        try:
+            # the import reads the new identity from this copy; the row
+            # itself keeps the old one until something landed
+            dl = {**row, **identity, "status": "importing"}
+            organize = mon._make_organizer(db)
+            patch = mon._make_pack_importer(db, organize)(dl, folder, None) or {
+                "status": "import_failed", "error": "Couldn't read the pack's folder"}
+            imported, failed = patch.pop("_pack_imported", 0), patch.pop("_pack_failed", 0)
+            if patch.get("status") == "completed":
+                patch.setdefault("progress", 100.0)
+                db.update_video_download(dl_id, import_phase=None, **identity)
+                mon.settle_outcome(db, dl, patch)
+                try:
+                    from core.video.download_events import notify_batch_complete
+                    notify_batch_complete({"completed": imported, "manual": True})
+                except Exception:   # noqa: BLE001 - the refresh is best-effort
+                    logger.exception("manual pack place: batch-complete notify failed for %s", dl_id)
+            else:
+                error = patch.get("error") or "Nothing in the pack could be placed"
+                db.update_video_download(dl_id, status="import_failed", import_phase=None, error=error)
+        except Exception as e:   # noqa: BLE001 - the row must never stay claimed
+            logger.exception("manual pack place %s failed", dl_id)
+            error = "Placing the pack failed: %s" % e
+            try:
+                db.update_video_download(dl_id, status="import_failed", import_phase=None, error=error)
+            except Exception:   # noqa: BLE001
+                logger.exception("manual pack place: couldn't release %s", dl_id)
+        finally:
+            with mon.hand_placing_lock:
+                mon.hand_placing.discard(dl_id)
+        _pack_results[dl_id] = {"state": "done", "success": error is None,
+                                "imported": imported, "failed": failed, "error": error}
+
+    if run is not None:
+        run(work)
+    else:
+        threading.Thread(target=work, daemon=True, name="video-place-pack-%s" % dl_id).start()
+    return jsonify({"success": True, "started": True}), 202
 
 
 def _current_file(db, row):
@@ -105,6 +223,15 @@ def register_routes(bp):
             _current_file(db, r)     # a stale client path points at where the file went
         return jsonify({"success": True, "items": [_failed_view(r) for r in rows]})
 
+    @bp.route("/import/<int:dl_id>/place-pack", methods=["GET"])
+    def video_import_place_pack_status(dl_id):
+        """how a whole-pack placement (#2755) is going: running, or done with
+        how many episodes it placed and why it stopped"""
+        res = _pack_results.get(dl_id)
+        if res is None:
+            return jsonify({"success": False, "error": "No placement for that download."}), 404
+        return jsonify({"success": True, **res})
+
     @bp.route("/import/<int:dl_id>/place", methods=["POST"])
     def video_import_place(dl_id):
         """Force-import an unplaced file to the user's chosen identity. Body:
@@ -116,14 +243,18 @@ def register_routes(bp):
 
         db = get_video_db()
         row = db.get_video_download(dl_id)
+        if row and row.get("import_phase") == "placing":
+            return jsonify({"success": False, "error": "This pack is already being placed."}), 409
         if not row or row.get("status") != "import_failed":
             return jsonify({"success": False, "error": "Not an unplaced import."}), 404
+        body = request.get_json(silent=True) or {}
+        scope = str(body.get("scope") or "").lower()
+        if scope == "pack":
+            return _place_pack(db, dl_id, row, body, run=_RUNNER)
         src = _current_file(db, row)
         if not src:
             return jsonify({"success": False, "error": "The file is no longer on disk."}), 410
 
-        body = request.get_json(silent=True) or {}
-        scope = str(body.get("scope") or "").lower()
         if scope not in ("movie", "episode"):
             return jsonify({"success": False, "error": "Choose a movie or an episode."}), 400
 
@@ -179,6 +310,8 @@ def register_routes(bp):
         patch = run_import(row, src, fs=fs, settings=settings,
                            force=True, override=override, recycle=discarder(db, settings),
                            plan=plan)
+        from core.video.hardlinks import remember
+        remember(db, patch.get("_hardlink"))
         try:
             db.update_video_download(dl_id, **patch)
         except Exception:
@@ -258,6 +391,8 @@ def register_routes(bp):
         from . import get_video_db
         db = get_video_db()
         row = db.get_video_download(dl_id)
+        if row and row.get("import_phase") == "placing":
+            return jsonify({"success": False, "error": "This pack is already being placed."}), 409
         if not row or row.get("status") != "import_failed":
             return jsonify({"success": False, "error": "Not an unplaced import."}), 404
         body = request.get_json(silent=True) or {}
@@ -314,3 +449,39 @@ def register_routes(bp):
         if why:
             return jsonify({"success": False, "error": why}), 409
         return jsonify({"success": True, "status": "importing"})
+
+    # ── "I have this" for a file SoulSync hasn't indexed (#2793): register a
+    #    file in a library folder where it is, or import one from the import or
+    #    download folders as this title. core.video.locate_file does the work.
+    def _locate_call(fn, *args):
+        from . import get_video_db
+        from core.video.locate_file import LocateError
+        try:
+            return jsonify({"success": True, **fn(get_video_db(), *args)})
+        except LocateError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
+        except OSError as e:
+            logger.warning("locate file: %s", e)
+            return jsonify({"success": False, "error": "SoulSync can't read that file or folder."}), 400
+
+    @bp.route("/import/locate/browse", methods=["GET"])
+    def video_locate_browse():
+        from core.video import locate_file
+        a = request.args
+        return _locate_call(locate_file.browse, str(a.get("kind") or ""),
+                            str(a.get("purpose") or "locate"), str(a.get("path") or ""))
+
+    @bp.route("/import/locate/preview", methods=["POST"])
+    def video_locate_preview():
+        from core.video import locate_file
+        return _locate_call(locate_file.preview, request.get_json(silent=True) or {})
+
+    @bp.route("/import/locate/register", methods=["POST"])
+    def video_locate_register():
+        from core.video import locate_file
+        return _locate_call(locate_file.register, request.get_json(silent=True) or {})
+
+    @bp.route("/import/locate/import", methods=["POST"])
+    def video_locate_import():
+        from core.video import locate_file
+        return _locate_call(locate_file.start_import, request.get_json(silent=True) or {})

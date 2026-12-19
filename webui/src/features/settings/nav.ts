@@ -25,11 +25,13 @@ export type TabKey =
   | 'appearance'
   | 'advanced';
 
+export type SettingsSide = 'music' | 'video' | 'games';
+
 export interface ViewDef {
   key: string;
   label: string;
   /** shown on this side's page only (still opened by a link or the search) */
-  side?: 'music' | 'video';
+  side?: SettingsSide;
 }
 
 export interface TabDef {
@@ -44,6 +46,8 @@ export interface TabDef {
   views: ViewDef[];
   /** on the video side these pills come first, and the first is the default */
   videoFirst?: string[];
+  /** on the games side this pill is selected by default while staying in its list position */
+  gamesDefault?: string;
 }
 
 const ONE: ViewDef[] = [{ key: 'all', label: 'All' }];
@@ -58,13 +62,15 @@ export const TABS: TabDef[] = [
     title: 'Connections',
     sub: 'Your media server, and the accounts and API keys SoulSync connects to',
     views: [
-      // every pill on both sides: which side you're standing on is no reason
+      // every pill on all sides: which side you're standing on is no reason
       // to lose a setting (#2403, #2406)
       { key: 'services', label: 'Servers and services' },
       { key: 'metasync', label: 'MetaSync' },
       { key: 'giveback', label: 'Give back' },
       { key: 'notifications', label: 'Notifications' },
+      { key: 'games', label: 'Games' },
     ],
+    gamesDefault: 'games',
   },
   {
     key: 'downloads',
@@ -92,8 +98,10 @@ export const TABS: TabDef[] = [
       { key: 'audiobooks', label: 'Audiobooks' },
       { key: 'video', label: 'Movies and TV' },
       { key: 'youtube', label: 'YouTube' },
+      { key: 'games', label: 'Games' },
     ],
     videoFirst: ['video', 'youtube'],
+    gamesDefault: 'games',
   },
   {
     key: 'library',
@@ -109,6 +117,7 @@ export const TABS: TabDef[] = [
       // both sides: the music side's Whisper lyrics use the models managed
       // here (#2442)
       { key: 'subtitles', label: 'Subtitles' },
+      { key: 'emulation', label: 'Emulation & BIOS' },
     ],
   },
   {
@@ -170,16 +179,20 @@ export const TABS: TabDef[] = [
 
 export const tabDef = (key: TabKey): TabDef => TABS.find((tab) => tab.key === key) ?? TABS[0];
 
-const onVideoSide = () =>
-  typeof document !== 'undefined' && document.body?.getAttribute('data-side') === 'video';
+const currentSide = (): SettingsSide => {
+  if (typeof document === 'undefined') return 'music';
+  const raw = document.body?.getAttribute('data-side');
+  return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
+};
 
-/** a tab's pills in the order this side shows them: the video side's own first */
-export function viewsFor(def: TabDef, side: 'music' | 'video'): ViewDef[] {
-  if (side !== 'video' || !def.videoFirst) return def.views;
-  const first = def.videoFirst
+/** a tab's pills in the order this side shows them (Games always stays last) */
+export function viewsFor(def: TabDef, side: SettingsSide): ViewDef[] {
+  const order = side === 'video' ? def.videoFirst : undefined;
+  if (!order) return def.views;
+  const first = order
     .map((key) => def.views.find((v) => v.key === key))
     .filter((v): v is ViewDef => !!v);
-  return [...first, ...def.views.filter((v) => !def.videoFirst!.includes(v.key))];
+  return [...first, ...def.views.filter((v) => !order.includes(v.key))];
 }
 
 export interface NavState {
@@ -209,6 +222,7 @@ const ALIASES: Record<string, { tab: TabKey; view?: string }> = {
 /** old pill keys inside a tab that moved (e.g. Downloads > Behaviour became Policies, #2415) */
 const VIEW_ALIASES: Record<string, string> = {
   'downloads/behaviour': 'policies',
+  'downloads/games': 'sources',
 };
 
 /** a tab key from anywhere (a button, an old caller, the address) as a place */
@@ -220,11 +234,14 @@ export function resolveTab(key: unknown, view?: unknown): { tab: TabKey; view: s
   // a pill named outright wins over the one an old key implies
   const named = rawView && def.views.some((v) => v.key === rawView) ? rawView : null;
   const want = named ?? alias?.view ?? '';
+  const side = currentSide();
+  const defaultView =
+    side === 'games' && def.gamesDefault && def.views.some((v) => v.key === def.gamesDefault)
+      ? def.gamesDefault
+      : viewsFor(def, side)[0].key;
   return {
     tab: def.key,
-    view: def.views.some((v) => v.key === want)
-      ? want
-      : viewsFor(def, onVideoSide() ? 'video' : 'music')[0].key,
+    view: def.views.some((v) => v.key === want) ? want : defaultView,
   };
 }
 

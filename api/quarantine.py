@@ -336,7 +336,7 @@ def approve_quarantine_item(entry_id):
     """One-click approve: restore the file and re-run post-process with the
     quarantine gates skipped for this explicit user-approved pass."""
     try:
-        from core.imports.quarantine import approve_quarantine_entry
+        from core.imports.quarantine import approve_quarantine_entry_detailed
         # Restore inside the soulseek download dir so existing path-resolution
         # logic finds it. Unique subdir keeps it from re-mingling with active
         # transfers.
@@ -356,12 +356,14 @@ def approve_quarantine_item(entry_id):
                 _sibling_ids = find_quarantine_siblings(_get_quarantine_dir(), entry_id)
             except Exception as sib_exc:
                 logger.warning(f"[Quarantine] Sibling lookup for {entry_id} failed: {sib_exc}")
-        result = approve_quarantine_entry(_get_quarantine_dir(), entry_id, restore_dir)
+        result, err_msg, err_status = approve_quarantine_entry_detailed(
+            _get_quarantine_dir(), entry_id, restore_dir
+        )
         if result is None:
             return jsonify({
                 "success": False,
-                "error": "Cannot one-click approve — entry has thin sidecar (no embedded context). Use 'Recover to Staging' instead.",
-            }), 400
+                "error": err_msg or "Approve failed",
+            }), err_status
         restored_path, context, trigger = result
         # User approval means "import this file"; skip all quarantine gates
         # for this one restored pass so multi-reason failures do not loop.

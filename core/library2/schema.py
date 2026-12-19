@@ -1936,6 +1936,23 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
             logger.error("Various Artists id heal failed (will retry next start): %s", e)
 
     if not _stopped():
+        # #2762: a cast's provider id ("Mulan - Cast") stored on one of its
+        # singers renamed every cast download after them and kept her two
+        # rows apart. once, from the names the library stored with the ids
+        # (no network); the library sweep checks again, asking the provider
+        # about the same-named pairs the merge refuses
+        try:
+            if not _done_once(cursor, "misnamed_artist_ids_v1"):
+                from core.library2.artist_id_names import heal_misnamed_artist_ids
+                healed = heal_misnamed_artist_ids(connection, should_stop=_stopped)
+                stats["misnamed_artist_ids"] = healed
+                if not healed.get("stopped"):
+                    _mark_done(cursor, "misnamed_artist_ids_v1")
+                    _commit()
+        except Exception as e:  # noqa: BLE001
+            logger.error("Artist id name check failed (will retry next start): %s", e)
+
+    if not _stopped():
         # A provider's 0 ("no BPM", "no length") was stored as a value: the
         # retag wrote BPM 0 into files, and a length of 0 switched off the
         # import's duration check while COALESCE kept it over real lengths.

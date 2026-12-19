@@ -44,9 +44,15 @@ def register_routes(bp):
         try:
             db = get_video_db()
             from core.video.watch_scope import current_watcher
-            rows = db.continue_watching(server_source=resolve_video_server(), limit=20,
+            from core.profile_context import get_current_profile_id
+            from core.player import progress
+            from database.player_database import get_player_database
+            pid = get_current_profile_id()
+            hidden = progress.dismissed_at(get_player_database(), pid) if pid is not None else {}
+            rows = db.continue_watching(server_source=resolve_video_server(), limit=min(50, 20 + len(hidden)),
                                         watcher=current_watcher().rows)
             from .kids import filter_mixed_library_items, video_cap
+            rows = progress.visible_server_cards(rows, hidden)[:20]
             # a show row's id is the episode, the rating is on show_id
             rows = filter_mixed_library_items(db, rows, video_cap(), show_id_key="show_id")
             return jsonify({"items": rows})

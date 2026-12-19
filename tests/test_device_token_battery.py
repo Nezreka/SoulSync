@@ -22,6 +22,11 @@ from core.connect import device_tokens as T  # noqa: E402
 
 # endpoint -> mark. the whole allow-list: add here only with the route
 OPTED_IN = {
+    # the apps' screensaver web view (its static files: /static/dist and
+    # /static/screensaver only, see test_the_screensaver_page_loads_whole)
+    "screensaver_embed": A.PLAYBACK,
+    # soul city's pack for the tv apps (/static/screensaver/roku/<file>)
+    "screensaver_roku_pack": A.PLAYBACK,
     "devices.device_me": A.PICK,
     "devices.device_pick_list": A.PICK,
     "devices.device_pick_profile": A.PICK,
@@ -31,6 +36,9 @@ OPTED_IN = {
     # the player's playback (core/player/playable.py): a music app plays
     # tracks through these, as its profile
     "player_stream.playable": A.PLAYBACK,
+    # the tv home's hero preview: which clip a resting card plays
+    "player_video_playlists_api.player_hero_preview": A.PLAYBACK,
+    "player_video_playlists_api.player_hero_preview_youtube": A.PLAYBACK,
     "player_stream.stream": A.PLAYBACK,
     "player_stream.transcode": A.PLAYBACK,
     "player_stream.transcode_start": A.PLAYBACK,
@@ -153,6 +161,9 @@ OPTED_IN = {
     "player.edit_guide_channel": A.PLAYBACK,
     "player.remove_guide_channel": A.PLAYBACK,
     "player.get_guide_lineup": A.PLAYBACK,
+    "player.guide_schedule": A.PLAYBACK,
+    # home's Favorite channels row: what's on the profile's favorites now
+    "player.guide_favorites_now": A.PLAYBACK,
     "player.put_guide_lineup": A.PLAYBACK,
     "player.guide_watched": A.PLAYBACK,
     # the evening's premieres: server-decided, every device shows the same
@@ -185,6 +196,7 @@ OPTED_IN = {
     # read-only browse, detail, and artwork GET routes used by /player
     "video_api.video_poster": A.PLAYBACK,
     "video_api.video_backdrop": A.PLAYBACK,
+    "video_api.video_show_banner": A.PLAYBACK,
     "video_api.video_show_detail": A.PLAYBACK,
     "video_api.video_movie_detail": A.PLAYBACK,
     # a title not in the library, opened from the apps: the page you request
@@ -250,6 +262,35 @@ OPTED_IN = {
     "podcasts_api.show_detail": A.PLAYBACK,
     "podcasts_api.audio_proxy": A.PLAYBACK,
     "podcasts_api.podcasts_watchlist_list": A.PLAYBACK,
+    # games (the android apps): the library, art and favorites, playing a
+    # game over webrtc, and watching one (watching needs no Games access)
+    "games_api.games_favorite": A.PLAYBACK,
+    "games_api.games_player_catalog": A.PLAYBACK,
+    "games_api.games_art": A.PLAYBACK,
+    # art and media used in place on a collection's own folders (#2779)
+    "games_api.games_media_file": A.PLAYBACK,
+    "games_api.games_sessions_list": A.PLAYBACK,
+    "games_api.games_session_start": A.PLAYBACK,
+    "games_api.games_session_get": A.PLAYBACK,
+    "games_api.games_session_pause": A.PLAYBACK,
+    "games_api.games_session_park": A.PLAYBACK,
+    "games_api.games_session_end": A.PLAYBACK,
+    "games_api.games_session_swap_disc": A.PLAYBACK,
+    "games_api.games_session_save_state": A.PLAYBACK,
+    "games_api.games_session_load_state": A.PLAYBACK,
+    "games_api.games_session_telemetry": A.PLAYBACK,
+    "games_api.games_session_preflight_start": A.PLAYBACK,
+    "games_api.games_session_return_control": A.PLAYBACK,
+    "games_api.games_session_coop_join": A.PLAYBACK,
+    "games_api.games_session_coop_leave": A.PLAYBACK,
+    "games_api.games_session_watch_join": A.PLAYBACK,
+    "games_api.games_session_watch_rtc": A.PLAYBACK,
+    "games_api.games_session_watch_leave": A.PLAYBACK,
+    "games_api.games_session_webrtc_config": A.PLAYBACK,
+    "games_api.games_session_webrtc_offer": A.PLAYBACK,
+    "games_api.games_session_webrtc_ice": A.PLAYBACK,
+    "games_api.games_session_hls_manifest": A.PLAYBACK,
+    "games_api.games_session_hls_segment": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
     "audiobooks_api.library_cover": A.PLAYBACK,
     "audiobooks_api.library_about": A.PLAYBACK,
@@ -323,11 +364,18 @@ OPTED_IN = {
     "live_tv.live_channels_list": A.PLAYBACK,
     "live_tv.live_programs_window": A.PLAYBACK,
     "live_tv.live_tune": A.PLAYBACK,
+    # sound but no picture: the player asks for a conversion (#2697)
+    "live_tv.live_convert": A.PLAYBACK,
     "live_tv.live_leave": A.PLAYBACK,
     "live_tv.live_stream_file": A.PLAYBACK,
     "live_tv.live_heartbeat": A.PLAYBACK,
     "live_tv.live_timeshift": A.PLAYBACK,
+    # the stats panel and the guide's source pick (#2674, #2673)
+    "live_tv.live_diagnostics": A.PLAYBACK,
+    "live_tv.live_guide_sources": A.PLAYBACK,
     "live_tv.live_dvr_recordings_list": A.PLAYBACK,
+    # which sides run: the apps hide an off side's tabs (#2783)
+    "sides_api.sides_state": A.PLAYBACK,
 }
 
 IGNORED = {"HEAD", "OPTIONS"}

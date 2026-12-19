@@ -3,8 +3,14 @@
  * would do.
  *
  *   safe to fix      writes tags or data, touches no file, downloads nothing
- *   needs your call  moves, deletes or replaces files, or starts downloads
+ *   needs your call  moves, deletes or replaces files, starts downloads, or
+ *                    decides something only a person should (#2789)
  *   review only      no automatic fix
+ *
+ * An opened type carries its Fix automatically switch (#2789): what Fix all
+ * safe and the maintenance automation take. Safe types are on until switched
+ * off, downloads and file moves are off until switched on, and decisions and
+ * deletions have no switch.
  *
  * "3,000 findings" as a flat list is a wall you page through 30 at a time,
  * where every row looks equally urgent. Folded by type and sorted like this
@@ -24,7 +30,9 @@ import type { FindingGroup, FindingTypeInfo } from '../-tools.groups';
 import { findingSeverityClass } from '../-tools.core';
 import {
   findingTypeBlurb,
+  fixNatureNote,
   groupCountForStatus,
+  isAutoFixType,
   isSafeType,
   severityRank,
   sortInboxGroups,
@@ -47,6 +55,8 @@ export interface FindingsInboxProps {
   onFixGroup: (group: FindingGroup, info: FindingTypeInfo | undefined) => void;
   onDismissGroup: (group: FindingGroup, info: FindingTypeInfo | undefined) => void;
   onReopenGroup: (group: FindingGroup, info: FindingTypeInfo | undefined) => void;
+  /** #2789: the opened type's Fix automatically switch. Absent = no switch. */
+  onSetAutoFix?: (findingType: string, on: boolean) => void;
   /** True while a background bulk run owns the fix buttons. */
   busy: boolean;
   /** The scoped finding list, rendered under the type that is open. */
@@ -94,6 +104,7 @@ export function FindingsInbox({
   onFixGroup,
   onDismissGroup,
   onReopenGroup,
+  onSetAutoFix,
   busy,
   children,
 }: FindingsInboxProps) {
@@ -132,6 +143,10 @@ export function FindingsInbox({
     const showsPending = status === 'pending' || status === '';
     const showsDismissed = status === 'dismissed' || status === '';
     const canFix = Boolean(info?.fixable) && group.pending > 0 && showsPending;
+    const safe = isSafeType(info);
+    const auto = isAutoFixType(info);
+    // the switch sits on the opened type, where the list says what it is about
+    const autoSwitch = open && Boolean(info?.auto_fix_switch) && Boolean(onSetAutoFix);
     const blurb =
       findingTypeBlurb(group.finding_type, info) ||
       (info?.fixable ? '' : 'Review only — no automatic fix for this one.');
@@ -191,16 +206,76 @@ export function FindingsInbox({
               {info?.acquires ? (
                 <span
                   className="repair-inbox-risk acquires"
-                  title="Fixing this starts downloads, so fix all safe leaves it alone"
+                  title="Fixing this starts downloads, so Fix all safe leaves it alone unless you set it to fix automatically"
                 >
                   downloads
                 </span>
               ) : null}
+              {info?.moves_files ? (
+                <span
+                  className="repair-inbox-risk moves"
+                  title="Fixing this moves or rewrites files, so Fix all safe leaves it alone unless you set it to fix automatically"
+                >
+                  moves files
+                </span>
+              ) : null}
+              {info?.needs_decision ? (
+                <span
+                  className="repair-inbox-risk decides"
+                  title="Each one is a decision for you, so nothing fixes these by itself"
+                >
+                  your call
+                </span>
+              ) : null}
+              {/* #2789: only where the switch differs from what the row's
+                  section says: a risky type on autopilot, a safe one held */}
+              {auto && !safe ? (
+                <span
+                  className="repair-inbox-risk auto"
+                  title="You set this to fix automatically: Fix all and the maintenance automation take it"
+                >
+                  fixes itself
+                </span>
+              ) : null}
+              {safe && !auto && info?.auto_fix_switch ? (
+                <span
+                  className="repair-inbox-risk held"
+                  title="You switched Fix automatically off, so Fix all safe and the automation leave it alone"
+                >
+                  waits for you
+                </span>
+              ) : null}
             </span>
-            <span className="repair-inbox-blurb">{blurb}</span>
+            <span className="repair-inbox-blurb">
+              {blurb}
+              {/* the two tag types go opposite ways: say so where the switch is */}
+              {autoSwitch && info?.auto_fix_opposite
+                ? ` Only one direction fixes itself: switching this on turns ${typeInfo(info.auto_fix_opposite)?.label || info.auto_fix_opposite.replace(/_/g, ' ')} off.`
+                : ''}
+            </span>
           </span>
           <span className="repair-inbox-count">{count.toLocaleString()}</span>
           <span className="repair-inbox-actions" onClick={(event) => event.stopPropagation()}>
+            {autoSwitch ? (
+              <label
+                className="operations-pillar-autopilot repair-inbox-autofix"
+                title={
+                  `${info?.direction ? `${info.direction} ` : ''}${fixNatureNote(info)} On: Fix all${safe ? ' safe' : ''} and the maintenance automation fix these without asking.` +
+                  (info?.auto_fix_opposite
+                    ? ` Only one tag direction can fix itself: switching this on switches ${typeInfo(info.auto_fix_opposite)?.label || info.auto_fix_opposite.replace(/_/g, ' ')} off.`
+                    : '')
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={auto}
+                  disabled={busy}
+                  onChange={(event) => onSetAutoFix?.(group.finding_type, event.target.checked)}
+                />
+                <span className="repair-toggle-slider small" />
+                <span className="operations-pillar-autopilot-label">Fix automatically</span>
+              </label>
+            ) : null}
             {canFix ? (
               <button
                 type="button"

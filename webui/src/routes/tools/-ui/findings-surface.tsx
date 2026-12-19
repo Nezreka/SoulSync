@@ -56,10 +56,12 @@ import {
   fetchFindingTypes,
   fetchKeepBestSummary,
   fetchRepairFindings,
+  fetchPathMismatchScope,
   fixFinding,
   reopenFinding,
   undoFinding,
   reopenFindingsBulk,
+  setAutoFix,
   startBulkFix,
   stopBulkFix,
 } from '../-tools.api';
@@ -1282,6 +1284,60 @@ export function FindingsSurface({
         );
         if (!choice) return;
         fixAction = keepBestAction({ move: choice.move, confirm: false });
+      } else if (group.finding_type === 'path_mismatch') {
+        // #2829: say which folders the files leave and land in before any
+        // move. a move between libraries is its own yes
+        const scope = await fetchPathMismatchScope(groupFilters);
+        if (!scope) {
+          toast('Could not check where these files would go', 'error');
+          return;
+        }
+        const line = (g: { from: string; to: string; count: number }) =>
+          `${g.count.toLocaleString()}: ${g.from} to ${g.to}`;
+        const same = scope.groups.filter((g) => g.kind === 'same');
+        const cross = scope.groups.filter((g) => g.kind === 'cross');
+        const notes = [
+          scope.outside
+            ? `${scope.outside.toLocaleString()} would land outside your library folders and are skipped.`
+            : '',
+          scope.unknown
+            ? `${scope.unknown.toLocaleString()} are from an old scan and are checked one by one.`
+            : '',
+        ].filter(Boolean);
+        const confirmed = await window.showConfirmDialog?.({
+          title: `Reorganize ${label}`,
+          message: [
+            `Move ${scope.same.toLocaleString()} files inside their own library folder?`,
+            ...same.map(line),
+            ...(scope.cross
+              ? [
+                  `${scope.cross.toLocaleString()} would move to another library. Those stay put unless you allow it next.`,
+                ]
+              : []),
+            ...notes,
+            'Each file is checked against your settings right before it moves. Every move is recorded and the run can be undone in Tools > Path Mismatch Moves.',
+          ].join('\n\n'),
+          confirmText: scope.same ? 'Move' : 'Next',
+          destructive: true,
+        });
+        if (!confirmed) return;
+        if (scope.cross) {
+          const allow = await window.showConfirmDialog?.({
+            title: 'Move Between Libraries?',
+            message: [
+              `These ${scope.cross.toLocaleString()} files are in one library folder and the plan puts them in another:`,
+              ...cross.map(line),
+              'Move them too? No keeps them where they are.',
+            ].join('\n\n'),
+            confirmText: 'Move them too',
+            cancelText: 'Keep them',
+            destructive: true,
+          });
+          if (allow) fixAction = 'cross_library';
+          else if (!scope.same) return;
+        } else if (!scope.same) {
+          return;
+        }
       } else if (!(await confirmDefault())) {
         return;
       }
@@ -1403,14 +1459,16 @@ export function FindingsSurface({
 
   const safeCount = useMemo(() => safeFixablePending(groups, typeInfo), [groups, typeInfo]);
 
-  /** Every safe type in one run. The backend drops destructive types itself
-   *  (`safe_only`), so this cannot become "fix everything" through drift. */
+  /** Every type that fixes itself in one run (#2789: the safe ones unless
+   *  switched off, and any download or file type switched on). The backend
+   *  picks the same set itself (`safe_only`), so this cannot become "fix
+   *  everything" through drift. */
   const fixAllSafe = useCallback(async () => {
     // the question names every kind of finding in the run and what a tag fix
     // writes: one yes here can reach tens of thousands of files
     const plan = fixAllSafePlan(groups, typeInfo, video);
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Fix all safe findings?',
+      title: plan.chosen.length ? 'Fix all chosen findings?' : 'Fix all safe findings?',
       message: plan.message,
       confirmText: plan.confirmText,
       cancelText: 'Not now',
@@ -1432,6 +1490,37 @@ export function FindingsSurface({
       toast('Error starting bulk fix', 'error');
     }
   }, [groups, typeInfo, video, watchBulkFixRun]);
+
+  /** #2789: one type's Fix automatically switch. The catalog comes back
+   *  whole, so the count, the button and the switch move together. */
+  const switchAutoFix = useCallback(
+    async (findingType: string, on: boolean) => {
+      try {
+        // the tag type that goes the other way stops fixing itself: both on
+        // would undo each other every run (core/repair_fix_kinds.py)
+        const opposite = typeMap.get(findingType)?.auto_fix_opposite;
+        const oppositeWasOn = Boolean(on && opposite && typeMap.get(opposite)?.auto_fix);
+        const next = await setAutoFix(findingType, on);
+        if (next.length) setTypes(next);
+        const label = typeMap.get(findingType)?.label || findingType.replace(/_/g, ' ');
+        const otherLabel = opposite
+          ? typeMap.get(opposite)?.label || opposite.replace(/_/g, ' ')
+          : '';
+        toast(
+          on
+            ? `${label} now fixes itself with Fix all and the maintenance automation` +
+                (oppositeWasOn
+                  ? `. ${otherLabel} stopped fixing itself: it goes the other way, and the two would undo each other`
+                  : '')
+            : `${label} now waits for you`,
+          'success',
+        );
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Could not change Fix automatically', 'error');
+      }
+    },
+    [typeMap],
+  );
 
   /** `clearRepairFindings` — deletes rows outright, filter-scoped. */
   const clearAll = useCallback(async () => {
@@ -2147,6 +2236,7 @@ export function FindingsSurface({
           onFixGroup={(group, info) => void fixGroup(group, info)}
           onDismissGroup={(group, info) => void dismissGroup(group, info)}
           onReopenGroup={(group, info) => void reopenGroup(group, info)}
+          onSetAutoFix={(findingType, on) => void switchAutoFix(findingType, on)}
           busy={Boolean(bulkRun?.running)}
         >
           {findingList}
@@ -2389,7 +2479,14 @@ function FindingCard({
           album={finding.album_thumb_url}
           // #2169: a cover finding with no cover shows an empty tile, never
           // the artist's photo standing in for one
-          artist={finding.finding_type === 'missing_cover_art' ? null : finding.artist_thumb_url}
+          artist={
+            finding.finding_type === 'missing_cover_art'
+              ? null
+              : finding.finding_type === 'missing_artist_art'
+                ? // #2760: the photo it found, so a wrong match shows in the list
+                  String(finding.details?.found_artist_url || '') || finding.artist_thumb_url
+                : finding.artist_thumb_url
+          }
           file={finding.entity_type === 'file' || finding.entity_type === 'folder'}
         />
         <div className="repair-finding-content">

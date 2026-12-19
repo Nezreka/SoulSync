@@ -138,3 +138,29 @@ def test_event_runs_are_dropped_while_paused():
     eng, calls = _engine(db)
     eng._run_event_automation(PODCAST_AUTO, 7, {})
     assert calls == []
+
+
+# ── #2783 review M1: once off for the server, only the admin's switch ────────
+
+def test_once_off_a_profile_showing_it_again_does_not_turn_it_on():
+    db = _Db([ADMIN, KID], off={1: ['podcasts'], 3: ['podcasts']}, paused=['podcasts'])
+    assert uf.side_off(db, 'podcasts')
+    # the kid shows podcasts again in their own picker
+    db.rows['ui_features_off:3'] = json.dumps([])
+    assert not uf.everyone_hid(db, 'podcasts')
+    assert uf.side_off(db, 'podcasts') and uf.background_paused(db, 'podcasts')
+    assert uf.background_state(db)['podcasts']['off'] is True
+    # the admin's switch turns it on, and the latch is gone with it
+    uf.set_paused(db, 'podcasts', False)
+    assert not uf.side_off(db, 'podcasts')
+    # paused again while the kid still shows it: on, as before #2783
+    uf.set_paused(db, 'podcasts', True)
+    assert not uf.side_off(db, 'podcasts')
+
+
+def test_paused_before_everyone_hid_stays_on_until_they_do():
+    """an upgrade that paused video from setup (#2523) while a member still
+    watches: nothing changes for them"""
+    db = _Db([ADMIN, KID], off={1: ['video']}, paused=['video'])
+    assert not uf.side_off(db, 'video')
+    assert 'sides_off_for_server' not in db.rows

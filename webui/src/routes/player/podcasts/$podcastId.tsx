@@ -61,6 +61,7 @@ function PodcastPage() {
     return {
       kind: 'podcast',
       id: key,
+      watched: !!progress.data?.[key]?.finished,
       title: episode.title,
       subtitle: sub.title,
       artwork: remoteImage(episode.artwork_url ?? art),
@@ -112,6 +113,9 @@ function PodcastPage() {
                   kind: 'podcast',
                   page: true,
                   id: String(sub.id),
+                  // every episode the feed lists (where each one is: the episode rows)
+                  watchedItems: { type: 'podcast_episode', ids: episodes.map(episodeKey) },
+                  watched: null,
                   title: show.data?.title ?? sub.title,
                   info: null,
                   download: { type: 'podcast', id: String(sub.id) },

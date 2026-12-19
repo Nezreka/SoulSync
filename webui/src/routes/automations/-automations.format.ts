@@ -339,6 +339,63 @@ const ACTION_SENTENCES: Record<string, Sentence> = {
   // rows / matched
   video_extto_fresh_refresh: (r) =>
     `Read ${plural(num(r.rows), 'release')}, matched ${num(r.matched)} new`,
+  // ── the games side ──
+  // checked / grabbed / not_found / fulfilled
+  games_process_wishlist: (r) => {
+    const checked = num(r.checked);
+    const grabbed = num(r.grabbed);
+    if (!checked) return 'No games ready to search';
+    return grabbed
+      ? `Checked ${plural(checked, 'game')}, grabbed ${grabbed}`
+      : `Checked ${plural(checked, 'game')}, nothing grabbed`;
+  },
+  // checked / removed_owned / removed_stale / removed
+  games_clean_wishlist: (r) => {
+    const removed = num(r.removed);
+    return removed
+      ? `Removed ${plural(removed, 'fulfilled game')} from wishlist`
+      : 'Nothing to clean up';
+  },
+  // watches_checked / matches_found / wishlisted_new
+  games_scan_watchlist: (r) => {
+    const watches = num(r.watches_checked);
+    const added = num(r.wishlisted_new);
+    if (!watches) return 'No games watchlist rules yet';
+    return added
+      ? `Checked ${plural(watches, 'watch')}, wishlisted ${plural(added, 'game')}`
+      : `Checked ${plural(watches, 'watch')}, nothing new`;
+  },
+  // released
+  games_clean_downloads: (r) => {
+    const n = num(r.removed) + num(r.hidden);
+    return n ? `Cleared ${plural(n, 'finished download')}` : 'Nothing old enough to clear';
+  },
+  games_seeding_sweep: (r) =>
+    num(r.released)
+      ? `Released ${plural(num(r.released), 'finished torrent')}`
+      : 'Nothing has finished seeding',
+  // backed_up
+  games_backup_saves: (r) =>
+    num(r.backed_up)
+      ? `Backed up ${plural(num(r.backed_up), 'save file')}`
+      : 'No save files to back up',
+  // synced / failed (the consoles whose catalog didn't come)
+  games_sync_dats: (r) => {
+    const synced = num(r.synced);
+    const failed = Array.isArray(r.failed) ? r.failed.length : 0;
+    const head = synced ? `Synced ${plural(synced, 'catalog')}` : 'No catalogs synced';
+    return failed ? `${head}, ${plural(failed, 'console')} failed` : head;
+  },
+  // hash_drift / missing_bios_systems
+  games_audit_health: (r) => {
+    const drift = num(r.hash_drift);
+    const bios = num(r.missing_bios_systems);
+    if (!drift && !bios) return 'All verified ROMs and BIOS files look healthy';
+    const parts: string[] = [];
+    if (drift) parts.push(`${plural(drift, 'hash drift issue')}`);
+    if (bios) parts.push(`${plural(bios, 'system')} missing BIOS`);
+    return parts.join(', ');
+  },
 };
 
 function syncSentence(r: Record<string, unknown>): string | null {

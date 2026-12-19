@@ -52,7 +52,91 @@ export interface DbStats {
   database_size_mb?: number;
   last_update?: string | null;
   server_source?: string | null;
+  /** admins only: when each scan kind last finished for this server (#2721) */
+  scan_history?: ScanHistory | null;
   [key: string]: unknown;
+}
+
+// ── Scan history (#2721) ─────────────────────────────────────────────────────
+// "Last refreshed just now" meant one row had changed. Each scan kind keeps
+// its own last success; the newest run's outcome is shown apart from it, so
+// a running, failed or stopped run never hides when the last good one was.
+
+export type ScanKind = 'quick' | 'deep' | 'full';
+
+export interface ScanRun {
+  started_at?: string | null;
+  finished_at?: string | null;
+  outcome?: 'running' | 'success' | 'failed' | 'stopped' | 'interrupted';
+  detail?: string;
+  /** an old stamp from before the history: it never said which server */
+  legacy?: boolean;
+}
+
+export type ScanHistory = Partial<
+  Record<ScanKind, { last_success?: ScanRun | null; last_attempt?: ScanRun | null }>
+>;
+
+export interface ScanHistoryRow {
+  kind: ScanKind;
+  label: string;
+  /** "Dec 4, 3:12 PM · 10d ago", or "No recorded run" */
+  when: string;
+  /** the exact local date and time, for the title */
+  exact: string | null;
+  /** how the newest run went, when it isn't the success shown */
+  attempt: string | null;
+  attemptTone: 'running' | 'bad' | null;
+}
+
+const SCAN_LABELS: Record<ScanKind, string> = {
+  quick: 'Quick Scan',
+  deep: 'Deep Scan',
+  full: 'Full Refresh',
+};
+
+function shortStamp(d: Date): string {
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export function scanHistoryRows(hist: ScanHistory | null | undefined, now: Date): ScanHistoryRow[] {
+  return (['quick', 'deep', 'full'] as ScanKind[]).map((kind) => {
+    const slot = hist?.[kind] ?? {};
+    const ok = slot.last_success?.finished_at ? new Date(slot.last_success.finished_at) : null;
+    const okValid = ok && !isNaN(ok.getTime()) ? ok : null;
+    const att = slot.last_attempt ?? null;
+    let attempt: string | null = null;
+    let attemptTone: ScanHistoryRow['attemptTone'] = null;
+    if (att?.outcome === 'running') {
+      attempt = 'running now';
+      attemptTone = 'running';
+    } else if (att && att.outcome && att.outcome !== 'success') {
+      const at = att.finished_at || att.started_at;
+      const atDate = at ? new Date(at) : null;
+      const ago = atDate && !isNaN(atDate.getTime()) ? ` ${formatTimeAgo(atDate, now)}` : '';
+      const what =
+        att.outcome === 'stopped'
+          ? 'stopped'
+          : att.outcome === 'interrupted'
+            ? 'interrupted'
+            : 'failed';
+      attempt = `last run ${what}${ago}${att.detail ? `: ${att.detail}` : ''}`;
+      attemptTone = 'bad';
+    }
+    return {
+      kind,
+      label: SCAN_LABELS[kind],
+      when: okValid ? `${shortStamp(okValid)} · ${formatTimeAgo(okValid, now)}` : 'No recorded run',
+      exact: okValid ? okValid.toLocaleString() : null,
+      attempt,
+      attemptTone,
+    };
+  });
 }
 
 // ── Last-known db stats, shared ──────────────────────────────────────────────
@@ -209,7 +293,8 @@ export function libraryCardView(
   }
 
   const serverName = capitalize(serverType);
-  let lastRefreshText = 'Never';
+  // the newest change to any row: not a scan (#2721), so it isn't called one
+  let lastRefreshText = 'never';
   if (lastUpdate) {
     const d = new Date(lastUpdate);
     if (!isNaN(d.getTime())) lastRefreshText = formatTimeAgo(d, now);
@@ -220,7 +305,7 @@ export function libraryCardView(
     // The strip no longer renders its four-stat row — the header's hello
     // strip owns tracks/artists now — so the two numbers the header does NOT
     // show (albums, db size) fold into the subtitle instead of vanishing.
-    subtitle: `Last refreshed ${lastRefreshText} · ${albums.toLocaleString()} albums · ${formatDbSize(sizeMb)} db`,
+    subtitle: `Database activity ${lastRefreshText} · ${albums.toLocaleString()} albums · ${formatDbSize(sizeMb)} db`,
     scanVisible: true,
     scanScanning: false,
     scanLabel: 'Quick Scan',

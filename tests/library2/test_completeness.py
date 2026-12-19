@@ -838,7 +838,13 @@ def test_precache_tracklists_max_workers_caps_concurrency(legacy_db_factory, mon
 
     t = threading.Thread(target=run)
     t.start()
-    time.sleep(0.3)
+    # wait for the pool to fill rather than a fixed 0.3s: a slow CI runner
+    # had not started a worker by then (peaked at 0); then a moment more,
+    # for a third worker to show if the cap were broken
+    deadline = time.monotonic() + 10
+    while peak[0] < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.2)
     assert peak[0] == 2, (
         f"library_v2.precache_workers=2 should cap concurrency at 2, "
         f"peaked at {peak[0]}"

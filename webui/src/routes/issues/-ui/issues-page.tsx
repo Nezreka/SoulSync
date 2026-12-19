@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Select, TextInput } from '@/components/form';
@@ -19,6 +19,7 @@ import {
   bulkResultToast,
   bulkUpdateIssues,
   type IssueBulkChange,
+  type IssuesSide,
   type IssueListFilters,
   issueCountsQueryOptions,
   issueListQueryOptions,
@@ -40,28 +41,38 @@ import {
   parseSnapshot,
 } from '../-issues.helpers';
 import {
+  IssuesSideContext,
+  issuesPath,
+  sideEntities,
+  useIssuesRoute,
+  useIssuesSide,
+} from '../-issues.side';
+import {
   ISSUE_CATEGORY_VALUES,
-  ISSUE_ENTITY_TYPE_VALUES,
   ISSUE_PRIORITY_VALUES,
   ISSUE_SEARCH_STATUS_VALUES,
 } from '../-issues.types';
-import { Route } from '../route';
 import { IssueDetailModal } from './issue-detail-modal';
 import statusStyles from './issue-status.module.css';
 import styles from './issues-page.module.css';
 
-export function IssuesPage() {
-  useReactPageShell('issues');
+/** the issues board: music's at /issues, the games side's at /games/issues */
+export function IssuesPage({ side = 'music' }: { side?: IssuesSide } = {}) {
+  return (
+    <IssuesSideContext.Provider value={side}>
+      <IssuesPageBody />
+    </IssuesSideContext.Provider>
+  );
+}
+
+function IssuesPageBody() {
+  const { side, params, setSearch } = useIssuesRoute();
+  // the games side's pages sit under its own chrome (the /games route)
+  useReactPageShell(side === 'games' ? 'games' : 'issues');
   const queryClient = useQueryClient();
-  const navigate = useNavigate({ from: Route.fullPath });
-  const params = Route.useSearch();
 
   const clearIssueSelection = () => {
-    void navigate({
-      to: Route.fullPath,
-      search: (prev) => ({ ...prev, issueId: undefined }),
-      replace: true,
-    });
+    setSearch((prev) => ({ ...prev, issueId: undefined }));
   };
 
   const handleMutationSuccess = () => {
@@ -85,18 +96,17 @@ type IssueScope = 'everyone' | 'mine';
 
 function IssueBoard() {
   const { isAdmin, profileId } = useProfile();
-  const navigate = useNavigate({ from: Route.fullPath });
-  const params = Route.useSearch();
+  const { side, params, setSearch } = useIssuesRoute();
   // text search and the admin's mine/everyone toggle filter the loaded rows;
   // the server has no param for either, and a page of 50 is cheap to scan
   const [text, setText] = useState('');
   const [scope, setScope] = useState<IssueScope>('everyone');
 
   const countsQuery = useQuery({
-    ...issueCountsQueryOptions(profileId),
+    ...issueCountsQueryOptions(profileId, side),
   });
   const issuesQuery = useInfiniteQuery({
-    ...issueListQueryOptions(profileId, params),
+    ...issueListQueryOptions(profileId, params, side),
   });
   const loaded = useMemo(
     () => issuesQuery.data?.pages.flatMap((page) => page.issues ?? []) ?? [],
@@ -133,16 +143,13 @@ function IssueBoard() {
     });
 
   const onFiltersChange = (filters: Partial<IssueListFilters>) => {
-    void navigate({
-      to: Route.fullPath,
-      search: (prev) => ({ ...prev, ...filters }),
-      replace: true,
-    });
+    setSearch((prev) => ({ ...prev, ...filters }));
   };
 
   return (
     <PageFrame data-testid="issues-board">
       <IssueBoardHeader
+        side={side}
         isAdmin={isAdmin}
         category={params.category}
         status={params.status}
@@ -157,22 +164,24 @@ function IssueBoard() {
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        <Select
-          id="issues-filter-entity"
-          aria-label="Item type"
-          value={params.entity ?? 'all'}
-          onChange={(event) => {
-            const entity = event.target.value as IssueEntityType | 'all';
-            onFiltersChange({ entity: entity === 'all' ? undefined : entity });
-          }}
-        >
-          <option value="all">All items</option>
-          {ISSUE_ENTITY_TYPE_VALUES.map((entity) => (
-            <option key={entity} value={entity}>
-              {ENTITY_FILTER_LABELS[entity]}
-            </option>
-          ))}
-        </Select>
+        <Show when={sideEntities(side).length > 1}>
+          <Select
+            id="issues-filter-entity"
+            aria-label="Item type"
+            value={params.entity ?? 'all'}
+            onChange={(event) => {
+              const entity = event.target.value as IssueEntityType | 'all';
+              onFiltersChange({ entity: entity === 'all' ? undefined : entity });
+            }}
+          >
+            <option value="all">All items</option>
+            {sideEntities(side).map((entity) => (
+              <option key={entity} value={entity}>
+                {ENTITY_FILTER_LABELS[entity]}
+              </option>
+            ))}
+          </Select>
+        </Show>
         <Show when={isAdmin}>
           <div className={styles.issuesScope} role="group" aria-label="Whose issues">
             {(['everyone', 'mine'] as const).map((option) => (
@@ -249,11 +258,12 @@ function IssueBulkBar({
   onClear: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { side } = useIssuesRoute();
   const [priorityOpen, setPriorityOpen] = useState(false);
   const priorityRef = useRef<HTMLDivElement | null>(null);
 
   const mutation = useMutation({
-    mutationFn: (change: IssueBulkChange) => bulkUpdateIssues(ids, change),
+    mutationFn: (change: IssueBulkChange) => bulkUpdateIssues(ids, change, side),
     onSuccess: (result, change) => {
       const toast = bulkResultToast(change, result);
       window.showToast?.(toast.message, toast.type);
@@ -376,14 +386,17 @@ const ENTITY_FILTER_LABELS: Record<IssueEntityType, string> = {
   track: 'Tracks',
   album: 'Albums',
   artist: 'Artists',
+  game: 'Games',
 };
 
 function IssueBoardHeader({
+  side,
   category,
   isAdmin,
   status,
   onFiltersChange,
 }: {
+  side: IssuesSide;
   category: IssuesSearch['category'];
   isAdmin: boolean;
   status: IssuesSearch['status'];
@@ -392,15 +405,19 @@ function IssueBoardHeader({
   return (
     <PageHeader
       id="issues-header"
-      title="Issues"
+      title={side === 'games' ? 'Game Issues' : 'Issues'}
       subtitle={
-        // Named against Library Maintenance on purpose. These two look like the
-        // same page and are not: nothing here is ever written by a scan, every
-        // row is a person reporting something (api/issues.py is the only writer).
-        // "Isn't this what Library Maintenance shows as well?" (#1210)
-        isAdmin
-          ? 'Problems people reported by hand — automated scans live in Library Maintenance'
-          : 'Problems you reported — automated scans live in Library Maintenance'
+        side === 'games'
+          ? isAdmin
+            ? 'Problems people reported with games'
+            : 'Problems you reported with games'
+          : // Named against Library Maintenance on purpose. These two look like the
+            // same page and are not: nothing here is ever written by a scan, every
+            // row is a person reporting something (api/issues.py is the only writer).
+            // "Isn't this what Library Maintenance shows as well?" (#1210)
+            isAdmin
+            ? 'Problems people reported by hand — automated scans live in Library Maintenance'
+            : 'Problems you reported — automated scans live in Library Maintenance'
       }
       actions={
         <div className={styles.issuesFilters} id="issues-filters">
@@ -427,7 +444,7 @@ function IssueBoardHeader({
             }
           >
             <option value="all">All Categories</option>
-            {ISSUE_CATEGORY_FILTER_GROUPS.map((group) => (
+            {ISSUE_CATEGORY_FILTER_GROUPS.filter((group) => group.side === side).map((group) => (
               <optgroup key={group.label} label={group.label}>
                 {getIssueCategoryFilterOptions(group).map((option) => (
                   <option key={option} value={option}>
@@ -582,6 +599,7 @@ function IssueBoardCard({
   const snapshot = parseSnapshot(issue.snapshot_data);
   const artwork = getIssueArtwork(snapshot);
   const entityName = getEntityName(issue, snapshot);
+  const side = useIssuesSide();
   const details = getEntityDetails(issue, snapshot);
   const statusMeta = getIssueStatusMeta(issue.status) || ISSUE_STATUS_META.open;
   const catMeta = getIssueCategoryMeta(issue.category) || ISSUE_CATEGORY_META.other;
@@ -593,8 +611,8 @@ function IssueBoardCard({
     <Link
       className={styles.issueCard}
       data-testid={`issue-card-${issue.id}`}
-      to={Route.fullPath}
-      search={(prev) => ({ ...prev, issueId: issue.id })}
+      to={issuesPath(side)}
+      search={(prev: Record<string, unknown>) => ({ ...prev, issueId: issue.id }) as never}
     >
       <div className={styles.issueCardLeft}>
         {artwork ? (
@@ -681,20 +699,31 @@ function getIssuePriorityClassName(priority: IssuePriority): string {
   return ISSUE_PRIORITY_CLASS_NAMES[priority] || statusStyles.issuePriorityNormal;
 }
 
+type Applies = Array<'track' | 'album' | 'artist' | 'game'>;
+const musicOnly = (applies: Applies) => applies.filter((a) => a !== 'game');
+
 const ISSUE_CATEGORY_FILTER_GROUPS = [
   {
+    side: 'music',
     label: 'Track Issues',
-    matches: (applies: Array<'track' | 'album' | 'artist'>) =>
-      applies.length === 1 && applies.includes('track'),
+    matches: (applies: Applies) =>
+      musicOnly(applies).length === 1 && musicOnly(applies).includes('track'),
   },
   {
+    side: 'music',
     label: 'Album Issues',
-    matches: (applies: Array<'track' | 'album' | 'artist'>) =>
-      applies.length === 1 && applies.includes('album'),
+    matches: (applies: Applies) =>
+      musicOnly(applies).length === 1 && musicOnly(applies).includes('album'),
   },
   {
+    side: 'music',
     label: 'Several',
-    matches: (applies: Array<'track' | 'album' | 'artist'>) => applies.length > 1,
+    matches: (applies: Applies) => musicOnly(applies).length > 1,
+  },
+  {
+    side: 'games',
+    label: 'Game Issues',
+    matches: (applies: Applies) => applies.includes('game'),
   },
 ] as const;
 

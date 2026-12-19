@@ -15,11 +15,14 @@
 
 import { useEffect, useState } from 'react';
 
+import { offerRemovedFolder } from '@/routes/tools/-removed-folders.api';
+
 import type { SettingsStore } from '../settings-store';
 
 import { Btn, Card, NumberField, Row, SectionLabel, Segmented, Switch, TextField } from '../ui';
 import s from '../ui/settings.module.css';
 import { audiobooksPath } from './library-audiobooks';
+import { BestCopySection } from './library-best-copy';
 import {
   FolderRows,
   LibPath,
@@ -181,6 +184,17 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
     return added;
   };
 
+  const musicRows = (rows: string[]) => {
+    setMusic(rows);
+    saveList('music_paths', rows);
+    // a folder taken out (or retyped) leaves the read-only list too
+    const kept = readOnly.filter((p) => rows.map((r) => r.trim()).includes(p));
+    if (kept.length !== readOnly.length) {
+      setReadOnly(kept);
+      saveList('read_only_paths', kept);
+    }
+  };
+
   // the install default warns on the field it is about (bare metal only)
   const defaultOut = isInstallDefault(transfer);
   const installDefault = loads && !docker && defaultOut;
@@ -282,6 +296,8 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
       </Card>
 
       <FolderWatchSection store={store} />
+
+      <BestCopySection />
 
       <SectionLabel title="Other folders" />
       <Card>
@@ -400,15 +416,13 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
             id="music-paths-list"
             shown={loads > 0}
             rows={music}
-            onRows={(rows) => {
-              setMusic(rows);
-              saveList('music_paths', rows);
-              // a folder taken out (or retyped) leaves the read-only list too
-              const kept = readOnly.filter((p) => rows.map((r) => r.trim()).includes(p));
-              if (kept.length !== readOnly.length) {
-                setReadOnly(kept);
-                saveList('read_only_paths', kept);
-              }
+            onRows={musicRows}
+            onRemove={(rows) => {
+              // a folder taken out on purpose: its records can be checked (#2827)
+              const left = rows.map((r) => r.trim());
+              const gone = music.map((r) => r.trim()).filter((p) => p && !left.includes(p));
+              musicRows(rows);
+              for (const path of gone) void offerRemovedFolder(path, () => store.flush());
             }}
             rowControl={(value) => {
               const path = value.trim();

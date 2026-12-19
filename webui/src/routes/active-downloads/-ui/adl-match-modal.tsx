@@ -11,12 +11,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
 import { searchAudiobooks } from '@/routes/audiobooks/-audiobooks.api';
+import { searchGamesCatalog } from '@/routes/games/-games.api';
 import { searchImportAlbums, searchImportTracks } from '@/routes/import/-import.api';
 
 import type { MatchFiles, MatchKind, MatchOutcome, SoulseekFolder } from '../-adl.api';
 
 import {
   adoptAudiobook,
+  adoptGame,
+  gameMatchSystems,
   adoptVideo,
   fetchMatchFiles,
   fetchMatchSuggestion,
@@ -44,20 +47,25 @@ function soulseekNames(t: MatchTarget) {
 }
 
 const KINDS: { kind: MatchKind; label: string }[] = [
+  { kind: 'game', label: 'Game' },
   { kind: 'album', label: 'Album' },
   { kind: 'track', label: 'Track' },
   { kind: 'movie', label: 'Movie' },
   { kind: 'episode', label: 'Episode' },
   { kind: 'season', label: 'Season' },
+  // a whole-show pack: every file is matched to its episode by its name (#2755)
+  { kind: 'series', label: 'Whole show' },
   { kind: 'audiobook', label: 'Audiobook' },
 ];
 
 const SEARCHES: Record<MatchKind, string> = {
+  game: 'Search the game catalog',
   album: 'Search your metadata source',
   track: 'Search your metadata source',
   movie: 'Search TMDB',
   episode: 'Search TMDB for the show',
   season: 'Search TMDB for the show',
+  series: 'Search TMDB for the show',
   audiobook: 'Search Audible',
 };
 
@@ -82,8 +90,27 @@ export function initials(text: string): string {
     .join('');
 }
 
-export async function runSearch(kind: MatchKind, query: string): Promise<Hit[]> {
+export async function runSearch(kind: MatchKind, query: string, system?: string): Promise<Hit[]> {
   if (!query.trim()) return [];
+  if (kind === 'game') {
+    const data = await searchGamesCatalog(query, system);
+    return data.results.map((g) => ({
+      key: `game:${g.id}`,
+      title: g.name,
+      meta: [g.system.toUpperCase(), g.region, g.revision, g.owned && 'Owned']
+        .filter(Boolean)
+        .join(' · '),
+      image: g.boxart_url,
+      submit: (t) =>
+        adoptGame({
+          game_id: g.id,
+          source: t.client,
+          client_ref: t.id,
+          username: t.folder?.username,
+          filename: t.folder?.files[0]?.filename,
+        }),
+    }));
+  }
   if (kind === 'album') {
     const data = await searchImportAlbums(query).catch(() => null);
     return (data?.albums ?? []).map((a) => ({
@@ -184,10 +211,17 @@ export async function runSearch(kind: MatchKind, query: string): Promise<Hit[]> 
         release_title: t.name,
         size_bytes: t.size,
         search_ctx: {
-          scope: kind === 'movie' ? 'movie' : kind === 'season' ? 'season' : 'episode',
+          scope:
+            kind === 'movie'
+              ? 'movie'
+              : kind === 'season'
+                ? 'season'
+                : kind === 'series'
+                  ? 'series'
+                  : 'episode',
           title: h.title,
           year: h.year,
-          season: kind === 'movie' ? null : n.season,
+          season: kind === 'movie' || kind === 'series' ? null : n.season,
           episode: kind === 'episode' ? n.episode : null,
         },
       }),
@@ -204,7 +238,22 @@ export interface PickedMatch {
 
 /** SoulSync's own best guess for a download: the type and search the release
  * name suggests, and the top result. null pick when nothing was found. */
-export async function guessMatch(target: MatchTarget): Promise<PickedMatch | null> {
+function gameQuery(name: string) {
+  return name
+    .replace(/\.(iso|zip|7z|rar|chd|bin|cue|rom|nes|sfc|gba|nsp|xci|rvz|gcz|wbfs|cso)$/i, '')
+    .replace(/[._]+/g, ' ')
+    .trim();
+}
+
+export async function guessMatch(
+  target: MatchTarget,
+  preferGame = false,
+): Promise<PickedMatch | null> {
+  if (preferGame) {
+    const hits = await runSearch('game', gameQuery(target.name));
+    if (hits.length !== 1 || target.folder) return null;
+    return { hit: hits[0], kind: 'game', season: 1, episode: 1 };
+  }
   const guess = await fetchMatchSuggestion(target.name);
   if (!guess.kind) return null;
   const hits = await runSearch(guess.kind, guess.query).catch(() => []);
@@ -217,7 +266,9 @@ export function AdlMatchModal({
   onClose,
   onMatched,
   onPick,
+  preferGame = false,
 }: {
+  preferGame?: boolean;
   target: MatchTarget | null;
   onClose: () => void;
   /** called after SoulSync accepted the match */
@@ -238,17 +289,34 @@ export function AdlMatchModal({
   const [error, setError] = useState('');
   // the latest search wins: a slow catalogue must not paint over a newer answer
   const searchId = useRef(0);
+  const [system, setSystem] = useState('');
+  const [systems, setSystems] = useState<{ code: string; name: string }[]>([]);
+  const [file, setFile] = useState('');
+  useEffect(() => {
+    if (target && kind === 'game') {
+      void gameMatchSystems()
+        .then((data) => setSystems(data.systems))
+        .catch(() => setSystems([]));
+    }
+  }, [target, kind]);
 
-  const search = useCallback(async (forKind: MatchKind | null, text: string) => {
+  const search = useCallback(async (forKind: MatchKind | null, text: string, code?: string) => {
+    const id = ++searchId.current;
+    setPicked('');
+    setError('');
     if (!forKind || !text.trim()) {
+      setSearching(false);
       setHits([]);
       setSearched(false);
       return;
     }
-    const id = ++searchId.current;
     setSearching(true);
-    setPicked('');
-    const found = await runSearch(forKind, text);
+    setHits([]);
+    const found = await runSearch(forKind, text, code).catch(() => {
+      if (id === searchId.current)
+        setError('Catalog search failed. Check your setup and try again.');
+      return [];
+    });
     if (id !== searchId.current) return;
     setHits(found);
     setSearched(true);
@@ -258,46 +326,72 @@ export function AdlMatchModal({
   useEffect(() => {
     if (!target) return;
     let live = true;
-    setKind(null);
+    const initialSearch = ++searchId.current;
+    setSearching(false);
+    setSystem('');
+    setFile(target.folder?.files.length === 1 ? (target.folder.files[0]?.filename ?? '') : '');
+    setKind(preferGame ? 'game' : null);
     setQuery(target.name);
     setHits([]);
     setSearched(false);
     setPicked('');
     setError('');
     setFiles(null);
-    void fetchMatchSuggestion(target.name).then((guess) => {
-      if (!live) return;
-      setKind(guess.kind);
-      setQuery(guess.query);
-      if (guess.season != null) setSeason(guess.season);
-      if (guess.episode != null) setEpisode(guess.episode);
-      void search(guess.kind, guess.query);
-    });
+    if (preferGame) {
+      const title = gameQuery(target.name);
+      setQuery(title);
+      void search('game', title);
+    } else
+      void fetchMatchSuggestion(target.name).then((guess) => {
+        if (!live || searchId.current !== initialSearch) return;
+        setKind(guess.kind);
+        setQuery(guess.query);
+        if (guess.season != null) setSeason(guess.season);
+        if (guess.episode != null) setEpisode(guess.episode);
+        void search(guess.kind, guess.query);
+      });
     void fetchMatchFiles(target.client, target.id, target.folder).then((found) => {
       if (live) setFiles(found);
     });
     return () => {
       live = false;
     };
-  }, [target, search]);
+  }, [target, search, preferGame]);
 
   const chooseKind = (next: MatchKind) => {
     setKind(next);
     setError('');
-    void search(next, query);
+    void search(next, query, system);
   };
 
   const chosen = hits.find((h) => h.key === picked) ?? null;
 
   const submit = async () => {
     if (!target || !chosen || busy) return;
+    const hit: Hit =
+      kind === 'game' && target.folder
+        ? {
+            ...chosen,
+            submit: (t, numbers) =>
+              chosen.submit(
+                {
+                  ...t,
+                  folder: t.folder && {
+                    ...t.folder,
+                    files: t.folder.files.filter((f) => f.filename === file),
+                  },
+                },
+                numbers,
+              ),
+          }
+        : chosen;
     if (onPick) {
-      if (kind) onPick({ hit: chosen, kind, season, episode });
+      if (kind) onPick({ hit, kind, season, episode });
       return;
     }
     setBusy(true);
     setError('');
-    const outcome = await chosen.submit(target, { season, episode });
+    const outcome = await hit.submit(target, { season, episode });
     setBusy(false);
     if (!outcome.ok) {
       setError(outcome.error);
@@ -349,9 +443,42 @@ export function AdlMatchModal({
             className={styles.section}
             onSubmit={(event) => {
               event.preventDefault();
-              void search(kind, query);
+              void search(kind, query, system);
             }}
           >
+            {kind === 'game' && (
+              <>
+                <select
+                  className={styles.input}
+                  aria-label="Game system"
+                  value={system}
+                  onChange={(event) => {
+                    setSystem(event.target.value);
+                    void search(kind, query, event.target.value);
+                  }}
+                >
+                  <option value="">All systems</option>
+                  {systems.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                {target?.folder && target.folder.files.length > 1 && (
+                  <select
+                    className={styles.input}
+                    aria-label="Game file"
+                    value={file}
+                    onChange={(event) => setFile(event.target.value)}
+                  >
+                    <option value="">Choose a game file</option>
+                    {target.folder.files.map((f) => (
+                      <option key={f.filename}>{f.filename}</option>
+                    ))}
+                  </select>
+                )}
+              </>
+            )}
             <label className={styles.label} htmlFor="adl-match-query">
               {kind ? SEARCHES[kind] : 'Pick a type to search'}
             </label>
@@ -453,7 +580,7 @@ export function AdlMatchModal({
         <button
           type="button"
           className={styles.primary}
-          disabled={!chosen || busy}
+          disabled={!chosen || busy || (kind === 'game' && !!target?.folder && !file)}
           onClick={() => void submit()}
         >
           {busy

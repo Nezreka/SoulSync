@@ -10,6 +10,7 @@ import { discoverServices, fetchEnvironment } from './api';
 import { emptyDraft } from './plan';
 import { AccountStep } from './steps/account';
 import { FoldersStep } from './steps/folders';
+import { GamesStep } from './steps/games';
 import { LibraryStep } from './steps/library';
 import { MetadataStep } from './steps/metadata';
 import { PurposeStep } from './steps/purpose';
@@ -98,6 +99,9 @@ export function Onboarding() {
       break;
     case 'video':
       body = <VideoStep />;
+      break;
+    case 'games':
+      body = <GamesStep />;
       break;
     case 'library':
       body = <LibraryStep />;

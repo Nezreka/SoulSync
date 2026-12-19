@@ -15,7 +15,9 @@ how a backend is picked:
     until the admin tests again or changes the setting. that job retries on
     the CPU, so the viewer only sees a slower start
   * a decode the GPU refused (10-bit h264 on NVIDIA, say) is remembered per
-    codec: those files decode on the CPU and still encode on the GPU
+    codec: those files decode on the CPU and still encode on the GPU. kept
+    across restarts for that card (a new card gets its own go), until the
+    admin tests again or changes the setting
 
 the argument builders are plain functions, tested without ffmpeg.
 """
@@ -68,6 +70,23 @@ BACKENDS: Dict[str, Tuple[str, str]] = {
 }
 _BY_ENCODER = {v[0]: k for k, v in BACKENDS.items()}
 
+# each backend's HEVC encoder. a device that plays HEVC gets HEVC: the same
+# picture in about half the bits of H.264, and 4K and HDR (10-bit) fit in
+# it, where H.264 stops at 1080p 8-bit here. the Pi's encoder and the CPU
+# (libx265 can't keep up with a 4K picture as it plays) stay on H.264
+HEVC: Dict[str, str] = {
+    "nvenc": "hevc_nvenc",
+    "qsv": "hevc_qsv",
+    "vaapi": "hevc_vaapi",
+    "videotoolbox": "hevc_videotoolbox",
+    "amf": "hevc_amf",
+}
+_BY_ENCODER.update({v: k for k, v in HEVC.items()})
+# the backends that take 10-bit frames straight from the CPU (p010): HDR
+# kept as HDR needs one. VA-API and Quick Sync upload through nv12, so HDR
+# converted on those is tone mapped to SDR as before
+TEN_BIT = ("nvenc", "amf", "videotoolbox")
+
 # what each backend's decoder takes: codec -> the deepest bit depth. 4:2:0
 # only (4:2:2 and 4:4:4 decode on the CPU everywhere). NVDEC has no 10-bit
 # h264: tested, ffmpeg fails with "Invalid argument" and writes nothing
@@ -93,7 +112,20 @@ def enc_for(t: Any) -> Enc:
         return CPU
     pre = list(t[2])
     device = pre[pre.index("-vaapi_device") + 1] if "-vaapi_device" in pre else ""
-    return make(key, device)
+    enc = make(key, device)
+    return as_hevc(enc) if t[0] == HEVC.get(key) else enc
+
+
+def is_hevc(enc: Any) -> bool:
+    """this encoder writes HEVC"""
+    return enc_for(enc).name in HEVC.values()
+
+
+def as_hevc(enc: Enc) -> Enc:
+    """the same backend, card and options, writing HEVC. the CPU and a
+    backend with no HEVC encoder come back as they are"""
+    name = HEVC.get(enc.key)
+    return enc._replace(name=name) if name else enc
 
 
 def make(key: str, device: str = "", extra: Tuple[str, ...] = ()) -> Enc:
@@ -139,43 +171,49 @@ def _rate(bits: int) -> str:
 _DEFAULT_TARGET = {2160: 20_000_000, 1080: 8_000_000, 720: 4_000_000, 480: 1_500_000}
 
 
-def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21") -> List[str]:
+def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21", ten_bit: bool = False) -> List[str]:
     """quality and bitrate for each encoder. a capped quality caps the
     bitrate on every backend (vbr held under maxrate); uncapped is constant
     quality where the encoder has it, else a sane target for the height.
+    an HEVC encoder (as_hevc) gets HEVC's profile: main, or main10 for a
+    10-bit picture (HDR kept as HDR).
 
     checked on real hardware (GTX 1080, ffmpeg 8): nvenc -cq with -maxrate
-    held a busy 1080p clip at 4.15 Mbps for a 4M cap."""
+    held a busy 1080p clip at 4.15 Mbps for a 4M cap, and hevc_nvenc made 4K
+    from a 4K AV1 file at 91-100 fps (20-24 Mbps at cq 23)."""
     bits = _cap_bits(cap)
     key = enc.key
+    hevc = enc.name in HEVC.values()
+    profile = ["-profile:v", ("main10" if ten_bit else "main") if hevc else "high"]
     if key == "cpu":
         out = ["-preset", "veryfast", "-crf", crf, "-profile:v", "high"]
         return out + (["-maxrate", cap, "-bufsize", cap] if cap else [])
     if key == "nvenc":
         # vbr + cq with -b:v 0: quality led, maxrate the ceiling
-        out = ["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "high"]
+        out = ["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", *profile]
         return out + (["-maxrate", cap, "-bufsize", cap] if cap else [])
     target = bits or _DEFAULT_TARGET.get(max_h) or _DEFAULT_TARGET[1080]
     vbr = ["-b:v", _rate(target * 3 // 4), "-maxrate", _rate(target), "-bufsize", _rate(target)]
     if key == "qsv":
         if bits:
-            return ["-preset", "veryfast", *vbr, "-profile:v", "high"]
-        return ["-preset", "veryfast", "-global_quality", "23", "-look_ahead", "0", "-profile:v", "high"]
+            return ["-preset", "veryfast", *vbr, *profile]
+        return ["-preset", "veryfast", "-global_quality", "23", "-look_ahead", "0", *profile]
     if key == "vaapi":
         # vaapi's default is CQP, which ignores -maxrate: a cap needs VBR said out loud
         lp = list(enc.extra)
         if bits:
-            return ["-rc_mode", "VBR", *vbr, *lp, "-profile:v", "high"]
-        return ["-rc_mode", "CQP", "-qp", "23", *lp, "-profile:v", "high"]
+            return ["-rc_mode", "VBR", *vbr, *lp, *profile]
+        return ["-rc_mode", "CQP", "-qp", "23", *lp, *profile]
     if key == "amf":
         if bits:
-            return ["-quality", "speed", "-rc", "vbr_peak", *vbr, "-profile:v", "high"]
-        return ["-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "23", "-qp_b", "25",
-                "-profile:v", "high"]
+            return ["-quality", "speed", "-rc", "vbr_peak", *vbr, *profile]
+        # hevc_amf has no b-frame qp
+        qp = ["-qp_i", "21", "-qp_p", "23"] + ([] if hevc else ["-qp_b", "25"])
+        return ["-quality", "speed", "-rc", "cqp", *qp, *profile]
     if key == "videotoolbox":
         # no bitrate at all and ffmpeg's generic 200 kbps default applies
         return ["-b:v", _rate(target), "-maxrate", _rate(target), "-bufsize", _rate(target * 2),
-                "-profile:v", "high", "-realtime", "1"]
+                *profile, "-realtime", "1"]
     if key == "v4l2m2m":
         return ["-b:v", _rate(target)]
     return []
@@ -190,6 +228,7 @@ def can_decode(key: str, codec: Optional[str], bit_depth: Optional[int], pix_fmt
         return False
     if pix_fmt and ("422" in pix_fmt or "444" in pix_fmt):
         return False
+    _load_decode_broken()
     with _lock:
         return (key, str(codec).lower(), bit_depth or 8) not in _decode_broken
 
@@ -213,11 +252,14 @@ def decode_args(enc: Enc, frames_on_gpu: bool) -> List[str]:
     return []
 
 
-def gpu_scale(enc: Enc, max_h: int) -> Optional[str]:
-    """the GPU's own scaler (frames never leave the card), or None"""
+def gpu_scale(enc: Enc, max_h: int, ten_bit: bool = False) -> Optional[str]:
+    """the GPU's own scaler (frames never leave the card), or None.
+    ten_bit: a 10-bit picture out (HDR kept), NVIDIA only"""
     h = f"'min({max_h},ih)'"
     if enc.key == "nvenc":
-        return f"scale_cuda=w=-2:h={h}:format=nv12"
+        return f"scale_cuda=w=-2:h={h}:format={'p010le' if ten_bit else 'nv12'}"
+    if ten_bit:
+        return None
     if enc.key == "vaapi":
         return f"scale_vaapi=w=-2:h={h}:format=nv12"
     if enc.key == "qsv":
@@ -292,19 +334,110 @@ _results: Dict[str, Dict[str, Any]] = {}
 _broken: Dict[str, str] = {}
 _decode_broken: Dict[Tuple[str, str, int], str] = {}
 _last_fallback: Optional[Dict[str, Any]] = None
+# HEVC per encoder (backend, card, options): {works, ten_bit, reason}
+_hevc: Dict[Tuple[str, str, Tuple[str, ...]], Dict[str, Any]] = {}
+
+# a decode the GPU refused, kept across restarts: before, every restart
+# forgot it and the next 4K AV1 play on a GTX 1080 failed on the card first
+# (Dec 16 2026). each entry names the card, so a new card gets its own go
+DECODE_CONFIG_KEY = "player.gpu_decode_cpu"
+_decode_loaded = False
+# backend + device -> the card's name (or PCI ids), asked once
+_gpu_ids: Dict[Tuple[str, str], str] = {}
+
+
+def _store_load() -> List[Dict[str, Any]]:
+    try:
+        from core.settings import config_manager
+        raw = config_manager.get(DECODE_CONFIG_KEY, []) or []
+        return [e for e in raw if isinstance(e, dict)] if isinstance(raw, list) else []
+    except Exception:  # noqa: BLE001 - nothing kept: the GPU gets another go
+        return []
+
+
+def _store_save(entries: List[Dict[str, Any]]) -> None:
+    try:
+        from core.settings import config_manager
+        config_manager.set(DECODE_CONFIG_KEY, entries)
+    except Exception:  # noqa: BLE001 - kept in memory until the restart
+        logger.debug("couldn't keep the GPU decode failures", exc_info=True)
+
+
+def gpu_id(key: str, device: str = "") -> str:
+    """which card a backend runs on: NVIDIA's name from nvidia-smi, the PCI
+    vendor:device of a VA-API or Quick Sync render node. "" when it can't
+    tell (then the backend alone is the card)"""
+    k = (key, device or "")
+    with _lock:
+        if k in _gpu_ids:
+            return _gpu_ids[k]
+    ident = ""
+    try:
+        if key == "nvenc":
+            out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],  # noqa: S603, S607
+                                 capture_output=True, text=True, errors="replace", timeout=10).stdout
+            ident = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+        elif key in ("vaapi", "qsv") and sys.platform.startswith("linux"):
+            node = os.path.basename(device or DEFAULT_RENDER)
+            base = f"/sys/class/drm/{node}/device"
+            with open(f"{base}/vendor", encoding="ascii") as v, open(f"{base}/device", encoding="ascii") as d:
+                ident = f"{v.read().strip()}:{d.read().strip()}"
+    except Exception:  # noqa: BLE001 - can't tell which card: the backend stands for it
+        ident = ""
+    with _lock:
+        _gpu_ids[k] = ident
+    return ident
+
+
+def _load_decode_broken() -> None:
+    """the decode failures kept for the cards in this box, read once"""
+    global _decode_loaded
+    with _lock:
+        if _decode_loaded:
+            return
+        _decode_loaded = True
+    entries = _store_load()
+    keep = {}
+    for e in entries:
+        try:
+            key, codec, depth = str(e["key"]), str(e["codec"]).lower(), int(e.get("bit_depth") or 8)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if str(e.get("gpu") or "") != gpu_id(key, str(e.get("device") or "")):
+            continue  # another card: it gets its own go
+        keep[(key, codec, depth)] = str(e.get("reason") or "")
+    if keep:
+        with _lock:
+            for k, r in keep.items():
+                _decode_broken.setdefault(k, r)
+        logger.info("decoding on the CPU, from before the restart: %s",
+                    ", ".join(f"{d}-bit {c.upper()} on {k}" for k, c, d in keep))
+
+
+def _keep_decode_broken(enc: Enc, codec: str, depth: int, reason: str) -> None:
+    entry = {"key": enc.key, "device": enc.device or "", "gpu": gpu_id(enc.key, enc.device),
+             "codec": codec, "bit_depth": depth, "reason": reason, "at": int(time.time())}
+    same = ("key", "device", "gpu", "codec", "bit_depth")
+    entries = [e for e in _store_load() if any(e.get(f) != entry[f] for f in same)]
+    _store_save(entries + [entry])
 
 
 def forget() -> None:
     """a setting changed or the admin pressed test: find the GPU again, and
-    give anything marked broken another go"""
-    global _checked, _chosen, _last_fallback
+    give anything marked broken another go (the kept decode failures too)"""
+    global _checked, _chosen, _last_fallback, _decode_loaded
     with _lock:
         _checked = False
         _chosen = None
         _results.clear()
         _broken.clear()
         _decode_broken.clear()
+        _hevc.clear()
+        _gpu_ids.clear()
         _last_fallback = None
+        _decode_loaded = True
+    if _store_load():
+        _store_save([])
 
 
 def render_devices() -> List[str]:
@@ -338,13 +471,14 @@ def candidates(mode: str, device: str = "auto") -> List[Enc]:
     return order
 
 
-def try_encode(ffmpeg: str, enc: Enc) -> Tuple[bool, str]:
+def try_encode(ffmpeg: str, enc: Enc, ten_bit: bool = False) -> Tuple[bool, str]:
     """a real one-frame encode through the same filter tail a job uses.
-    (works, ffmpeg's last words)"""
-    vf = "format=yuv420p" + enc.tail
+    ten_bit: a 10-bit frame in main10 (HEVC keeping HDR). (works, ffmpeg's last words)"""
+    vf = ("format=p010le" if ten_bit else "format=yuv420p") + ("" if ten_bit else enc.tail)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *enc.pre,
            "-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.1",
-           "-vf", vf, "-frames:v", "1", "-c:v", enc.name, *enc.extra, "-f", "null", "-"]
+           "-vf", vf, "-frames:v", "1", "-c:v", enc.name, *enc.extra,
+           *(["-profile:v", "main10"] if ten_bit else []), "-f", "null", "-"]
     try:
         p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,  # noqa: S603 - our own argv
                            timeout=20)
@@ -402,9 +536,83 @@ def detect(ffmpeg: str, tester=None) -> Enc:
     return found or CPU
 
 
+def hevc_support(ffmpeg: str, enc: Any, tester=None) -> Tuple[bool, bool]:
+    """(converts to HEVC, keeps 10-bit HDR) on this encoder: a real one-frame
+    HEVC encode, and a 10-bit one where the backend takes 10-bit frames.
+    found once per encoder until forget(); the CPU never (libx265 can't
+    keep up with 4K as it plays)"""
+    enc = enc_for(enc)
+    if enc.key not in HEVC:
+        return False, False
+    tester = tester or try_encode
+    k = (enc.key, enc.device, tuple(enc.extra))
+    with _lock:
+        hit = _hevc.get(k)
+    if hit is None:
+        h = as_hevc(enc)
+        ok, why = tester(ffmpeg, h)
+        ten = False
+        if ok and enc.key in TEN_BIT:
+            ten, _why10 = tester(ffmpeg, h, True)
+        hit = {"label": enc.label, "works": ok, "ten_bit": bool(ten), "reason": why}
+        with _lock:
+            _hevc[k] = hit
+        logger.info("%s %s HEVC%s", enc.label, "converts to" if ok else "can't convert to",
+                    " (10-bit too)" if ten else "")
+    return bool(hit["works"]), bool(hit["ten_bit"])
+
+
 def chosen() -> Optional[Enc]:
     with _lock:
         return _chosen if _checked else None
+
+
+# what ffmpeg says when the GPU can't decode a stream. it doesn't stop: it
+# says so for every frame and writes nothing (a GTX 1080 asked for AV1), so
+# a job waiting for it to exit waited forever (Dec 13 2026)
+_DECODE_REFUSED = (
+    "doesn't support hardware accelerated",
+    "hardware is lacking required capabilities",
+    "hwaccel initialisation returned error",
+    "failed setup for format cuda",
+    "failed setup for format vaapi",
+    "failed setup for format qsv",
+    "no decoder surfaces left",
+    "cuvid decode error",
+)
+# a GPU decode with nothing written after this long is a hang, not a slow start
+DECODE_STALL_SECONDS = 15.0
+
+
+def decode_refused(stderr_text: str) -> bool:
+    """ffmpeg said the GPU can't decode this stream"""
+    text = (stderr_text or "").lower()
+    return any(phrase in text for phrase in _DECODE_REFUSED)
+
+
+# what ffmpeg says when the encoder, not the decoder, let a job down
+_ENCODER_FAILED = (
+    "error while opening encoder",
+    "could not open encoder",
+    "openencodesessionex failed",
+    "no capable devices found",
+    "cannot load libnvidia-encode",
+    "cannot load nvencodeapi",
+    "error initializing output stream",
+    "error submitting video frame to the encoder",
+    "error encoding",
+)
+
+
+def encoder_failed(stderr_text: str, enc: Any = None) -> bool:
+    """ffmpeg's words blame the encoder (by name, or how it says it can't
+    open or feed one). a GPU decode that failed is retried with the CPU
+    decoding and the GPU still encoding; this one goes straight to the CPU"""
+    text = (stderr_text or "").lower()
+    if any(phrase in text for phrase in _ENCODER_FAILED):
+        return True
+    name = enc_for(enc).name.lower() if enc is not None else ""
+    return bool(name) and name != "libx264" and f"[{name} @" in text
 
 
 def mark_failed(ffmpeg: str, enc: Enc, decoded: Optional[Tuple[str, int]], reason: str,
@@ -417,9 +625,26 @@ def mark_failed(ffmpeg: str, enc: Enc, decoded: Optional[Tuple[str, int]], reaso
     reason = (reason or "ffmpeg stopped without saying why")[:300]
     if decoded is not None:
         codec, depth = decoded
+        _load_decode_broken()  # a later load mustn't undo this one
         with _lock:
             _decode_broken[(enc.key, codec, depth)] = reason
-            what = f"{enc.label} couldn't decode {depth}-bit {codec.upper()}; those decode on the CPU now"
+            what = (f"{enc.label} couldn't decode {depth}-bit {codec.upper()}: the CPU decodes those "
+                    "and the GPU still encodes")
+            _last_fallback = {"at": time.time(), "backend": enc.key, "what": what, "reason": reason}
+        _keep_decode_broken(enc, codec, depth, reason)
+        logger.warning("%s: %s", what, reason)
+        return what
+    if enc.name in HEVC.values():
+        # the HEVC encoder let a job down: HEVC goes off for this card, its
+        # H.264 stays as it was
+        ok, why = tester(ffmpeg, enc)
+        with _lock:
+            k = (enc.key, enc.device, tuple(enc.extra))
+            if ok:
+                what = f"{enc.label} failed one HEVC job (it still passes a test encode), so it ran on the CPU"
+            else:
+                _hevc[k] = {"label": enc.label, "works": False, "ten_bit": False, "reason": why or reason}
+                what = f"{enc.label} stopped converting to HEVC: H.264 until it's tested again"
             _last_fallback = {"at": time.time(), "backend": enc.key, "what": what, "reason": reason}
         logger.warning("%s: %s", what, reason)
         return what
@@ -441,6 +666,7 @@ def status(ffmpeg: Optional[str]) -> Dict[str, Any]:
     """what settings shows: the setting, what's in use, what was tried"""
     conf = settings()
     enc = detect(ffmpeg) if ffmpeg else CPU
+    _load_decode_broken()
     with _lock:
         return {
             **conf,
@@ -452,6 +678,8 @@ def status(ffmpeg: Optional[str]) -> Dict[str, Any]:
             "broken": [{"key": k, "label": BACKENDS.get(k, (k, k))[1], "reason": r} for k, r in _broken.items()],
             "decode_cpu": [{"key": k, "codec": c, "bit_depth": d, "reason": r}
                            for (k, c, d), r in _decode_broken.items()],
+            # converting to HEVC (for a device that plays it): works, 10-bit HDR too
+            "hevc": next(({"key": k[0], **v} for k, v in _hevc.items() if k[0] == enc.key), None),
             "last_fallback": dict(_last_fallback) if _last_fallback else None,
             "devices": render_devices(),
         }

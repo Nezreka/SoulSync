@@ -21,7 +21,7 @@ import type { GuideItem, ScheduleOptions } from './schedule';
 
 import { guideCollections } from './collections';
 import { youtubeThumb } from './images';
-import { posterUrl, youtubeVideoHref } from './rails';
+import { backdropUrl, posterUrl, youtubeVideoHref } from './rails';
 
 export type ChannelKind =
   | 'type'
@@ -51,8 +51,16 @@ export interface Channel {
   music?: boolean;
   /** live TV channel id from /api/live/channels (tuned via /api/live/tune) */
   liveChannelId?: string;
+  /** a live station's own logo (#2691): drawn in the channel column instead
+   *  of its programs' art, so it stays recognizable as shows change */
+  logo?: string | null;
+  /** a live channel's lineup groups (#2695) */
+  groups?: string[];
   /** the classic guide channel number, given once the list is sorted */
   number?: number;
+  /** the number as the station gives it (a live channel's "2.10", which
+   *  as a number would show 2.1): the guide shows this when it's there */
+  numberLabel?: string;
   /** how it's programmed for this profile (what it has seen, day parts): the guide and the tuner alike */
   schedule?: Omit<ScheduleOptions, 'ordered'>;
 }
@@ -92,6 +100,7 @@ export function movieItem(movie: CatalogMovie): GuideItem {
     seconds: movie.runtime_seconds ?? 0,
     href: `/player/movies/${movie.id}`,
     art: movie.has_poster ? posterUrl('movie', movie.id) : null,
+    wide: movie.has_backdrop ? backdropUrl('movie', movie.id, 780) : null,
     kind: 'movie',
   };
 }
@@ -104,13 +113,16 @@ export function episodeItems(show: CatalogShow): GuideItem[] {
   if (hit) return hit;
   const href = `/player/tv/${show.id}`;
   const art = show.has_poster ? posterUrl('show', show.id) : null;
-  const items = show.episodes.map(([id, season, episode, seconds, title]) => ({
+  const backdrop = show.has_backdrop ? backdropUrl('show', show.id, 780) : null;
+  const items = show.episodes.map(([id, season, episode, seconds, title, still]) => ({
     key: `episode:${id}`,
     title: show.title,
     subtitle: `S${season} E${episode}${title ? ` · ${title}` : ''}`,
     seconds: seconds ?? 0,
     href,
     art,
+    // the episode airing, not its show (#2819)
+    wide: still ? appURL(`/api/video/poster/episode/${id}?w=500`) : backdrop,
     kind: 'episode',
   }));
   episodeCache.set(show, items);

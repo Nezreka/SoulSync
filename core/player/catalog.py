@@ -7,6 +7,9 @@ in one pass. owned only: a channel never airs something that isn't there.
 
 it has to hold up on a big library (9k films, 100k+ owned episodes), so:
   * every query is one pass over a table (no per-row subqueries);
+  * every big read comes back as one JSON row (database/packed_rows.py):
+    row by row, each row waited for the GIL behind the music side's busy
+    threads and the catalog took minutes to build (#2816);
   * rows are positional lists, with the field order in MOVIE_FIELDS and
     SHOW_FIELDS (the player decodes them, -lib/catalog.ts);
   * a show carries a sample of its owned episodes spread across its run,
@@ -21,7 +24,11 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core.video import display_titles
+from core.player import card_art
+from core.sides import lazy_module
+from database.packed_rows import packed_rows
+
+display_titles = lazy_module("core.video.display_titles")   # on first use (#2783)
 
 EPISODE_SAMPLE = 10
 RECENT_EPISODES = 50
@@ -72,13 +79,13 @@ def trusted_rating(tmdb: Any, imdb: Any = None, trakt: Any = None,
 def _vote_columns(conn, table: str) -> str:
     """imdb_rating, trakt_rating, trakt_votes, or NULLs on a database older
     than those columns"""
-    have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}  # noqa: S608 - fixed names
+    have = {r[0] for r in packed_rows(conn, "SELECT name FROM pragma_table_info(?)", (table,))}
     return ", ".join(c if c in have else "NULL" for c in ("imdb_rating", "trakt_rating", "trakt_votes"))
 
 
 def _genre_map(conn, table: str, key: str) -> Dict[int, List[int]]:
     out: Dict[int, List[int]] = {}
-    for row in conn.execute(f"SELECT {key}, genre_id FROM {table}"):  # noqa: S608 - fixed names
+    for row in packed_rows(conn, f"SELECT {key}, genre_id FROM {table}"):  # noqa: S608 - fixed names
         out.setdefault(row[0], []).append(row[1])
     return out
 
@@ -94,7 +101,7 @@ def owned_movies(conn, library_of: LibraryOf = None) -> List[list]:
     """``library_of(kind, file path)`` names the player library a title is in
     (core/player/libraries.py); without one the field is None."""
     files: Dict[int, Tuple[Any, Any, Any]] = {}
-    for r in conn.execute("""
+    for r in packed_rows(conn, """
             SELECT movie_id, MAX(runtime_seconds), MAX(added_at), MAX(relative_path) FROM media_files
             WHERE movie_id IS NOT NULL GROUP BY movie_id"""):
         files[r[0]] = (r[1], r[2], r[3])
@@ -103,7 +110,7 @@ def owned_movies(conn, library_of: LibraryOf = None) -> List[list]:
     shown = display_titles.name_map(conn, "movie")
     out = []
     votes = _vote_columns(conn, "movies")
-    for r in conn.execute(f"""
+    for r in packed_rows(conn, f"""
             SELECT id, title, year, runtime_minutes, content_rating, rating, added_at,
                    poster_url IS NOT NULL, backdrop_url IS NOT NULL, studio, tmdb_id,
                    tmdb_collection_id, tmdb_collection_name, {votes}
@@ -132,20 +139,25 @@ def sample_evenly(items: list, n: int) -> list:
 
 def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None) -> List[list]:
     """shows with an owned episode. each carries its owned episode count and a
-    sample of those episodes as [episode_id, season, episode, seconds, title],
-    in airing order."""
+    sample of those episodes as [episode_id, season, episode, seconds, title,
+    has_still], in airing order. has_still (1/0) lets the live rows show the
+    episode airing, not its show (#2819)."""
     shows: Dict[int, list] = {}
     votes = _vote_columns(conn, "shows")
-    for r in conn.execute(f"""
+    for r in packed_rows(conn, f"""
             SELECT id, title, year, network, content_rating, rating, added_at, runtime_minutes,
                    poster_url IS NOT NULL, backdrop_url IS NOT NULL, tmdb_id, {votes}
             FROM shows"""):  # noqa: S608 - fixed column names
-        shows[r[0]] = list(r)
+        shows[r[0]] = r
     episodes: Dict[int, list] = {}
-    for r in conn.execute("""
-            SELECT show_id, id, season_number, episode_number, runtime_minutes, title
-            FROM episodes WHERE has_file = 1
-            ORDER BY show_id, season_number = 0, season_number, episode_number"""):
+    rows = packed_rows(conn, """
+            SELECT show_id, id, season_number, episode_number, runtime_minutes, title,
+                   still_url IS NOT NULL AND still_url <> ''
+            FROM episodes WHERE has_file = 1""")
+    # airing order, specials last. sorted here: a json_group_array keeps the
+    # order its rows come in, which an ORDER BY in the inner query doesn't pin
+    rows.sort(key=lambda r: (r[0], r[2] == 0, r[2], r[3]))
+    for r in rows:
         episodes.setdefault(r[0], []).append(r)
     genres = _genre_map(conn, "show_genres", "show_id")
     shown = display_titles.name_map(conn, "show")
@@ -159,7 +171,8 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
         if s is None:
             continue
         fallback = (s[7] or 0) * 60
-        picked = [[e[1], e[2], e[3], ((e[4] or 0) * 60) or fallback or None, e[5] or ""]
+        picked = [[e[1], e[2], e[3], ((e[4] or 0) * 60) or fallback or None, e[5] or "",
+                   1 if e[6] else 0]
                   for e in sample_evenly(eps, sample)]
         out.append([s[0], shown.get(s[10], s[1]) if shown else s[1], s[2], s[3], s[4],
                     trusted_rating(s[5], s[11], s[12], s[13]),
@@ -199,11 +212,14 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_P
     seen: Dict[int, str] = {}
     counted: set = set()
     per: Dict[int, int] = {}
-    for r in conn.execute("""
+    newest = packed_rows(conn, """
             SELECT mf.episode_id, mf.added_at, e.show_id FROM media_files mf
             JOIN episodes e ON e.id = mf.episode_id
             WHERE mf.episode_id IS NOT NULL
-            ORDER BY mf.added_at DESC LIMIT ?""", (int(scan_max),)):
+            ORDER BY mf.added_at DESC LIMIT ?""", (int(scan_max),))
+    # newest first (stable, so ties keep the order sqlite gave them)
+    newest.sort(key=lambda r: r[1] or "", reverse=True)
+    for r in newest:
         episode_id, added_at, show_id = r[0], r[1], r[2]
         # a second file of the same episode (another version) isn't another episode
         if episode_id in counted:
@@ -219,10 +235,12 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_P
     if not seen:
         return []
     ids = list(seen)
-    rows = {r[0]: r for r in conn.execute(
-        """SELECT e.id, e.show_id, s.title, s.content_rating, e.season_number, e.episode_number,
-                  e.title, e.still_url IS NOT NULL, e.runtime_minutes,
-                  se.id, se.poster_url IS NOT NULL, e.air_date, e.overview
+    rows = {r[0]: r for r in packed_rows(
+        conn, """SELECT e.id, e.show_id, s.title, s.content_rating, e.season_number, e.episode_number,
+                  e.title, e.still_url IS NOT NULL AND e.still_url <> '', e.runtime_minutes,
+                  se.id, se.poster_url IS NOT NULL, e.air_date, e.overview,
+                  s.backdrop_url IS NOT NULL AND s.backdrop_url <> '',
+                  s.poster_url IS NOT NULL AND s.poster_url <> ''
            FROM episodes e
            JOIN shows s ON s.id = e.show_id
            LEFT JOIN seasons se ON se.show_id = e.show_id AND se.season_number = e.season_number
@@ -244,7 +262,8 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_P
         # the show's newest row carries its count (the rows past per_show included)
         new_in_show = per.get(r[1], 1) if r[1] not in firsts else None
         firsts.add(r[1])
-        out.append({"new_in_show": new_in_show, "id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
+        season_poster = bool(r[10]) and (("season", r[9]) in overlaid or ("show", r[1]) not in overlaid)
+        out.append({**card_art.episode_art(r[0], r[1], r[9], r[7], r[13], season_poster, r[14]),"new_in_show": new_in_show, "id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
                     "season_number": r[4], "episode_number": r[5], "title": r[6],
                     "has_still": bool(r[7]), "added_at": seen[episode_id],
                     # the guide airs a new episode as a premiere: it needs its length
@@ -255,8 +274,7 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_P
                     # its season has its own: the badges you made on every
                     # surface, as plex shows them. every client already falls
                     # back to the show's poster on false
-                    "has_season_poster": bool(r[10]) and (
-                        ("season", r[9]) in overlaid or ("show", r[1]) not in overlaid),
+                    "has_season_poster": season_poster,
                     "air_date": r[11],
                     "overview": r[12]})
     return out

@@ -247,7 +247,7 @@ def test_extto_auto_grab_uses_torrent_transport(monkeypatch):
 def test_extto_auto_grab_resolves_the_winning_magnet_only(monkeypatch):
     grabbed = {}
     resolved = {}
-    monkeypatch.setattr("core.video.disk_guard.check_room", lambda target, org: {"ok": True})
+    monkeypatch.setattr("core.video.disk_guard.check_room", lambda target, org, **k: {"ok": True})
     monkeypatch.setattr("core.video.organization.load", lambda db: {})
     monkeypatch.setattr("core.video.download_monitor.ensure_started", lambda get_db: None)
 

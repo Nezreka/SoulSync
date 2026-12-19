@@ -86,6 +86,18 @@ def _rel(track_count, explicit=False, name="R"):
         ("Abbey Road (Remastered)", "Abbey Road"),
         ("Thriller - Remastered 2011", "Thriller"),
         ("MTV Unplugged In New York (25th Anniversary)", "MTV Unplugged In New York"),
+        # the year before "Remaster", and "Version" after a qualifier
+        ("Abbey Road (2019 Remaster)", "Abbey Road"),
+        ("Rumours [2004 Remaster]", "Rumours"),
+        ("Thriller - 2011 Remastered Version", "Thriller"),
+        ("Abbey Road \u2013 2019 Remaster", "Abbey Road"),
+        ("Led Zeppelin IV (Remastered 2014 Version)", "Led Zeppelin IV"),
+        ("Cracker Island (Deluxe Version)", "Cracker Island"),
+        ("Aerosmith (Expanded Version)", "Aerosmith"),
+        ("Abbey Road (Remastered Version)", "Abbey Road"),
+        ("Rumours (Super Deluxe Version)", "Rumours"),
+        ("Nevermind (30th Anniversary Version)", "Nevermind"),
+        ("1999 Remastered", "1999"),
     ],
 )
 def test_edition_pairs_group_together(a, b):
@@ -103,6 +115,15 @@ def test_edition_pairs_group_together(a, b):
         ("Album", "Album - Live in Berlin"),
         ("Infinito", "Infinito (Acoustic)"),  # acoustic is not an edition qualifier
         ("Nevermind", "Nevermind (Demos)"),
+        # "Version" alone is not an edition note
+        ("Greatest Hits", "Greatest Hits (Live Version)"),
+        ("Album", "Album (2019 Version)"),
+        ("Fearless", "Fearless (Taylor's Version)"),
+        # a year that is the album's title stays
+        ("1989 (Taylor's Version)", "1989"),
+        ("1999 (Remastered)", "2019 (Remastered)"),
+        ("Songs from 1999 Remastered", "Songs from"),
+        ("Live 1975-1985 Remastered", "Live 1975"),
     ],
 )
 def test_non_edition_parentheticals_do_not_group(a, b):

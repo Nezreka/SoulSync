@@ -1,0 +1,878 @@
+/* Desktop /player Games pillar — best-in-class library, detail, controller & cinema stage styles.
+   Uses 100% SoulSync design tokens and /player scale variables (--u, --pl-*). */
+
+/* ── Top page header with live controller pill ───────────────────────────── */
+
+.headRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.75);
+  margin: calc(var(--u) * 1.4) var(--pl-gutter) calc(var(--u) * 0.9);
+}
+
+.headRow h1 {
+  margin: 0;
+  font-size: calc(var(--u) * 2.1);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.controllerPill {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.85);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a06);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 140ms var(--pl-ease),
+    border-color 140ms var(--pl-ease),
+    color 140ms var(--pl-ease);
+}
+
+/* the gamepad glyph had no size in here and grew to fill the pill,
+   squeezing the label onto three lines */
+.controllerPill svg {
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 1.15);
+  flex-shrink: 0;
+}
+
+.controllerPill > span:last-child {
+  white-space: nowrap;
+}
+
+.controllerPill:hover {
+  background: var(--elev-a12);
+  color: var(--pl-text);
+  border-color: var(--line-a18);
+}
+
+.controllerPill[data-connected='true'] {
+  border-color: rgba(var(--accent-rgb), 0.42);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--pl-text);
+}
+
+.statusDot {
+  width: calc(var(--u) * 0.52);
+  height: calc(var(--u) * 0.52);
+  border-radius: var(--radius-pill);
+  background: var(--fg-a40);
+  flex-shrink: 0;
+}
+
+.statusDot[data-live='true'] {
+  background: var(--accent-light);
+  box-shadow: 0 0 0 calc(var(--u) * 0.22) rgba(var(--accent-rgb), 0.28);
+}
+
+/* ── Spotlight Hero Banner (/player/games For You) ───────────────────────── */
+
+.spotlight {
+  position: relative;
+  margin: calc(var(--u) * 0.4) var(--pl-gutter) calc(var(--u) * 2);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--pl-line);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--console-rgb, var(--accent-rgb)), 0.24) 0%,
+    rgba(var(--pl-raise-rgb), 0.92) 60%,
+    var(--pl-bg) 100%
+  );
+  min-height: calc(var(--u) * 23);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: calc(var(--u) * 2);
+  padding: calc(var(--u) * 2.2);
+}
+
+.spotlightBg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(22px) saturate(1.25);
+  transform: scale(1.12);
+  opacity: 0.34;
+  pointer-events: none;
+}
+
+.spotlightScrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(var(--pl-ink-rgb), 0.92) 0%,
+    rgba(var(--pl-ink-rgb), 0.72) 56%,
+    rgba(var(--pl-ink-rgb), 0.35) 100%
+  );
+  pointer-events: none;
+}
+
+.spotlightBody {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.75);
+  max-width: calc(var(--u) * 44);
+}
+
+.spotlightEyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.55);
+  font-size: calc(var(--u) * 0.78);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-light);
+}
+
+.spotlightTitle {
+  margin: 0;
+  font-size: clamp(1.75rem, 3.2vw, 2.8rem);
+  font-weight: 850;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  color: var(--pl-text);
+}
+
+.spotlightMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.65);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.92);
+}
+
+.spotlightSummary {
+  margin: 0;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.95);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.spotlightActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.65);
+  margin-top: calc(var(--u) * 0.35);
+}
+
+.spotlightCover {
+  position: relative;
+  z-index: 1;
+  width: calc(var(--u) * 12.5);
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--line-a16);
+  background: var(--elev-a06);
+  box-shadow: 0 22px 46px rgba(var(--pl-ink-rgb), 0.7);
+  flex-shrink: 0;
+}
+
+.spotlightCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.spotlightDots {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+  margin-top: calc(var(--u) * 0.5);
+}
+
+.spotlightDot {
+  width: calc(var(--u) * 0.5);
+  height: calc(var(--u) * 0.5);
+  border-radius: var(--radius-pill);
+  border: 0;
+  padding: 0;
+  background: var(--fg-a25);
+  cursor: pointer;
+  transition:
+    width 160ms var(--pl-ease),
+    background 160ms var(--pl-ease);
+}
+
+.spotlightDot[data-active='true'] {
+  width: calc(var(--u) * 1.6);
+  background: var(--accent-light);
+}
+
+/* ── Console Logo Strip & Grid ───────────────────────────────────────────── */
+
+.consoleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 13.5), 1fr));
+  gap: calc(var(--u) * 0.9);
+  padding: 0 var(--pl-gutter);
+}
+
+.consoleStrip {
+  display: flex;
+  gap: calc(var(--u) * 0.85);
+  overflow-x: auto;
+  padding: calc(var(--u) * 0.25) var(--pl-gutter) calc(var(--u) * 0.6);
+  scrollbar-width: thin;
+}
+
+.consoleCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 0.55);
+  min-width: calc(var(--u) * 12.5);
+  min-height: calc(var(--u) * 6.5);
+  padding: calc(var(--u) * 1.1) calc(var(--u) * 1.2);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background:
+    radial-gradient(
+      circle at 50% 0%,
+      rgba(var(--console-rgb, var(--accent-rgb)), 0.24),
+      transparent 70%
+    ),
+    var(--pl-panel);
+  color: var(--pl-text);
+  cursor: pointer;
+  text-decoration: none;
+  transition:
+    transform 160ms var(--pl-ease),
+    border-color 160ms var(--pl-ease),
+    background 160ms var(--pl-ease);
+}
+
+.consoleCard:hover {
+  transform: translateY(-2px);
+  border-color: rgba(var(--console-rgb, var(--accent-rgb)), 0.55);
+}
+
+.consoleCard[data-active='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.45);
+}
+
+.consoleLogoBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--u) * 2.5);
+  max-width: 100%;
+}
+
+.consoleLogoBox img {
+  max-height: 100%;
+  max-width: calc(var(--u) * 10);
+  object-fit: contain;
+}
+
+.consoleCount {
+  font-size: calc(var(--u) * 0.76);
+  font-weight: 600;
+  color: var(--pl-text-3);
+}
+
+/* ── Rich Filter & Sort Toolbar (/player/games Library tab) ──────────────── */
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.75);
+  padding: 0 var(--pl-gutter) calc(var(--u) * 1.25);
+}
+
+.toolbarRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.6);
+}
+
+.searchInput {
+  flex: 1 1 calc(var(--u) * 15);
+  min-width: calc(var(--u) * 12);
+  padding: calc(var(--u) * 0.55) calc(var(--u) * 0.9);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a06);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.9);
+}
+
+.searchInput::placeholder {
+  color: var(--pl-text-3);
+}
+
+.select {
+  padding: calc(var(--u) * 0.52) calc(var(--u) * 0.85);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--pl-line);
+  background: var(--pl-panel-solid);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.86);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.filterPills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.45);
+}
+
+.filterPill {
+  padding: calc(var(--u) * 0.36) calc(var(--u) * 0.78);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a04);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.8);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 140ms var(--pl-ease),
+    color 140ms var(--pl-ease),
+    border-color 140ms var(--pl-ease);
+}
+
+.filterPill:hover {
+  background: var(--elev-a10);
+  color: var(--pl-text);
+}
+
+.filterPill[data-active='true'] {
+  background: rgba(var(--accent-rgb), 0.2);
+  border-color: rgba(var(--accent-rgb), 0.55);
+  color: var(--accent-light);
+}
+
+.countLabel {
+  margin-left: auto;
+  font-size: calc(var(--u) * 0.84);
+  color: var(--pl-text-3);
+}
+
+/* ── Game Grid Cards & List Rows ─────────────────────────────────────────── */
+
+.gameGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--pl-card-poster), 1fr));
+  gap: calc(var(--u) * 1.25) calc(var(--u) * 1);
+  padding: 0 var(--pl-gutter) calc(var(--u) * 2.5);
+}
+
+.gameCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.45);
+  text-decoration: none;
+  color: inherit;
+}
+
+.gameArtWrap {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--pl-line);
+  background: linear-gradient(
+    160deg,
+    rgba(var(--console-rgb, var(--accent-rgb)), 0.2),
+    var(--pl-panel-solid)
+  );
+  transition:
+    transform 180ms var(--pl-ease),
+    border-color 180ms var(--pl-ease),
+    box-shadow 180ms var(--pl-ease);
+}
+
+.gameCard:hover .gameArtWrap {
+  transform: translateY(-3px);
+  border-color: rgba(var(--console-rgb, var(--accent-rgb)), 0.55);
+  box-shadow: 0 14px 32px rgba(var(--pl-ink-rgb), 0.55);
+}
+
+.gameArtImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gameBadgesTop {
+  position: absolute;
+  top: calc(var(--u) * 0.5);
+  left: calc(var(--u) * 0.5);
+  right: calc(var(--u) * 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.35);
+  pointer-events: none;
+}
+
+.sysPill {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.3);
+  padding: calc(var(--u) * 0.2) calc(var(--u) * 0.48);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--pl-ink-rgb), 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-a14);
+  font-size: calc(var(--u) * 0.68);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pl-text);
+}
+
+.ratingPill {
+  padding: calc(var(--u) * 0.18) calc(var(--u) * 0.45);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--pl-ink-rgb), 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-a14);
+  font-size: calc(var(--u) * 0.7);
+  font-weight: 700;
+  color: var(--accent-light);
+}
+
+.quickPlayBtn {
+  position: absolute;
+  right: calc(var(--u) * 0.55);
+  bottom: calc(var(--u) * 0.55);
+  width: calc(var(--u) * 2.65);
+  height: calc(var(--u) * 2.65);
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: var(--accent);
+  color: var(--pl-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 150ms var(--pl-ease),
+    transform 150ms var(--pl-ease);
+  box-shadow: 0 8px 20px rgba(var(--pl-ink-rgb), 0.55);
+}
+
+.gameCard:hover .quickPlayBtn,
+.gameCard:focus-within .quickPlayBtn {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.gameTitle {
+  font-size: calc(var(--u) * 0.92);
+  font-weight: 700;
+  color: var(--pl-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gameSub {
+  font-size: calc(var(--u) * 0.78);
+  color: var(--pl-text-3);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saveChip {
+  color: var(--accent-light);
+  font-weight: 700;
+}
+
+/* ── List View ───────────────────────────────────────────────────────────── */
+
+.gameList {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.5);
+  padding: 0 var(--pl-gutter) calc(var(--u) * 2.5);
+}
+
+.gameListRow {
+  display: grid;
+  grid-template-columns: calc(var(--u) * 3.6) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--u) * 1);
+  padding: calc(var(--u) * 0.65) calc(var(--u) * 0.9);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background: var(--pl-panel);
+  text-decoration: none;
+  color: inherit;
+  transition:
+    background 140ms var(--pl-ease),
+    border-color 140ms var(--pl-ease);
+}
+
+.gameListRow:hover {
+  background: var(--elev-a08);
+  border-color: var(--line-a16);
+}
+
+.listThumb {
+  width: calc(var(--u) * 3.6);
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--elev-a06);
+}
+
+.listThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.listMain {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.22);
+}
+
+.listActions {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+}
+
+/* ── Live Sessions Strip ─────────────────────────────────────────────────── */
+
+.liveGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 21), 1fr));
+  gap: calc(var(--u) * 1);
+  padding: 0 var(--pl-gutter);
+}
+
+.liveCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.85);
+  padding: calc(var(--u) * 1.15);
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(var(--accent-rgb), 0.34);
+  background: linear-gradient(145deg, rgba(var(--accent-rgb), 0.14), var(--pl-panel));
+  overflow: hidden;
+}
+
+.liveTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.5);
+}
+
+.liveBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.35);
+  padding: calc(var(--u) * 0.2) calc(var(--u) * 0.55);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.24);
+  color: var(--accent-light);
+  font-size: calc(var(--u) * 0.72);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ── Game Detail Readiness, Saves & Controller Tester ────────────────────── */
+
+.readinessBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.75);
+  padding: calc(var(--u) * 0.85) calc(var(--u) * 1.1);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background: var(--pl-panel);
+}
+
+.readinessBar[data-ok='true'] {
+  border-color: rgba(var(--accent-rgb), 0.36);
+}
+
+.readinessBar[data-ok='false'] {
+  border-color: rgba(var(--warning-rgb), 0.45);
+}
+
+.savesList {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.6);
+}
+
+.saveRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.75);
+  padding: calc(var(--u) * 0.75) calc(var(--u) * 0.95);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background: var(--pl-panel);
+}
+
+.saveMeta {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.18);
+}
+
+.saveMeta b {
+  font-size: calc(var(--u) * 0.92);
+  color: var(--pl-text);
+}
+
+.saveMeta span {
+  font-size: calc(var(--u) * 0.8);
+  color: var(--pl-text-3);
+}
+
+.screenshotGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 15), 1fr));
+  gap: calc(var(--u) * 0.75);
+}
+
+.screenshotImg {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a04);
+  display: block;
+}
+
+.infoGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: calc(var(--u) * 0.65);
+}
+
+.infoItem {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.15);
+}
+
+.infoItem dt {
+  font-size: calc(var(--u) * 0.74);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--pl-text-3);
+}
+
+.infoItem dd {
+  margin: 0;
+  font-size: calc(var(--u) * 0.9);
+  color: var(--pl-text);
+}
+
+/* ── Controller Inspector Modal ──────────────────────────────────────────── */
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog-backdrop);
+  background: rgba(var(--pl-ink-rgb), 0.76);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--u) * 1.25);
+}
+
+.modalCard {
+  width: min(100%, calc(var(--u) * 38));
+  max-height: 88vh;
+  overflow-y: auto;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-a14);
+  background: var(--pl-panel-solid);
+  padding: calc(var(--u) * 1.5);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1.1);
+}
+
+.modalHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.75);
+}
+
+.modalHead h2 {
+  margin: 0;
+  font-size: calc(var(--u) * 1.25);
+  font-weight: 800;
+}
+
+.padCard {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.65);
+  padding: calc(var(--u) * 0.9);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a04);
+}
+
+.padCard[data-active='true'] {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.09);
+}
+
+.buttonTester {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.38);
+}
+
+.btnChip {
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.55);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a04);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.74);
+  font-weight: 700;
+  transition:
+    background 60ms linear,
+    color 60ms linear,
+    border-color 60ms linear;
+}
+
+.btnChip[data-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent-light);
+  color: var(--pl-bg);
+}
+
+.kbdGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 10), 1fr));
+  gap: calc(var(--u) * 0.45);
+}
+
+.kbdItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.4);
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.6);
+  border-radius: var(--radius-sm);
+  background: var(--elev-a04);
+  border: 1px solid var(--pl-line);
+  font-size: calc(var(--u) * 0.78);
+  color: var(--pl-text-2);
+}
+
+.kbdItem kbd {
+  padding: calc(var(--u) * 0.1) calc(var(--u) * 0.35);
+  border-radius: var(--radius-xs);
+  background: var(--elev-a10);
+  color: var(--pl-text);
+  font-family: var(--font-mono);
+  font-size: calc(var(--u) * 0.74);
+}
+
+@media (max-width: 768px) {
+  .spotlight {
+    grid-template-columns: 1fr;
+    padding: calc(var(--u) * 1.35);
+  }
+
+  .spotlightCover {
+    display: none;
+  }
+}
+
+/* a multi-disc game's discs on its page: one card each, in or missing */
+.discRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 9), 1fr));
+  gap: calc(var(--u) * 0.8);
+}
+
+.discCard {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.35);
+  padding: calc(var(--u) * 1);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-card);
+  background: var(--elev-a04);
+  color: var(--pl-text-3);
+}
+
+.discCard b {
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 1);
+}
+
+.discCard span {
+  font-size: calc(var(--u) * 0.78);
+}
+
+.discCard[data-owned='true'] {
+  color: var(--accent-light);
+}
+
+.discHint {
+  margin: calc(var(--u) * 0.7) 0 0;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.8);
+}

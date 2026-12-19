@@ -35,7 +35,7 @@ def _title(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
 def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
     column = "movie_id" if kind == "movie" else "episode_id"
     sql = (f"SELECT id, relative_path, size_bytes, video_codec, audio_codec, runtime_seconds, "  # noqa: S608
-           f"resolution, dynamic_range FROM media_files WHERE {column} = ?")
+           f"resolution, dynamic_range, audio_channels, atmos FROM media_files WHERE {column} = ?")
     args: list = [item_id]
     if part not in (None, ""):
         try:
@@ -47,7 +47,8 @@ def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
     if not r:
         return None
     return {"id": r[0], "path": r[1], "size": r[2], "video_codec": r[3], "audio_codec": r[4],
-            "runtime": r[5], "height": _height(r[6]), "dynamic_range": r[7]}
+            "runtime": r[5], "height": _height(r[6]), "dynamic_range": r[7],
+            "resolution": r[6], "audio_channels": r[8], "atmos": bool(r[9])}
 
 
 def _height(resolution) -> int | None:
@@ -128,6 +129,8 @@ def locate(kind: str, item_id: str, part: Any = None) -> Source:
                                           "runtime_seconds": duration or f["runtime"]}}
     private = {"video_codec": f["video_codec"], "audio_codec": f["audio_codec"],
                "height": f["height"], "dynamic_range": f["dynamic_range"],
+               # the player's quality badges (core/player/quality_badges)
+               "resolution": f["resolution"], "audio_channels": f["audio_channels"], "atmos": f["atmos"],
                # its loudness is kept by file name + size (core/video/loudness)
                "file_name": re.split(r"[\\/]", str(f["path"] or ""))[-1], "size_bytes": f["size"]}
     if local:

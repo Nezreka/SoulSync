@@ -111,12 +111,8 @@ def _default_store_path() -> str:
     backups/migrations, and a separate file keeps their write traffic off
     the main database's lock.
     """
-    override = os.environ.get("CANDIDATE_STORE_PATH")
-    if override:
-        return override
-    db_path = os.environ.get("DATABASE_PATH", "database/music_library.db")
-    return os.path.join(os.path.dirname(os.path.abspath(db_path)),
-                        "candidate_store.db")
+    from core.data_dir import candidate_store_path
+    return candidate_store_path()
 
 
 _SCHEMA = """

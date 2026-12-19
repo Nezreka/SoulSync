@@ -182,7 +182,9 @@
                     '<button type="button" class="vce-kebab" data-top="more" aria-label="More actions" aria-haspopup="true">' + I.dots + '</button>' +
                     '<div class="vce-menu" data-menu hidden>' +
                         '<button type="button" data-top="artwork">' + I.image + 'Refresh artwork</button>' +
+                        '<button type="button" data-top="serverart">' + I.server + 'Artwork from server</button>' +
                         '<button type="button" data-top="export">' + I.back.replace('M15 18l-6-6 6-6', 'M12 4v10M8 10l4 4 4-4M4 19h16') + 'Export collections</button>' +
+                        '<button type="button" data-top="kometa">' + I.server + 'Review Kometa configuration</button>' +
                         '<button type="button" data-top="import">' + I.back.replace('M15 18l-6-6 6-6', 'M12 14V4M8 8l4-4 4 4M4 19h16') + 'Import collections</button>' +
                     '</div>' +
                 '</div>' +
@@ -213,9 +215,18 @@
             menu.hidden = true;
             refreshArtwork(e.currentTarget);
         });
+        bar.querySelector('[data-top="serverart"]').addEventListener('click', navGuard(function () {
+            menu.hidden = true;
+            showServerArt();
+        }));
         bar.querySelector('[data-top="export"]').addEventListener('click', function () {
             menu.hidden = true;
             exportCollections();
+        });
+        bar.querySelector('[data-top="kometa"]').addEventListener('click', async function () {
+            menu.hidden = true;
+            try { await window.openKometaReview(); }
+            catch (_) { toast('Could not open the Kometa review. Reload and try again.', true); }
         });
         bar.querySelector('[data-top="import"]').addEventListener('click', function () {
             menu.hidden = true;
@@ -482,7 +493,10 @@
     function card(c) {
         var el = h('div', 'vce-card');
         var mono = esc((c.name || '?').slice(0, 2));
-        var thumbStyle = c.poster_url ? ' style="background-image:url(\'' + esc(c.poster_url) + '\')"' : '';
+        // the art source decides what shows (#2792): an adopted collection's own
+        // server poster, SoulSync's collage, or a hand-set url
+        var art = c.display_poster !== undefined ? c.display_poster : c.poster_url;
+        var thumbStyle = art ? ' style="background-image:url(\'' + esc(art) + '\')"' : '';
         var count = (c.member_count == null) ? null : (c.member_count + ' item' + (c.member_count === 1 ? '' : 's'));
         var syncLine = c.synced_at
             ? '<span class="vce-dot vce-dot--ok"></span>Synced ' + esc(relTime(c.synced_at) || '')
@@ -494,7 +508,7 @@
         el.innerHTML =
             '<div class="vce-card-thumb">' +
                 '<div class="vce-card-art"' + thumbStyle + '></div>' +
-                (c.poster_url ? '' : '<div class="vce-card-mono">' + mono + '</div>') +
+                (art ? '' : '<div class="vce-card-mono">' + mono + '</div>') +
                 '<div class="vce-card-scrim"></div>' +
                 (gal.selecting ? '<span class="vce-card-pick">' + I.check + '</span>' : '') +
                 '<div class="vce-card-badges">' +
@@ -618,6 +632,239 @@
         var timer = setInterval(function () {
             api('/posters/regenerate/status', {}).then(paint);
         }, hasSocket ? 6000 : 2000);
+    }
+
+    // ── artwork from the server (#2791) ─────────────────────────────────────
+    // One way: reads each linked collection's current poster from the media
+    // server into SoulSync. Preview first (one listing, no downloads), then a
+    // background job with live progress. Nothing is written to the server.
+    var ART_SOURCE_LABEL = { follow: 'Follow server', auto: 'Automatic', generated: 'Generated', custom: 'Custom' };
+    var ART_OUTCOME = { update: 'Will update', unchanged: 'Unchanged', skip: 'Skipped', fail: 'Failed',
+                        updated: 'Updated', skipped: 'Skipped', failed: 'Failed' };
+
+    function showServerArt(opts) {
+        view = 'serverart';
+        var page = shell('gallery');
+        var picked = Object.keys(gal.selected || {}).map(Number);
+        var st = Object.assign({ scope: picked.length ? 'selected' : 'all', ids: picked,
+                                 filter: 'all', media_type: '', include_custom: false }, opts || {});
+        page.appendChild(backChip('Collections', function () { showGallery(); }));
+        page.appendChild(h('div', 'vce-preshead', '<h2>Artwork from server</h2>'));
+        page.appendChild(h('p', 'vce-servnote',
+            'Reads the current poster of each collection linked to your media server, custom and Kometa ' +
+            'art included. One way: nothing is written to the server, and members and rules are never touched. ' +
+            'Posters you set by hand are left alone unless you include them. A run with unchanged posters changes nothing.'));
+
+        var opt = h('div', 'vce-panel vce-srvart-opts');
+        function seg(name, cur, items) {
+            return '<div class="vce-tabs" data-seg="' + name + '">' + items.map(function (it) {
+                return '<button type="button" class="vce-tab' + (it[0] === cur ? ' vce-tab--on' : '') +
+                       '" data-v="' + esc(it[0]) + '"' + (it[2] ? ' disabled' : '') + '>' + esc(it[1]) + '</button>';
+            }).join('') + '</div>';
+        }
+        opt.innerHTML =
+            '<p class="vce-panel-t">What to refresh</p>' +
+            '<div class="vce-srvart-row"><label class="vce-flabel">Collections</label>' +
+                seg('scope', st.scope, [['all', 'All'], ['selected', 'Selected (' + st.ids.length + ')', !st.ids.length]]) + '</div>' +
+            '<div class="vce-srvart-row"><label class="vce-flabel">Kind</label>' +
+                seg('media_type', st.media_type, [['', 'Movies and shows'], ['movie', 'Movies'], ['show', 'Shows']]) + '</div>' +
+            '<div class="vce-srvart-row"><label class="vce-flabel">Only</label>' +
+                seg('filter', st.filter, [['all', 'Any artwork'], ['missing', 'Missing artwork'], ['generated', 'Generated collages']]) + '</div>' +
+            '<label class="vce-check"><input type="checkbox" data-incl' + (st.include_custom ? ' checked' : '') +
+                '> Also replace posters set by hand (they switch to Follow server)</label>' +
+            '<p class="vce-panel-t" style="margin-top:14px">Adopted collections show</p>' +
+            '<select class="vce-input vce-srvart-default" data-default aria-label="Default artwork for adopted collections">' +
+                '<option value="follow">Follow server: the poster the server shows</option>' +
+                '<option value="auto">Automatic: a server poster, else a SoulSync collage</option>' +
+                '<option value="generated">Generated: the SoulSync collage</option>' +
+            '</select>' +
+            '<p class="vce-note">The default for adopted collections without their own choice (set one per collection in its editor). Display only: it never uploads anything to the server.</p>';
+        page.appendChild(opt);
+
+        var host = h('div', 'vce-srvart-out');
+        page.appendChild(host);
+        var foot = h('div', 'vce-picker-foot');
+        var sum = h('span', 'vce-selsum', 'Preview first: nothing changes until you run it.');
+        foot.appendChild(sum);
+        foot.appendChild(h('div', 'vce-foot-spacer'));
+        var prevBtn = h('button', 'vce-btn', I.search + 'Preview');
+        prevBtn.type = 'button';
+        var runBtn = h('button', 'vce-btn vce-btn--primary', I.image + 'Refresh artwork');
+        runBtn.type = 'button';
+        runBtn.disabled = true;
+        foot.appendChild(prevBtn);
+        foot.appendChild(runBtn);
+        page.appendChild(foot);
+
+        var defSel = opt.querySelector('[data-default]');
+        api('/artwork/default', {}).then(function (d) { if (d && d.default) defSel.value = d.default; });
+        defSel.addEventListener('change', function () {
+            api('/artwork/default', { method: 'PUT', body: JSON.stringify({ default: defSel.value }) }).then(function (d) {
+                if (d && d.ok) toast('Adopted collections now default to ' + ART_SOURCE_LABEL[defSel.value]);
+                else toast((d && d.error) || 'Could not save the default', true);
+            });
+        });
+
+        opt.querySelectorAll('[data-seg]').forEach(function (g) {
+            var name = g.getAttribute('data-seg');
+            g.addEventListener('click', function (e) {
+                var b = e.target.closest('button[data-v]');
+                if (!b || b.disabled) return;
+                st[name] = b.getAttribute('data-v');
+                g.querySelectorAll('button').forEach(function (x) { x.classList.toggle('vce-tab--on', x === b); });
+                stale();
+            });
+        });
+        opt.querySelector('[data-incl]').addEventListener('change', function (e) {
+            st.include_custom = e.target.checked;
+            stale();
+        });
+        function stale() {
+            runBtn.disabled = true;
+            host.innerHTML = '';
+            sum.textContent = 'Preview first: nothing changes until you run it.';
+        }
+        function body(ids) {
+            return JSON.stringify({ ids: ids || (st.scope === 'selected' ? st.ids : null), filter: st.filter,
+                                    media_type: st.media_type || null, include_custom: st.include_custom });
+        }
+
+        function paintItems(items, key) {
+            host.innerHTML = '';
+            var groups = {};
+            items.forEach(function (it) { (groups[it[key]] = groups[it[key]] || []).push(it); });
+            var order = key === 'action' ? ['update', 'fail', 'skip', 'unchanged'] : ['updated', 'failed', 'skipped', 'unchanged'];
+            var stats = h('div', 'vce-stats');
+            stats.innerHTML = order.map(function (k) {
+                return '<div class="vce-stat"><span class="vce-stat-n">' + ((groups[k] || []).length) +
+                       '</span><span class="vce-stat-l">' + esc(ART_OUTCOME[k]) + '</span></div>';
+            }).join('');
+            host.appendChild(stats);
+            order.forEach(function (k) {
+                var list = groups[k] || [];
+                if (!list.length || k === 'unchanged') return;
+                host.appendChild(h('p', 'vce-panel-t vce-srvart-head', esc(ART_OUTCOME[k]) + ' · ' + list.length));
+                var rows = h('div', 'vce-entries vce-entries--rows');
+                list.slice(0, 200).forEach(function (it) {
+                    var tone = (k === 'fail' || k === 'failed') ? ' vce-tag--warn' : ((k === 'update' || k === 'updated') ? ' vce-tag--ok' : '');
+                    rows.appendChild(h('div', 'vce-entry',
+                        '<span class="vce-entry-name">' + esc(it.name || ('#' + it.id)) + '</span>' +
+                        '<span class="vce-tag">' + esc(mediaWord(it.media_type, true)) + '</span>' +
+                        (it.reason ? '<span class="vce-tag' + tone + '">' + esc(it.reason) + '</span>' : '')));
+                });
+                if (list.length > 200) rows.appendChild(h('p', 'vce-note', 'and ' + (list.length - 200) + ' more'));
+                host.appendChild(rows);
+            });
+        }
+
+        prevBtn.addEventListener('click', function () {
+            prevBtn.disabled = true;
+            host.innerHTML = '<div class="vce-loading">Reading the server…</div>';
+            api('/artwork/server/preview', { method: 'POST', body: body() }).then(function (d) {
+                if (!d || d.ok === false) {
+                    host.innerHTML = '<div class="vce-loading">' + esc((d && d.error) || 'Could not reach the server') + '</div>';
+                    return;
+                }
+                paintItems(d.items || [], 'action');
+                var n = (d.counts && d.counts.update) || 0;
+                sum.textContent = n ? (n + ' poster' + (n === 1 ? '' : 's') + ' to refresh from ' + (d.server || 'the server'))
+                                    : 'Nothing to refresh: every poster is current.';
+                runBtn.disabled = !n;
+            }).catch(function () { host.innerHTML = '<div class="vce-loading">Preview failed</div>'; })
+              .finally(function () { prevBtn.disabled = false; });
+        });
+
+        function start(ids) {
+            api('/artwork/server/refresh', { method: 'POST', body: body(ids) }).then(function (d) {
+                if (d && d.ok) watchServerArt(foot, host, sum, paintItems, start);
+                else if (d && /already running/i.test(d.error || '')) {
+                    toast('A server artwork refresh is already running, following it');
+                    watchServerArt(foot, host, sum, paintItems, start);
+                } else toast((d && d.error) || 'Refresh failed', true);
+            }).catch(function () { toast('Refresh failed', true); });
+        }
+        runBtn.addEventListener('click', function () {
+            ask({ title: 'Refresh artwork from the server?',
+                  message: 'SoulSync downloads the posters that changed and shows them on the cards. ' +
+                           'Nothing is written to the server, and members and rules stay as they are. ' +
+                           'If a download fails, the current artwork is kept.',
+                  confirmText: 'Refresh artwork', cancelText: 'Cancel' }).then(function (ok) {
+                if (!ok) return;
+                runBtn.disabled = prevBtn.disabled = true;
+                start(null);
+            });
+        });
+
+        // re-opened while one runs: follow it
+        api('/artwork/server/status', {}).then(function (s) {
+            if (s && s.running && foot.isConnected) watchServerArt(foot, host, sum, paintItems, start);
+        });
+    }
+
+    // Follow the refresh job: socket 'collections:server-art' (~1/s) with status
+    // polling as the fallback. At the end, list every item with its reason and
+    // offer a retry of the failed ones.
+    function watchServerArt(foot, host, sum, paintItems, start) {
+        var btns = foot.querySelectorAll('button');
+        btns.forEach(function (b) { b.disabled = true; });
+        var prog = h('div', 'vce-prog', '<div class="vce-prog-fill"></div>');
+        foot.insertBefore(prog, foot.firstChild);
+        var fill = prog.firstChild;
+        var stopped = false, sockFn = null;
+        var hasSocket = (typeof socket !== 'undefined' && socket && socket.on);
+        function stop() {
+            if (stopped) return;
+            stopped = true;
+            if (sockFn && socket.off) socket.off('collections:server-art', sockFn);
+            clearInterval(timer);
+        }
+        function finish() {
+            api('/artwork/server/status?results=1', {}).then(function (s) {
+                if (prog.parentNode) prog.parentNode.removeChild(prog);
+                btns.forEach(function (b) { b.disabled = false; });
+                var res = (s && s.results) || [];
+                paintItems(res, 'outcome');
+                var failed = res.filter(function (r) { return r.outcome === 'failed'; });
+                sum.textContent = (s.updated || 0) + ' updated · ' + (s.unchanged || 0) + ' unchanged · ' +
+                    (s.skipped || 0) + ' skipped' + (failed.length ? ' · ' + failed.length + ' failed' : '');
+                foot.querySelectorAll('[data-retry]').forEach(function (b) { b.parentNode.removeChild(b); });
+                if (failed.length) {
+                    var retry = h('button', 'vce-btn', I.sync + 'Retry failed');
+                    retry.type = 'button';
+                    retry.setAttribute('data-retry', '');
+                    retry.addEventListener('click', function () {
+                        retry.parentNode.removeChild(retry);
+                        start(failed.map(function (r) { return r.id; }));
+                    });
+                    foot.appendChild(retry);
+                }
+                // the run button needs a fresh preview
+                var run = foot.querySelector('.vce-btn--primary');
+                if (run) run.disabled = true;
+                toast('Server artwork refreshed: ' + (s.updated || 0) + ' updated' +
+                      (failed.length ? ' · ' + failed.length + ' failed' : ''), !!failed.length);
+            });
+        }
+        function paint(s) {
+            if (stopped || !s) return;
+            if (!foot.isConnected) { stop(); return; }
+            var pct = s.total ? Math.round(100 * (s.done || 0) / s.total) : 0;
+            fill.style.width = pct + '%';
+            sum.textContent = (s.phase === 'planning' ? 'Reading the server…' :
+                'Refreshing… ' + (s.done || 0) + ' / ' + (s.total || 0)) +
+                (s.failed ? ' · ' + s.failed + ' failed' : '');
+            if (!s.running && s.phase !== 'starting') {
+                stop();
+                if (s.phase === 'error') { toast(s.error || 'Refresh failed', true); btns.forEach(function (b) { b.disabled = false; }); return; }
+                finish();
+            }
+        }
+        if (hasSocket) {
+            sockFn = function (d) { paint(d); };
+            socket.on('collections:server-art', sockFn);
+        }
+        var timer = setInterval(function () { api('/artwork/server/status', {}).then(paint); }, hasSocket ? 5000 : 1500);
+        api('/artwork/server/status', {}).then(paint);
     }
 
     // Share configs like Kometa's community YAMLs — minus the YAML.
@@ -1156,10 +1403,13 @@
         ed = { id: null, name: '', kind: 'smart', media_type: 'movie',
                definition: { match: 'all', rules: [] },
                summary: '', sort_order: 'release', sync_mode: 'sync',
-               pinned: false, wishlist_missing: false, enabled: true, poster_url: '',
+               pinned: false, wishlist_missing: false, enabled: true, poster_url: '', custom_poster_url: '',
                window_start: '', window_end: '', collection_mode: '',
                show_on_home: 'default', show_in_guide: 'default',
-               home_default: null, guide_default: null, dirty: false };
+               home_default: null, guide_default: null, art_source: 'default',
+               art_source_default: 'generated', art_adopted: false, display_poster: null,
+               display_kind: 'none', server_art_at: null, server_art_error: null, linked: false,
+               dirty: false };
         renderEditor();
     }
 
@@ -1180,6 +1430,7 @@
                 sync_mode: c.sync_mode || 'sync', pinned: !!c.pinned,
                 wishlist_missing: !!c.wishlist_missing, enabled: c.enabled == null ? true : !!c.enabled,
                 poster_url: c.poster_url || '',
+                custom_poster_url: c.custom_poster_url || '',
                 window_start: c.window_start || '', window_end: c.window_end || '',
                 collection_mode: c.collection_mode || '',
                 show_on_home: placementPick(c.show_on_home), show_in_guide: placementPick(c.show_in_guide),
@@ -1187,12 +1438,49 @@
                 guide_default: c.guide_default == null ? null : !!c.guide_default,
                 dirty: false
             };
+            artFrom(c);
             // A ranked list left on the default 'release' actually presents in rank — reflect
             // that in the picker instead of the misleading "Release date".
             if (_isRankedListEd(ed) && (ed.sort_order === 'release' || !ed.sort_order))
                 ed.sort_order = 'rank';
             renderEditor();
         });
+    }
+
+    // the art fields the server works out (core/video/collections/server_art.py)
+    function artFrom(c) {
+        ed.art_source = c.art_source || 'default';
+        ed.art_source_default = c.art_source_default || 'generated';
+        ed.art_adopted = !!c.art_adopted;
+        ed.display_poster = c.display_poster !== undefined ? c.display_poster : (c.poster_url || null);
+        ed.display_kind = c.display_kind || (c.poster_url ? 'custom' : 'none');
+        ed.server_art_at = c.server_art_at || null;
+        ed.server_art_error = c.server_art_error || null;
+        ed.linked = !!c.linked;
+    }
+    function artSourceOpts() {
+        var d = ART_SOURCE_LABEL[ed.art_source_default] || 'Generated';
+        return [['default', 'Default (' + d + ')'],
+                ['follow', 'Follow server: the poster the server shows'],
+                ['auto', 'Automatic: a server poster, else a collage'],
+                ['generated', 'Generated: the SoulSync collage'],
+                ['custom', 'Custom: the poster URL below']];
+    }
+    function artActiveLine() {
+        var src = ed.art_source === 'default' ? ed.art_source_default : ed.art_source;
+        var what = {
+            server: 'the poster from your server',
+            composite: 'your server\'s member composite (no poster is chosen there)',
+            generated: 'the SoulSync collage',
+            custom: 'your poster URL',
+            none: 'no artwork yet'
+        }[ed.display_kind] || 'no artwork yet';
+        var bits = ['<b>' + esc(ART_SOURCE_LABEL[src] || src) + '</b> · showing ' + esc(what)];
+        if ((src === 'follow' || src === 'auto') && ed.server_art_at) bits.push('checked ' + esc(relTime(ed.server_art_at) || ''));
+        if ((src === 'follow' || src === 'auto') && !ed.server_art_at)
+            bits.push(ed.linked ? 'read from the server on the next sync' : 'read from the server once it is synced');
+        if (ed.server_art_error) bits.push('last server read failed (' + esc(ed.server_art_error) + '), the last good poster is kept');
+        return bits.join(' · ');
     }
 
     function leaveEditor() {
@@ -1254,9 +1542,15 @@
             '<div class="vce-ovr-chips" data-ovr-exclude></div>' +
             '<p class="vce-note">Overrides sit on top of the rules or list: pinned titles always belong, excluded titles never do (and are never wishlisted).</p>'));
 
-        var poster = ed.poster_url;
+        var poster = ed.display_poster;
         right.appendChild(h('div', 'vce-panel',
             '<p class="vce-panel-t">Presentation</p>' +
+            '<label class="vce-flabel">Artwork source</label>' +
+            '<div class="vce-srvart-pick">' + sel('art_source', ed.art_source, artSourceOpts()) +
+                (ed.id && ed.linked ? '<button type="button" class="vce-btn vce-btn--ghost" data-act="srvart" title="Read this collection\'s current poster from the server (nothing is written to the server)">' +
+                    I.server + 'From server</button>' : '') + '</div>' +
+            '<p class="vce-note vce-srvart-active" data-art-active>' + artActiveLine() + '</p>' +
+            (ed.art_adopted ? '<p class="vce-note vce-srvart-active">Adopted from your server: SoulSync never changes this collection\'s poster on the server, whatever source you pick here. Sort, summary and pin go to the server only if you change them here.</p>' : '') +
             '<div class="vce-poster-row">' +
                 '<div class="vce-poster-thumb" data-poster' + (poster ? ' style="background-image:url(\'' + esc(poster) + '\')"' : '') + '>' +
                     (poster ? '' : '<div class="vce-card-mono">' + esc((ed.name || '?').slice(0, 2)) + '</div>') +
@@ -1267,9 +1561,9 @@
                             I.image + 'Auto artwork</button>' +
                         '<button type="button" class="vce-btn vce-btn--ghost" data-act="genposter-collage"' + (ed.id ? '' : ' disabled title="Save first"') + '>Collage</button>' +
                     '</div>' +
-                    '<p class="vce-note" style="margin-top:8px">Auto uses the real TMDB art when this collection has some (franchise title art, a director\'s portrait) and collages your members otherwise.</p>' +
-                    '<label class="vce-flabel">or poster URL</label>' +
-                    '<input class="vce-input" data-f="poster_url" value="' + esc(ed.poster_url) + '" placeholder="https://…">' +
+                    '<p class="vce-note" style="margin-top:8px">Auto uses the real TMDB art when this collection has some (franchise title art, a director\'s portrait) and collages your members otherwise. Either one switches the source to Generated.</p>' +
+                    '<label class="vce-flabel">Custom poster URL</label>' +
+                    '<input class="vce-input" data-f="custom_poster_url" value="' + esc(ed.custom_poster_url) + '" placeholder="https://…">' +
                 '</div>' +
             '</div>' +
             '<label class="vce-flabel">Summary</label>' +
@@ -1354,6 +1648,15 @@
                 }
                 if (f === 'kind') { renderBuilder(); schedulePreview(); }
                 if (f === 'sort_order') refreshOrderPanel();
+                if (f === 'custom_poster_url' && inp.value.trim() && ed.art_source !== 'custom') {
+                    ed.art_source = 'custom';            // a url typed by hand is a custom poster
+                    var asel = page.querySelector('[data-f="art_source"]');
+                    if (asel) asel.value = 'custom';
+                }
+                if (f === 'art_source' || f === 'custom_poster_url') {
+                    var line = page.querySelector('[data-art-active]');
+                    if (line) line.innerHTML = artActiveLine() + ' · <i>save to apply</i>';
+                }
             });
         });
         page.querySelector('[data-act="save"]').addEventListener('click', function (e) { save(e.currentTarget); });
@@ -1377,10 +1680,19 @@
                 api('/' + ed.id + '/poster/generate', { method: 'POST', body: JSON.stringify({ mode: mode }) }).then(function (d) {
                     if (d && d.ok) {
                         ed.poster_url = d.poster_url;
+                        ed.display_poster = d.poster_url;
+                        ed.display_kind = 'generated';
+                        if (ed.art_source !== 'generated') {
+                            // rendering one is choosing it: the card shows it from now on
+                            ed.art_source = 'generated';
+                            api('/' + ed.id, { method: 'PUT', body: JSON.stringify({ art_source: 'generated' }) });
+                            var asel2 = overlay.querySelector('[data-f="art_source"]');
+                            if (asel2) asel2.value = 'generated';
+                        }
+                        var line2 = overlay.querySelector('[data-art-active]');
+                        if (line2) line2.innerHTML = artActiveLine();
                         var thumb = overlay.querySelector('[data-poster]');
                         if (thumb) { thumb.style.backgroundImage = 'url("' + d.poster_url + '")'; thumb.innerHTML = ''; }
-                        var urlInp = overlay.querySelector('[data-f="poster_url"]');
-                        if (urlInp) urlInp.value = d.poster_url;
                         toast('Poster updated');
                     } else { toast((d && d.error) || 'Poster generation failed', true); }
                 }).finally(function () { btn.disabled = false; btn.innerHTML = idleHTML; });
@@ -1388,6 +1700,8 @@
         }
         wireGen(page.querySelector('[data-act="genposter"]'), 'auto', I.image + 'Auto artwork');
         wireGen(page.querySelector('[data-act="genposter-collage"]'), 'collage', 'Collage');
+        var srvArt = page.querySelector('[data-act="srvart"]');
+        if (srvArt) srvArt.addEventListener('click', function () { refreshOneFromServer(srvArt); });
 
         wireOverrides(page);
         toggleWishlistRow();
@@ -1995,10 +2309,11 @@
             name: ed.name || 'Untitled collection', kind: ed.kind, media_type: ed.media_type,
             definition: ed.definition, summary: ed.summary, sort_order: ed.sort_order,
             sync_mode: ed.sync_mode, pinned: !!ed.pinned, wishlist_missing: !!ed.wishlist_missing,
-            enabled: !!ed.enabled, poster_url: ed.poster_url,
+            enabled: !!ed.enabled, custom_poster_url: ed.custom_poster_url || '',
             window_start: ed.window_start || '', window_end: ed.window_end || '',
             collection_mode: ed.collection_mode || '',
-            show_on_home: placementOut(ed.show_on_home), show_in_guide: placementOut(ed.show_in_guide)
+            show_on_home: placementOut(ed.show_on_home), show_in_guide: placementOut(ed.show_in_guide),
+            art_source: ed.art_source || 'default'
         };
     }
     function save(btn) {
@@ -2019,11 +2334,54 @@
                     if (!c || !ed || ed.id !== c.id || ed.dirty || view !== 'editor') return;
                     ed.home_default = !!c.home_default;
                     ed.guide_default = !!c.guide_default;
+                    artFrom(c);
                     renderEditor();
                 }).catch(function () {});
             } else { toast((d && d.error) || 'Save failed', true); }
         }).catch(function () { toast('Save failed', true); })
           .finally(function () { if (btn) { btn.disabled = false; btn.textContent = 'Save'; } });
+    }
+    // One collection's poster from the server: the same one-way job as the
+    // bulk view, scoped to this id. Repaints the editor's art when it lands.
+    function refreshOneFromServer(btn) {
+        if (!ed || !ed.id) return;
+        var id = ed.id;
+        var lbl = btn.innerHTML;
+        btn.disabled = true;
+        btn.textContent = 'Reading…';
+        function done(msg, bad) {
+            btn.disabled = false;
+            btn.innerHTML = lbl;
+            if (msg) toast(msg, bad);
+        }
+        api('/artwork/server/refresh', { method: 'POST',
+            body: JSON.stringify({ ids: [id] }) }).then(function (d) {
+            if (!d || !d.ok) { done((d && d.error) || 'Could not read the server', true); return; }
+            var tries = 0;
+            var timer = setInterval(function () {
+                api('/artwork/server/status?results=1', {}).then(function (s) {
+                    if (s && (s.running || s.phase === 'starting') && ++tries < 40) return;
+                    clearInterval(timer);
+                    var r = ((s && s.results) || []).filter(function (x) { return x.id === id; })[0];
+                    api('/' + id, {}).then(function (g) {
+                        var c = g && g.collection;
+                        if (c && ed && ed.id === id && view === 'editor') {
+                            var dirty = ed.dirty;
+                            artFrom(c);
+                            var line = overlay.querySelector('[data-art-active]');
+                            if (line) line.innerHTML = artActiveLine();
+                            var thumb = overlay.querySelector('[data-poster]');
+                            if (thumb && ed.display_poster) { thumb.style.backgroundImage = 'url("' + ed.display_poster + '")'; thumb.innerHTML = ''; }
+                            ed.dirty = dirty;
+                        }
+                    });
+                    if (!r) done('Done');
+                    else if (r.outcome === 'updated') done('Poster updated from the server');
+                    else if (r.outcome === 'unchanged') done('The server poster is unchanged');
+                    else done(r.reason || 'Nothing to refresh', r.outcome === 'failed');
+                });
+            }, 700);
+        }).catch(function () { done('Could not read the server', true); });
     }
     function syncOne(id, btn, done) {
         var lbl = btn ? btn.innerHTML : null;
@@ -2062,10 +2420,11 @@
     }
 
     document.addEventListener('keydown', function (e) {
+        if (document.getElementById('kometa-host')) return;
         if (e.key !== 'Escape' || !overlay || !overlay.classList.contains('vce-overlay--on')) return;
         if (view === 'editor') leaveEditor();
         else if (view === 'picker') showPresets();
-        else if (view === 'presets' || view === 'server') showGallery();
+        else if (view === 'presets' || view === 'server' || view === 'serverart') showGallery();
         else if (gal.selecting) { gal.selecting = false; gal.selected = {}; showGallery(); }
         else close();
     });

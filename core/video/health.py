@@ -105,10 +105,16 @@ def _youtube_health_check(db, settings: dict) -> dict:
         bits.append("disk: probe failed")
 
     try:
-        from core.youtube_errors import failure_summary
+        from core.youtube_errors import POSTPROCESS, classify, failure_summary
         errors = db.youtube_recent_failure_errors(days=3) or []
         if errors:
-            summary = failure_summary(errors)
+            # only blame ffmpeg when ffmpeg is actually missing or broken: a
+            # failed merge with a working ffmpeg was two downloads colliding
+            ffmpeg_ok = None
+            if any(classify(e) == POSTPROCESS for e in errors):
+                from core.ffmpeg_probe import ffmpeg_works
+                ffmpeg_ok = ffmpeg_works()
+            summary = failure_summary(errors, ffmpeg_ok=ffmpeg_ok)
             top = str(summary["dominant"]).replace("_", " ")
             # A download that SUCCEEDED after the last failure settles the question:
             # whatever it was, it is over. Reporting it as a live fault is how a
@@ -285,6 +291,23 @@ def _import_list_checks(db) -> list:
     return out
 
 
+def _hardlink_check(db, settings: dict):
+    """a warning when torrents are set to hardlink and the last one was
+    copied instead; ok when the last one linked; nothing before any torrent
+    import (#2763)"""
+    if not settings.get("torrent_hardlinks", True):
+        return None
+    from core.video.hardlinks import last_result
+    last = last_result(db)
+    if not last:
+        return None
+    if last.get("ok"):
+        return _check("hardlinks", "Torrent hardlinks", "ok",
+                      "The last torrent went into the library as a hardlink")
+    return _check("hardlinks", "Torrent hardlinks", "warning",
+                  str(last.get("message") or "The last torrent was copied: a hardlink couldn't be made"))
+
+
 def collect(db) -> dict:
     """{status, checks: [...]} — every check always present, worst-first sort."""
     checks = []
@@ -379,6 +402,12 @@ def collect(db) -> dict:
     # 8) import lists configured but never actually running — a silent no-op
     # that looks exactly like a working setup.
     checks.extend(_import_list_checks(db))
+
+    # 9) torrent hardlinks: the last torrent import was copied because a link
+    # couldn't be made (#2763). read off what the import recorded, no probing
+    hl = _hardlink_check(db, settings)
+    if hl:
+        checks.append(hl)
 
     order = {"error": 0, "warning": 1, "ok": 2}
     checks.sort(key=lambda c: order.get(c["status"], 3))

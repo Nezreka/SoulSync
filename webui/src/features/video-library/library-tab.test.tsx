@@ -538,7 +538,7 @@ describe('movie tab', () => {
         kind: 'movie',
         ids: [7],
         action: 'move',
-        params: { library_id: 3, by_hand: true },
+        params: { library_id: 3, by_hand: true, adopt_profile: false },
       }),
     );
     expect(await screen.findByText('Moved 2 files')).toBeTruthy();

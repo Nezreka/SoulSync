@@ -27,6 +27,13 @@ export async function openLink(link: SessionLink, name = ''): Promise<void> {
     });
     return;
   }
+  if (link.kind === 'game') {
+    await window.navigateToPage?.('games');
+    await window.SoulSyncWebRouter?.navigateToHref?.(
+      `/games/${encodeURIComponent(link.system)}/${link.id}`,
+    );
+    return;
+  }
   if (link.kind === 'audiobook') {
     await window.navigateToPage?.('audiobooks');
     await window.SoulSyncWebRouter?.navigateToHref?.(`/audiobooks/${encodeURIComponent(link.id)}`);

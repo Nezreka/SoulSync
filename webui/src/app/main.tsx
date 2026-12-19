@@ -1,7 +1,8 @@
 import '@vitejs/plugin-react/preamble';
+import '@/i18n'; // initialize i18next before the first render
 import { createRoot } from 'react-dom/client';
 
-import { mountCandidateInspectorHost } from '@/features/downloads/inspector-modal';
+import { mountJobsActivityHost } from '@/features/activity/host';
 import { mountFeaturePickerHost } from '@/features/feature-picker/host';
 import { mountHelpHost } from '@/features/help/host';
 import { mountOnboardingHost } from '@/features/onboarding/host';
@@ -14,7 +15,10 @@ import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
 import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { ROUTER_ROOT_ID } from '@/platform/shell/route-controllers';
-import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
+import {
+  canSearchDownloadTask,
+  openDownloadTaskSearch,
+} from '@/routes/library/-ui/interactive-search-host';
 
 import { createAppQueryClient } from './query-client';
 import { AppRouterProvider, createAppRouter } from './router';
@@ -77,20 +81,28 @@ export async function bootstrapApp() {
 installErrorReporting();
 // before init.js's DOMContentLoaded handler, which opens it on first run
 mountOnboardingHost();
-mountCandidateInspectorHost();
-// A failed download's Interactive Search is the library's when it is for a library track.
+// #2751: the classic pages' song searches (a failed or quarantined download's
+// Search) open the one Interactive Search, in task mode.
 window.openDownloadTaskInspector = (taskId, track) => void openDownloadTaskSearch(taskId, track);
+// members don't get the action (retrying a task is an admin's)
+window.canSearchDownloadTask = canSearchDownloadTask;
 mountAddToPlaylistHost();
 mountVideoLibraryTabHost();
 mountVideoLibraryManagerHost();
 // make soulsync yours (#1909): window.openFeaturePicker
 mountFeaturePickerHost();
+window.openKometaReview = async () => {
+  const { openReview } = await import('@/features/kometa/review');
+  openReview();
+};
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings
 mountSettingsHost();
 // the server activity drawer (#2155: the shell opens it for admins only)
 mountServerActivityHost();
+// the Activity drawer the bell opens (#2769): window.SoulSyncJobs
+mountJobsActivityHost();
 // the help sheet the ? button opens (scrap/help/PLAN.md): window.SoulSyncHelp
 mountHelpHost();
 void bootstrapApp();

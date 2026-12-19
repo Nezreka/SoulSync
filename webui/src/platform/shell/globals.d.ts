@@ -19,6 +19,7 @@ interface SoulSyncNavProfile {
 
 declare global {
   interface Window {
+    openKometaReview?: () => Promise<void>;
     /** static/downloads.js. opts.history false shows the toast but keeps it
      *  out of the notification panel and its journal: a refusal or a
      *  progress line isn't something to come back to (#2191) */
@@ -35,6 +36,8 @@ declare global {
     ) => void;
     /** index.html: the signed-in profile the server rendered in, null when it knows none (#2156) */
     SOULSYNC_BOOT_PROFILE?: SoulSyncNavProfile | null;
+    /** the sides off for the whole server when the page was served (#2783) */
+    SOULSYNC_SIDES_OFF?: string[];
     /** static/profile-nav.js: the sidebar's permission rule and the landing page (#2154, #2156) */
     SoulSyncProfileNav?: {
       MUSIC_LANDING: string[];
@@ -90,6 +93,8 @@ declare global {
     updateWishlistCount?: () => void;
     /** Discover inbox nav badge (src/shell/discover-inbox-badge.ts). */
     refreshDiscoverInboxBadge?: () => void;
+    /** Requests waiting on this profile, per side (src/shell/nav-badges.ts). */
+    reportRequestsPending?: (side: 'music' | 'video' | 'games', n: number) => void;
     /**
      * Shared modals owned by other vanilla files and used from several pages
      * (origin-history.js, watchlist-history.js, blocklist.js). Declared as
@@ -102,11 +107,13 @@ declare global {
      * being reimplemented in React.
      */
     _navigateToArtistFromWishlist?: (artistName: string) => void;
-    /** The candidate inspector for a download task (features/downloads/inspector-modal). */
+    /** A download task's Interactive Search (routes/library/-ui/interactive-search-host, #2751). */
     openDownloadTaskInspector?: (
       taskId: string,
       track: { name?: string; artist?: string; album?: string },
     ) => void;
+    /** Whether this profile may search for (and retry) a failed download. */
+    canSearchDownloadTask?: () => boolean;
     /**
      * The wishlist download flow. Cannot move to React: it reads
      * `activeDownloadProcesses` and `WishlistModalState`, both module-scoped in
@@ -133,6 +140,8 @@ declare global {
     showAutomationBuilder?: (automationId?: number) => void;
     /** the same builder on the video side's blocks, saving `owned_by: 'video'` */
     showVideoAutomationBuilder?: (automationId?: number) => void;
+    /** the same builder on the games side's blocks, saving `owned_by: 'games'` */
+    showGamesAutomationBuilder?: (automationId?: number) => void;
     /**
      * Closes the shared builder. Wrapped by the React automations page so it
      * can reclaim the shell — every exit path (Back, Cancel, Save) calls it.
@@ -698,6 +707,17 @@ declare global {
       isOpen: () => boolean;
       wantsLive: () => boolean;
       push: (payload: unknown) => void;
+    };
+    /** the Activity drawer, running jobs and recent history (features/activity, #2769) */
+    SoulSyncJobs?: {
+      open: (tab?: string) => void;
+      close: () => void;
+      toggle: () => void;
+      isOpen: () => boolean;
+    };
+    /** the bell's side of the Activity view (static/downloads.js): it hears every count */
+    SoulSyncJobsBell?: {
+      saw: (payload: { running?: number; active?: unknown[] }) => void;
     };
     SoulSyncActivitySocket?: {
       isConnected: () => boolean;

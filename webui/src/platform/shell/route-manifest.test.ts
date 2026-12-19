@@ -66,6 +66,8 @@ describe('shellRouteManifest', () => {
     expect(getShellRouteByPageId('playlist-explorer')?.kind).toBe('react');
     expect(getShellRouteByPageId('tools')?.kind).toBe('react');
     expect(getShellRouteByPageId('sync')?.kind).toBe('react');
+    // chat went React with its handover (scrap/CHAT_REACT_PORT.md)
+    expect(getShellRouteByPageId('chat')?.kind).toBe('react');
     expect(reactShellRoutes.map((route) => route.pageId)).toEqual([
       'dashboard',
       'sync',
@@ -85,6 +87,7 @@ describe('shellRouteManifest', () => {
       'settings',
       'issues',
       'requests',
+      'chat',
       'podcasts',
       'audiobooks',
       'sample-studio',
@@ -94,6 +97,7 @@ describe('shellRouteManifest', () => {
       'shows',
       'news',
       'player',
+      'games',
     ]);
     // Sync was the 13th and last big music page; Settings went React last
     // (SETTINGS_PORT.md step V4c). `help` stands in as a route that genuinely
@@ -121,6 +125,8 @@ describe('shellRouteManifest', () => {
     // would show the vanilla page underneath the React one.
     expect(resolveLegacyShellPageFromPath('/search')).toBeNull();
     expect(resolveLegacyShellPageFromPath('/active-downloads')).toBeNull();
+    // and /chat: chat.js's #chat-page markup is gone, nothing legacy to show
+    expect(resolveLegacyShellPageFromPath('/chat')).toBeNull();
     expect(resolveLegacyShellPageFromPath('/does-not-exist')).toBeNull();
   });
 

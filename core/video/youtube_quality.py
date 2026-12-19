@@ -65,7 +65,7 @@ def format_selection(profile: Any) -> dict:
 
     * ``format`` takes the best video+audio capped to the resolution ceiling, falling
       back to an uncapped best so a video that only exists above the cap still grabs.
-    * ``format_sort`` is an ordered soft-preference list (codec → resolution → fps →
+    * ``format_sort`` is an ordered soft-preference list (resolution → codec → fps →
       SDR) — yt-dlp picks the top match, so these never *exclude* a stream, they rank it.
     * ``merge_output_format`` is the container yt-dlp muxes into.
 
@@ -80,10 +80,12 @@ def format_selection(profile: Any) -> dict:
     else:
         fmt = "bv*+ba/b"
 
-    sort: list[str] = []
+    # resolution leads, the codec only picks between copies of the same
+    # height: "vp9" with a 4k ceiling takes vp9 4k, and av1 4k when a video
+    # has no vp9 4k, never a vp9 1080p over an av1 4k
+    sort: list[str] = ["res:%d" % height if height else "res"]  # the ceiling, else highest
     if p["video_codec"] != "any":
         sort.append("vcodec:%s" % p["video_codec"])     # soft codec preference
-    sort.append("res:%d" % height if height else "res")  # prefer the ceiling, else highest
     if p["prefer_60fps"]:
         sort.append("fps")                               # prefer higher frame rate
     if not p["allow_hdr"]:

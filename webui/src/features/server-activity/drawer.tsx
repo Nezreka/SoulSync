@@ -14,19 +14,13 @@ import { appURL } from '@/platform/url-base';
 import { getSettings } from './api';
 import d from './drawer.module.css';
 import { browserZone, serverWord } from './format';
+import { SERVER_LOGOS } from './format';
 import { History, prefetchHistory } from './history';
 import { CloseIcon, NarrowIcon, WidenIcon } from './icons';
 import { useLiveActivity, useNow } from './live';
 import { NowPlaying } from './now-playing';
 import { RANGES, Stats, prefetchStats } from './stats';
 import { Segmented } from './ui';
-
-// each media server's own mark (the same files the settings tiles use)
-const SERVER_LOGOS: Record<string, string> = {
-  plex: '/static/img/brands/plex.png',
-  jellyfin: '/static/img/brands/jellyfin.png',
-  soulsync: '/static/soulsync-mark.png',
-};
 
 export type Tab = 'now' | 'history' | 'stats';
 export const TABS: Tab[] = ['now', 'history', 'stats'];

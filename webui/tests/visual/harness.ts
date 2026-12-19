@@ -53,13 +53,24 @@ function viteAssets(placement: 'head' | 'body') {
 
 /** Render webui/index.html the way Flask would, with default appearance settings. */
 export function renderIndex() {
+  // Use the English shell catalogs Flask embeds before the first paint.
+  const resources = Object.assign(
+    {},
+    ...['common', 'nav', 'shell'].map((ns) =>
+      JSON.parse(readFileSync(resolve(WEBUI, 'src/i18n/locales/en', ns + '.json'), 'utf8')),
+    ),
+  );
   const ctx: Record<string, string> = {
+    shell_lang: 'en',
+    'i18n_bundle_json|safe': JSON.stringify({ language: 'en', resources }).replaceAll('<', '\\u003c'),
+    '(sides_off or []) | tojson': '[]',
     'request.script_root': '',
     initial_accent_color: '#1db954',
     initial_accent_rgb: '29, 185, 84',
     initial_accent_light_rgb: '42, 255, 116',
     initial_accent_neon_rgb: '133, 255, 178',
     initial_accent_on_light_rgb: '21, 128, 61',
+    initial_on_accent_rgb: '0, 0, 0',
     'initial_particles_enabled | tojson': 'false',
     'initial_worker_orbs_enabled | tojson': 'false',
     'initial_reduce_effects | tojson': 'false',
@@ -87,6 +98,17 @@ export function renderIndex() {
   html = html.replace(/\{\{\s*url_for\('static', filename='([^']+)'[^}]*\}\}/g, '/static/$1');
   html = html.replace(/\{\{\s*vite_assets\('(head|body)'\)\|safe\s*\}\}/g, (_, p) => viteAssets(p));
   html = html.replace(/\{\{\s*(.+?)\s*\}\}/g, (_, expr) => {
+    const key = /^t\('([\w.]+)'\)$/.exec(expr)?.[1];
+    if (key) {
+      let value: unknown = resources;
+      for (const part of key.split('.')) {
+        if (!value || typeof value !== 'object') throw new Error(`visual harness: invalid translation: ${key}`);
+        value = (value as Record<string, unknown>)[part];
+      }
+      if (typeof value !== 'string') throw new Error(`visual harness: missing translation: ${key}`);
+      return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+    }
     if (!(expr in ctx)) throw new Error(`visual harness: unknown template expression: ${expr}`);
     return ctx[expr];
   });

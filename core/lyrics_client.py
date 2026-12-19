@@ -528,43 +528,11 @@ class LyricsClient:
             # then optional local Whisper fallback (#2427) as the last resort.
             if fetch.status != STATUS_FOUND:
                 logger.debug(f"No lyrics found on LRClib for: {artist_name} - {track_name}")
-                try:
-                    from core import lyrics_providers
-                    from core.settings import config_manager
-                    src_cfg = lyrics_providers.get_lyrics_source_config(config_manager)
-                    extra_enabled = [
-                        pid for pid in src_cfg["order"]
-                        if pid != "lrclib" and src_cfg["enabled"].get(pid, False)
-                    ]
-                    if extra_enabled:
-                        for pid in extra_enabled:
-                            ms = lyrics_providers.fetch_lyrics_multi_source(
-                                track_name,
-                                artist_name,
-                                album=album_name,
-                                duration_seconds=duration_seconds,
-                                config_manager=config_manager,
-                                source_override=pid,
-                                max_wait_seconds=max_wait_seconds,
-                            )
-                            if ms.status == STATUS_FOUND and ms.candidate is not None:
-                                cand = ms.candidate
-                                elrc_path = os.path.splitext(audio_file_path)[0] + '.elrc'
-                                if cand.enhanced:
-                                    with open(elrc_path, 'w', encoding='utf-8') as f:
-                                        f.write(cand.enhanced)
-                                if cand.synced:
-                                    with open(lrc_path, 'w', encoding='utf-8') as f:
-                                        f.write(cand.synced)
-                                    self._embed_lyrics(audio_file_path, cand.synced)
-                                    return True, None
-                                if cand.plain:
-                                    with open(txt_path, 'w', encoding='utf-8') as f:
-                                        f.write(cand.plain)
-                                    self._embed_lyrics(audio_file_path, cand.plain)
-                                    return True, None
-                except Exception as ms_exc:  # noqa: BLE001
-                    logger.debug(f"Multi-source lyrics fallback skipped for {track_name}: {ms_exc}")
+                cand = self._from_other_sources(
+                    track_name, artist_name, album_name, duration_seconds, max_wait_seconds,
+                    synced_only=False)
+                if cand is not None and self._write_candidate(audio_file_path, cand):
+                    return True, None
                 try:
                     from core import whisper_lyrics
                     from core.settings import config_manager
@@ -608,6 +576,15 @@ class LyricsClient:
                 self._embed_lyrics(audio_file_path, synced, plain_text=plain)
                 logger.info(f"Created synced LRC + embedded: {os.path.basename(lrc_path)}")
             else:
+                # LRClib has plain text only: another source you turned on may
+                # have it synced, so ask before settling for the .txt (#2756)
+                cand = self._from_other_sources(
+                    track_name, artist_name, album_name, duration_seconds, max_wait_seconds,
+                    synced_only=True)
+                if cand is not None and self._write_candidate(audio_file_path, cand, plain=plain):
+                    logger.info(f"Created synced LRC from {cand.source} (LRClib had plain only): "
+                                f"{os.path.basename(lrc_path)}")
+                    return True, None
                 # Plain lyrics only -> write as .txt (not .lrc, which requires timestamps)
                 if write_sidecar:
                     with open(txt_path, 'w', encoding='utf-8') as f:
@@ -624,6 +601,60 @@ class LyricsClient:
             # can carry file paths / OS messages. Detail lives in the log.
             return False, 'Lyrics fetch/write failed — see app log for details'
 
+
+    def _from_other_sources(self, track_name, artist_name, album_name, duration_seconds,
+                            max_wait_seconds, *, synced_only):
+        """the first lyrics from the other sources turned on, in their order
+        (synced only, when LRClib already gave plain text), or None. one
+        time limit for all of them, so the lookup's own limit still holds"""
+        import time as _time
+        try:
+            from core import lyrics_providers
+            from core.settings import config_manager
+            src_cfg = lyrics_providers.get_lyrics_source_config(config_manager)
+            deadline = (_time.monotonic() + max_wait_seconds) if max_wait_seconds else None
+            for pid in src_cfg["order"]:
+                if pid == "lrclib" or not src_cfg["enabled"].get(pid, False):
+                    continue
+                left = None
+                if deadline is not None:
+                    left = deadline - _time.monotonic()
+                    if left <= 0:
+                        break
+                ms = lyrics_providers.fetch_lyrics_multi_source(
+                    track_name, artist_name, album=album_name, duration_seconds=duration_seconds,
+                    config_manager=config_manager, source_override=pid, max_wait_seconds=left,
+                )
+                cand = ms.candidate if ms.status == STATUS_FOUND else None
+                if cand is not None and (cand.synced or (not synced_only and cand.plain)):
+                    return cand
+        except Exception as exc:  # noqa: BLE001 - LRClib's own result still stands
+            logger.debug(f"Other lyrics sources skipped for {track_name}: {exc}")
+        return None
+
+    def _write_candidate(self, audio_file_path, cand, *, plain=None) -> bool:
+        """write another source's lyrics the way LRClib's are: sidecars only
+        when lyrics_write_sidecar is on (the fallback ignored it), synced as
+        .lrc (and its word timing as .elrc), else plain as .txt; embedded"""
+        from core.metadata.common import get_config_manager
+        from core.metadata.lyrics_tags import write_lrc_sidecar
+        write_sidecar = get_config_manager().get("metadata_enhancement.lyrics_write_sidecar", True) is not False
+        stem = os.path.splitext(audio_file_path)[0]
+        if cand.synced:
+            if write_sidecar:
+                write_lrc_sidecar(audio_file_path, cand.synced)
+                if cand.enhanced:
+                    with open(stem + '.elrc', 'w', encoding='utf-8') as f:
+                        f.write(cand.enhanced)
+            self._embed_lyrics(audio_file_path, cand.synced, plain_text=plain or cand.plain)
+            return True
+        if cand.plain:
+            if write_sidecar:
+                with open(stem + '.txt', 'w', encoding='utf-8') as f:
+                    f.write(cand.plain)
+            self._embed_lyrics(audio_file_path, cand.plain)
+            return True
+        return False
 
     def _embed_lyrics(self, audio_file_path: str, lyrics_text: str, *, plain_text: str = None):
         """Embed lyrics directly into audio file tags using the shared atomic codec."""

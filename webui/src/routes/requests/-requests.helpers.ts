@@ -159,7 +159,14 @@ export function itemTitle(item: RequestItem): string {
   return (item.source === 'pending' ? item.group.title : item.row.title) || 'Untitled';
 }
 
-export type RequestItemKind = 'album' | 'track' | 'playlist' | 'video' | 'audiobook' | 'podcast';
+export type RequestItemKind =
+  | 'album'
+  | 'track'
+  | 'playlist'
+  | 'video'
+  | 'audiobook'
+  | 'podcast'
+  | 'game';
 
 export function itemKind(item: RequestItem): RequestItemKind {
   if (item.source === 'video-pending' || item.source === 'video-history') return 'video';
@@ -176,6 +183,7 @@ export function kindLabel(kind: RequestItemKind): string {
     video: 'Music video',
     audiobook: 'Audiobook',
     podcast: 'Podcast episode',
+    game: 'Game',
   }[kind];
 }
 
@@ -359,6 +367,7 @@ export function itemTargetLibrary(item: RequestItem): string {
   const kind = itemKind(item);
   if (kind === 'audiobook') return 'Audiobooks';
   if (kind === 'podcast') return 'Podcasts';
+  if (kind === 'game') return 'Games';
   if (kind === 'video') return 'Music Videos';
   return 'Music';
 }
@@ -369,6 +378,7 @@ export function itemQualityProfile(item: RequestItem): string {
   const kind = itemKind(item);
   if (kind === 'video') return 'Video';
   if (kind === 'audiobook' || kind === 'podcast') return 'Audio';
+  if (kind === 'game') return 'Verified ROM';
   return 'Default';
 }
 

@@ -203,17 +203,27 @@ def test_collapsed_hides_the_text_and_keeps_the_icons(css):
 
 def test_the_music_video_pill_slides_down_when_stacked(css_video):
     """The pill turns vertical at icon width, so its sliding thumb has to turn
-    with it. The base rule sizes the thumb as a horizontal half — width:
-    calc(50% - 4px) and translateX — which once stacked reads as a stray bar
-    over the top button. Hiding it loses the active indicator instead, so it
-    slides down."""
+    with it. The base rule sizes the thumb horizontally (60% active / 20%
+    inactive with translateX) — once stacked it becomes one vertical third per
+    side (Audio / Video / Games) and slides down."""
     block = css_video[css_video.index('html[data-sidebar="collapsed"] .side-toggle-thumb {'):]
     block = block[:block.index('}')]
-    assert 'height: calc(50% - 3px);' in block, "the thumb must be a vertical half"
-    assert 'width: auto;' in block, "the horizontal half-width has to be undone"
+    assert 'height: calc((100% - 6px) / 3);' in block, "the thumb must be a vertical third"
+    assert 'width: auto;' in block, "the horizontal width has to be undone"
     assert 'translateY(100%)' in css_video, "video side must slide down, not across"
+    assert 'translateY(200%)' in css_video, "games side must slide to the bottom third"
     assert 'html[data-sidebar="collapsed"] .side-toggle-thumb { display: none; }' not in css_video, \
         "hiding the thumb loses the active indicator"
+
+
+def test_expanded_side_toggle_uses_60_20_20_active_pill(css_video):
+    """Three icon+label tabs overflow the 240px sidebar. Inactive tabs show
+    icons only (20% each) while the active tab expands to 60% with icon+label."""
+    assert 'width: calc((100% - 8px) * 0.6);' in css_video
+    assert 'translateX(33.3333%)' in css_video
+    assert 'translateX(66.6667%)' in css_video
+    assert '.side-toggle-btn:not(.active) span' in css_video
+    assert 'flex: 3 1 0;' in css_video
 
 
 def test_the_pill_geometry_stays_in_one_file(css, css_video):

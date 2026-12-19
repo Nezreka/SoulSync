@@ -31,8 +31,9 @@ def test_season_pack_no_episode():
 def test_season_word_pack():
     p = parse_release("The.Wire.Season.2.COMPLETE.720p.HDTV.x264")
     assert p["season"] == 2
-    # "COMPLETE" + a single season word → treated as a series/complete pack
-    assert p["is_series_pack"] is True
+    # "COMPLETE" with one season is that season, whole: a season pack, the way
+    # the arr apps read it. only COMPLETE with no season is the series (#2750)
+    assert p["is_season_pack"] is True and p["is_series_pack"] is False
 
 
 def test_series_range_pack():

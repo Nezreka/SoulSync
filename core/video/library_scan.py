@@ -102,7 +102,7 @@ def _default_scanner(db):
 
 def start(db, libraries: Iterable[Tuple[str, str]], *, keep: Optional[Iterable[Tuple[str, str]]] = None,
           build: Callable[[str, str], Any] = _default_build,
-          scanner: Optional[Any] = None, manual: bool = False) -> bool:
+          scanner: Optional[Any] = None, manual: bool = False, mode: str = "read") -> bool:
     """queue each (kind, title) and read them on a thread of their own.
     ``keep``: every library still switched on; a queued one no longer in it
     is dropped (switched off before it was read). True when a thread started."""
@@ -125,7 +125,7 @@ def start(db, libraries: Iterable[Tuple[str, str]], *, keep: Optional[Iterable[T
             if p not in _queue:
                 _queue.append(p)
             _state[key(*p)] = {"kind": p[0], "library": p[1], "state": "queued", "found": 0,
-                               "error": None, "queued_at": time.time()}
+                               "error": None, "queued_at": time.time(), "mode": mode}
         if not _queue or _worker is not None:
             return False
         _worker = threading.Thread(target=_run, args=(db, build, scanner), daemon=True,
@@ -149,8 +149,9 @@ def _run(db, build, scanner) -> None:
                 _worker = None
                 return
             p = _queue.pop(0)
+            mode = (_state.get(key(*p)) or {}).get("mode") or "read"
         try:
-            read_one(db, p[0], p[1], build=build, scanner=scanner)
+            read_one(db, p[0], p[1], build=build, scanner=scanner, mode=mode)
         except Exception:   # noqa: BLE001 - one library's failure never stops the rest
             logger.exception("video library scan: %s failed", p[1])
             _set(p, state="error", error="The scan failed. See the log.", finished_at=time.time())
@@ -158,7 +159,7 @@ def _run(db, build, scanner) -> None:
 
 def read_one(db, kind: str, title: str, *, build: Callable[[str, str], Any] = _default_build,
              scanner: Optional[Any] = None, wait_step: float = _WAIT_STEP,
-             wait_max: float = _WAIT_MAX) -> Dict[str, Any]:
+             wait_max: float = _WAIT_MAX, mode: str = "read") -> Dict[str, Any]:
     """read one library now, after any scan already running. the scanner's
     own status is read while it runs so the row can count up."""
     p = (kind, title)
@@ -172,7 +173,7 @@ def read_one(db, kind: str, title: str, *, build: Callable[[str, str], Any] = _d
                                        name="video-library-scan-watch")
             watcher.start()
             try:
-                result = sc.scan_library_sync(lambda: build(kind, title), kind, title)
+                result = sc.scan_library_sync(lambda: build(kind, title), kind, title, mode)
             finally:
                 done["yes"] = True
             if result.get("state") != "in_progress":
@@ -186,7 +187,9 @@ def read_one(db, kind: str, title: str, *, build: Callable[[str, str], Any] = _d
         waited += wait_step
     found = int(result.get("movies" if kind == "movie" else "shows") or 0)
     if result.get("state") == "done":
-        _set(p, state="done", found=found, finished_at=time.time())
+        removed = sum(int((r or {}).get("removed") or 0) for r in (result.get("prune") or {}).values()) \
+            if isinstance(result.get("prune"), dict) else 0
+        _set(p, state="done", found=found, finished_at=time.time(), removed=removed)
         mark_read(db, kind, title)
         logger.info("video library scan: %s read, %d found", title, found)
     else:

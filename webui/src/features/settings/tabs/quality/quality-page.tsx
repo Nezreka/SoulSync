@@ -14,8 +14,9 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import type { SettingsTabProps } from '../../host';
 
-import { useNav } from '../../nav';
+import { type SettingsSide, useNav } from '../../nav';
 import { ViewPanel } from '../downloads/downloads-page';
+import { GamesQualityView } from '../games-settings';
 import { YoutubeFileOptions } from '../library-video-organization';
 import { MusicQualityTab } from '../quality-tab';
 import { VideoQualitySections, YoutubeQuality } from '../video-quality';
@@ -24,14 +25,17 @@ import { AudiobookQualityView } from './audiobooks-view';
 
 const TAB = 'quality';
 
-function useSide(): 'music' | 'video' {
+function useSide(): SettingsSide {
   return useSyncExternalStore(
     (listener) => {
       const observer = new MutationObserver(listener);
       observer.observe(document.body, { attributes: true, attributeFilter: ['data-side'] });
       return () => observer.disconnect();
     },
-    () => (document.body.getAttribute('data-side') === 'video' ? 'video' : 'music'),
+    () => {
+      const raw = document.body.getAttribute('data-side');
+      return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
+    },
     () => 'music',
   );
 }
@@ -40,7 +44,13 @@ export function QualityPage(props: SettingsTabProps) {
   const state = useNav();
   const side = useSide();
   const here = state.tab === TAB;
-  const view = here ? state.view : side === 'video' ? 'video' : 'music';
+  const view = here
+    ? state.view
+    : side === 'video'
+      ? 'video'
+      : side === 'games'
+        ? 'games'
+        : 'music';
   const shown = useVideoShown();
   const videoPill = here && (view === 'video' || view === 'youtube');
 
@@ -65,6 +75,9 @@ export function QualityPage(props: SettingsTabProps) {
         <YoutubeQuality shown={shown} />
         {/* what a YouTube file contains (DESIGN 3.3: from Library) */}
         <YoutubeFileOptions />
+      </ViewPanel>
+      <ViewPanel tab={TAB} view="games" open={view === 'games'}>
+        <GamesQualityView open={here && view === 'games'} />
       </ViewPanel>
     </div>
   );

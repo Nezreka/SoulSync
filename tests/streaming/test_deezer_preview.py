@@ -33,9 +33,15 @@ class _Deezer:
         self.searches.append((artist, title))
         return self.hit
 
+    explicit = False
+
     def get_track_preview_url(self, track_id):
         self.lookups.append(track_id)
         return self.fresh
+
+    def get_track_preview(self, track_id):
+        self.lookups.append(track_id)
+        return {'url': self.fresh, 'explicit': self.explicit} if self.fresh else None
 
 
 class _Config:
@@ -238,3 +244,57 @@ def test_stream_track_preview_only_route(deezer, monkeypatch):
     deezer.hit = None
     r = c.post('/api/enhanced-search/stream-track', json=body)
     assert r.status_code == 404 and r.get_json()['success'] is False
+
+
+# ── a clean (kids) profile hears clean clips (#2752) ─────────────────────
+
+
+@pytest.fixture
+def kid():
+    from uuid import uuid4
+    db = web_server.get_database()
+    pid = db.create_profile(name=f'k_{uuid4().hex[:8]}')
+    db.update_profile(pid, hide_explicit=1)
+    yield pid
+    db.delete_profile(pid)
+
+
+def _as(pid):
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        s.clear()
+        s['profile_id'] = pid
+    return c
+
+
+def test_a_clean_profile_plays_a_clean_clip_and_never_an_explicit_one(deezer, kid, no_prep, monkeypatch):
+    """#2752: a profile hiding explicit music had every clip refused (#2545
+    treats it as a kids profile). a peer's file still can't be checked, but
+    deezer marks a clip explicit or not, so a clean one plays"""
+    c = _as(kid)
+    clip = deezer_preview.find_preview(deezer, 'Daft Punk', 'Harder')
+    assert c.post('/api/stream/start', json=clip).status_code == 200
+    served = []
+    monkeypatch.setattr(web_server, '_proxy_stream_url_with_range',
+                        lambda url: (served.append(url), ('clip', 206))[1])
+    assert c.get('/stream/audio').status_code == 206
+    assert served == ['https://cdnt-preview.dzcdn.net/fresh.mp3']
+
+    # deezer marks this one explicit: checked at start, not taken from the search
+    deezer.explicit = True
+    r = c.post('/api/stream/start', json=clip)
+    assert r.status_code == 403 and r.get_json()['restricted'] is True
+    assert c.get('/stream/audio').status_code == 403
+    # a peer's file is still never played
+    assert c.post('/api/stream/start', json={'username': 'peer', 'filename': 'a.flac'}).status_code == 403
+
+
+def test_a_clean_profiles_search_answers_with_a_clean_clip_only(deezer, kid, monkeypatch):
+    monkeypatch.setattr(web_server.config_manager, 'get', _Config('soulseek').get)
+    c = _as(kid)
+    body = {'track_name': 'Harder', 'artist_name': 'Daft Punk'}
+    r = c.post('/api/enhanced-search/stream-track', json=body)
+    assert r.status_code == 200 and r.get_json()['result']['preview'] is True   # whatever the source
+    deezer.hit = {**HIT, 'explicit_lyrics': True}
+    r = c.post('/api/enhanced-search/stream-track', json=body)
+    assert r.status_code == 404 and r.get_json()['restricted'] is True

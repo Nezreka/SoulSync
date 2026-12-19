@@ -1,3 +1,4 @@
+import re
 import requests
 from typing import Dict, List, Optional, Any
 from utils.logging_config import get_logger
@@ -10,6 +11,28 @@ logger = get_logger("listenbrainz_client")
 
 # server root -> True when it is a Koito server (see _koito_root)
 _KOITO_SERVERS: Dict[str, bool] = {}
+
+_MBID_RE = re.compile(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.IGNORECASE)
+
+
+def _without_bad_mbids(info: Dict[str, Any]) -> Dict[str, Any]:
+    """``info`` without the ids that are not MusicBrainz ids.
+
+    ListenBrainz refuses the whole request for one malformed id, so a single
+    bad library row kept every waiting play back. The play itself is fine
+    without its ids."""
+    out = {}
+    for key, value in info.items():
+        if key.endswith('_mbid') and not _MBID_RE.match(str(value).strip()):
+            continue
+        if key.endswith('_mbids'):
+            value = [v for v in value if _MBID_RE.match(str(v).strip())]
+            if not value:
+                continue
+        out[key] = value
+    return out
+
 
 class ListenBrainzClient:
     """Client for interacting with ListenBrainz API"""
@@ -143,6 +166,7 @@ class ListenBrainzClient:
             # who sent it, and the ids that pin it to one recording when the
             # caller knows them for sure
             info = {k: v for k, v in (listen.get('additional_info') or {}).items() if v not in (None, '', [])}
+            info = _without_bad_mbids(info)
             info['submission_client'] = 'SoulSync'
             track_metadata['additional_info'] = info
 
@@ -173,7 +197,9 @@ class ListenBrainzClient:
                 if response and response.status_code == 200:
                     logger.info(f"Submitted {len(batch)} listens to ListenBrainz")
                 else:
-                    status = response.status_code if response else 'no response'
+                    # a 4xx/5xx response is falsy, so ask for None: the reason is in it
+                    status = 'no response' if response is None else (
+                        f"{response.status_code} {str(response.text or '')[:200]}".strip())
                     logger.warning(f"ListenBrainz submit failed: {status}")
                     return False
             except Exception as e:

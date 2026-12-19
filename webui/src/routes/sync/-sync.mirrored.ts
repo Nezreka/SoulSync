@@ -114,6 +114,8 @@ export interface MirroredPlaylistRow {
   private_plays?: boolean;
   /** a My Playlist takes back edits made in music apps (#2561) */
   keep_server_edits?: boolean;
+  /** in "Sync all playlists": 0 when left out (identify made the mirror) */
+  auto_sync?: boolean | number;
   /** a user playlist of yours: how many people it's shared with */
   member_count?: number | null;
   /** shared with you by someone else: your role on it (absent: it's yours) */

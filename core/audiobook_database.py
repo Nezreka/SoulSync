@@ -25,6 +25,7 @@ import os
 import re
 import sqlite3
 import threading
+import weakref
 import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Set
@@ -39,12 +40,14 @@ DEFAULT_DB_PATH = os.path.join("database", "audiobooks.db")
 def resolve_db_path(db_path: Optional[str] = None) -> str:
     """The file to open: an explicit path, else AUDIOBOOK_DATABASE_PATH.
 
-    Same rule as video_library.db. In Docker, database/ is inside the image,
-    so without the env override every container recreate wiped the wishlist,
-    download history and watchlist. The Dockerfile points it at /app/data.
+    Same rule as video_library.db: unset, it sits beside the music database
+    (core/data_dir.py). It used to default to database/ under the working
+    folder: inside the image in Docker, the app folder on a native install,
+    and an update or recreate wiped the wishlist, history and watchlist.
     """
     if db_path is None or db_path == DEFAULT_DB_PATH:
-        return os.environ.get("AUDIOBOOK_DATABASE_PATH") or DEFAULT_DB_PATH
+        from core.data_dir import audiobook_db_path
+        return audiobook_db_path()
     return db_path
 
 # Wishlist row states.
@@ -211,7 +214,15 @@ class AudiobookDatabase:
 
     def __init__(self, db_path: str = DEFAULT_DB_PATH) -> None:
         self.db_path = resolve_db_path(db_path)
+        if db_path is None or db_path == DEFAULT_DB_PATH:
+            from core.data_dir import refuse_fresh_db
+            refuse_fresh_db("audiobooks", self.db_path)
         self._local = threading.local()
+        # every thread's connection, so a restore can close them all (#2783
+        # review L2); a thread whose connection was closed opens a new one
+        self._conns_lock = threading.Lock()
+        self._conns: list = []
+        self._gen = 0
         self._init_lock = threading.Lock()
         self._initialized = False
         self._ensure_schema()
@@ -222,11 +233,14 @@ class AudiobookDatabase:
 
     def _connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
+        if conn is not None and getattr(self._local, "gen", -1) != self._gen:
+            conn = None   # close_all() closed it
         if conn is None:
             directory = os.path.dirname(self.db_path)
             if directory:
                 os.makedirs(directory, exist_ok=True)
-            conn = sqlite3.connect(self.db_path, timeout=30.0)
+            # still one per thread; not tied to it so close_all() can close it
+            conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
             conn.row_factory = sqlite3.Row
             # WAL so a long search pass writing rows never blocks the page
             # reading them. Same reason the rest of the app uses it.
@@ -235,16 +249,49 @@ class AudiobookDatabase:
                 conn.execute("PRAGMA synchronous=NORMAL")
             except sqlite3.Error as exc:
                 logger.debug("Could not set pragmas on the audiobook db: %s", exc)
+            with self._conns_lock:
+                # a thread that's gone took its connection's only use along:
+                # close it now (the thread-local used to let it be collected)
+                keep = []
+                for ref, c in self._conns:
+                    t = ref()
+                    if t is not None and t.is_alive():
+                        keep.append((ref, c))
+                    else:
+                        try:
+                            c.close()
+                        except Exception:  # noqa: BLE001 - it was never going to be used again
+                            logger.debug("audiobook db: a dead thread's connection didn't close",
+                                         exc_info=True)
+                keep.append((weakref.ref(threading.current_thread()), conn))
+                self._conns = keep
+                self._local.gen = self._gen
             self._local.conn = conn
         return conn
 
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
         if conn is not None:
+            with self._conns_lock:
+                self._conns = [(r, c) for r, c in self._conns if c is not conn]
             try:
                 conn.close()
             finally:
                 self._local.conn = None
+
+    def close_all(self) -> None:
+        """close every thread's connection, not only this one's: a restore
+        swaps the file, and a handle left open elsewhere would keep writing
+        to the one set aside (linux) or refuse the swap (windows)."""
+        with self._conns_lock:
+            conns, self._conns = self._conns, []
+            self._gen += 1
+        for _ref, conn in conns:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001 - closing what's left is best effort
+                logger.debug("audiobook db: a connection didn't close", exc_info=True)
+        self._local.conn = None
 
     # ------------------------------------------------------------------
     # Schema
@@ -394,6 +441,7 @@ class AudiobookDatabase:
                 path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
                 payload TEXT NOT NULL)""")
             self._apply_column_migrations(cursor)
+            self._apply_data_migrations(cursor)
             conn.commit()
             self._initialized = True
 
@@ -420,6 +468,42 @@ class AudiobookDatabase:
                     logger.info("Added %s.%s to the audiobook database", table, column)
             except sqlite3.Error as exc:
                 logger.warning("Audiobook column migration %s.%s failed: %s", table, column, exc)
+
+    def _apply_data_migrations(self, cursor: sqlite3.Cursor) -> None:
+        """One-time fixes to stored values, counted on PRAGMA user_version.
+
+        1: Apple results used to carry the storefront country ("USA", "GBR")
+           as their language. Audible never writes an uppercase three-letter
+           value, so a wishlist language that is one is a country; a library
+           book's stored catalogue match is cleared only when it came from
+           Apple. Both become "" (no language), which is what Apple reports.
+        """
+        try:
+            version = int(cursor.execute("PRAGMA user_version").fetchone()[0] or 0)
+        except sqlite3.Error:
+            return
+        if version >= 1:
+            return
+        try:
+            cursor.execute(
+                "UPDATE audiobook_wishlist SET language = '' "
+                "WHERE language GLOB '[A-Z][A-Z][A-Z]'"
+            )
+            # every json call sits behind json_valid in one CASE: SQLite may
+            # evaluate an AND in any order, and json_extract on a malformed
+            # value raises rather than returning null
+            cursor.execute(
+                "UPDATE audiobook_library "
+                "SET catalog_book = json_set(catalog_book, '$.language', '') "
+                "WHERE catalog_book LIKE '%apple%' AND CASE WHEN json_valid(catalog_book) "
+                "THEN json_extract(catalog_book, '$.source') = 'apple' "
+                "AND COALESCE(json_extract(catalog_book, '$.language'), '') != '' "
+                "ELSE 0 END"
+            )
+            cursor.execute("PRAGMA user_version = 1")
+        except sqlite3.Error as exc:
+            # json1 missing or a locked table: left for the next open
+            logger.warning("Audiobook data migration 1 failed: %s", exc)
 
     # ------------------------------------------------------------------
     # Wishlist
@@ -520,12 +604,14 @@ class AudiobookDatabase:
         row = conn.execute(sql, (str(asin or "").strip(), int(profile_id))).fetchone()
         return self._wishlist_row(row) if row else None
 
-    def get_wishlist(self, profile_id: int = 1, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_wishlist(self, profile_id: Optional[int] = 1, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        """one profile's wanted books, or every profile's for None (#2640)"""
         conn = self._connect()
         sql = """SELECT *, (SELECT d.status FROM audiobook_downloads d
                  WHERE d.asin = audiobook_wishlist.asin ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1) AS download_status
-                 FROM audiobook_wishlist WHERE profile_id = ?"""
-        params: List[Any] = [int(profile_id)]
+                 FROM audiobook_wishlist WHERE (? IS NULL OR profile_id = ?)"""
+        pid = None if profile_id is None else int(profile_id)
+        params: List[Any] = [pid, pid]
         if status:
             sql += " AND status = ?"
             params.append(status)
@@ -811,12 +897,15 @@ class AudiobookDatabase:
                 owned.add(str(asin))
         return owned
 
-    def wishlist_counts(self, profile_id: int = 1) -> Dict[str, int]:
+    def wishlist_counts(self, profile_id: Optional[int] = 1) -> Dict[str, int]:
+        """by status for one profile, or every profile for None (#2640)"""
         conn = self._connect()
         counts = {status: 0 for status in _STATUSES}
+        pid = None if profile_id is None else int(profile_id)
         for row in conn.execute(
-            "SELECT status, COUNT(*) AS n FROM audiobook_wishlist WHERE profile_id = ? GROUP BY status",
-            (int(profile_id),),
+            "SELECT status, COUNT(*) AS n FROM audiobook_wishlist WHERE (? IS NULL OR profile_id = ?) "
+            "GROUP BY status",
+            (pid, pid),
         ):
             counts[row["status"]] = row["n"]
         counts["total"] = sum(counts[status] for status in _STATUSES)

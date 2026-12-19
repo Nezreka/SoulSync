@@ -116,6 +116,10 @@ def enqueue_outcome(result: Any) -> Dict[str, Any]:
         out = {"ok": bool(result.get("ok")), "error": result.get("error")}
         if result.get("unsafe"):
             out["unsafe"] = True
+        # held by a grab guard (#2838): not the client refusing anything
+        for flag in ("held", "skip", "stop", "paused"):
+            if result.get(flag):
+                out[flag] = True
         return out
     return {"ok": bool(result), "error": None}
 
@@ -199,7 +203,8 @@ def held_titles(db) -> Optional[Callable[[Dict[str, Any]], bool]]:
 
 def annotate_upgrades(items: List[Dict[str, Any]], cutoff_rank: int,
                       cutoff_for: Optional[Callable[[Dict[str, Any]], int]] = None,
-                      held: Optional[Callable[[Dict[str, Any]], bool]] = None) -> List[Dict[str, Any]]:
+                      held: Optional[Callable[[Dict[str, Any]], bool]] = None,
+                      done: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Upgrade-until-cutoff eligibility over the wishlist rows (pure).
 
     Unowned items pass through untouched. Owned items (the queries annotate
@@ -218,7 +223,10 @@ def annotate_upgrades(items: List[Dict[str, Any]], cutoff_rank: int,
     ``cutoff_rank``. Still pure — the callable is injected.
 
     ``held``: says an owned item's title is padlocked. it is skipped, the
-    copy it has stays."""
+    copy it has stays.
+
+    ``done``: when given, the owned items that already meet their cutoff are
+    put in it, so the drain can take their rows off (#2644)."""
     from core.video.quality_eval import resolution_rank
     out = []
     for it in items or []:
@@ -234,11 +242,48 @@ def annotate_upgrades(items: List[Dict[str, Any]], cutoff_rank: int,
             continue
         eff_cutoff = cutoff_for(it) if cutoff_for is not None else cutoff_rank
         if eff_cutoff and cur >= eff_cutoff:
+            if done is not None:
+                done.append(it)
             continue
         it = dict(it)
         it["_min_rank"] = cur
         out.append(it)
     return out
+
+
+def clear_finished_wishes(db, items: List[Dict[str, Any]], media_type: str) -> int:
+    """wishlist rows for titles already owned at their cutoff come off (#2644).
+    a file the media server found (not a download soulsync finished) never
+    went through the download's own clean-up, so its row stayed on the
+    wishlist reading Wanted, owned and never searched. each profile is
+    judged by its own quality profile, as a landed download is; a profile
+    whose cutoff is higher keeps its row. returns rows looked at."""
+    if not items:
+        return 0
+    from core.video.download_monitor import _remove_satisfied_episode_wishes, _remove_satisfied_movie_wishes
+    from core.video.quality_eval import resolution_rank
+    n = 0
+    for it in items:
+        labels = [r.strip() for r in str(it.get("owned_resolutions") or "").split(",") if r.strip()]
+        label = max(labels, key=resolution_rank, default="")
+        if not resolution_rank(label):
+            continue
+        try:
+            if media_type == "movie" and it.get("tmdb_id"):
+                scope = ({"video_library_id": int(it["video_library_id"])}
+                         if it.get("video_library_id") else {})
+                _remove_satisfied_movie_wishes(db, int(it["tmdb_id"]), label, False, scope=scope)
+                n += 1
+            elif (media_type == "episode" and it.get("show_tmdb_id")
+                  and it.get("season_number") is not None and it.get("episode_number") is not None):
+                _remove_satisfied_episode_wishes(db, int(it["show_tmdb_id"]), int(it["season_number"]),
+                                                 int(it["episode_number"]), label, False)
+                n += 1
+        except Exception:   # noqa: BLE001 - the next pass tries again
+            logger.debug("clearing a finished wish failed", exc_info=True)
+    if n:
+        logger.info("video wishlist: %d %s row(s) already owned at their cutoff taken off", n, media_type)
+    return n
 
 
 def _cutoff_rank_for_item(item: Dict[str, Any]) -> int:
@@ -343,6 +388,101 @@ def apply_refused_releases(candidates: List[Dict[str, Any]], refused: set) -> Li
             c["accepted"] = False
             c["rejected"] = "already downloaded for this title and refused at import"
     return candidates or []
+
+
+def apply_grabbed_releases(candidates: List[Dict[str, Any]], blocked: set) -> List[Dict[str, Any]]:
+    """Mark releases already grabbed for this wished item as rejected
+    (#2838). ``blocked`` = its wish blocklist entries
+    (core/video/acq_guard.py): a release that was grabbed and the item is
+    still wanted didn't land, so it is never grabbed for it again."""
+    if not blocked:
+        return candidates or []
+    from core.video.acq_guard import ref_blocked
+    for c in candidates or []:
+        if c.get("accepted") and ref_blocked(blocked, c):
+            c["accepted"] = False
+            c["rejected"] = "already grabbed for this once and it didn't land"
+    return candidates or []
+
+
+def wish_keys(item: Dict[str, Any], media_type: str) -> List[str]:
+    """The wish keys (core/video/acq_guard.py) one item's grab counts
+    against: a season pack's member episodes, else the item itself."""
+    from core.video.acq_guard import key_str
+    members = item.get("_pack_members")
+    if members and media_type != "movie":
+        show = str(item.get("show_tmdb_id"))
+        return [key_str(("episode", show, int(s), int(e))) for s, e in members]
+    return [key_str(item_key(item, media_type))]
+
+
+def _guard_db():
+    from api.video import get_video_db
+    return get_video_db()
+
+
+def _item_blocklist(item: Dict[str, Any], media_type: str, db=None) -> set:
+    try:
+        from core.video.acq_guard import blocked_entries
+        return blocked_entries(db or _guard_db(), wish_keys(item, media_type))
+    except Exception:   # noqa: BLE001 - a read failure is no filter
+        logger.debug("wish blocklist lookup failed", exc_info=True)
+        return set()
+
+
+def guard_grab(db, item: Dict[str, Any], best: Dict[str, Any], media_type: str) -> Optional[Dict[str, Any]]:
+    """May this release be grabbed for this item now (#2838)? None = yes,
+    else the enqueue answer: ``{ok: False, error, held: True}`` plus
+    ``skip`` (not this release: already grabbed for the item), ``stop``
+    (nothing for this item now: its budget or its wait) or ``paused`` (the
+    breaker holds automatic grabs).
+
+    A person's search (``_manual`` / ``_user_initiated``) skips the waits
+    and the breaker; one they started for a single item gives it a fresh
+    budget. The monitor's next-release retry (``_auto_retry``) skips only
+    the wait: it replaces a release that just failed."""
+    from core.video import acq_guard as g
+    keys = wish_keys(item, media_type)
+    label = display_name(item, media_type)
+    manual = bool(item.get("_user_initiated") or item.get("_manual"))
+    try:
+        if item.get("_user_initiated"):
+            g.reset(db, keys)
+        if g.ref_blocked(g.blocked_entries(db, keys), best):
+            return {"ok": False, "held": True, "skip": True,
+                    "error": "already grabbed for %s once and it didn't land" % label}
+        if not manual:
+            why = g.breaker_check(db)
+            if why:
+                return {"ok": False, "held": True, "paused": True, "error": why}
+        held = g.gate(db, keys, backoff=not manual and not item.get("_auto_retry"), label=label)
+        if held:
+            return {"ok": False, "held": True, "stop": True, "error": held["why"]}
+    except Exception:   # noqa: BLE001 - an unreadable guard never wedges a grab
+        logger.warning("grab guard unreadable for %s", label, exc_info=True)
+    return None
+
+
+def note_grab(db, item: Dict[str, Any], best: Dict[str, Any], media_type: str) -> None:
+    """count a grab that started against its item, and block its release
+    for it (#2838). best effort"""
+    try:
+        from core.video.acq_guard import record_grab
+        record_grab(db, wish_keys(item, media_type), best,
+                    auto=not (item.get("_user_initiated") or item.get("_manual")))
+    except Exception:   # noqa: BLE001 - bookkeeping never fails a grab
+        logger.warning("grab guard bookkeeping failed for %s", display_name(item, media_type),
+                       exc_info=True)
+
+
+def in_flight(item: Dict[str, Any], media_type: str, active) -> bool:
+    """Is this item already being handled: its own download, a season pack
+    of its season (an episode used to be searched while its season pack
+    downloaded), or a parked import (``_default_active_keys``)?"""
+    key = item_key(item, media_type)
+    if key in active:
+        return True
+    return key[0] == "episode" and ("season", key[1], key[2]) in active
 
 
 def _refused_for_item(item: Dict[str, Any], media_type: str) -> set:
@@ -815,8 +955,17 @@ def _backfill_movie_available_dates(limit: int = 25) -> None:
 
 
 def _default_active_keys(media_type: str) -> set:
+    """what's in flight: the active downloads, and the finished ones parked
+    waiting for their import (#2838), which nothing searches again"""
     from api.video import get_video_db
-    return active_download_keys(get_video_db().get_active_video_downloads())
+    db = get_video_db()
+    keys = active_download_keys(db.get_active_video_downloads())
+    try:
+        from core.video.acq_guard import parked_keys
+        keys |= parked_keys(db)
+    except Exception:   # noqa: BLE001 - unreadable: the active rows alone, as before
+        logger.debug("parked import lookup failed", exc_info=True)
+    return keys
 
 
 def _default_target_dir(media_type: str) -> str:
@@ -1181,10 +1330,12 @@ def _default_search(item: Dict[str, Any], media_type: str):
     item["_source_snapshot"] = snapshot
     overrides = title_overrides_for_item(item, media_type)
     refused = _refused_for_item(item, media_type)
+    grabbed = _item_blocklist(item, media_type)
     for src in chain:
         cands, err = _search_one_source(src, item, media_type)
         cands = apply_group_overrides(cands, overrides) if cands is not None else None
         cands = apply_refused_releases(cands, refused) if cands is not None else None
+        cands = apply_grabbed_releases(cands, grabbed) if cands is not None else None
         snapshot["sources"][src] = source_outcome(cands, err)
         if cands is None:
             skips.append("%s skipped — %s" % (src, err or "search didn't run"))
@@ -1310,7 +1461,18 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
     from core.video.download_monitor import ensure_started
     from core.video.slskd_search import build_query
     name = display_name(item, media_type)
-    room = disk_guard.check_room(target_dir, organization.load(get_video_db()))
+    db = get_video_db()
+    held = guard_grab(db, item, best, media_type)
+    if held:
+        logger.info("video grab held for %s: %s", name, held["error"])
+        return held
+    # the drive has to hold what's still downloading too, not only this one (#2838)
+    try:
+        coming = disk_guard.in_flight_gb(db.get_active_video_downloads())
+    except Exception:   # noqa: BLE001 - unreadable: free space alone, as before
+        coming = 0.0
+    room = disk_guard.check_room(target_dir, organization.load(db),
+                                 needed_gb=disk_guard.release_gb(best), in_flight_gb=coming)
     if not room["ok"]:
         msg = disk_guard.shortfall_message(room, target_dir)
         logger.warning("disk guard: %s — skipping grab of %s", msg, name)
@@ -1355,6 +1517,7 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
     get_video_db().add_video_download(
         build_download_record(item, best, candidates, media_type=media_type,
                               target_dir=target_dir, query=query))
+    note_grab(db, item, best, media_type)
     ensure_started(get_video_db)
     return {"ok": True, "error": None}
 
@@ -1514,6 +1677,45 @@ def is_running(media_type: str) -> bool:
     return bool(_running.get(media_type))
 
 
+class WishGuard:
+    """the drain's view of the grab guards (core/video/acq_guard.py, #2838):
+    may an item be searched at all this run, and which releases are already
+    spent on it. ``_default_enqueue`` checks again at the grab itself"""
+
+    def __init__(self, db_provider: Callable[[], Any]):
+        self._db = db_provider
+
+    def hold(self, item: Dict[str, Any], media_type: str) -> Optional[Dict[str, Any]]:
+        """{why, paused?} when the item isn't searched this run, else None"""
+        from core.video import acq_guard as g
+        db = self._db()
+        state = g.breaker_state(db)
+        if state:
+            return {"why": "automatic video downloads are paused: " + str(state.get("reason") or ""),
+                    "paused": True}
+        return g.gate(db, wish_keys(item, media_type), label=display_name(item, media_type))
+
+    def blocked(self, item: Dict[str, Any], media_type: str) -> set:
+        return _item_blocklist(item, media_type, self._db())
+
+    def retry_imports(self) -> int:
+        from core.video.acq_guard import retry_parked_imports
+        return retry_parked_imports(self._db())
+
+
+class _NoGuard:
+    """a caller's own seams (a test, a manual retry): no guard rows"""
+
+    def hold(self, item, media_type):
+        return None
+
+    def blocked(self, item, media_type):
+        return set()
+
+    def retry_imports(self):
+        return 0
+
+
 def auto_video_process_wishlist(
     config: Dict[str, Any],
     deps: AutomationDeps,
@@ -1532,6 +1734,7 @@ def auto_video_process_wishlist(
     record_outcome: Optional[Callable[[Dict[str, Any], str, bool], None]] = None,
     record_note: Optional[Callable[[Dict[str, Any], str, str, Optional[str]], None]] = None,
     still_wanted: Optional[Callable[[Dict[str, Any], str], bool]] = None,
+    guard: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Auto-grab the wished movies (or episodes): search Soulseek, pick the best release,
     enqueue — at most ``max_simultaneous_downloads`` grabs per run (default 3); the rest
@@ -1556,6 +1759,10 @@ def auto_video_process_wishlist(
     route_type = route_type or _default_route_type
     profile_library = profile_library or _default_profile_library
     search = search or _default_search
+    if guard is None:
+        # the grab guards (#2838) read the server database: on when the real
+        # grab seam is, off for a caller's own seams unless it hands one in
+        guard = WishGuard(_guard_db) if enqueue is None else _NoGuard()
     enqueue = enqueue or _default_enqueue
     record_outcome = record_outcome or _default_record_outcome
     record_note = record_note or _default_record_note
@@ -1608,6 +1815,22 @@ def auto_video_process_wishlist(
 
         deps.update_progress(automation_id, phase='Checking the wishlist…', progress=5,
                              log_line='Looking for wished %ss to grab' % label, log_type='info')
+        # a finished download whose import failed is tried again before its
+        # items could be grabbed again (#2838)
+        try:
+            retried = guard.retry_imports()
+        except Exception:   # noqa: BLE001 - the drain runs without it
+            logger.warning("parked import retry failed", exc_info=True)
+            retried = 0
+        if retried:
+            deps.update_progress(automation_id, log_type='info',
+                                 log_line='Trying the import of %d finished download(s) again' % retried)
+            try:
+                from api.video import get_video_db
+                from core.video.download_monitor import ensure_started
+                ensure_started(get_video_db)
+            except Exception:   # noqa: BLE001
+                logger.debug("monitor start failed", exc_info=True)
         if media_type == 'movie':
             _backfill_movie_available_dates()   # resolve downloadable dates so the gate can skip cinema-only films
         items = fetch_items(media_type) or []
@@ -1629,10 +1852,12 @@ def auto_video_process_wishlist(
             per_item = _cutoff_rank_for_item if any(
                 it.get("quality_profile_id") for it in items) else None
             from api.video import get_video_db as _held_db
+            finished: List[Dict[str, Any]] = []
             items = annotate_upgrades(items, cutoff_rank, cutoff_for=per_item,
-                                      held=held_titles(_held_db()))
+                                      held=held_titles(_held_db()), done=finished)
+            clear_finished_wishes(_held_db(), finished, media_type)
         active = set(active_keys(media_type) or set())
-        todo = [it for it in items if item_key(it, media_type) not in active]
+        todo = [it for it in items if not in_flight(it, media_type, active)]
         if media_type == "episode":
             # Resolve per-show override → quality profile preference → global config (#2345).
             _profile_for_pack = None
@@ -1678,6 +1903,7 @@ def auto_video_process_wishlist(
         deferred = [0]      # budget spent: left on the wishlist for the next run
         stopped = [0]       # cancel all hit mid-run: left on the wishlist untouched
         gone = [0]          # taken off the wishlist while its search ran: not grabbed
+        held = [0]          # a grab guard holds it: budget used, its wait, the breaker (#2838)
         slots_claimed = [0]  # atomic grab-budget claims this run (never > max_downloads)
         total = [len(todo)]
         lock = threading.Lock()
@@ -1693,11 +1919,40 @@ def auto_video_process_wishlist(
                 if slots_claimed[0] >= max_downloads:
                     deferred[0] += 1
                     return
+            # the grab guards (#2838): an item out of attempts, in its wait
+            # after a grab, or every automatic grab paused, isn't searched
+            try:
+                hold = guard.hold(it, media_type)
+            except Exception:   # noqa: BLE001 - unreadable: search as before
+                logger.warning("grab guard unreadable", exc_info=True)
+                hold = None
+            if hold and it.get("_pack_rows") and not hold.get("paused"):
+                # one of the season's episodes is held: no pack, the rest
+                # go one by one (each held or not on its own)
+                rows = list(it["_pack_rows"])
+                with lock:
+                    total[0] += len(rows)
+                for row in rows:
+                    _one(row)
+                return
+            if hold:
+                with lock:
+                    held[0] += 1
+                    deps.update_progress(automation_id, log_type='info',
+                                         log_line="'%s' not searched: %s"
+                                                  % (display_name(it, media_type), hold.get("why")))
+                return
             found = search(it, media_type)
             # the seam returns (candidates, error); tolerate a bare list/None too (test fakes)
             cands, err = found if isinstance(found, tuple) else (found, None)
             didnt_run = cands is None       # slskd not configured / errored / rate-limited
             cands = cands or []
+            # a release already grabbed for this item never is again (#2838)
+            try:
+                spent = guard.blocked(it, media_type)
+            except Exception:   # noqa: BLE001 - a read failure is no filter
+                spent = set()
+            cands = apply_grabbed_releases(cands, spent)
             # Offer the client more than one release. Abandoning the item the
             # moment its top pick is refused is what let a single bad release
             # block an item indefinitely — the next-best one is usually fine.
@@ -1709,6 +1964,7 @@ def auto_video_process_wishlist(
             cooldown_wait = max([remaining for _c, remaining in cooled], default=0)
             ok, refusal = False, None
             budget_deferred = False
+            held_why = None
             if usable and not still_wanted(it, media_type):
                 # The item list was read before this search, and a search can
                 # take minutes. If the title was deleted or un-wished in the
@@ -1750,6 +2006,12 @@ def auto_video_process_wishlist(
                             clear_source_refusal(it, media_type, cand)
                             ok = True
                             break
+                        if out.get("held"):
+                            # a grab guard, not the client (#2838)
+                            if out.get("skip"):
+                                continue
+                            held_why = out["error"]
+                            break
                         refusal = out["error"] or refusal
                         if out.get("unsafe"):
                             # a fake release (#2502) is blocklisted and skipped:
@@ -1774,7 +2036,9 @@ def auto_video_process_wishlist(
             # `err` alongside RESULTS is a non-fatal note (a chain source was skipped,
             # e.g. 'torrent skipped — Prowlarr not configured') — always show it, or a
             # mis-configured first source silently degrades every search.
-            if budget_deferred:
+            if held_why and not ok:
+                msg, lt = "Found release(s) for '%s' but not grabbed: %s" % (name, held_why), 'info'
+            elif budget_deferred:
                 msg = ("Found release(s) for '%s' but this run already grabbed %d "
                        "(Max downloads per run) — deferred to the next run"
                        % (name, max_downloads))
@@ -1830,7 +2094,8 @@ def auto_video_process_wishlist(
             # A pack try that falls back to its episodes records nothing itself:
             # each episode's own search is the verdict about that episode.
             pack_falls_back = bool(it.get("_pack_rows")) and not ok
-            if not didnt_run and not (usable and not ok) and not budget_deferred and not pack_falls_back:
+            if not didnt_run and not (usable and not ok) and not budget_deferred and not pack_falls_back \
+                    and not held_why:
                 # Keep the receipt. Every candidate was just judged and is about to
                 # be discarded; the best one refused for a reason about
                 # AVAILABILITY (not "wrong season", which is only search noise) is
@@ -1842,6 +2107,8 @@ def auto_video_process_wishlist(
                 searched[0] += 1
                 if ok:
                     grabbed[0] += 1
+                elif held_why:
+                    held[0] += 1
                 elif budget_deferred:
                     pass   # already tallied in deferred[]; not a client refusal
                 elif didnt_run:
@@ -1861,7 +2128,7 @@ def auto_video_process_wishlist(
             # stamped on every member and they were never searched on their own,
             # so a season with plenty of single-episode releases sat untouched.
             fall_back = (it.get("_pack_rows") and not it.get("_pack_only") and not ok and not didnt_run
-                         and not budget_deferred and not stop_requested(gen))
+                         and not budget_deferred and not held_why and not stop_requested(gen))
             if fall_back:
                 rows = list(it["_pack_rows"])
                 with lock:
@@ -1888,6 +2155,8 @@ def auto_video_process_wishlist(
             tail.append('%d refused by the download client' % refused[0])
         if gone[0]:
             tail.append('%d removed from the wishlist mid-search' % gone[0])
+        if held[0]:
+            tail.append('%d held (attempts used, waiting after a grab, or paused)' % held[0])
         if deferred[0]:
             tail.append('%d deferred to the next run (download cap %d)'
                         % (deferred[0], max_downloads))
@@ -1900,7 +2169,7 @@ def auto_video_process_wishlist(
                              log_line=done, log_type='success' if grabbed[0] else 'info')
         return {'status': 'completed', 'searched': searched[0], 'grabbed': grabbed[0],
                 'noresults': noresults[0], 'rejected': rejected[0], 'notrun': notrun[0],
-                'refused': refused[0], 'deferred': deferred[0],
+                'refused': refused[0], 'deferred': deferred[0], 'held': held[0],
                 '_manages_own_progress': True}
     except Exception as e:  # noqa: BLE001
         deps.update_progress(automation_id, status='error', phase='Error', log_line=str(e), log_type='error')

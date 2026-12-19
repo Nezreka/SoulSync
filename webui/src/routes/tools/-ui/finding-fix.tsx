@@ -18,6 +18,7 @@ import type { FindingPrompts } from './finding-prompts';
 import { findExactArtist, fixFinding, searchLibraryArtists } from '../-tools.api';
 import { findingFilePath, findingRowFixLabel } from '../-tools.core';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
+import { previewSlotMove } from '../../library/-library-v2.slot-move';
 
 function toast(message: string, type = 'info') {
   window.showToast?.(message, type);
@@ -245,6 +246,36 @@ export function useFindingFix({
         }
       }
 
+      if (!video && type === 'misfiled_song_repair') {
+        try {
+          const preview = await previewSlotMove(
+            Number(finding.details?.target_id),
+            Number(finding.details?.source_id),
+          );
+          const confirmed = await window.showConfirmDialog?.({
+            title: 'Move Song',
+            message: [
+              `Move “${preview.source.title}” from “${preview.source.album_title}” to “${preview.target.album_title}”?`,
+              preview.path.new ? `Destination: ${preview.path.new}` : preview.path.reason,
+              preview.tags.changes.length
+                ? `${preview.tags.changes.length} tag changes are planned.`
+                : '',
+              preview.source_album_left_empty
+                ? 'The emptied source release may leave the library.'
+                : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            confirmText: 'Move Song',
+            destructive: true,
+          });
+          if (!confirmed) return;
+        } catch (error) {
+          toast(error instanceof Error ? error.message : 'Could not preview the move', 'error');
+          return;
+        }
+      }
+
       if (!video && type === 'native_duplicate_tracks') {
         const weak = Boolean(finding.details?.requires_recording_confirmation);
         const confirmed = await window.showConfirmDialog?.({
@@ -300,6 +331,22 @@ export function useFindingFix({
             return;
           }
           result = await fixFinding(finding.id, 'delete_confirmed');
+        }
+        if (result.needs_you === 'cross_library') {
+          // #2829: the file would leave its library folder for another one.
+          // only on a yes for this one file
+          const confirmed = await window.showConfirmDialog?.({
+            title: 'Move To Another Library',
+            message: `${result.error || 'This file would move to another library folder.'}\n\nMove it anyway?`,
+            confirmText: 'Move it',
+            destructive: true,
+          });
+          if (!confirmed) {
+            setBusy?.(finding.id, false);
+            refresh();
+            return;
+          }
+          result = await fixFinding(finding.id, 'cross_library');
         }
         toast(
           result.success ? result.message || 'Fixed successfully' : result.error || 'Fix failed',

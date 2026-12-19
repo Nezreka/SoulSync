@@ -152,3 +152,24 @@ def test_a_private_session_keeps_now_playing_quiet(client, db, queued):
     client.post('/api/profiles/me/listening-privacy', json={'private_session': True})
     assert _now_playing(client, f'quiet-{os.urandom(3).hex()}')['queued'] == 0
     assert queued == []
+
+
+@pytest.mark.parametrize('context_type', ['quarantine', 'review'])
+def test_quarantine_and_review_playback_never_records_stats_or_scrobbles(
+    client, db, queued, context_type
+):
+    """Playing or comparing a track in quarantine/review verifies the file —
+    it must never land in listening_history, stats, or now-playing scrobbles."""
+    kim = db.create_profile(name=f'kim_{os.urandom(3).hex()}')
+    _as(client, kim)
+    artist = f'{context_type}-{os.urandom(3).hex()}'
+    body = {
+        'track': {'title': f'{artist} song', 'artist': artist, 'album': 'A'},
+        'duration_ms': 200000,
+        'context': {'type': context_type},
+    }
+    out = client.post('/api/library/log-play', json=body).get_json()
+    assert out.get('skipped') is True and out.get('private') is True and 'play_id' not in out
+    assert _rows(db, artist) == []
+    assert client.post('/api/library/now-playing', json=body).get_json()['queued'] == 0
+    assert queued == []

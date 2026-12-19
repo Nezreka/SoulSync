@@ -144,7 +144,7 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
     # counted in backups: the glob this used also matched each backup's -wal,
     # -shm and .meta.json, so "keep 5" kept one
     from core.db_integrity import backups_to_keep
-    rotate_backups(db_path, backups_to_keep())
+    rotate_backups(db_path, backups_to_keep(), verified=backup_path)
     deps.update_progress(
         automation_id,
         log_line=f'Backup created: {size_mb}MB ({os.path.basename(backup_path)})',
@@ -176,7 +176,8 @@ def auto_backup_video_database(config: Dict[str, Any], deps: AutomationDeps) -> 
     """Hot SQLite backup of the VIDEO database (``VIDEO_DATABASE_PATH`` /
     video_library.db). Same logic as the music backup but a different DB file —
     the two can't share one backup, so this is a video-specific action."""
-    db_path = os.environ.get('VIDEO_DATABASE_PATH', 'database/video_library.db')
+    from core.data_dir import video_db_path
+    db_path = video_db_path()
     return _backup_db_at(db_path, deps, config.get('_automation_id'))
 
 
@@ -209,7 +210,8 @@ def auto_refresh_beatport_cache(config: Dict[str, Any], deps: AutomationDeps) ->
     refreshed = 0
     errors = []
     app = deps.get_app()
-    with app.test_client() as client:
+    from core.request_watchdog import in_process_client
+    with in_process_client(app) as client:
         for idx, (_, endpoint, label) in enumerate(_BEATPORT_SECTIONS):
             deps.update_progress(
                 automation_id,

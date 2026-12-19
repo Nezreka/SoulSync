@@ -122,6 +122,14 @@ def _tmdb_key() -> str:
         return ""
 
 
+def _games_ready() -> bool:
+    try:
+        from api.games import get_games_library
+        return bool(get_games_library().setup_state().get("ready"))
+    except Exception:  # noqa: BLE001 - a missing games db just means not configured
+        return False
+
+
 def _profile_count() -> int:
     try:
         return len(get_database().get_all_profiles() or [])
@@ -132,6 +140,10 @@ def _profile_count() -> int:
 # slskd is asked about its shares at most this often while the answer is no
 _SHARES_RECHECK_SECONDS = 120
 _shares_checked_at = 0.0
+# the clock the shares re-check reads: its own name, so a test can fake it
+# without faking time.monotonic for every thread in the process (a worker
+# another test left running ate the fake clock's values in CI)
+_monotonic = time.monotonic
 
 
 def _slskd_shares_now() -> bool:
@@ -142,7 +154,7 @@ def _slskd_shares_now() -> bool:
     if 'slskd_shares' in done:
         return True
     url = config_manager.get('soulseek.slskd_url', '') or ''
-    now = time.monotonic()
+    now = _monotonic()
     if not url or now - _shares_checked_at < _SHARES_RECHECK_SECONDS:
         return False
     _shares_checked_at = now
@@ -164,7 +176,8 @@ def onboarding_checklist():
         except Exception as exc:  # noqa: BLE001 - slskd being down is not the card's problem
             logger.debug("slskd share check failed: %s", exc)
     return jsonify(checklist.build(config_manager.get, profile_count=_profile_count(),
-                                   tmdb_key=_tmdb_key(), slskd_shared=shared))
+                                   tmdb_key=_tmdb_key(), slskd_shared=shared,
+                                   games_ready=_games_ready()))
 
 
 @bp.route('/api/onboarding/checklist', methods=['POST'])

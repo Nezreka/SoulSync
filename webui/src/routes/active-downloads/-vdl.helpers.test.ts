@@ -191,8 +191,11 @@ describe('season-pack grouping', () => {
       // the body lists the live pack and the old one, both as rows
       expect(vdlGroupRows(members).map((d) => d.id)).toEqual([10, 9]);
     }
-    // with episodes, the body is the episodes then the other packs
-    expect(vdlGroupRows([ep(1), live, old, ep(2)]).map((d) => d.id)).toEqual([1, 2, 9]);
+    // with episodes, a pack still downloading leads them (#2749)
+    expect(vdlGroupRows([ep(1), live, old, ep(2)]).map((d) => d.id)).toEqual([10, 1, 2, 9]);
+    // a finished pack steps back: its episodes are its rows
+    const done = { ...pack(10), status: 'completed' };
+    expect(vdlGroupRows([ep(1), done, ep(2)]).map((d) => d.id)).toEqual([1, 2]);
   });
   it('a lone pack is still worth a group card', () => {
     expect(vdlGroupWorthy([pack(9)])).toBe(true);

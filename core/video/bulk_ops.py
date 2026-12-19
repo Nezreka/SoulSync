@@ -120,6 +120,14 @@ def validate(kind: str, ids, action: str, params: dict):
             return "library_id must be a library's id"
         if params.get("folder") is not None and not isinstance(params["folder"], str):
             return "folder must be one of the library's folders"
+        fids = params.get("file_ids")
+        if fids is not None and (not isinstance(fids, list) or len(ids) != 1
+                                 or not all(isinstance(f, int) and not isinstance(f, bool) for f in fids)):
+            return "file_ids name files of one title"
+    if action == "rename" and params.get("video_library") is not None:
+        lid = params["video_library"]
+        if isinstance(lid, bool) or not isinstance(lid, int) or lid <= 0:
+            return "video_library must be a library's id"
     if action == "delete" and params.get("confirm") != len(ids):
         # the count typed back: a delete of N titles is confirmed as N
         return "confirm must be the number of titles being deleted"
@@ -135,7 +143,8 @@ def _apply_one(db, kind: str, item_id: int, action: str, params: dict, source) -
             and not params.get("by_hand") and db.is_hands_off(kind, item_id):
         return {"ok": True, "pushed": False, "held": True}
     if action == "move":
-        return _move_title(db, kind, item_id, int(params["library_id"]), params.get("folder"))
+        return _move_title(db, kind, item_id, int(params["library_id"]), params.get("folder"),
+                           params.get("file_ids"), bool(params.get("adopt_profile")))
     if action == "content_rating":
         return med.edit_item(db, kind, item_id,
                              {"content_rating": str(params["value"]).strip()}, source=source)
@@ -167,7 +176,7 @@ def _apply_one(db, kind: str, item_id: int, action: str, params: dict, source) -
     if action == "series_type":
         return {"ok": bool(db.set_show_series_type(item_id, params["value"])), "pushed": False}
     if action == "rename":
-        return _rename_title(db, kind, item_id)
+        return _rename_title(db, kind, item_id, params.get("video_library"))
     if action == "wish":
         return _wish_title(db, kind, item_id, params["mode"], params.get("profile_id_of_user") or 1)
     if action == "subtitles":
@@ -258,12 +267,36 @@ def libraries_other_files(db, rows, library_id) -> dict:
         return {}
 
 
-def move_plan(db, kind: str, item_id: int, library_id: int, folder=None) -> dict:
+def _hardlinked(path: str) -> bool:
+    try:
+        import os
+        return os.stat(path).st_nlink > 1
+    except OSError:
+        return False
+
+
+def _library_profile(db, lib: dict):
+    """{id, name} of the library's own quality profile, or None"""
+    pid = int((lib.get("options") or {}).get("quality_profile_id") or 0)
+    if not pid:
+        return None
+    try:
+        from core.video import quality_profile
+        for p in quality_profile.list_profiles(db) or []:
+            if int(p.get("id") or 0) == pid:
+                return {"id": pid, "name": p.get("name") or "Profile %d" % pid}
+    except Exception:   # noqa: BLE001 - a name is a label
+        pass
+    return {"id": pid, "name": "Profile %d" % pid}
+
+
+def move_plan(db, kind: str, item_id: int, library_id: int, folder=None, file_ids=None) -> dict:
     """where every file of a title lands when it moves to another library,
     or to another drive of the one it is in: the naming template's path
     under that folder. nothing here touches the disk beyond looking.
-    {moves: [{file_id, from, to}], skipped, size_bytes, copy_bytes} or
-    {error}."""
+    {moves: [{file_id, from, to}], skipped, size_bytes, copy_bytes,
+    links_broken, profile} or {error}. ``file_ids``: only those files of the
+    title, one copy moved and the others left where they are (#2656)."""
     import os
 
     from core.video import file_ops, organization
@@ -274,9 +307,12 @@ def move_plan(db, kind: str, item_id: int, library_id: int, folder=None) -> dict
         return where
     lib, root = where["library"], where["root"]
     settings = organization.load(db)
-    moves, skipped, size, cross = [], [], 0, 0
+    moves, skipped, size, cross, links = [], [], 0, 0, 0
     own_roots: dict = {}   # scope -> the library folders a file can sit under now
     rows = db.library_title_files(kind, item_id)
+    if file_ids:
+        keep = {int(f) for f in file_ids}
+        rows = [r for r in rows if int(r["file_id"]) in keep]
     # a title in more than one library (#2501): the version in another
     # library stays there. moving the movie to Movies never drags its 4K file
     elsewhere = libraries_other_files(db, rows, lib["id"])
@@ -299,6 +335,9 @@ def move_plan(db, kind: str, item_id: int, library_id: int, folder=None) -> dict
                             "reason": "not read yet, so its name isn't known"})
             continue
         fields["quality"] = file_ops.file_quality(fields.get("quality"), real)
+        if row.get("scope") == "movie" and not fields.get("edition"):
+            from core.video.disk_source import edition_of
+            fields["edition"] = edition_of(os.path.basename(real), fields.get("title") or "")
         want = organization.render_path(row.get("scope"), root, fields, named,
                                         os.path.splitext(real)[1])["path"]
         if file_ops.same_path(real, want):
@@ -329,18 +368,24 @@ def move_plan(db, kind: str, item_id: int, library_id: int, folder=None) -> dict
         size += n
         if not _same_drive(real, root):
             cross += n
+            # a copy to another drive is a new file: a hardlink a torrent
+            # still seeds stays behind unlinked (#2656). one drive keeps it
+            if _hardlinked(real):
+                links += 1
         moves.append({"file_id": row["file_id"], "filename": name, "from": real, "to": want,
                       "size_bytes": n})
     return {"library": {"id": lib["id"], "name": lib["name"], "path": root}, "moves": moves,
-            "skipped": skipped, "files": len(moves), "size_bytes": size, "copy_bytes": cross}
+            "skipped": skipped, "files": len(moves), "size_bytes": size, "copy_bytes": cross,
+            "links_broken": links, "profile": _library_profile(db, lib)}
 
 
-def _move_title(db, kind: str, item_id: int, library_id: int, folder=None) -> dict:
+def _move_title(db, kind: str, item_id: int, library_id: int, folder=None,
+                file_ids=None, adopt_profile: bool = False) -> dict:
     """a title and its files to another library, or to another drive of its
     own: each file to the template's path under that folder, then the title
     is filed under the library so what it downloads next goes with it."""
     from core.video import file_ops, libraries
-    plan = move_plan(db, kind, item_id, library_id, folder)
+    plan = move_plan(db, kind, item_id, library_id, folder, file_ids)
     if plan.get("error"):
         return {"ok": False, "reason": plan["error"]}
     moved = failed = 0
@@ -359,34 +404,72 @@ def _move_title(db, kind: str, item_id: int, library_id: int, folder=None) -> di
     if not failed:
         try:
             ident = db.title_identity(kind, item_id) or {}
-            if ident.get("tmdb_id"):
+            # one copy moved leaves the title filed where it was: its other
+            # copies, and what it downloads next, stay there (#2656)
+            if ident.get("tmdb_id") and not file_ids:
                 libraries.assign_title(db, kind, ident["tmdb_id"], library_id)
             libraries.attribute_files(db)
+            if adopt_profile and (plan.get("profile") or {}).get("id"):
+                db.set_title_quality_profile(kind, item_id, plan["profile"]["id"])
         except Exception:   # noqa: BLE001 - the files are moved; the scan re-files the title
             logger.exception("filing %s %s under library %s failed", kind, item_id, library_id)
+    if moved:
+        _refresh_media_server(kind)
     return {"ok": failed == 0, "pushed": False, "changed": moved, "files_failed": failed}
 
 
-def _title_file_ids(db, kind: str, item_id: int) -> list:
+def _refresh_media_server(kind: str) -> None:
+    """the media server looks again after files moved, both libraries at
+    once, rather than wait for its own schedule (#2656). off-thread"""
+    import threading
+
+    def run():
+        try:
+            from core.video.sources import refresh_video_server_sections
+            refresh_video_server_sections("movie" if kind == "movie" else "show")
+        except Exception:   # noqa: BLE001 - the server's own scan catches up anyway
+            logger.debug("server refresh after a move failed", exc_info=True)
+    threading.Thread(target=run, name="video-move-refresh", daemon=True).start()
+
+
+def _title_file_rows(db, kind: str, item_id: int) -> list:
     conn = db._get_connection()
     try:
         if kind == "movie":
-            sql, args = "SELECT id FROM media_files WHERE movie_id=? ORDER BY id", (item_id,)
+            sql = "SELECT id, relative_path FROM media_files WHERE movie_id=? ORDER BY id"
         else:
-            sql = ("SELECT mf.id FROM media_files mf JOIN episodes e ON e.id = mf.episode_id "
+            sql = ("SELECT mf.id, mf.relative_path FROM media_files mf JOIN episodes e ON e.id = mf.episode_id "
                    "WHERE e.show_id=? ORDER BY e.season_number, e.episode_number, mf.id")
-            args = (item_id,)
-        return [int(r[0]) for r in conn.execute(sql, args)]
+        return [{"file_id": int(r[0]), "relative_path": r[1]} for r in conn.execute(sql, (item_id,))]
     finally:
         conn.close()
 
 
-def _rename_title(db, kind: str, item_id: int) -> dict:
-    """every file of the title to the naming template. a file already named
-    right is left alone; one that can't be reached counts against the title."""
+def _title_file_ids(db, kind: str, item_id: int, library_id=None) -> list:
+    """the title's file ids; with ``library_id``, only the ones that sit in
+    that library, so a rename of one library never touches another's copy
+    of the same title (#2660)"""
+    rows = _title_file_rows(db, kind, item_id)
+    return [r["file_id"] for r in in_library(db, rows, library_id)]
+
+
+def in_library(db, rows: list, library_id=None) -> list:
+    """the rows ({file_id, relative_path}) whose file sits in that library;
+    every row when no library is named"""
+    if not library_id:
+        return list(rows)
+    from core.video.libraries import file_libraries
+    where = file_libraries(db, rows)
+    return [r for r in rows if where.get(int(r["file_id"])) == int(library_id)]
+
+
+def _rename_title(db, kind: str, item_id: int, library_id=None) -> dict:
+    """every file of the title to the naming template (only the ones in
+    ``library_id`` when it is given). a file already named right is left
+    alone; one that can't be reached counts against the title."""
     from core.video import file_ops
     renamed = failed = 0
-    for file_id in _title_file_ids(db, kind, item_id):
+    for file_id in _title_file_ids(db, kind, item_id, library_id):
         try:
             res = file_ops.rename_to_template(db, file_id) or {}
         except Exception:   # noqa: BLE001 - one file never stops the title

@@ -203,6 +203,10 @@ def _delete_ids_in_chunks(conn, table: str, ids) -> int:
     return removed
 
 
+
+# rows written per transaction by store_entities_bulk
+BULK_STORE_CHUNK = 25
+
 class MetadataCache:
     """Caches Spotify and iTunes API responses with structured fields + raw JSON."""
 
@@ -492,11 +496,19 @@ class MetadataCache:
             conn = db._get_connection()
             try:
                 cursor = conn.cursor()
+                # the rows are prepared and the skip checks read first, with no
+                # write open: one transaction for the whole list (each REPLACE
+                # touches 14 indexes on a large cache) held the write lock 7 s
+                rows = []
+                queued = set()
                 for entity_id, raw_data in items:
                     if not entity_id or not raw_data:
                         continue
 
                     if skip_if_exists:
+                        # written in this list already counts as existing
+                        if entity_id in queued:
+                            continue
                         cursor.execute("""
                             SELECT 1 FROM metadata_cache_entities
                             WHERE source = ? AND entity_type = ? AND entity_id = ?
@@ -507,22 +519,8 @@ class MetadataCache:
                     fields = self._extract_fields(source, entity_type, raw_data)
                     if self._is_junk_entity(fields):
                         continue
-                    raw_json = json.dumps(raw_data, default=str)
-                    cursor.execute("""
-                        INSERT OR REPLACE INTO metadata_cache_entities
-                        (source, entity_type, entity_id, name, image_url, external_urls,
-                         genres, popularity, followers,
-                         artist_name, artist_id, release_date, total_tracks, album_type, label,
-                         album_name, album_id, duration_ms, track_number, disc_number, explicit, isrc, preview_url,
-                         raw_json, updated_at, last_accessed_at, access_count)
-                        VALUES (?, ?, ?, ?, ?, ?,
-                                ?, ?, ?,
-                                ?, ?, ?, ?, ?, ?,
-                                ?, ?, ?, ?, ?, ?, ?, ?,
-                                ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                                COALESCE((SELECT access_count FROM metadata_cache_entities
-                                          WHERE source = ? AND entity_type = ? AND entity_id = ?), 0) + 1)
-                    """, (
+                    queued.add(entity_id)
+                    rows.append((
                         source, entity_type, entity_id,
                         fields.get('name', ''),
                         fields.get('image_url'),
@@ -544,10 +542,28 @@ class MetadataCache:
                         fields.get('explicit'),
                         fields.get('isrc'),
                         fields.get('preview_url'),
-                        raw_json,
+                        json.dumps(raw_data, default=str),
                         source, entity_type, entity_id,
                     ))
-                conn.commit()
+                # a cache needs no all-or-nothing list: a short transaction per
+                # chunk lets the other writers in between
+                for start in range(0, len(rows), BULK_STORE_CHUNK):
+                    cursor.executemany("""
+                        INSERT OR REPLACE INTO metadata_cache_entities
+                        (source, entity_type, entity_id, name, image_url, external_urls,
+                         genres, popularity, followers,
+                         artist_name, artist_id, release_date, total_tracks, album_type, label,
+                         album_name, album_id, duration_ms, track_number, disc_number, explicit, isrc, preview_url,
+                         raw_json, updated_at, last_accessed_at, access_count)
+                        VALUES (?, ?, ?, ?, ?, ?,
+                                ?, ?, ?,
+                                ?, ?, ?, ?, ?, ?,
+                                ?, ?, ?, ?, ?, ?, ?, ?,
+                                ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                                COALESCE((SELECT access_count FROM metadata_cache_entities
+                                          WHERE source = ? AND entity_type = ? AND entity_id = ?), 0) + 1)
+                    """, rows[start:start + BULK_STORE_CHUNK])
+                    conn.commit()
             finally:
                 conn.close()
         except Exception as e:

@@ -66,7 +66,10 @@ _AUDIO = [
     (re.compile(r"\baac\b", re.I), "aac"),
 ]
 
-_RANGE = re.compile(r"\bS(\d{1,2})\s*[-–]\s*S?(\d{1,2})\b", re.I)   # S01-S05
+# S01-S05, S01-05, and the words between: 'S01 to S05', 'S01 a S05' (french),
+# 'S01 bis S05' (german) (#2748)
+_RANGE_TO = r"(?:\s*[-–]\s*|[\s._]+(?:to|a|à|au|bis|al)[\s._]+)"
+_RANGE = re.compile(r"\bS(\d{1,2})" + _RANGE_TO + r"S?(\d{1,2})\b", re.I)
 # Season allows 3 digits — long-running dailies really do reach S277 (House Hunters).
 _SXXEXX = re.compile(r"\bS(\d{1,3})[\s.]?E(\d{1,3})\b", re.I)        # S02E03 / S277E05
 # Multi-episode file (Sonarr's S01E01E02 shapes): E01E02[E03…], E01-E02, or E01-02.
@@ -87,7 +90,24 @@ _SEASON_WORD = re.compile(
 _EPISODE_WORD = re.compile(
     r"\b(?:episodes?|épisodes?|episodio|folge|ep\.?)[\s._-]*(\d{1,3})"
     r"(?:\s*[-–]\s*(?:(?:episodes?|ep\.?)[\s._-]*)?(\d{1,3})(?![\dp]))?\b", re.I)
-_COMPLETE = re.compile(r"\b(complete|collection|all\s?seasons)\b", re.I)
+# a season range in words (#2750): 'Seasons 1-5', 'Saisons 1 à 5',
+# 'Staffeln 1-3', 'Season 1 to 3', 'Saison 1 - Saison 4'. a dash after one
+# singular season word needs a second season word, so 'Season 2 - 05' (an
+# episode) never reads as a run of seasons
+_SW1 = r"(?:season|saison|staffel|temporada|stagione)"
+_SWN = r"(?:seasons|saisons|staffeln|temporadas|stagioni)"
+_SEASON_WORD_RANGE = re.compile(
+    r"\b(?:" + _SWN + r"[\s._-]?(\d{1,2})" + _RANGE_TO + r"(?:(?:" + _SW1 + r"|s)[\s._-]?)?(\d{1,2})"
+    r"|" + _SW1 + r"[\s._-]?(\d{1,2})[\s._]+(?:to|a|à|au|bis|al)[\s._]+(?:(?:" + _SW1
+    + r"|s)[\s._-]?)?(\d{1,2})"
+    r"|" + _SW1 + r"[\s._-]?(\d{1,2})\s*[-–]\s*(?:" + _SW1 + r"|s)[\s._-]?(\d{1,2}))\b", re.I)
+# the words a release uses for "the whole thing", in the languages packs are
+# named in. matched without case, so 'iNTEGRALE' counts (#2750): english
+# COMPLETE, french INTEGRALE / L'Intégrale / Complète, spanish and italian
+# Completa, portuguese Completa / Completo, german Komplett(e), dutch Compleet
+_COMPLETE_WORDS = (r"compl[eèé]te|completa|completo|komplett(?:e)?|compleet"
+                   r"|int[eé]grale|collection|all\s?seasons|toutes[\s._-]+les[\s._-]+saisons")
+_COMPLETE = re.compile(r"(?<![a-z0-9])(" + _COMPLETE_WORDS + r")(?![a-z0-9])", re.I)
 # A full disc image: the whole Blu-ray / DVD (an .iso, or a BDMV / VIDEO_TS
 # folder), not a playable file. Nothing in the importer can take one, so a grab
 # downloads 30-90 GB that can only fail. 'COMPLETE' alone is a TV series pack
@@ -257,13 +277,12 @@ def parse_release(title: Any) -> dict:
     if ad:
         out["air_date"] = ad.group(1) + "-" + ad.group(2) + "-" + ad.group(3)
 
-    rng = _RANGE.search(t)
+    rng = _season_range(t)
     span = _SXXEXX_SPAN.search(t)
     m = _SXXEXX.search(t)
     nx = _NXNN.search(t)
     if rng:
-        out["season"] = int(rng.group(1))
-        out["season_end"] = int(rng.group(2))
+        out["season"], out["season_end"] = rng
         out["is_series_pack"] = True
     elif span:
         first, last = int(span.group(2)), int(re.findall(r"\d+", span.group(3))[-1])
@@ -303,10 +322,27 @@ def parse_release(title: Any) -> dict:
                 last = int(em.group(2))
                 if last > first:
                     out["episode_end"] = last
-        if _COMPLETE.search(t) and out["episode"] is None:
+        # the whole show: COMPLETE, INTEGRALE and the like with no season.
+        # with one season ('S02.COMPLETE', 'Saison 2 Intégrale') it is that
+        # season, whole: a season pack, the way the arr apps read it (#2750)
+        if _COMPLETE.search(t) and out["episode"] is None and out["season"] is None:
             out["is_series_pack"] = True
             out["is_season_pack"] = False
     return out
+
+
+def _season_range(t: str):
+    """(first, last) season of a multi-season pack's name, or None.
+    'S01-S05', 'S01 to S05', 'Saisons 1 à 5' (#2750)"""
+    m = _RANGE.search(t)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = _SEASON_WORD_RANGE.search(t)
+    if m:
+        nums = [int(g) for g in m.groups() if g is not None]
+        if len(nums) == 2 and nums[1] > nums[0]:
+            return nums[0], nums[1]
+    return None
 
 
 # ── Title extraction + matching (Radarr/Sonarr-parity title gate) ──────────────
@@ -321,14 +357,21 @@ _META_BOUNDARY = re.compile(
     r"\b(?:2160p|1080[pi]|720[pi]|480[pi]|576[pi]|4k|uhd"
     r"|blu-?ray|bdrip|brrip|web-?dl|web-?rip|web|hdtv|dvdrip|dvd|remux|hdcam|cam|telesync|hdts"
     r"|x264|x265|h\.?264|h\.?265|hevc|avc|av1"
-    r"|s\d{1,3}(?:e\d{1,3})?|\d{1,2}x\d{2,3}|season|(?:saison|staffel|temporada|stagione)[ ._-]?\d{1,2}"
+    r"|s\d{1,3}(?:e\d{1,3})?|\d{1,2}x\d{2,3}|seasons?"
+    r"|(?:saisons?|staffeln?|temporadas?|stagion[ei])[ ._-]?\d{1,2}"
     r"|(?:episodes?|épisodes?|episodio|folge|ep\.?)[ ._-]?\d{1,3}"
     # a complete-series pack's own words end the title too: 'Show.Complete.Series'
     # and 'Show.The.Complete.Series' are Show (#2233). bare COMPLETE only right
     # before a quality or source token, so a title with the word in it stays whole
     r"|(?:the[ ._-]+)?complete[ ._-]+(?:series|seasons?|collection|box[ ._-]?set)"
-    r"|all[ ._-]+seasons"
-    r"|complete(?=[ ._-]+(?:2160p|1080[pi]|720[pi]|480[pi]|4k|uhd|blu-?ray|web|hdtv|dvd|remux|multi)\b))\b",
+    r"|all[ ._-]+seasons|toutes[ ._-]+les[ ._-]+saisons"
+    # french INTEGRALE (any case: 'iNTEGRALE', #2750) always ends the title,
+    # 'Kaamelott Integrale (Livres I a VI + Bonus)' is Kaamelott (#2747);
+    # and the other languages' complete-series words
+    r"|(?:l['’ ._-]?)?int[eé]grale|s[eé]rie[ ._-]+compl[eèé]te|serie[ ._-]+completa"
+    r"|(?:die[ ._-]+)?komplette[ ._-]+serie|compleet"
+    r"|complete(?=[ ._-]+(?:2160p|1080[pi]|720[pi]|480[pi]|4k|uhd|blu-?ray|web|hdtv|dvd|remux|multi"
+    r"|truefrench|french|vff|vf2|vostfr|german|ita|spanish)\b))\b",
     re.I)
 _ARTICLE = re.compile(r"^(?:the|a|an)\s+")
 # Trailing words that are an edition of the SAME film, not a different title.
@@ -399,6 +442,20 @@ def strip_site_tag(name: Any) -> str:
     return stripped if stripped.strip() else t
 
 
+# a release group's tag on the front: '[ToonsHub] The Apothecary Diaries S02E06',
+# '[SubsPlease] One Piece - 1071'. anime groups put it first and the title
+# read 'toonshub the apothecary diaries' (#2823). a film named in brackets
+# ('[REC] 2007', '[REC] 2') keeps it: only cut when a title starting with a
+# letter follows
+_GROUP_TAG = re.compile(r"^\s*(?:\[[^\[\]]*\]\s*[._-]?\s*)+(?=[^\W\d_])")
+
+
+def strip_group_tag(name: Any) -> str:
+    """``name`` without a leading [Group] tag (#2823), see _GROUP_TAG"""
+    t = str(name or "")
+    return _GROUP_TAG.sub("", t, count=1)
+
+
 def extract_title(release_name: Any) -> str:
     """The title portion of a release name — everything before the release year (the
     LAST year token, so 'Blade Runner 2049 2017 1080p' keeps '2049') or before the
@@ -407,7 +464,7 @@ def extract_title(release_name: Any) -> str:
     AFTER the SxxExx, and cutting only at the year would leave numbering junk in the
     title. Returns '' when the title can't be isolated (e.g. a numeric-only title
     like '2012' with no release year)."""
-    t = strip_site_tag(str(release_name or "")).strip()
+    t = strip_group_tag(strip_site_tag(str(release_name or ""))).strip()
     if not t:
         return ""
     cut = None
@@ -475,6 +532,46 @@ def _has_non_latin_letters(raw: str) -> bool:
         except ValueError:
             return True
     return False
+
+
+# a talk show's billing words around the host's name: the scene names the
+# show by the host alone ('Jimmy.Kimmel.2026.12.15', 'Seth.Meyers.2026.12.15')
+_DAILY_PREFIXES = (
+    "the tonight show starring", "the tonight show with", "the late show with",
+    "the late late show with", "late late show with", "late night with",
+    "last week tonight with", "the daily show with", "real time with",
+    "the late show starring", "tonight with", "the show with",
+)
+_DAILY_SUFFIXES = ("live!", "live")
+
+
+def daily_short_names(want_title: Any) -> list:
+    """The short names the scene uses for a daily (talk) show (#2797):
+    'Jimmy Kimmel Live!' is 'Jimmy Kimmel', 'Late Night with Seth Meyers' is
+    'Seth Meyers', 'The Tonight Show Starring Jimmy Fallon' is 'Jimmy
+    Fallon'. Only a name of two words or more counts, so a short name is a
+    host's full name, never one first name another show shares. The titles
+    themselves are not in the list."""
+    items = [want_title] if isinstance(want_title, str) else list(want_title or [])
+    out = []
+    for raw in items:
+        text = re.sub(r"\s+", " ", str(raw or "")).strip()
+        low = text.lower()
+        short = text
+        for prefix in _DAILY_PREFIXES:
+            if low.startswith(prefix + " "):
+                short = text[len(prefix) + 1:]
+                break
+        low = short.lower()
+        for suffix in _DAILY_SUFFIXES:
+            if low.endswith(" " + suffix):
+                short = short[:-(len(suffix) + 1)]
+                break
+        short = short.strip(" :-,")
+        if len(short.split()) >= 2 and normalize_title(short) != normalize_title(text) \
+                and short not in out:
+            out.append(short)
+    return out
 
 
 def acceptable_titles(want_title: Any) -> set:

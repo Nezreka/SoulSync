@@ -279,3 +279,26 @@ def test_an_edition_specific_position_is_kept(imported_conn):
 
     assert sorted(r[0] for r in conn.execute("SELECT track_number FROM lib2_release_tracks WHERE "
                                              "release_edition_id=?", (edition,))) == [2, 2]
+
+
+def test_a_whole_sweep_commits_in_batches_and_can_stop(imported_conn):
+    """the hourly sweep over every album was one transaction: from its first
+    change to its end it held the write lock (minutes on 250k albums), and a
+    stop request waited for all of it"""
+    from core.library2.editions import sync_edition_facts
+    conn = imported_conn
+    editions = [_stale_edition(conn, positions=[(1, 1), (1, 2)], expected=2)[1] for _ in range(5)]
+    conn.commit()
+
+    commits = []
+    sync_edition_facts(conn.cursor(), commit=lambda: commits.append(1), batch=2)
+    assert len(commits) >= 2  # committed along the way, not only by the caller at the end
+
+    for edition in editions:
+        conn.execute("UPDATE lib2_release_editions SET track_count=NULL, disc_count=NULL WHERE id=?", (edition,))
+    conn.commit()
+    asked = []
+    sync_edition_facts(conn.cursor(), should_stop=lambda: asked.append(1) or True, batch=2)
+    assert asked == [1]  # stopped at the first check
+    still_stale = [e for e in editions if _edition(conn, e) == (None, None)]
+    assert still_stale  # the rest waits for the next run

@@ -331,7 +331,9 @@ def title_paths(conn: Any, kind: str, ids: Optional[Iterable[Any]] = None) -> Di
         col = "e.show_id"
         tail = " GROUP BY e.show_id"
     if wanted is None:
-        for tid, path in conn.execute(base + tail):
+        # every title: one json row, not one row a title (#2816)
+        from database.packed_rows import packed_rows
+        for tid, path in packed_rows(conn, base + tail):
             if path:
                 out[int(tid)] = path
         return out

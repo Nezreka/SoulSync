@@ -204,6 +204,8 @@ function EpisodeRow({
   const menuTarget = (): Omit<ContextMenuTarget, 'x' | 'y'> => ({
     kind: 'episode',
     id: String(episode.id),
+    // the page's own merge of the player's place and the server's: its check is right
+    watched: !!episode.watched,
     title: epIssueTitle,
     subtitle: showTitle,
     artwork: episode.has_still ? stillSet(episode.id).src : null,
@@ -687,6 +689,8 @@ function ShowPage() {
                 kind: 'show',
                 page: true,
                 id: String(id),
+                // none watched: only "mark all watched"; some or all: both
+                watched: show.watched_episodes ? null : false,
                 title: show.title,
                 artwork: show.has_poster !== false ? `/api/video/poster/show/${id}` : null,
                 download: firstOwnedEpisode ? { type: 'show', id: String(id) } : null,
@@ -813,6 +817,10 @@ function ShowPage() {
                         title: `${show.title} · ${current.season_number === 0 ? 'Specials' : `Season ${current.season_number}`}`,
                         href: `/player/tv/${id}?season=${current.season_number}`,
                         report: seasonReport(id, show.title, current.season_number),
+                        watchedItems: current.id
+                          ? { type: 'season', ids: [String(current.id)] }
+                          : null,
+                        watched: current.episodes.some((e) => e.watched) ? null : false,
                       })}
                     />
                     {(current.episode_owned ?? 0) <

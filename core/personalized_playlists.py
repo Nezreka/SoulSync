@@ -382,13 +382,15 @@ class PersonalizedPlaylistsService:
         if not ids:
             return []
         columns = self._STANDARD_DISCOVERY_COLUMNS + ('id',) + tuple(extra_columns)
+        from database.packed_rows import packed_dicts
         by_id: Dict[Any, Dict] = {}
         with self.database._get_connection() as conn:
             for i in range(0, len(ids), 900):
                 chunk = ids[i:i + 900]
-                for row in conn.execute(
-                        f"SELECT {', '.join(columns)} FROM discovery_pool "
-                        f"WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall():
+                # one json row a chunk, not a row a track (#2816)
+                for row in packed_dicts(
+                        conn, f"SELECT {', '.join(columns)} FROM discovery_pool "
+                              f"WHERE id IN ({','.join('?' * len(chunk))})", chunk):
                     by_id[row['id']] = self._build_track_dict(row, source)
         return [by_id[i] for i in ids if i in by_id]
 

@@ -97,6 +97,19 @@ def run_delete(db, ids, source) -> dict:
 
 
 # ── adopt: bring a foreign server collection under SoulSync management ───────
+# the presentation fields a sync can push; an adopted collection pushes one
+# only when it differs from what the server is known to have
+ADOPT_META_FIELDS = ("sort_order", "summary", "pinned", "collection_mode")
+
+
+def adopt_baseline(row) -> dict:
+    """The presentation values to record as the server's (from a definition)."""
+    return {"sort_order": row.get("sort_order") or "release",
+            "summary": row.get("summary") or None,
+            "pinned": bool(row.get("pinned")),
+            "collection_mode": row.get("collection_mode") or None}
+
+
 def adopt_collections(db, items, *, source=None) -> dict:
     """Convert existing server collections (Kometa's, hand-made) into SoulSync-
     managed definitions — the migration path that beats delete-and-rebuild.
@@ -154,14 +167,30 @@ def adopt_collections(db, items, *, source=None) -> dict:
         tmdb_ids = sorted({int(r["tmdb_id"]) for r in mapped if r["kind"] == media_type})
         name = (str((item or {}).get("name") or "").strip()
                 or f"Adopted collection {sid}")
+        # start from the server's own presentation (#2790 "keep Plex
+        # unchanged"): its sort and summary become ours, and are recorded as
+        # the last known server values, so a sync pushes only what the user
+        # later changes in SoulSync
+        meta = {}
+        if hasattr(source, "collection_meta"):
+            try:
+                meta = source.collection_meta(sid) or {}
+            except Exception:   # noqa: BLE001 - unknown presentation: nothing is pushed anyway
+                logger.debug("adopt: reading the presentation of %s failed", sid, exc_info=True)
+        sort_order = meta.get("sort_order") or "release"
+        summary = meta.get("summary") or None
         did = db.create_collection_definition(
             name, kind="list", media_type=media_type,
             definition={"source": "static", "tmdb_ids": tmdb_ids, "keep_server_art": True},
-            summary=None, sort_order="release", sync_mode="append",
+            summary=summary, sort_order=sort_order, sync_mode="append",
             wishlist_missing=False, enabled=True)
         if did is None:
             skipped.append({"server_id": sid, "reason": "could not create the definition"})
             continue
+        if hasattr(db, "set_collection_adopt_meta"):
+            db.set_collection_adopt_meta(did, adopt_baseline(
+                {"sort_order": sort_order, "summary": summary, "pinned": False,
+                 "collection_mode": None}))
         db.record_collection_sync(did, server_source=source.server_name, server_id=sid,
                                   members_sig="adopted", member_count=len(member_ids))
         adopted.append({"definition_id": did, "server_id": sid, "name": name,
@@ -171,4 +200,4 @@ def adopt_collections(db, items, *, source=None) -> dict:
 
 
 __all__ = ["start_delete", "run_delete", "status", "set_cleanup_progress_emitter",
-           "adopt_collections"]
+           "adopt_collections", "adopt_baseline", "ADOPT_META_FIELDS"]

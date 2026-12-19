@@ -88,15 +88,17 @@ def test_hidden_pages_follow_the_features():
 
 def test_setup_answer_hides_what_wasnt_picked():
     """setup asks what soulsync is for and then used to show everything
-    anyway. music only now means no podcasts, audiobooks or video side."""
-    assert uf.off_from_purposes(['music']) == ['podcasts', 'audiobooks', 'video']
+    anyway. music only now means no podcasts, audiobooks, video or games side."""
+    assert uf.off_from_purposes(['music']) == ['podcasts', 'audiobooks', 'video', 'games']
     # youtube channels live on the video side
     assert 'video' not in uf.off_from_purposes(['music', 'youtube'])
+    # picking games keeps the games side on
+    assert 'games' not in uf.off_from_purposes(['music', 'games'])
     # picking everything hides nothing
-    assert uf.off_from_purposes(['music', 'video', 'podcasts', 'audiobooks']) == []
+    assert uf.off_from_purposes(['music', 'video', 'podcasts', 'audiobooks', 'games']) == []
     # a video-only install drops the music extras but keeps the core
     off = uf.off_from_purposes(['video'])
-    assert 'discover' in off and 'video' not in off
+    assert 'discover' in off and 'video' not in off and 'games' in off
 
 
 class _FakeDb:
@@ -124,7 +126,7 @@ def test_save_reads_back_and_refuses_a_lost_write():
 
 def test_setup_seeds_once_and_never_overwrites_a_choice():
     db = _FakeDb()
-    assert uf.seed_from_purposes(db, 1, ['music']) == ['podcasts', 'audiobooks', 'video']
+    assert uf.seed_from_purposes(db, 1, ['music']) == ['podcasts', 'audiobooks', 'video', 'games']
     # someone turns podcasts back on by hand, then setup runs again
     uf.save_off(db, 1, ['audiobooks', 'video'])
     assert uf.seed_from_purposes(db, 1, ['music']) is None
@@ -181,7 +183,7 @@ def test_routes_save_per_profile(db):
     assert r['off'] == ['chat'] and r['preset'] == 'custom'
 
     r = cb.post('/api/profiles/me/features', json={'purposes': ['music']}).get_json()
-    assert r['off'] == ['podcasts', 'audiobooks', 'video']
+    assert r['off'] == ['podcasts', 'audiobooks', 'video', 'games']
 
 
 def test_bad_payloads_are_refused(db):
@@ -207,7 +209,7 @@ def test_finishing_setup_hides_what_wasnt_picked(db):
     pid = db.create_profile(name=f'e_{os.urandom(3).hex()}', is_admin=True)
     c = _client(pid)
     assert c.post('/api/setup/complete', json={'purposes': ['music', 'podcasts']}).get_json()['success']
-    assert uf.load_off(db, pid) == ['audiobooks', 'video']
+    assert uf.load_off(db, pid) == ['audiobooks', 'video', 'games']
 
 
 def test_only_an_admin_sees_or_sets_the_background_pause(db):
@@ -219,7 +221,8 @@ def test_only_an_admin_sees_or_sets_the_background_pause(db):
     assert r.status_code == 403
 
     body = ca.get('/api/profiles/me/features').get_json()
-    assert set(body['background']) == {'podcasts', 'audiobooks', 'video'}   # video too since #2523
+    # video too since #2523, games since #2783
+    assert set(body['background']) == {'podcasts', 'audiobooks', 'video', 'games'}
     r = ca.post('/api/profiles/me/features/background', json={'feature': 'podcasts', 'paused': True})
     assert r.get_json()['background']['podcasts']['paused'] is True
     assert ca.post('/api/profiles/me/features/background',

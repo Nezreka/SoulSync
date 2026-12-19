@@ -5068,6 +5068,7 @@ Every emit below is server → client, pushed from a background thread — none 
 | \`lastfm:import-progress\` | S→C | import state | Last.fm history import progress (per profile). |
 | \`listenbrainz:import-progress\` | S→C | import state | ListenBrainz import progress (per profile). |
 | \`rate-monitor:update\` | S→C | per-service rate limits | Admins only. API rate-monitor tick. Each gauge's entry carries its \`outage\` pause, and \`outages\` lists every service's (\`GET /api/rate-monitor/outages\`, resume one with \`POST /api/rate-monitor/outages/<service>/resume\`). The Tasks view reads \`GET /api/system/tasks\`. |
+| \`jobs:changed\` | S→C | none | A job started, changed state or finished (#2769). Sent to the admins, and to the owner of a member's job. The bell and the Activity drawer read \`GET /api/jobs\` again; the event says nothing about the job itself. |
 | \`chat:room_message\` | S→C | \`{room, messages}\` | New Soulseek chat messages (last 20 decoded). |
 | \`chat:room_protocol\` | S→C | \`{room, events}\` | Soulseek chat protocol events (last 40). |
 | \`chat:unread\` | S→C | \`{pms, users, grew}\` | PM unread count changed. |
@@ -5077,6 +5078,7 @@ Every emit below is server → client, pushed from a background thread — none 
 | \`collections:sync\` | S→C | sync job state | Video collection sync progress. |
 | \`collections:cleanup\` | S→C | cleanup state | Video collection server-cleanup progress. |
 | \`collections:artwork\` | S→C | poster-gen state | Collection artwork generation progress. |
+| \`collections:server-art\` | S→C | refresh state | Collection artwork from server refresh progress. |
 
 ## Client → server
 

@@ -58,6 +58,14 @@ def _auto_sync_all_playlists(config: Dict[str, Any], deps: AutomationDeps) -> Di
 
     owner = config.get('profile_id') or get_background_profile()
     playlists = db.get_mirrored_playlists(int(owner)) if owner else db.get_mirrored_playlists()
+    # a mirror its owner left out of automatic sync (one identify made
+    # starts out that way) waits for them to sync it or turn it on
+    left_out = [p for p in playlists if str(p.get('auto_sync', 1)) == '0']
+    playlists = [p for p in playlists if str(p.get('auto_sync', 1)) != '0']
+    if left_out:
+        deps.logger.info(
+            "sync all playlists: %d left out of automatic sync (%s)",
+            len(left_out), ', '.join(p.get('name', '?') for p in left_out[:5]))
 
     if not playlists:
         return {'status': 'error', 'reason': 'No playlists found'}

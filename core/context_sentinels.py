@@ -41,7 +41,7 @@ def is_context_sentinel(value: Any) -> bool:
 
 # ids the pipelines pass around that only they understand: the placeholders
 # above, the album and library stand-ins, and the name fallback
-_INTERNAL_IDS = CONTEXT_SENTINEL_IDS | {'library_v2', 'staging', 'wishlist_album'}
+_INTERNAL_IDS = CONTEXT_SENTINEL_IDS | {'library_v2', 'staging', 'wishlist', 'wishlist_album'}
 _INTERNAL_ID_PREFIXES = ('lib2-album:', 'lib2-artist:', 'lib2-track:', '_name_')
 # a wishlist row is keyed "<track>::<album>" so one recording can be wanted
 # from two releases (core/wishlist/identity.py)

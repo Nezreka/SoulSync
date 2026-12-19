@@ -145,6 +145,7 @@ def fake_ffmpeg(monkeypatch, tmp_path):
     monkeypatch.setattr(H, "_sessions", {})
     monkeypatch.setattr(H, "_no_copy", set())
     monkeypatch.setattr(H, "_cpu_only", set())
+    monkeypatch.setattr(H, "_cpu_decode", set())
     monkeypatch.setattr(H, "_ensure_reaper_locked", lambda: None)
     monkeypatch.setattr(H, "WAIT_SEGMENT_TIMEOUT_SEC", 2.0)
     monkeypatch.setattr(H.tempfile, "mkdtemp", lambda prefix="": str(_next_dir(tmp_path)))
@@ -212,11 +213,70 @@ def test_a_gpu_that_fails_before_the_first_segment_hands_the_cast_to_the_cpu(fak
     fake_ffmpeg["fn"] = run
     got = H.get_segment_bytes("cast:2", 0, "ffmpeg", "in.mkv", converted(), enc=hwaccel.make("nvenc"))
     assert got == b"cpu"
-    assert marked == [("nvenc", ("hevc", 10), "[h264_nvenc] OpenEncodeSessionEx failed: out of memory")]
-    assert "cast:2" in H._cpu_only
-    # the cast's next session stays on the CPU
+    # the encoder said it failed: the encoder is checked, not the decoder
+    assert marked == [("nvenc", None, "[h264_nvenc] OpenEncodeSessionEx failed: out of memory")]
+    assert "cast:2" in H._cpu_only and "cast:2" not in H._cpu_decode
+    # the cast's next session stays on the CPU, no CPU-decoded GPU retry first
     runs = fake_ffmpeg["runs"]
-    assert "libx264" in runs[1]
+    assert len(runs) == 2 and "libx264" in runs[1]
+    H.close_all()
+
+
+def _uhd_av1():
+    return T.plan("av1", "ac3", height=2160, hevc=True, codec_facts={"codec": "av1", "bit_depth": 8},
+                  copyable=(("h264",), ("aac",)))
+
+
+def test_a_refused_gpu_decode_keeps_the_gpu_encoding_at_4k_hevc(fake_ffmpeg, monkeypatch):
+    """Dec 16 2026: a GTX 1080 can't decode AV1; the cast went to the CPU at
+    1080p H.264 for the whole film. now the CPU decodes and the card still
+    makes 4K HEVC"""
+    marked = []
+    monkeypatch.setattr(hwaccel, "mark_failed", lambda ff, enc, dec, reason, tester=None: marked.append(
+        (enc.key, dec)) or "gone")
+
+    def run(cmd, out_dir):
+        if "-hwaccel" in cmd:
+            (out_dir / "ffmpeg.log").write_text("[av1 @ 0x1] Your platform doesn't support hardware "
+                                                "accelerated AV1 decoding.\n")
+            return Proc(1)
+        (out_dir / "seg_0.ts").write_bytes(b"swdec")
+        return Proc(0)
+
+    fake_ffmpeg["fn"] = run
+    p = _uhd_av1()
+    assert p.out_codec == "hevc" and p.height == 2160
+    got = H.get_segment_bytes("cast:3", 0, "ffmpeg", "in.mkv", p, enc=hwaccel.make("nvenc"))
+    assert got == b"swdec"
+    runs = fake_ffmpeg["runs"]
+    assert len(runs) == 2 and "-hwaccel" in runs[0] and "-hwaccel" not in runs[1]
+    retry = runs[1]
+    assert retry[retry.index("-c:v") + 1] == "hevc_nvenc" and "libx264" not in retry
+    assert "'min(2160,ih)'" in " ".join(retry)
+    assert marked == [("nvenc", ("av1", 8))]
+    assert "cast:3" in H._cpu_decode and "cast:3" not in H._cpu_only
+    H.close_all()
+
+
+def test_a_cpu_decoded_retry_that_fails_too_goes_to_the_cpu(fake_ffmpeg, monkeypatch):
+    marked = []
+    monkeypatch.setattr(hwaccel, "mark_failed", lambda ff, enc, dec, reason, tester=None: marked.append(
+        (enc.key, dec)) or "gone")
+
+    def run(cmd, out_dir):
+        if "hevc_nvenc" in cmd:
+            (out_dir / "ffmpeg.log").write_text("Hardware is lacking required capabilities\n")
+            return Proc(1)
+        (out_dir / "seg_0.ts").write_bytes(b"cpu")
+        return Proc(0)
+
+    fake_ffmpeg["fn"] = run
+    got = H.get_segment_bytes("cast:4", 0, "ffmpeg", "in.mkv", _uhd_av1(), enc=hwaccel.make("nvenc"))
+    assert got == b"cpu"
+    runs = fake_ffmpeg["runs"]
+    assert len(runs) == 3 and "-hwaccel" not in runs[1] and "libx264" in runs[2]
+    # the second failure had the CPU decoding: the encoder is checked
+    assert marked == [("nvenc", None)]
     H.close_all()
 
 
@@ -245,3 +305,49 @@ def test_the_cast_limit_follows_the_admin_slots(monkeypatch, tmp_path):
     with H._lock:
         H._make_room_locked()
     assert H._sessions == {} and a.proc.killed
+
+
+# a roku declares hevc and av1: a copied picture must fit a .ts segment
+
+ROKU = ({"h264", "hevc", "av1"}, {"aac", "mp3", "ac3", "eac3"})
+
+
+def test_copied_hevc_uses_the_hevc_annexb_filter():
+    p = T.plan("hevc", "aac", quality="original", height=1080, copyable=ROKU)
+    assert p.copy_video
+    cmd = H.hls_command("ffmpeg", "in.mkv", p, 0, "/tmp/s", enc=None, seek=(0.0, 0.0), end_seg=2)
+    assert cmd[cmd.index("-bsf:v") + 1] == "hevc_mp4toannexb"
+
+
+def test_copied_h264_keeps_the_h264_filter():
+    p = T.plan("h264", "aac", quality="original", height=1080, copyable=ROKU)
+    cmd = H.hls_command("ffmpeg", "in.mp4", p, 0, "/tmp/s", enc=None, seek=(0.0, 0.0), end_seg=2)
+    assert cmd[cmd.index("-bsf:v") + 1] == "h264_mp4toannexb"
+
+
+def test_av1_is_converted_for_hls_even_when_the_device_decodes_it(monkeypatch, tmp_path):
+    """a youtube download (av1 + opus) on a roku: the plan copies av1, the
+    segment can't hold it, so the session converts the picture"""
+    p = T.plan("av1", "opus", quality="original", height=1080, copyable=ROKU)
+    assert p.copy_video and not p.copy_audio
+    seen = {}
+
+    class _Proc:
+        pid = 1
+
+        def poll(self):
+            return None
+
+    def fake_popen(cmd, **kw):
+        seen["cmd"] = cmd
+        return _Proc()
+    monkeypatch.setattr(H.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(H, "copy_ok", lambda *a, **k: (0.0, 0.0))
+    monkeypatch.setattr(H.tempfile, "mkdtemp", lambda prefix="": str(tmp_path))
+    try:
+        H._start("k-av1", 0, "ffmpeg", "in.mp4", p, hwaccel.CPU, False, 0.0)
+    except Exception:  # noqa: BLE001 - only the command matters here
+        pass
+    cmd = seen["cmd"]
+    assert "copy" not in cmd[cmd.index("-c:v") + 1]
+    assert cmd[cmd.index("-c:a") + 1] == "aac"

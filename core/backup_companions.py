@@ -7,6 +7,9 @@ hold things nobody can get back from a rescan, and nothing backed them up:
                  watchlist, notes, guide channels and lineups, its page
                  layouts and settings, which libraries are hidden from whom
   audiobooks.db  the audiobook library, its wishlist, listening positions
+  games_library.db  the games library: what's owned and verified, the
+                 wishlist and watchlist, play time, favourites, save
+                 state records
 
 they are small, so they are backed up whenever the music database is (by
 hand or on the schedule), each beside itself as ``<db>.backup_<stamp>`` with
@@ -48,6 +51,17 @@ def companion_databases() -> List[Tuple[str, str]]:
             out.append(("audiobooks", books))
     except Exception:  # noqa: BLE001
         logger.debug("no audiobook database path", exc_info=True)
+    try:
+        from database.games_database import default_path as games_default
+        games = str(games_default())
+        # the audiobooks' rule: only this install's, set by its variable or
+        # beside the music database (never reach back to a working folder's)
+        music = os.environ.get("DATABASE_PATH", "database/music_library.db")
+        beside = os.path.dirname(os.path.abspath(games)) == os.path.dirname(os.path.abspath(music))
+        if os.environ.get("GAMES_DATABASE_PATH") or beside:
+            out.append(("games", games))
+    except Exception:  # noqa: BLE001
+        logger.debug("no games database path", exc_info=True)
     return [(name, path) for name, path in out if path and os.path.exists(path)]
 
 
@@ -64,16 +78,85 @@ def backup_companions(stamp: str, max_keep: int) -> List[Dict[str, Any]]:
             if short:
                 raise OSError(short)
             safe_backup(path, dest)
-            rotate_backups(path, max_keep)
+            rotate_backups(path, max_keep, verified=dest)
             results.append({"name": name, "ok": True, "file": os.path.basename(dest),
                             "size_bytes": os.path.getsize(dest)})
         except (DBIntegrityError, OSError, Exception) as e:  # noqa: BLE001 - said, never raised
             logger.error("companion backup of %s failed: %s", name, e)
             results.append({"name": name, "ok": False, "error": str(e)})
+    saves = backup_game_saves(stamp, max_keep)
+    if saves is not None:
+        results.append(saves)
     key = backup_key_file(stamp)
     if key.get("ok") or key.get("error") != "no key file":
         results.append(key)
     return results
+
+
+# ── game saves ────────────────────────────────────────────────────────────
+
+def _game_saves_folder(games_db: str) -> str:
+    """the saves folder the games side was given, else its default"""
+    import sqlite3
+    try:
+        with sqlite3.connect(f"file:{games_db}?mode=ro", uri=True) as conn:
+            row = conn.execute("SELECT value FROM game_settings WHERE key = 'saves_folder'").fetchone()
+        if row and str(row[0] or "").strip():
+            return str(row[0]).strip()
+    except sqlite3.Error:
+        logger.debug("games saves folder not read", exc_info=True)
+    from core.data_dir import games_saves_dir
+    return games_saves_dir()
+
+
+def backup_game_saves(stamp: str, max_keep: int) -> Dict[str, Any] | None:
+    """the in-game saves (SRAM: a cartridge's battery save, a memory card)
+    zipped as ``games_saves.zip.backup_<stamp>`` in the backup folder, the
+    newest ``max_keep`` kept. the scheduled Backup Game Saves copies them
+    inside the saves folder, so a lost drive took both. save states are
+    left out: they're large, and a game's own save is what people lose.
+    None when the games side has no saves; never raises."""
+    import re
+    import zipfile
+    from core.db_integrity import new_backup_path, room_for
+    games = dict(companion_databases()).get("games")
+    if not games:
+        return None
+    sram = os.path.join(_game_saves_folder(games), "sram")
+    files = [os.path.join(root, n) for root, _dirs, names in os.walk(sram) for n in names]
+    if not files:
+        return None
+    base = "games_saves.zip"
+    part = None
+    try:
+        # the picked backup folder (a gone one is said), else beside the games db
+        dest = new_backup_path(os.path.join(os.path.dirname(games), base), stamp)
+        folder = os.path.dirname(dest) or "."
+        short = room_for(dest, sum(os.path.getsize(f) for f in files))
+        if short:
+            raise OSError(short)
+        part = dest + ".part"
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in files:
+                z.write(f, os.path.relpath(f, os.path.dirname(sram)))
+        with zipfile.ZipFile(part) as z:
+            bad = z.testzip()
+        if bad:
+            raise OSError(f"the saves backup didn't read back ({bad})")
+        os.replace(part, dest)
+        copies = sorted(n for n in os.listdir(folder) if re.match(re.escape(base) + r"\.backup_\d{8}_\d{6}$", n))
+        for old in copies[:-max(1, max_keep)]:
+            os.remove(os.path.join(folder, old))
+        return {"name": "game_saves", "ok": True, "file": os.path.basename(dest),
+                "size_bytes": os.path.getsize(dest)}
+    except (OSError, zipfile.BadZipFile) as e:
+        logger.error("game saves backup failed: %s", e)
+        if part and os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        return {"name": "game_saves", "ok": False, "error": str(e)}
 
 
 # ── the key file ──────────────────────────────────────────────────────────
@@ -115,11 +198,12 @@ def backup_key_file(stamp: str, max_keep: int = KEY_KEEP) -> Dict[str, Any]:
 
 # ── listing and restoring a companion ─────────────────────────────────────
 
-LABELS = {"player": "Player", "audiobooks": "Audiobooks"}
+LABELS = {"player": "Player", "audiobooks": "Audiobooks", "games": "Games"}
 ABOUT = {
     "player": "What each profile watched and where it stopped, watchlists, notes, guide lineups, "
               "page layouts and player settings.",
     "audiobooks": "The audiobook library, its wishlist and listening positions.",
+    "games": "The games library, its wishlist and watchlist, play time, favourites and save state records.",
 }
 PRE_RESTORE_KEEP = 3
 

@@ -9,7 +9,7 @@
  * They hit different endpoints and their confirm copy differs accordingly.
  */
 
-import { openWishlistInspector } from '@/features/downloads/inspector-modal';
+import { openWrongSongSearch } from '@/routes/library/-ui/interactive-search-host';
 
 import type { AdlDeletedEntry, AdlDownload, AdlQuarantineEntry } from './-adl.types';
 
@@ -36,6 +36,11 @@ import { type QuarantineKind, verificationHistoryId } from './-adl.helpers';
 import { ADL_DONE_STATUSES, ADL_REVIEW_STATUSES } from './-adl.types';
 
 const toast = (message: string, type: string) => window.showToast?.(message, type);
+
+/** Surface the server's error message (extracted by readJson on HTTP 4xx/5xx) instead of a generic label. */
+function errMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
+}
 
 /**
  * Play a file through the real media player.
@@ -69,12 +74,17 @@ async function playThroughPlayer(
 async function compareThroughPlayer(
   request: () => Promise<{ success?: boolean; error?: string; result?: unknown }>,
   setBusy?: (busy: boolean) => void,
+  playContext?: { type: 'quarantine' | 'review' },
 ): Promise<void> {
   setBusy?.(true);
   try {
     const data = await request();
     if (data.success && data.result && typeof window.startStream === 'function') {
-      await window.startStream(data.result);
+      const payload =
+        playContext && typeof data.result === 'object'
+          ? { ...(data.result as Record<string, unknown>), play_context: playContext }
+          : data.result;
+      await window.startStream(payload);
     } else {
       toast(data.error || 'No stream candidate found for comparison', 'error');
     }
@@ -101,7 +111,12 @@ async function openAudit(
 
 // ── Unverified (imported, needs confirming) ───────────────────────────────
 
-export function unverifiedPlay(dl: AdlDownload | undefined, historyId: string): Promise<void> {
+export function unverifiedPlay(
+  dl: AdlDownload | undefined,
+  historyId: string,
+  options?: { review?: boolean },
+): Promise<void> {
+  const isReview = options?.review !== false;
   return playThroughPlayer(
     {
       title: dl?.title || 'Review track',
@@ -110,6 +125,9 @@ export function unverifiedPlay(dl: AdlDownload | undefined, historyId: string): 
       // Marks it as a local file so the player shows library chrome.
       is_library: true,
       image_url: dl?.artwork || null,
+      // Verification playback checks whether the downloaded file is the right
+      // song and must not be recorded in listening stats or scrobbles.
+      ...(isReview ? { play_context: { type: 'review' } } : {}),
     },
     () => verificationPlay(historyId),
   );
@@ -117,7 +135,9 @@ export function unverifiedPlay(dl: AdlDownload | undefined, historyId: string): 
 
 export function unverifiedCompare(historyId: string, setBusy?: (busy: boolean) => void) {
   toast('Searching stream for comparison…', 'info');
-  return compareThroughPlayer(() => verificationCompareStream(historyId), setBusy);
+  return compareThroughPlayer(() => verificationCompareStream(historyId), setBusy, {
+    type: 'review',
+  });
 }
 
 export function unverifiedAudit(historyId: string) {
@@ -131,8 +151,8 @@ export async function unverifiedApprove(historyId: string, onDone: () => void): 
       toast('Marked as human-verified 🛡✔', 'success');
       onDone();
     } else toast(data.error || 'Approve failed', 'error');
-  } catch {
-    toast('Approve failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Approve failed'), 'error');
   }
 }
 
@@ -152,8 +172,8 @@ export async function unverifiedDelete(historyId: string, onDone: () => void): P
       toast('File deleted', 'success');
       onDone();
     } else toast(data.error || 'Delete failed', 'error');
-  } catch {
-    toast('Delete failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Delete failed'), 'error');
   }
 }
 
@@ -184,7 +204,7 @@ export async function unverifiedWrongSong(
     }
     toast('File deleted. Pick the right one, or close and the wishlist keeps looking.', 'success');
     onDone();
-    openWishlistInspector(data.wishlist_track);
+    openWrongSongSearch(data.wishlist_track);
   } catch (error) {
     toast((error as Error).message || 'Could not reject the file', 'error');
   }
@@ -274,8 +294,8 @@ export async function cleanOrphans(onDone: () => void): Promise<void> {
       );
       onDone();
     } else toast(data.error || 'Clean-up failed', 'error');
-  } catch {
-    toast('Clean-up failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Clean-up failed'), 'error');
   }
 }
 
@@ -289,6 +309,8 @@ export function quarantinePlayEntry(entry: AdlQuarantineEntry): Promise<void> {
       artist: entry.expected_artist || '',
       album: '',
       is_library: true,
+      // Quarantine preview checks the file — never record in stats or scrobbles.
+      play_context: { type: 'quarantine' },
     },
     () => quarantinePlay(entry.id),
   );
@@ -296,7 +318,9 @@ export function quarantinePlayEntry(entry: AdlQuarantineEntry): Promise<void> {
 
 export function quarantineCompare(entry: AdlQuarantineEntry, setBusy?: (busy: boolean) => void) {
   toast(`Searching stream for "${entry.expected_track || ''}"…`, 'info');
-  return compareThroughPlayer(() => quarantineCompareStream(entry.id), setBusy);
+  return compareThroughPlayer(() => quarantineCompareStream(entry.id), setBusy, {
+    type: 'quarantine',
+  });
 }
 
 export function quarantineAudit(entry: AdlQuarantineEntry) {
@@ -319,8 +343,8 @@ export async function quarantineApproveEntry(
       toast(`Approved — re-importing, will be marked human-verified 🛡✔${extra}`, 'success');
       onDone();
     } else toast(data.error || 'Approve failed', 'error');
-  } catch {
-    toast('Approve failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Approve failed'), 'error');
   }
 }
 
@@ -335,8 +359,8 @@ export async function quarantineRecoverEntry(
       toast('Moved to Staging — finish via the Import page', 'success');
       onDone();
     } else toast(data.error || 'Recover failed', 'error');
-  } catch {
-    toast('Recover failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Recover failed'), 'error');
   }
 }
 
@@ -358,8 +382,8 @@ export async function quarantineDeleteEntry(
       toast('Quarantined file deleted', 'success');
       onDone();
     } else toast(data.error || 'Delete failed', 'error');
-  } catch {
-    toast('Delete failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Delete failed'), 'error');
   }
 }
 
@@ -403,8 +427,8 @@ export async function quarantineDeleteGroup(
       }
       onDone();
     } else toast(data.error || 'Delete failed', 'error');
-  } catch {
-    toast('Delete failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Delete failed'), 'error');
   }
 }
 
@@ -469,8 +493,8 @@ export async function clearAllQuarantine(
     const data = await quarantineClear();
     if (data.success) toast('Quarantine cleared', 'success');
     else toast(data.error || 'Clear failed', 'error');
-  } catch {
-    toast('Clear failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Clear failed'), 'error');
   }
   onDone();
 }
@@ -507,8 +531,8 @@ export async function deleteQuarantineKind(
       const gone = data.deleted ?? n;
       toast(`Deleted ${gone} quarantined file${gone === 1 ? '' : 's'}`, 'success');
     } else toast(data.error || 'Delete failed', 'error');
-  } catch {
-    toast('Delete failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Delete failed'), 'error');
   }
   onDone();
 }
@@ -535,8 +559,8 @@ function reportDeletedResult(
 export async function restoreDeletedEntry(entry: AdlDeletedEntry, onDone: () => void) {
   try {
     reportDeletedResult(await restoreDeletedFiles([entry.id]), 'Restored');
-  } catch {
-    toast('Restore failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Restore failed'), 'error');
   }
   onDone();
 }
@@ -555,8 +579,8 @@ export async function purgeDeletedEntry(entry: AdlDeletedEntry, onDone: () => vo
   }
   try {
     reportDeletedResult(await purgeDeletedFiles([entry.id]), 'Deleted');
-  } catch {
-    toast('Delete failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Delete failed'), 'error');
   }
   onDone();
 }
@@ -572,8 +596,8 @@ export async function restoreAllDeleted(entries: AdlDeletedEntry[], onDone: () =
   if (!confirmed) return;
   try {
     reportDeletedResult(await restoreDeletedFiles(entries.map((e) => e.id)), 'Restored');
-  } catch {
-    toast('Restore failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Restore failed'), 'error');
   }
   onDone();
 }
@@ -590,8 +614,8 @@ export async function emptyDeletedBin(count: number, onDone: () => void) {
   if (!confirmed) return;
   try {
     reportDeletedResult(await purgeDeletedFiles(null, true), 'Deleted');
-  } catch {
-    toast('Empty bin failed', 'error');
+  } catch (error) {
+    toast(errMessage(error, 'Empty bin failed'), 'error');
   }
   onDone();
 }

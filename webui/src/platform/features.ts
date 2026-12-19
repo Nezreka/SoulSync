@@ -59,6 +59,19 @@ export function useHiddenPages(): string[] {
   return key ? key.split(' ') : [];
 }
 
+/** the sides (video, audiobooks, podcasts, games) off for the whole server
+ *  (#2783), space separated; none without a shell */
+function sidesOffKey(): string {
+  // the live answer once loaded, else what the page was served with
+  const live = window.SoulSyncFeatures?.get().payload?.sides_off;
+  return (live ?? window.SOULSYNC_SIDES_OFF ?? []).join(' ');
+}
+
+export function useSidesOff(): string[] {
+  const key = useSyncExternalStore(subscribe, sidesOffKey, () => '');
+  return key ? key.split(' ') : [];
+}
+
 /** an admin locked what this profile shows (#2164): every way into the
  *  picker goes, there's nothing for them to change */
 export function isFeaturesLocked(): boolean {
@@ -71,4 +84,19 @@ export function useFeaturesLocked(): boolean {
 
 export function openFeaturePicker(): void {
   window.openFeaturePicker?.();
+}
+
+export type SideId = 'video' | 'audiobooks' | 'podcasts' | 'games';
+
+export const SIDE_LABELS: Record<SideId, string> = {
+  video: 'Movies & TV',
+  audiobooks: 'Audiobooks',
+  podcasts: 'Podcasts',
+  games: 'Games',
+};
+
+/** true while this side is off for the whole server (#2783) */
+export function useSideOff(side: SideId | null | undefined): boolean {
+  const off = useSidesOff();
+  return !!side && off.includes(side);
 }

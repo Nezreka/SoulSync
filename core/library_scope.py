@@ -142,15 +142,26 @@ def library_scope_for_profile(profile_id: Optional[int]) -> Scope:
         return 'shared'          # profile 1 is always on the shared library
     if SCOPE_PARKED:
         return 'shared'
-    if not own_library_supported():
-        return 'shared'
     pid = int(profile_id)
+    # a personal view of the shared pool (#2652): equal to 'shared', and the
+    # ownership predicate also keeps to the profile's own tracks
+    from core.library.personal_library import PersonalScope, is_personal
+    try:
+        personal = is_personal(pid)
+    except Exception:  # noqa: BLE001 - unreadable setting: the shared library
+        personal = False
+    if personal:
+        # the set is rebuilt in the background when it has gone stale
+        from core.library.personal_library import rebuild_soon
+        rebuild_soon(pid)
+    if not own_library_supported():
+        return PersonalScope(pid) if personal else 'shared'
     now = time.monotonic()
     with _mode_cache_lock:
         hit = _mode_cache.get(pid)
         if hit and now - hit[0] < _MODE_CACHE_TTL_S:
             return hit[1]
-    scope: Scope = 'shared'
+    scope: Scope = PersonalScope(pid) if personal else 'shared'
     try:
         from database.music_database import get_database
         if get_database().get_profile_library(pid).get('mode') == 'own':

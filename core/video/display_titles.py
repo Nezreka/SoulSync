@@ -85,8 +85,10 @@ def name_map(conn, kind: str, mode: Optional[str] = None) -> Dict[int, str]:
         return {}
     out: Dict[int, str] = {}
     try:
-        rows = conn.execute("SELECT tmdb_id, original, regional FROM video_title_names WHERE kind = ?",
-                            (kind,)).fetchall()
+        # one json row: the catalog reads this for every title (#2816)
+        from database.packed_rows import packed_rows
+        rows = packed_rows(conn, "SELECT tmdb_id, original, regional FROM video_title_names WHERE kind = ?",
+                           (kind,))
     except Exception:   # noqa: BLE001 - before the table exists
         return {}
     for r in rows:
@@ -239,6 +241,17 @@ def _forget_stale_names(conn) -> None:
         logger.info("display titles: names kept the old way go, they're asked for again")
     except Exception:   # noqa: BLE001 - old names are better than none
         logger.debug("stale display title names not cleared", exc_info=True)
+
+
+def backfill_for_naming(rows: Iterable[Dict[str, Any]]) -> bool:
+    """start a backfill when a film the naming checks read has no names kept:
+    they accept a file named by its tmdb title (#2826), whatever title the
+    library shows. True when one started"""
+    for r in rows or ():
+        if (r.get("scope") in (None, "movie") and r.get("tmdb_id")
+                and r.get("title_original") is None and r.get("title_regional") is None):
+            return maybe_backfill()
+    return False
 
 
 def maybe_backfill(force: bool = False) -> bool:

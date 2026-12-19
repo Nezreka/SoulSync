@@ -28,6 +28,9 @@ function bookStore(books: string[]) {
   return store;
 }
 
+/** what /api/games/setup answers; null: games not set up */
+let gamesSetup: unknown = null;
+
 async function run(musicMode: string, books: string[], videoChain: string[] = []) {
   probed = [];
   vi.stubGlobal(
@@ -36,6 +39,8 @@ async function run(musicMode: string, books: string[], videoChain: string[] = []
       let data: unknown = { success: true, available: true, authenticated: true, reachable: true };
       if (url === '/api/video/downloads/config') {
         data = { download_mode: 'hybrid', hybrid_order: videoChain };
+      } else if (url === '/api/games/setup') {
+        data = gamesSetup ?? { ready: false, acquisition: {} };
       } else if (url === '/api/test-connection') {
         probed.push((JSON.parse(init!.body as string) as { service: string }).service);
       } else {
@@ -78,4 +83,20 @@ it('probes the video chain too, so a usenet-only video setup gets a dot (#2026)'
   expect(status.usenet).toBe('ok');
   expect(status.prowlarr).toBe('ok');
   expect(status.extto).toBeUndefined();
+});
+
+it('tests the games chain only once games is set up', async () => {
+  // not set up: its default chain (torrent, usenet, soulseek) is not probed
+  const idle = await run('hybrid', ['soulseek']);
+  expect(probed).not.toContain('usenet_client');
+  expect(idle.usenet).toBeUndefined();
+  gamesSetup = { ready: true, acquisition: { acquisition_sources: ['usenet'] } };
+  try {
+    const status = await run('hybrid', ['soulseek']);
+    expect(probed).toContain('usenet_client');
+    expect(status.usenet).toBe('ok');
+    expect(probed).not.toContain('torrent_client');
+  } finally {
+    gamesSetup = null;
+  }
 });

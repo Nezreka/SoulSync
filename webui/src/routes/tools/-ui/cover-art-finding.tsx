@@ -191,6 +191,36 @@ function stateFromDetails(details: Details): CoverFindingState {
   };
 }
 
+/**
+ * #2760: a "Missing artist photo" finding shows the photo it would apply,
+ * next to what the artist has now, so a wrong match is plain before Use for
+ * artist (it fell to the generic view, which drew neither).
+ */
+export function ArtistPhotoFinding({ finding }: { finding: RepairFinding }) {
+  const details = (finding.details ?? {}) as Record<string, unknown>;
+  const name = text(details.artist_name) || 'this artist';
+  const source = text(details.artist_artwork_source);
+  const found = text(details.found_artist_url) || null;
+  const now = text(details.artist_thumb_url) || finding.artist_thumb_url || null;
+  return (
+    <div className={styles.panel}>
+      <div className={styles.tiles}>
+        <CoverTile label="Now" url={now} note={`${name} now`} empty="No photo" round />
+        <CoverTile
+          label={source ? `Found on ${source}` : 'Found photo'}
+          url={found}
+          note={`Suggested photo of ${name}`}
+          empty="The found photo no longer loads"
+          round
+        />
+      </div>
+      <p className={styles.planQuiet}>
+        Nothing changes until you press Use for artist. Check it&apos;s {name} first.
+      </p>
+    </div>
+  );
+}
+
 export function CoverArtFinding({
   finding,
   onApplyCoverArt,

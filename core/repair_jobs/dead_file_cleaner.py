@@ -46,46 +46,92 @@ def _file_unreachable_finding(context, *, missing: int, checked: int, sample) ->
     )
 
 
-def file_dead_findings(create_finding, subjects, check_stop=None):
+def _where(subject, *, db=None, config_manager=None, conn=None) -> dict:
+    """where SoulSync looked for the file, and where the song is when another
+    copy of it is on disk (core/library2/dead_file_twins): the finding says
+    so, and its fix is "use the file that's there"."""
+    from core.library2.dead_file_twins import find_live_twin, where_looked
+    out = {"looked_at": where_looked(subject.get("path"), config_manager)}
+    if conn is None or subject.get("file_id") is None:
+        return out
+    try:
+        twin = find_live_twin(conn, int(subject["file_id"]))
+    except Exception as exc:  # noqa: BLE001 - the finding stands without it
+        logger.debug("dead file twin lookup failed for %s: %s", subject.get("file_id"), exc)
+        twin = None
+    if twin:
+        out["live_twin"] = {"kind": twin["kind"], "path": twin["live_path"],
+                            "track_id": twin["track_id"], "file_id": twin["file_id"]}
+    return out
+
+
+def file_dead_findings(create_finding, subjects, check_stop=None, *, db=None,
+                       config_manager=None):
     """A Dead Files finding for each confirmed-missing file. Returns
-    ``(created, already_listed)``."""
+    ``(created, already_listed)``.
+
+    With ``db`` each finding also says where SoulSync looked and, when the
+    same song is on disk under another record, where it is."""
+    from contextlib import closing, nullcontext
     from core.library2.maintenance_subjects import subject_details
 
     created = skipped = 0
-    for subject in subjects:
-        if check_stop and check_stop():
-            break
-        details = {
-            "track_id": subject["track_id"],
-            "artist_id": subject.get("artist_id"),
-            "title": subject.get("title"),
-            "artist": subject.get("artist_name"),
-            "album": subject.get("album_title"),
-            "original_path": subject.get("path"),
-            "album_thumb_url": subject.get("album_image"),
-            "artist_thumb_url": subject.get("artist_image"),
-        }
-        details.update(subject_details(subject))
-        inserted = create_finding(
-            job_id="dead_file_cleaner",
-            finding_type="dead_file",
-            severity="warning",
-            entity_type="track",
-            entity_id=f"lib2:{subject['track_id']}",
-            file_path=subject.get("path"),
-            title=f"Missing file: {subject.get('title') or 'Unknown'}",
-            description=(
-                f'"{subject.get("title") or "Unknown"}" by '
-                f'{subject.get("artist_name") or "Unknown"} was missing '
-                "during two healthy storage scans."
-            ),
-            details=details,
-        )
-        if inserted:
-            created += 1
-        else:
-            skipped += 1
+    # the where-it-looked detail is extra: a db that can't open a connection
+    # (a stand-in) still gets its findings, just without it
+    connect = getattr(db, "_get_connection", None)
+    with (closing(connect()) if callable(connect) else nullcontext()) as conn:
+        for subject in subjects:
+            if check_stop and check_stop():
+                break
+            created_now = _dead_finding(create_finding, subject, subject_details,
+                                        _where(subject, db=db, config_manager=config_manager,
+                                               conn=conn))
+            if created_now:
+                created += 1
+            else:
+                skipped += 1
     return created, skipped
+
+
+def _dead_finding(create_finding, subject, subject_details, where) -> bool:
+    """one Dead Files finding: what is missing, where SoulSync looked, and
+    where the song is when it is on disk under another record"""
+    details = {
+        "track_id": subject["track_id"],
+        "artist_id": subject.get("artist_id"),
+        "title": subject.get("title"),
+        "artist": subject.get("artist_name"),
+        "album": subject.get("album_title"),
+        "original_path": subject.get("path"),
+        "album_thumb_url": subject.get("album_image"),
+        "artist_thumb_url": subject.get("artist_image"),
+    }
+    details.update(subject_details(subject))
+    details.update(where)
+    twin = where.get("live_twin")
+    description = (
+        f'"{subject.get("title") or "Unknown"}" by '
+        f'{subject.get("artist_name") or "Unknown"} was missing '
+        "during two healthy storage scans."
+    )
+    if twin:
+        description += (
+            " The same song is on disk at " + str(twin["path"]) + ": "
+            + ("the track already has that file, this is an old record of it."
+               if twin["kind"] == "same_track" else
+               "a second record of it was made when it turned up there.")
+            + " Use the file that's there to make them one.")
+    return bool(create_finding(
+        job_id="dead_file_cleaner",
+        finding_type="dead_file",
+        severity="warning",
+        entity_type="track",
+        entity_id=f"lib2:{subject['track_id']}",
+        file_path=subject.get("path"),
+        title=f"Missing file: {subject.get('title') or 'Unknown'}",
+        description=description,
+        details=details,
+    ))
 
 
 def confirm_unreachable_gone(db, config_manager, create_finding) -> dict:
@@ -118,7 +164,7 @@ def confirm_unreachable_gone(db, config_manager, create_finding) -> dict:
     wanted = set(file_ids)
     dead = [s for s in active_file_subjects(db, config_manager, include_missing=True)
             if s.get("file_state") == "missing_confirmed" and int(s["file_id"]) in wanted]
-    file_dead_findings(create_finding, dead)
+    file_dead_findings(create_finding, dead, db=db, config_manager=config_manager)
     noun = "file" if confirmed == 1 else "files"
     message = (f"{confirmed} {noun} marked missing. They are under Dead Files, "
                f"to download again or remove.")
@@ -341,7 +387,8 @@ class DeadFileCleanerJob(RepairJob):
             context.update_progress(total, total)
         if context.create_finding:
             created, skipped = file_dead_findings(
-                context.create_finding, confirmed, check_stop=context.check_stop)
+                context.create_finding, confirmed, check_stop=context.check_stop,
+                db=context.db, config_manager=context.config_manager)
             result.findings_created += created
             result.findings_skipped_dedup += skipped
         return result

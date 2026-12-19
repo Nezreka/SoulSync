@@ -116,8 +116,8 @@ describe('the shell and the video side (index.html)', () => {
     expect(doc.querySelector(`[data-tour="${id}"]`), id).not.toBeNull();
   });
 
-  it('marks both sidebars, and both title pages’ buttons', () => {
-    expect(doc.querySelectorAll('[data-tour="shell.nav"]')).toHaveLength(2);
+  it('marks every sidebar (music, video, games), and both title pages’ buttons', () => {
+    expect(doc.querySelectorAll('[data-tour="shell.nav"]')).toHaveLength(3);
     expect(doc.querySelector('.video-nav[data-tour="shell.nav"]')).not.toBeNull();
     const actions = doc.querySelectorAll('[data-tour="video.title-actions"]');
     expect(

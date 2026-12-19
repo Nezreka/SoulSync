@@ -164,7 +164,7 @@ Automations can be organized into named **groups** (e.g. "Nightly Operations", "
 
 | Action | What it does |
 |--------|--------------|
-| **Process Wishlist** | Retry downloads — all, albums only, or singles only |
+| **Process Wishlist** | Retry downloads — all (alternating albums and singles), albums only or singles only on every run, and which release types to retry |
 | **Clean Up Wishlist** | Remove duplicate or already-owned tracks from the wishlist |
 | **Search & Download** | Search for a query and download the result |
 | **Seeding Sweep** | Release music torrents once seed goals are met |

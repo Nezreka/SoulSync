@@ -8,3 +8,50 @@ import pytest
 def _no_live_conversions(monkeypatch):
     from core.player import transcode as T
     monkeypatch.setattr(T, "_live", set())
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_declarations(monkeypatch):
+    """a paired device's declaration is kept between requests
+    (api.player_stream._DECLARED): never between tests"""
+    from api import player_stream as PS
+    monkeypatch.setattr(PS, "_DECLARED", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_channel_facts():
+    """what live channels send is kept per channel (core.player.live.relay):
+    never between tests"""
+    from core.player.live import relay
+    relay.forget_facts()
+    yield
+    relay.forget_facts()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_hevc_probe(monkeypatch):
+    """whether this machine's GPU makes HEVC is never asked in a test (a dev
+    box with an NVIDIA card would turn the H.264 conversions tests expect
+    into HEVC ones), and no 4K pace is remembered between tests or saved.
+    tests about HEVC say so themselves"""
+    from api import player_stream as PS
+    from core.player import pace
+    monkeypatch.setattr(PS, "_hevc_encoder", lambda: (False, False, None))
+    monkeypatch.setattr(pace, "_memory", {})
+    monkeypatch.setattr(pace, "_save", lambda data: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_kept_gpu_decode_failures(monkeypatch):
+    """a GPU decode that failed is kept in the config across restarts
+    (hwaccel.DECODE_CONFIG_KEY): in a test it's kept in a list, read fresh,
+    and the card is never asked its name (nvidia-smi on a dev box)"""
+    from core.player import hwaccel
+    kept: list = []
+    monkeypatch.setattr(hwaccel, "_store_load", lambda: [dict(e) for e in kept])
+    monkeypatch.setattr(hwaccel, "_store_save", lambda entries: kept.__setitem__(slice(None), entries))
+    monkeypatch.setattr(hwaccel, "gpu_id", lambda key, device="": "test-gpu")
+    monkeypatch.setattr(hwaccel, "_decode_loaded", False)
+    monkeypatch.setattr(hwaccel, "_decode_broken", {})
+    monkeypatch.setattr(hwaccel, "_gpu_ids", {})
+    return kept

@@ -70,11 +70,16 @@ export interface Verdict {
 /** what the server says about how to play an item (GET /api/player/playable/...) */
 /** what the server converts for this browser (core/player/transcode.py) */
 export interface TranscodeInfo {
-  video: 'copy' | 'h264';
+  /** hevc for a screen that plays it (up to 4K, HDR kept), else h264 */
+  video: 'copy' | 'h264' | 'hevc';
   audio: 'copy' | 'aac';
   reasons: string[];
   quality?: string;
   tonemap?: boolean;
+  /** the converted picture keeps its HDR (10-bit HEVC) */
+  hdr?: boolean;
+  /** the picture's height as it comes out */
+  height?: number | null;
   /** the encoder doing the video ('NVIDIA GPU', 'CPU'); null when the video is copied */
   encoder?: string | null;
 }
@@ -90,6 +95,21 @@ export interface ConvertedInfo {
   to: string;
   /** converted already (a later play): it starts at once */
   ready: boolean;
+}
+
+/**
+ * the badges the player shows with its controls (core/player/quality_badges.py):
+ * what the file is and how it plays. a fact the server doesn't know is left out
+ */
+export interface QualityBadges {
+  /** '4K', '1080p', '720p', 'SD' */
+  resolution?: string;
+  /** 'Dolby Vision', 'HDR10+', 'HDR10', 'HLG', 'HDR' */
+  hdr?: string;
+  audio?: { codec?: string; channels?: string; atmos?: boolean };
+  delivery: 'direct' | 'converted';
+  /** what the viewer gets of what changed: '1080p · SDR', 'AAC stereo' */
+  converted_to?: string;
 }
 
 export type Quality = 'auto' | 'original' | '1080p' | '720p' | '480p';
@@ -122,6 +142,8 @@ export interface Playable {
   converted?: ConvertedInfo | null;
   /** audio quality facts for the quality chip and stats for nerds */
   audio?: AudioInfo | null;
+  /** a video's quality badges (resolution, hdr, sound, direct or converted) */
+  quality?: QualityBadges | null;
   /** where the bytes come from: 'disk', or the media server ('plex', 'jellyfin', 'navidrome') */
   via?: string;
   /** how long the server took to find the file (a sleeping drive shows here) */
@@ -322,6 +344,8 @@ export interface SourceInfo {
   converted?: ConvertedInfo | null;
   /** audio quality metadata for music tracks */
   audio?: AudioInfo | null;
+  /** a video's quality badges, as the server sent them */
+  quality?: QualityBadges | null;
 }
 
 export interface FileFacts {
@@ -1236,6 +1260,7 @@ export class PlayerEngine {
         mime: playable.mime ?? null,
         converted: playable.converted ?? null,
         audio: playable.audio ?? null,
+        quality: playable.quality ?? null,
       },
       transcode: playable.transcode ?? null,
     });

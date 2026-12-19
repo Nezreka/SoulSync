@@ -3131,6 +3131,7 @@ export interface SourceSearchResult {
   matched_track_title?: string | null;
   track_count?: number | null;
   free_upload_slots?: number | null;
+  upload_speed?: number | null;
   queue_length?: number | null;
   quality_score?: number | null;
   // Album-result fields (when result_type === 'album'):
@@ -3150,6 +3151,10 @@ export interface SourceSearchResult {
   } | null;
   /** The download pipeline's verdict on this hit, for a library-entity search. */
   decision?: CandidateDecision;
+  /** The exact track a pasted Tidal/Qobuz/Deezer link names (#932, #2751). */
+  linked?: boolean;
+  /** Found by a failed download's own automatic search (its cached candidates). */
+  cached?: boolean;
 }
 
 /** Rank a search result's quality for sorting/picking (lossless hi-res >
@@ -3198,6 +3203,8 @@ export interface SourceSearchTarget {
   title?: string | null;
   album?: string | null;
   artists: string[];
+  /** The song's length, when known: each hit's Length is read against it. */
+  duration_ms?: number | null;
 }
 
 export interface SourceSearchResponse {
@@ -3206,27 +3213,67 @@ export interface SourceSearchResponse {
    *  without one, the queries an automatic download would ask. */
   queries: string[];
   target?: SourceSearchTarget;
+  /** Effective quality profile resolved server-side for task/wishlist searches. */
+  quality_profile_id?: number | null;
+  /** Why the song needs a hand: a failed download's error (#2751). */
+  note?: string;
+  /** The row's own title and artist (every credited artist joined): where
+   *  Edit search starts, so a retype is only what someone changed. */
+  edit?: TypedSearch;
+  /** The server searched a pasted link (its source, its exact track first). */
+  linked_query?: boolean;
 }
 
-/** Search one source. With no query a library entity is searched for by the
- *  server itself (its track and its release), and every hit carries the
- *  download pipeline's verdict. */
+/** An approved request held for an approver to pick its file (#2199). */
+export interface RequestPickRef {
+  profileId: number;
+  trackId: string;
+}
+
+/** The title/artist typed over a song's own, or a pasted link in `name`. */
+export interface TypedSearch {
+  name: string;
+  artist: string;
+}
+
+export interface SearchScopeRef {
+  downloadTaskId?: string;
+  wishlistTrackId?: string;
+  requestPick?: RequestPickRef;
+  typed?: TypedSearch;
+}
+
+/** Search one source. With no query a library entity, failed download task, or
+ *  wishlist track is searched for by the server itself, and every hit carries
+ *  the download pipeline's verdict. */
 export async function searchSources(
   query: string | undefined,
   source?: string,
   entity?: Lib2EntityRef,
+  scope?: SearchScopeRef,
 ): Promise<SourceSearchResponse> {
   const payload = await readJson<{
     results?: SourceSearchResult[];
     queries?: string[];
     target?: SourceSearchTarget;
+    quality_profile_id?: number | null;
+    note?: string;
+    edit?: TypedSearch;
+    linked_query?: boolean;
     error?: string;
   }>(
-    apiClient.post('search', {
+    // a held request is searched as its requester, behind its own route
+    apiClient.post(scope?.requestPick ? 'requests/music/pick/search' : 'search', {
       json: {
         ...(query ? { query } : {}),
         ...(source ? { source } : {}),
         ...lib2EntityFields(entity),
+        ...(scope?.downloadTaskId ? { download_task_id: scope.downloadTaskId } : {}),
+        ...(scope?.wishlistTrackId ? { wishlist_track_id: scope.wishlistTrackId } : {}),
+        ...(scope?.requestPick
+          ? { profile_id: scope.requestPick.profileId, track_id: scope.requestPick.trackId }
+          : {}),
+        ...(scope?.typed ? { name: scope.typed.name, artist: scope.typed.artist } : {}),
       },
       timeout: 90_000, // source search (Soulseek etc.) can take up to ~75s
     }),
@@ -3236,7 +3283,37 @@ export async function searchSources(
     results: payload.results ?? [],
     queries: payload.queries ?? (query ? [query] : []),
     ...(payload.target ? { target: payload.target } : {}),
+    ...(payload.quality_profile_id != null
+      ? { quality_profile_id: payload.quality_profile_id }
+      : {}),
+    ...(payload.note ? { note: payload.note } : {}),
+    ...(payload.edit ? { edit: payload.edit } : {}),
+    ...(payload.linked_query ? { linked_query: true } : {}),
   };
+}
+
+/** What a failed download's own automatic search found (#2751: shown at
+ *  once while the fresh search runs, as the old candidates window did). */
+export async function fetchTaskCandidates(taskId: string): Promise<SourceSearchResult[]> {
+  try {
+    const payload = await readJson<{ candidates?: Array<Record<string, unknown>> }>(
+      apiClient.get(`downloads/task/${encodeURIComponent(taskId)}/candidates`, {
+        timeout: 15_000,
+      }),
+    );
+    return (payload.candidates ?? [])
+      .filter((c) => c && c.username && c.filename)
+      .map(
+        (c) =>
+          ({
+            ...(c as object),
+            result_type: 'track',
+            cached: true,
+          }) as SourceSearchResult,
+      );
+  } catch {
+    return [];
+  }
 }
 
 export interface DownloadSearchSource {
@@ -3353,6 +3430,130 @@ export async function startSourceDownload(
   // A non-2xx with neither `blocked` nor `error` must still fail -- without
   // this, dropping throwHttpErrors turns every other server error into a
   // silent success.
+  if (payload.success === false) throw new Error(payload.message || 'Download was refused');
+}
+
+function taskCandidateFields(result: SourceSearchResult) {
+  return {
+    username: result.username,
+    filename: result.filename,
+    size: result.size ?? 0,
+    bitrate: result.bitrate ?? 0,
+    duration: result.duration ?? 0,
+    quality: result.quality ?? '',
+    free_upload_slots: result.free_upload_slots ?? 0,
+    upload_speed: result.upload_speed ?? 0,
+    queue_length: result.queue_length ?? 0,
+    artist: result.artist ?? '',
+    title: result.title ?? '',
+    album: result.album ?? result.album_title ?? '',
+  };
+}
+
+function decisionOverride(result: SourceSearchResult) {
+  const d = result.decision;
+  return d && !d.accepted ? { code: d.code, stage: d.stage } : undefined;
+}
+
+/** Retry a failed or not-found download task inside its own batch using a
+ *  result chosen in Interactive Search. Preserves batch totals, playlist
+ *  folder placement, and wishlist cleanup. */
+export async function retryDownloadTaskCandidate(
+  taskId: string,
+  result: SourceSearchResult,
+  options: DownloadOptions = {},
+): Promise<void> {
+  const payload = await readJson<{ success?: boolean; error?: string; message?: string }>(
+    apiClient.post(`downloads/task/${encodeURIComponent(taskId)}/download-candidate`, {
+      json: {
+        ...taskCandidateFields(result),
+        quality_check: options.qualityCheck !== false,
+        skip_acoustid: options.skipAcoustid === true,
+        override: decisionOverride(result),
+      },
+      timeout: 30_000,
+      throwHttpErrors: false,
+    }),
+  );
+  if (payload.error) throw new Error(payload.error);
+  if (payload.success === false) throw new Error(payload.message || 'Retry was refused');
+}
+
+/** Grab a specific track result for a wishlist row (e.g. opened from Review ->
+ *  "Wrong song") through the pinned wishlist download route. */
+export async function grabWishlistCandidate(
+  trackId: string,
+  result: SourceSearchResult,
+  options: DownloadOptions = {},
+  typed?: TypedSearch,
+): Promise<void> {
+  const payload = await readJson<{ success?: boolean; error?: string; message?: string }>(
+    apiClient.post('wishlist/inspect/download', {
+      json: {
+        track_id: trackId,
+        candidate: taskCandidateFields(result),
+        quality_check: options.qualityCheck !== false,
+        skip_acoustid: options.skipAcoustid === true,
+        override: decisionOverride(result),
+        // the pick downloads as what was searched for, not what the row said
+        ...typedFields(typed),
+      },
+      timeout: 30_000,
+      throwHttpErrors: false,
+    }),
+  );
+  if (payload.error) throw new Error(payload.error);
+  if (payload.success === false) throw new Error(payload.message || 'Download was refused');
+}
+
+const LINK_HOSTS =
+  /(^|\.)(tidal\.com|qobuz\.com|deezer\.com|deezer\.page\.link|soundcloud\.com|snd\.sc)$/i;
+
+/** A Tidal/Qobuz/Deezer/SoundCloud link pasted where the title goes: one
+ *  word on one of those hosts, with or without the scheme ("Mr.Blue/Sky" is
+ *  a title). The server says whether it searched it as one (linked_query). */
+export function isPastedLink(text: string): boolean {
+  const raw = text.trim();
+  if (!raw || /\s/.test(raw)) return false;
+  try {
+    const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    return LINK_HOSTS.test(url.hostname) && url.pathname.length > 1;
+  } catch {
+    return false;
+  }
+}
+
+/** A retyped title/artist travels with a pick; a pasted link doesn't (it is
+ *  where the search looked, not what the song is called). */
+function typedFields(typed?: TypedSearch) {
+  if (!typed || isPastedLink(typed.name)) return {};
+  return { name: typed.name, artist: typed.artist };
+}
+
+/** Pick the file for a held request (#2199): it downloads into the
+ *  requester's library and the request moves on. */
+export async function grabRequestPickCandidate(
+  pick: RequestPickRef,
+  result: SourceSearchResult,
+  options: DownloadOptions = {},
+  typed?: TypedSearch,
+): Promise<void> {
+  const payload = await readJson<{ success?: boolean; error?: string; message?: string }>(
+    apiClient.post('requests/music/pick/download', {
+      json: {
+        profile_id: pick.profileId,
+        track_id: pick.trackId,
+        candidate: taskCandidateFields(result),
+        quality_check: options.qualityCheck !== false,
+        skip_acoustid: options.skipAcoustid === true,
+        override: decisionOverride(result),
+        ...typedFields(typed),
+      },
+      timeout: 30_000,
+      throwHttpErrors: false,
+    }),
+  );
+  if (payload.error) throw new Error(payload.error);
   if (payload.success === false) throw new Error(payload.message || 'Download was refused');
 }
 

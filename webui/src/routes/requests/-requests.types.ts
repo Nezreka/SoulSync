@@ -105,7 +105,7 @@ export interface MusicVideoRequest extends RequestEnrichmentFields {
   created_at?: string | null;
 }
 
-export type MediaRequestKind = 'audiobook' | 'podcast';
+export type MediaRequestKind = 'audiobook' | 'podcast' | 'game';
 
 /**
  * An audiobook or podcast episode ask (#2188), from a profile that asks

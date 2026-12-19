@@ -10,7 +10,7 @@
  * standing up a modal.
  */
 
-import { cleanProfileRefusesStream } from '@/features/playback/play-track';
+import { showCleanProfileRefusal } from '@/features/playback/play-track';
 
 import type { SearchAlbum, SearchTrack } from './-search.types';
 
@@ -300,8 +300,6 @@ export async function openSearchTrack(track: SearchTrack): Promise<void> {
 
 /** Find this track on Soulseek and play it, without downloading it first. */
 export async function streamSearchTrack(track: SearchTrack): Promise<void> {
-  // #2545: a clean profile streams nothing outside the library
-  if (cleanProfileRefusesStream()) return;
   window.showLoadingOverlay?.(`Searching for ${track.name}...`);
   try {
     const response = await fetch('/api/enhanced-search/stream-track', {
@@ -317,6 +315,8 @@ export async function streamSearchTrack(track: SearchTrack): Promise<void> {
 
     if (!response.ok) {
       const failure = (await response.json().catch(() => ({}))) as { error?: string };
+      // #2752: a clean profile gets a clean clip or this, never a peer's file
+      if (showCleanProfileRefusal(failure)) return;
       throw new Error(failure.error || 'Failed to search for track');
     }
 

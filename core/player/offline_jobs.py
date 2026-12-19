@@ -426,12 +426,15 @@ def _video_plan(job: Job):
                   codec_facts={k: info[k] for k in ("bit_depth", "profile", "bitrate_kbps") if info.get(k)})
 
 
-def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None) -> List[str]:
+def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None, cpu_decode: bool = False) -> List[str]:
     """h264 + aac in mp4, text subtitles as mov_text, chapters kept. decoded
     and encoded on the GPU where it can be (``enc``: encoder()'s answer by
-    default; the CPU's for a retry)"""
+    default; the CPU's for a retry). cpu_decode: the CPU decodes, the GPU
+    still encodes (a GPU decode that failed)"""
     from core.player import transcode as T
     plan = _video_plan(job)
+    if cpu_decode:
+        plan = plan.cpu_decoded()
     enc = (enc if enc is not None else T.encoder(ffmpeg)) if not plan.copy_video else ("libx264", "CPU", [], "")
     tonemap = plan.tonemap and T.has_filter(ffmpeg, "zscale")
     pre, on_gpu, _dec = T.gpu_input(enc, plan, tonemap)
@@ -452,8 +455,9 @@ def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None) -> List[str]:
 
 
 def _convert_video(ffmpeg: str, job: Job, out: str, progress: Callable[[float], None]) -> None:
-    """on the GPU; a GPU that fails makes way for the CPU, and is checked and
-    marked once the CPU copy worked"""
+    """on the GPU; a GPU decode that fails makes way for the CPU decoding
+    and the GPU still encoding, anything else (or that failing too) for the
+    CPU. the GPU is checked and marked once a retry worked"""
     from core.player import hwaccel
     from core.player import transcode as T
     plan = _video_plan(job)
@@ -464,10 +468,20 @@ def _convert_video(ffmpeg: str, job: Job, out: str, progress: Callable[[float], 
         if enc.key == "cpu":
             raise
         _pre, _gpu, hw_decode = T.gpu_input(enc, plan, plan.tonemap and T.has_filter(ffmpeg, "zscale"))
+        err = str(e)
         _unlink(out)
+        if hw_decode is not None and (hwaccel.decode_refused(err) or not hwaccel.encoder_failed(err, enc)):
+            try:
+                _ffmpeg(_video_cmd(ffmpeg, job, out, enc, cpu_decode=True), job.duration, progress)
+            except RuntimeError as e2:
+                err = str(e2)  # the GPU encoder fails too: the CPU's turn
+                _unlink(out)
+            else:
+                hwaccel.mark_failed(ffmpeg, enc, hw_decode, hwaccel._words(str(e).encode()))
+                return
         _ffmpeg(_video_cmd(ffmpeg, job, out, hwaccel.CPU), job.duration, progress)
-        # the CPU made it where the GPU didn't: now it's the GPU's fault
-        hwaccel.mark_failed(ffmpeg, enc, hw_decode, hwaccel._words(str(e).encode()))
+        # the CPU made it where the GPU didn't: now it's the GPU's (encoder's) fault
+        hwaccel.mark_failed(ffmpeg, enc, None, hwaccel._words(err.encode()))
 
 
 def _audio_cmd(ffmpeg: str, source: str, out: str, quality: str, ext: str) -> List[str]:

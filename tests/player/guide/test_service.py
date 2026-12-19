@@ -1,0 +1,215 @@
+"""The schedule the TV and phone apps fetch (GET /api/player/guide/schedule):
+its inputs gathered by the routes the web page reads, the build cached and
+refreshed in the background, windows paged by channel."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from core.player.guide import service
+
+HERE = Path(__file__).parent
+
+
+@pytest.fixture()
+def src():
+    return json.loads((HERE / "fixture.json").read_text(encoding="utf-8"))
+
+
+def _fetch_from(inputs, calls=None):
+    """the routes, answering with the fixture's pieces"""
+    wire = dict(inputs["catalog_wire"], clock=inputs["clock"])
+    routes = {
+        "/api/player/video-catalog?guide=1": wire,
+        "/api/player/playlists": {"yours": [{"id": p["id"], "name": p["name"], "track_count": len(p["songs"])}
+                                            for p in inputs["playlists"]]},
+        "/api/player/collections": {"collections": inputs["collections"]},
+        "/api/player/commercials/config?guide=1": inputs["commercials"],
+        "/api/player/guide/premieres": {"premieres": inputs["premieres"]},
+        "/api/player/guide/lineup": {"entries": inputs["lineup"]},
+        "/api/player/guide/channels": {"server": [m for m in inputs["made_list"] if m["scope"] == "server"],
+                                       "mine": [m for m in inputs["made_list"] if m["scope"] == "mine"]},
+        "/api/player/music-channels": {"channels": inputs["music_channels"]},
+        "/api/library/v2/songs?limit=1": {"pagination": {"total_count": len(inputs["music_pool"])}},
+    }
+    for p in inputs["playlists"]:
+        routes[f"/api/player/playlists/{p['id']}"] = {"playlist": {"songs": p["songs"]}}
+    for sid, show in inputs["shows"].items():
+        routes[f"/api/video/detail/show/{sid}"] = show
+    for pid, titles in inputs["people"].items():
+        routes[f"/api/player/guide/people/{pid}"] = titles
+
+    def fetch(path):
+        if calls is not None:
+            calls.append(path)
+        if path.startswith("/api/library/v2/songs?limit=300"):
+            return {"songs": inputs["music_pool"]}
+        return routes.get(path)
+    return fetch
+
+
+def test_the_inputs_come_from_the_routes_the_page_reads(src):
+    got = service.gather_inputs(_fetch_from(src["inputs"]))
+    assert got["lineup"] == src["inputs"]["lineup"]          # 'entries', not 'lineup'
+    assert [p["id"] for p in got["playlists"]] == [101]      # three songs or more make a channel
+    assert set(got["people"]) == {77}
+    assert got["music_pool"] == src["inputs"]["music_pool"]
+
+
+def test_a_window_is_compact_and_pages_by_channel(src):
+    built = service.build(src["inputs"], src["now"])
+    whole = service.window(built, src["from"], src["to"])
+    page = service.window(built, src["from"], src["to"], offset=5, limit=10)
+    assert whole["total"] == len(whole["channels"]) == page["total"]
+    assert [c["id"] for c in page["channels"]] == [c["id"] for c in whole["channels"][5:15]]
+    row = next(c for c in whole["channels"] if c["id"] == "type-movies")["programs"][0]
+    assert len(row) == len(whole["fields"])
+    start, end, kind, item_id, detail_id = row[:5]
+    assert end > start and kind in ("movie", "commercial") and item_id
+    # seconds after base_s: small, exact as a 32-bit float on a Roku
+    assert int(whole["base_s"]) == src["from"] // 1000
+    assert -86400 < start < 86400 and abs(end) < 2 * 86400
+    tv = next(c for c in whole["channels"] if c["id"] == "type-tv")
+    assert tv["name"] == "Television"                        # the lineup's own name
+    assert not any(c["id"] == "pick-late" for c in whole["channels"])   # hidden
+
+
+def test_a_window_of_some_channels(src):
+    built = service.build(src["inputs"], src["now"])
+    picked = service.window(built, src["from"], src["to"], only={"kids", "type-tv"})
+    assert {c["id"] for c in picked["channels"]} == {"kids", "type-tv"}
+
+
+def test_the_first_build_answers_building_then_the_guide(src, monkeypatch):
+    service.reset()
+    slow = _fetch_from(src["inputs"])
+
+    def fetch(path):
+        time.sleep(0.05)
+        return slow(path)
+    assert service.guide_for("p1", fetch, wait=0.0) is None          # still being made
+    built = service.guide_for("p1", fetch, wait=30.0)
+    assert built is not None and built["channels"]
+    # inside five minutes: the same build, no inputs read again
+    calls = []
+    assert service.guide_for("p1", _fetch_from(src["inputs"], calls)) is built
+    assert calls == []
+    service.reset()
+
+
+def test_a_failed_build_leaves_the_apps_to_schedule_themselves(monkeypatch):
+    service.reset()
+
+    def broken(path):
+        raise RuntimeError("down")
+    assert service.guide_for("p2", broken, wait=5.0) is None
+    assert service.failed("p2") == "down"          # the route answers 500: the apps fall back now
+    service.reset()
+
+
+def test_an_unreadable_catalog_is_no_guide_not_an_empty_one(src):
+    """signed out or an error: every read answers None. that fails the build
+    (the apps schedule themselves) rather than keeping zero channels for
+    five minutes; and the next good read replaces the failure"""
+    service.reset()
+    assert service.guide_for("p3", lambda path: None, wait=5.0) is None
+    assert "catalog" in service.failed("p3")
+    built = service.guide_for("p3", _fetch_from(src["inputs"]), wait=30.0)
+    assert built is not None and built["channels"]
+    assert service.failed("p3") is None
+    service.reset()
+
+
+def test_the_inputs_are_read_with_the_callers_own_cookie_and_token():
+    """the in-process reads carry the caller's session cookie and device
+    token: a test client with its own cookie jar dropped the cookie, and a
+    signed-in browser's guide came back with no channels"""
+    from flask import Flask, jsonify, request
+
+    from api import player as player_api
+
+    app = Flask(__name__)
+
+    @app.route("/echo")
+    def echo():
+        return jsonify({"cookie": request.cookies.get("session"),
+                        "auth": request.headers.get("Authorization"),
+                        "addr": request.remote_addr})
+
+    with app.test_request_context("/api/player/guide/schedule",
+                                  headers={"Cookie": "session=abc", "Authorization": "Bearer tok"},
+                                  environ_base={"REMOTE_ADDR": "10.0.0.7"}):
+        fetch = player_api._guide_fetch()
+    assert fetch("/echo") == {"cookie": "abc", "auth": "Bearer tok", "addr": "10.0.0.7"}
+
+
+def test_the_inputs_are_read_side_by_side(src):
+    """a slow read (the songs page) no longer waits behind every other: the
+    reads overlap, and the gathered inputs are the same as one by one"""
+    base = _fetch_from(src["inputs"])
+    live = {"now": 0, "most": 0}
+    import threading
+    lock = threading.Lock()
+
+    def fetch(path):
+        with lock:
+            live["now"] += 1
+            live["most"] = max(live["most"], live["now"])
+        time.sleep(0.05)
+        with lock:
+            live["now"] -= 1
+        return base(path)
+    got = service.gather_inputs(fetch)
+    assert live["most"] > 1
+    assert got == service.gather_inputs(base)
+    assert [p["id"] for p in got["playlists"]] == [101]
+
+
+def test_a_rebuild_keeps_the_schedules_of_unchanged_channels(src):
+    """the five-minute refresh rebuilt every channel's day from nothing:
+    channels whose pool and options didn't change keep their schedules"""
+    first = service.build(src["inputs"], src["now"])
+    assert service.carry_days(None, first) == 0
+    whole = service.window(first, src["from"], src["to"])
+    second = service.build(src["inputs"], src["now"])
+    kept = service.carry_days(first, second)
+    assert kept == len(second["channels"])
+    assert second["days"]["type-movies"] is first["days"]["type-movies"]
+    assert service.window(second, src["from"], src["to"]) == whole
+    # a channel whose pool changed schedules again
+    changed = service.build(src["inputs"], src["now"])
+    target = next(c for c in changed["channels"] if c["id"] == "type-movies")
+    target["pool"] = list(target["pool"])[1:]
+    service.carry_days(second, changed)
+    assert "type-movies" not in changed["days"]
+    assert "type-tv" in changed["days"]
+
+
+def test_a_published_build_warms_the_days_without_holding_the_answer(src, monkeypatch):
+    """the build answers as soon as it's made; the day's schedules are then
+    worked out in the background, so the pages come back cached"""
+    service.reset()
+    gate = __import__("threading").Event()
+    real = service.warm_days
+
+    def slow_warm(who, built, now_ms=None):
+        gate.wait(10)
+        return real(who, built, now_ms)
+    monkeypatch.setattr(service, "warm_days", slow_warm)
+    started = time.monotonic()
+    built = service.guide_for("p4", _fetch_from(src["inputs"]), now_ms=src["now"], wait=30.0)
+    assert built is not None and time.monotonic() - started < 8   # not waiting on the warm
+    assert not built["days"]
+    gate.set()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and len(built["days"]) < len(built["channels"]):
+        time.sleep(0.05)
+    assert len(built["days"]) == len(built["channels"])
+    frm, to = service.default_window(src["now"])
+    cold = service.window(service.build(src["inputs"], src["now"]), frm, to)
+    assert service.window(built, frm, to) == cold
+    service.reset()

@@ -191,6 +191,10 @@
   ],
   "noSave": [
     {
+      "match": "^#vo-hardlinks-folder$",
+      "why": "Check hardlinks (#2763): the folder to test, read only when Check hardlinks is pressed; nothing is saved"
+    },
+    {
       "match": "#stg-library-tags-music input\\[type=\"checkbox\"\\]",
       "why": "Managed library preset: these pick which recommended settings the preset applies, and are only read when Apply is pressed (which saves each picked setting)"
     },
@@ -201,6 +205,14 @@
     {
       "match": "^#video-library-title$",
       "why": "Titles shown as (#2367, Library > Naming, Movies and TV): saved through the video enrichment config's own request, not /api/settings; disabled until its value is read"
+    },
+    {
+      "match": "^#i18n-language$",
+      "why": "Interface language: picking one posts /api/i18n/preference and reloads the page, it writes no /api/settings key"
+    },
+    {
+      "match": "^\\[data-card=\"common\\.language\\.title\"\\] \\[data-row\\] input\\[type=\"file\"\\]$",
+      "why": "Load a translation file: the picker posts the pack to /api/i18n/upload, it writes no /api/settings key"
     },
     {
       "match": "^#music-app-(profile|name)$",

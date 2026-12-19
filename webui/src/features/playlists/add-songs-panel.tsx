@@ -153,6 +153,8 @@ export function AddSongsPanel({
     null,
   );
   const [basedOn, setBasedOn] = useState<string[]>([]);
+  // #2726: an empty playlist's suggestions come from what you play most
+  const [fromListening, setFromListening] = useState(false);
   const [searching, setSearching] = useState(false);
   const [failed, setFailed] = useState(false);
   // added in this panel, by key: the refetch confirms them, this paints them now
@@ -177,6 +179,7 @@ export function AddSongsPanel({
       .then((data) => {
         if (!live) return;
         setBasedOn(data.based_on);
+        setFromListening(data.from_listening);
         setSuggested(suggestionCandidates(data.tracks));
       })
       .catch(() => live && setSuggested([]));
@@ -318,7 +321,7 @@ export function AddSongsPanel({
             className="as-section"
             title={basedOn.length ? `Based on ${basedOn.join(', ')}` : undefined}
           >
-            Suggested for this playlist
+            {fromListening ? 'Suggested from what you play' : 'Suggested for this playlist'}
           </div>
           <div className="as-list" aria-label="Suggested songs">
             {suggestions.map((song) => (

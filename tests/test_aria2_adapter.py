@@ -88,3 +88,32 @@ def test_parse_status_name_falls_back_to_file_basename():
                          'completedLength': '0', 'files': [{'path': '/d/song.mp3'}]})
     assert s.name == 'song.mp3'
     assert s.progress == 0.0           # no division by zero when totalLength is 0
+
+
+def test_get_status_checked_distinguishes_not_found_from_unreachable(monkeypatch):
+    import asyncio
+    from unittest.mock import MagicMock
+    import core.torrent_clients.aria2 as aria2_mod
+
+    a = _adapter()
+
+    monkeypatch.setattr(aria2_mod.http_requests, 'post', MagicMock(side_effect=ConnectionError('down')))
+    assert asyncio.run(a.get_status_checked('abc')) == (None, False)
+
+    r_500 = MagicMock(ok=False, status_code=500)
+    r_500.json.side_effect = ValueError('not json')
+    monkeypatch.setattr(aria2_mod.http_requests, 'post', MagicMock(return_value=r_500))
+    assert asyncio.run(a.get_status_checked('abc')) == (None, False)
+
+    r_not_found = MagicMock(ok=False, status_code=400)
+    r_not_found.json.return_value = {'error': {'code': 1, 'message': 'GID abc is not found'}}
+    monkeypatch.setattr(aria2_mod.http_requests, 'post', MagicMock(return_value=r_not_found))
+    assert asyncio.run(a.get_status_checked('abc')) == (None, True)
+
+    r_ok = MagicMock(ok=True, status_code=200)
+    r_ok.json.return_value = {
+        'result': {'gid': 'abc', 'status': 'complete', 'totalLength': '10', 'completedLength': '10'}
+    }
+    monkeypatch.setattr(aria2_mod.http_requests, 'post', MagicMock(return_value=r_ok))
+    st, answered = asyncio.run(a.get_status_checked('abc'))
+    assert answered is True and st is not None and st.id == 'abc'

@@ -253,8 +253,7 @@ def _sweep_with(monkeypatch, rows, cfg):
     db = _FakeDB(rows)
     monkeypatch.setattr("api.video.get_video_db", lambda: db, raising=False)
     monkeypatch.setattr(download_config, "load", lambda _db: cfg)
-    import core.video.client_download as cd
-    monkeypatch.setattr(cd, "_get_status", lambda src, ref: None)
+    monkeypatch.setattr(sd, "_status", lambda ref, client_id=None: (None, True))
     return sd._sweep_inner(), db
 
 

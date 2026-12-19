@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 from core.library2 import worker_queue as wq
+from core.library2.artist_credit_gate import held_from_workers_sql
 from core.library2.provider_attempts import ensure_provider_attempt_schema, record_attempt
 from core.library2.schema import ensure_library_v2_schema
 from tests.lib2_seed import row_conn
@@ -172,6 +173,13 @@ def test_a_slow_pass_is_recounted_less_often(monkeypatch):
     assert wq._snapshot_ttl({"cost": 500.0}) == wq._SNAPSHOT_TTL_MAX
 
 
+def test_a_two_minute_pass_keeps_to_a_tenth_of_the_time(monkeypatch):
+    """a big library's pass takes about two minutes: the old ten-minute cap
+    had it running every 12-15 minutes, much more than a tenth of the time"""
+    monkeypatch.setattr(wq, "PROGRESS_SNAPSHOT_TTL", 120.0)
+    assert wq._snapshot_ttl({"cost": 120.0}) == 1200.0
+
+
 def test_the_fast_pass_reads_no_table_inside_a_long_transaction(conn):
     """each owned-id step ends its transaction: a pass kept as one read held
     its snapshot for twenty minutes and no checkpoint could get past it"""
@@ -194,3 +202,146 @@ def test_the_fast_pass_reads_no_table_inside_a_long_transaction(conn):
     assert "attempts" in data["track"]
     assert seen and not any(seen)
     assert not conn.in_transaction
+
+
+# --- Dec 16 2026: the counts move as items finish -----------------------------
+#
+# on the live library the pass took about a minute (8.2s for the owned tracks,
+# 40s recounting every attempt) and between passes the numbers sat still. each
+# recorded attempt now moves the snapshot itself, and these hold the moved
+# numbers to a full recount, row for row.
+
+def _owned_ids(c, entity):
+    table = wq._TABLES[entity]
+    return [row[0] for row in c.execute(
+        f"SELECT e.id FROM {table} e WHERE {wq.owned_sql(entity, 'e', scope=wq.ANY_OWNER)} "
+        f"AND {wq.worker_credit_ready_sql(entity)} AND {wq._unlocked(entity, 'e')} ORDER BY e.id")]
+
+
+def test_counts_advance_as_items_finish_without_a_recount(conn, monkeypatch):
+    for service in SERVICES:  # the snapshot exists before the work happens
+        wq.pending_count(conn, service)
+        wq.progress_breakdown(conn, service)
+    passes = []
+    monkeypatch.setattr(wq, "_compute_progress", lambda c: passes.append(1) or {})
+    monkeypatch.setattr(wq, "_compute_progress_fast", lambda c: passes.append(1) or {})
+
+    owned = {entity: _owned_ids(conn, entity) for entity in wq.ENTITY_ORDER}
+    assert owned["track"] and owned["album"]
+    every = {entity: [row[0] for row in conn.execute(f"SELECT id FROM {wq._TABLES[entity]}")]
+             for entity in wq.ENTITY_ORDER}
+    moves = 0
+    for entity in wq.ENTITY_ORDER:
+        for index, entity_id in enumerate(every[entity]):
+            # first answers, repeats that change status, repeats that keep it,
+            # old and new times, on owned rows and on rows the pass leaves out
+            for step, service in enumerate(SERVICES):
+                if (index + step) % 2:
+                    continue
+                status = ("matched", "not_found", "error", "skipped")[(index + step) % 4]
+                record_attempt(conn, entity_type=entity, entity_id=entity_id, service=service,
+                               status=status, attempted_at=OLD if (index + step) % 3 else None)
+                moves += 1
+        record_attempt(conn, entity_type=entity, entity_id=99990, service="genius",
+                       status="error", attempted_at=OLD)
+    conn.commit()
+    assert moves > 20
+
+    for days in (30, 7):
+        for statuses in (("not_found", "error"), ("error",)):
+            for service in SERVICES:
+                exact = _exact(conn, service, days, wq.ENTITY_ORDER, statuses)
+                assert wq.pending_count(conn, service, retry_after_days=days,
+                                        retry_statuses=statuses) == exact, (service, days)
+    plain = wq._compute_progress_plain(conn)
+    for service in SERVICES:
+        shown = wq.progress_breakdown(conn, service)
+        for entity in wq.ENTITY_ORDER:
+            processed = min(plain[entity]["processed"].get(service, 0), plain[entity]["total"])
+            assert shown[f"{entity}s"]["matched"] == processed, (service, entity)
+    assert passes == []
+
+
+def test_the_pass_counts_no_whole_table(conn):
+    """COUNT(*) on lib2_tracks walked a whole index every pass (1.9s on 363k
+    tracks) only to choose between two ways of counting"""
+    seen = []
+
+    class Spy:
+        def __init__(self, raw):
+            self._raw = raw
+
+        def __getattr__(self, name):
+            return getattr(self._raw, name)
+
+        def execute(self, sql, *args):
+            seen.append(" ".join(str(sql).split()))
+            return self._raw.execute(sql, *args)
+
+    wq._compute_progress_fast(Spy(conn))
+    plans = []
+    for text in seen:
+        if text.startswith("SELECT MAX(id) FROM lib2_"):
+            plans += [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + text)]
+    assert plans and not any(step.startswith("SCAN") for step in plans), plans
+    assert not [t for t in seen if t.startswith("SELECT COUNT(*) FROM lib2_")]
+
+
+def test_with_nothing_held_the_track_pass_reads_no_album(conn):
+    seen = []
+
+    class Spy:
+        def __init__(self, raw):
+            self._raw = raw
+
+        def __getattr__(self, name):
+            return getattr(self._raw, name)
+
+        def execute(self, sql, *args):
+            seen.append(" ".join(str(sql).split()))
+            return self._raw.execute(sql, *args)
+
+    held = conn.execute("SELECT COUNT(*) FROM lib2_artists a WHERE "
+                        + held_from_workers_sql("a")).fetchone()[0]
+    wq._compute_progress_fast(Spy(conn))
+    track_pass = [t for t in seen if t.startswith("INSERT INTO temp.lib2_q_track")]
+    assert len(track_pass) == 1
+    assert ("lib2_albums" in track_pass[0]) == bool(held)
+
+
+def test_with_nothing_held_the_numbers_are_the_same(tmp_path):
+    c = _library(tmp_path, owned_albums=4, unowned_albums=2)
+    c.execute("DELETE FROM lib2_artists WHERE name = 'Eminem, Nate Dogg'")
+    c.commit()
+    held = c.execute("SELECT COUNT(*) FROM lib2_artists a WHERE "
+                     + held_from_workers_sql("a")).fetchone()[0]
+    assert held == 0
+    fast = wq._compute_progress_fast(c)
+    plain = wq._compute_progress_plain(c)
+    for entity in wq.ENTITY_ORDER:
+        assert fast[entity]["total"] == plain[entity]["total"]
+        assert fast[entity]["processed"] == plain[entity]["processed"]
+    c.close()
+
+
+def test_one_finished_item_is_placed_by_index_seeks(conn):
+    """the per-item check runs on every recorded attempt: it must start from
+    the row's own id and never walk a table"""
+    for entity in wq.ENTITY_ORDER:
+        sql = (f"SELECT 1 FROM {wq._TABLES[entity]} e WHERE e.id = ? "
+               f"AND {wq.owned_sql(entity, 'e', scope=wq.ANY_OWNER)} "
+               f"AND {wq.worker_credit_ready_sql(entity)} AND {wq._unlocked(entity, 'e')}")
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + sql, (1,))]
+        assert plan[0].startswith("SEARCH e USING INTEGER PRIMARY KEY"), plan
+        assert not any(step.startswith("SCAN") for step in plan), (entity, plan)
+
+
+def test_released_rows_are_recounted_soon_not_at_once(monkeypatch):
+    monkeypatch.setattr(wq, "PROGRESS_SNAPSHOT_TTL", 300.0)
+    wq._reset_progress_snapshots()
+    wq._progress_snapshots["/lib.db"] = {"at": 0.0, "data": {}, "refreshing": False,
+                                         "cost": 60.0}
+    assert wq._snapshot_ttl(wq._progress_snapshots["/lib.db"]) == 600.0
+    wq.invalidate_pending_cache()
+    assert wq._snapshot_ttl(wq._progress_snapshots["/lib.db"]) == 300.0
+    wq._reset_progress_snapshots()

@@ -66,6 +66,22 @@ def _resolve_clean(db, job_id: str, track_ids: list) -> None:
         conn.close()
 
 
+def judged_files(subjects) -> dict:
+    """{album_id: {file ids}} of a chunk's subjects: the files the chunk
+    judges, for AlbumChanges.checked to tell its own writes from a file
+    added or removed meanwhile"""
+    out: dict = {}
+    for subject in subjects or ():
+        album_id, file_id = subject.get('album_id'), subject.get('file_id')
+        if album_id is None or file_id is None:
+            continue
+        try:
+            out.setdefault(int(album_id), set()).add(int(file_id))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def _describe(entry: dict, manual_fields: list) -> str:
     changed = [d.get("field") for d in entry.get("diff") or [] if d.get("field")]
     head = (f"{len(changed)} tag field(s) differ from the library: "
@@ -82,8 +98,10 @@ def _describe(entry: dict, manual_fields: list) -> str:
 class LibraryRetagJob(RepairJob):
     job_id = "library_retag"
     display_name = "Library Re-tag"
-    description = "Finds files whose embedded tags are behind the library's metadata"
+    description = "Writes SoulSync's info into your files: finds files whose tags are behind the library"
     help_text = (
+        "Direction: SoulSync's info goes into your files. Use File Tags goes the other "
+        "way (your files' tags into SoulSync); only one of the two can fix itself.\n\n"
         "Compares the tags written in each audio file against what the Library "
         "holds for that track, and reports every field that differs.\n\n"
         "A tag that is blank in the file and known to the library is filled on its own "
@@ -161,10 +179,22 @@ class LibraryRetagJob(RepairJob):
             # the chunk's albums, for the run to remember as judged once the
             # chunk is done (scan)
             self._chunk_albums = {s.get('album_id') for s in everything}
-            yield drop_hand_tagged_albums(
+            subjects = drop_hand_tagged_albums(
                 context, scoped_file_subjects(context, everything), everything)
+            # the files the chunk judges: an album whose files are still these
+            # once the chunk is done is remembered as it is then, with this
+            # run's own writes (AlbumChanges.checked)
+            self._chunk_files = judged_files(subjects)
+            yield subjects
 
     def scan(self, context: JobContext) -> JobResult:
+        # every file's stored path is resolved to disk: the root it maps to
+        # is remembered for the run (library2.paths.remembered_roots)
+        from core.library2.paths import remembered_roots
+        with remembered_roots():
+            return self._scan(context)
+
+    def _scan(self, context: JobContext) -> JobResult:
         from core.library2 import retag
 
         result = JobResult()
@@ -217,7 +247,8 @@ class LibraryRetagJob(RepairJob):
                                 batch_id, progress, first=first):
                 return result
             if changes is not None:
-                changes.checked(getattr(self, '_chunk_albums', None) or ())
+                changes.checked(getattr(self, '_chunk_albums', None) or (),
+                                judged_files=getattr(self, '_chunk_files', None))
             first = False
         return result
 

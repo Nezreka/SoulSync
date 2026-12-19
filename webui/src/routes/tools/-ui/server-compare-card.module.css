@@ -1,0 +1,170 @@
+/* Server Comparison (#2722 #2723): counts side by side, then the tracks on
+   one side only, with what each unlinked one is on the server. */
+.counts {
+  width: 100%;
+  margin: 0 0 10px;
+  border-collapse: collapse;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+
+.counts th,
+.counts td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line-a08);
+  text-align: right;
+}
+
+.counts th[scope='row'] {
+  text-align: left;
+  font-weight: 600;
+}
+
+.counts thead th {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.sub th,
+.sub td {
+  color: var(--text-2);
+  font-size: 0.92em;
+}
+
+.counts tfoot th,
+.counts tfoot td {
+  border-bottom: none;
+  color: var(--text-3);
+  font-size: 0.85em;
+}
+
+.note {
+  margin: 0 0 10px;
+  color: var(--text-2);
+  font-size: 0.85em;
+}
+
+.notes {
+  margin: 0 0 10px;
+  color: var(--text-2);
+  font-size: 0.85em;
+}
+
+.notes summary {
+  cursor: pointer;
+}
+
+.notes ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.history {
+  list-style: none;
+  padding-left: 0;
+}
+
+.lists {
+  margin-top: 6px;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.tabs button[aria-selected='true'] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+
+.filters input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.rows {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 420px;
+  overflow: auto;
+}
+
+.row {
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+}
+
+.row[data-match='confident'] {
+  border-color: var(--accent-light-ink);
+}
+
+.rowLabel {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dim {
+  color: var(--text-3);
+  font-size: 0.85em;
+}
+
+.path {
+  color: var(--text-3);
+  font-size: 0.8em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.match {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 4px 0 0 24px;
+  min-width: 0;
+}
+
+.matchChip {
+  font-size: 0.8em;
+  font-weight: 700;
+}
+
+.match[data-status='confident'] .matchChip {
+  color: var(--accent-light-ink);
+}
+
+.match[data-status='none'] .matchChip {
+  color: var(--text-3);
+}
+
+.pager,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}

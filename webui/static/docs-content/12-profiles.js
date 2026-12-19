@@ -166,6 +166,7 @@ The same rows show in the editor, on each template and in the global policy. Any
 
 - **Connect their own accounts**: Spotify, Tidal, ListenBrainz, Last.fm, their Plex user or Navidrome login
 - **Own library**: their downloads go to their own folder and server library (set per person)
+- **What they see**: on the shared library, a person can see **only their own music** instead of the whole library. Their own is what they asked for, what they liked or starred, what is in their playlists (their own, mirrored and shared ones they belong to) and what they played in the last 90 days. The files stay one shared pool, so a song two people want is stored once; this only changes what they're shown, in the web player, the Subsonic apps and their mixes. Their set is rebuilt every few hours, and a song that stops counting stays two weeks before it leaves. \`GET /api/profiles/<id>/personal-library?ids=1\` lists their songs and files, for tools that build per-person libraries elsewhere
 - **Chat & Arcade**
 - **Their own automations**: playlist pulls, scans of their own watchlist, listening imports and notes to themselves. System jobs stay with admins. Their automations only run on their own events: their downloads finishing or failing, their wishlist and watchlist finds, their playlists syncing, their requests being approved, declined or arriving, their issues getting an answer. Someone else's events and install-wide ones (library scans, database updates, backups, maintenance) never reach them; an admin's automations hear everything. Their notifications only go to public internet addresses.
 
@@ -478,7 +479,7 @@ Everyone can have API keys that act as their own profile, from **My Account > AP
             title: 'Requests',
             lede: 'Members ask, admins and moderators answer, and everyone watches the request arrive.',
             body: `
-Someone who **asks first** doesn't download: what they add becomes a **request**. The **Requests** page shows admins and moderators the queue, and shows members their own asks. A badge on the nav item counts what's waiting.
+Someone who **asks first** doesn't download: what they add becomes a **request**. The **Requests** page shows admins and moderators the queue, and shows members their own asks. A badge on the nav item counts what's waiting. For whoever can answer, it turns amber while asks wait, and the dashboard shows a "N requests need your attention" row with a **Review** button, gone once they're answered.
 
 ![The Requests page: status tabs for waiting, on the way, available and declined requests](profiles-requests.jpg)
 
@@ -554,7 +555,7 @@ Each switch saves right away. What's off leaves the sidebar, its dashboard card 
 
 Search, Library, Watchlist, Wishlist, Downloads and Settings are always there, on the music side and the video side.
 
-This is a preference, not access. Hidden parts keep running (scans, automations, new episodes), and a link to a hidden page still opens, with a note at the top and a **Show it** button to put it back. To stop someone from using a part at all, turn it off in their permissions (see [What each permission does](#docs/prof-permissions)). Customize only offers parts a person can use.
+This is a preference, not access. Hidden parts keep running (scans, automations, new episodes) until a side is turned off for the whole server (below), and a link to a hidden page still opens, with a note at the top and a **Show it** button to put it back. To stop someone from using a part at all, turn it off in their permissions (see [What each permission does](#docs/prof-permissions)). Customize only offers parts a person can use.
 
 ## Setting it for others
 
@@ -566,7 +567,24 @@ With **Let them change it** on, they can change what shows in **Customize**, and
 
 A profile that can only use the video side can't hide it, since it would have nothing left.
 
-Once **every** profile has Podcasts, Audiobooks or Movies & TV hidden, an admin sees **Also pause its background jobs** under it. Paused, its scheduled checks and downloads stop. For Movies & TV that is all of the video side's background work: no video library scans (not even of a Plex or Jellyfin you connected for music), no preview thumbnails, no skip markers, no video enrichment or AI subtitles, and none of the video automations. If anyone turns the part back on, they start again by themselves. **Run now** on the Automations page always works. Setup pauses what you didn't pick it for: answer music only and the video side stays still.
+## Turning a side off for the whole server
+
+SoulSync stays one app, and a side you don't use doesn't load at all. Once **every** profile has Movies & TV, Audiobooks, Podcasts or Games hidden, an admin sees **Turn it off for the whole server** under it. On, that side is off: none of its workers start, not at boot and not later. For Movies & TV that is the video download monitor, the import folder and folder watch, library repair, skip markers, preview thumbnails and chapter pictures, subtitles, video enrichment, the seerr request loop and every video automation, and no scans of a Plex or Jellyfin you connected for music. For Games it is the games download monitor and the games automations; for Audiobooks the audiobook download monitor and the ReadMeABook poller. Their code isn't even loaded: the side's pages and api answer from a small stand-in until it's turned on, and turning it on loads it right then.
+
+Nothing breaks: a link or bookmark into it (\`/video-library\`, \`/games\`, a player page) opens a short page that says it's turned off, with a **Turn it back on** button for admins, and counts on the dashboard and the apps' shelves just come back empty. Its rows leave everyone's home in the web player, the apps and Roku, its tools leave the MCP list, and player setup skips its steps. Anything that would start work on it (a scan, a grab, a setting saved) answers that the side is off. Health says so once instead of checking its folders. Turn it back on and its home rows come back where each person had them, on or off as they were, even if they rearranged home in between.
+
+Switch **Turn it off for the whole server** back off and it starts within seconds, no restart. That switch is the only way back: someone showing it again in their own picker only changes what they see, and its pages tell them it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
+
+## Free up space
+
+A side that's off still keeps what it built on disk. Under it, an admin gets **Free up space**: it lists what the side takes up, with sizes, and removes the ones you tick after a confirm.
+
+- **Movies & TV**: chapter pictures and the preview thumbnails in SoulSync's own folder (thumbnails saved beside your video files stay, Jellyfin reads those too), and, only when you tick it, the video library database: the library, skip markers, video settings, wishlist and requests.
+- **Games**: the games database and downloaded box art. Your ROMs and save files stay.
+- **Audiobooks**: the audiobook database. Your book files stay.
+- **Podcasts**: nothing to free. Subscriptions live in the music database and the episodes are your files.
+
+A database is only removed after a verified backup, in your backup folder; if the backup fails nothing is removed. That backup is kept for good: the scheduled backups' rotation never removes it, and the Backups list calls it **before Free up space** with its date. Your movies, shows, books and games are never touched. To get it back, turn the side back on and rescan, or restore the backup: for Movies & TV from **Backups** on the video Tools page; for Games and Audiobooks with **Restore** under the side in this card, while it's still off (nothing of it runs, so the file swaps right away, no restart), then turn it back on.
 
 First-run setup asks what SoulSync is for and starts you off with the rest hidden. A music-only install, for example, starts without podcasts, audiobooks and the video side. Profiles that existed before see a one-time card above **Customize** until they pick something (**Keep everything** counts).
 `

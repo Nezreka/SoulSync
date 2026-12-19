@@ -584,3 +584,38 @@ def test_health_reports_a_broken_slow_or_copying_folder(tmp_path):
     assert found["storage.transfer"]["severity"] == "info" and "copied" in found["storage.transfer"]["title"]
     for f in found.values():
         assert_shape(f)
+
+
+class _GamesLib:
+    def __init__(self, ready=True, missing=()):
+        self._state = {"ready": ready, "missing": list(missing)}
+
+    def setup_state(self):
+        return self._state
+
+
+def test_the_games_side_says_when_it_cant_play(monkeypatch, tmp_path):
+    """health had no word about games: an unfinished setup, a missing game
+    host (nothing plays or streams) or one built from other source"""
+    health.configure(games_library=lambda: None)
+    assert health.check_games() == []  # never opened: nothing to say
+    health.configure(games_library=lambda: _GamesLib(ready=False, missing=["a games folder"]))
+    found = _by_id(health.check_games())
+    assert found["games.setup"]["severity"] == "warning"
+    assert "a games folder" in found["games.setup"]["detail"]
+
+    health.configure(games_library=lambda: _GamesLib(),
+                     games_host_status=lambda: {"installed": False, "can_install": True})
+    found = _by_id(health.check_games())
+    assert found["games.host"]["title"] == "No game host is installed"
+    assert found["games.host"]["fix"][0]["url"] == "/api/games/host/install"
+    for f in found.values():
+        assert_shape(f)
+
+    health.configure(games_host_status=lambda: {"installed": True, "outdated": True, "can_install": False})
+    found = _by_id(health.check_games())
+    assert found["games.host"]["title"] == "The game host is out of date"
+    assert not found["games.host"].get("fix")  # not a server the one-click install is for
+
+    health.configure(games_host_status=lambda: {"installed": True, "outdated": False})
+    assert _by_id(health.check_games())["games.host"]["severity"] == "ok"

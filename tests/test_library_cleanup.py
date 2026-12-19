@@ -143,11 +143,11 @@ def _both(tmp_path):
     downloads = tmp_path / "downloads"
     q = downloads / "ss_quarantine"
     q.mkdir(parents=True)
-    (q / "bad.flac").write_bytes(b"")
+    (q / "20200101_120000_bad.flac.quarantined").write_bytes(b"")   # quarantined years ago
     transfer = tmp_path / "Transfer"
     transfer.mkdir()
     binned = _quarantine(str(transfer), "A/old.flac", deleted_at=_days_ago(30))
-    return downloads, transfer, q / "bad.flac", binned
+    return downloads, transfer, q / "20200101_120000_bad.flac.quarantined", binned
 
 
 class TestRunLibraryCleanup:
@@ -162,7 +162,7 @@ class TestRunLibraryCleanup:
         assert out["recycle_bin"] == {"mode": "expired", "keep_days": 7.0, "purged": 1, "errors": []}
         assert not qfile.exists() and not os.path.exists(binned)
         assert [k for _l, k in said] == ["success", "success"]
-        assert said[0][0] == "Quarantine: removed 1 item(s)"
+        assert said[0][0] == "Quarantine: removed 1 item(s) older than 7 day(s), kept 0"
         assert said[1][0] == "Recycle bin: purged 1 file(s) older than 7 day(s)"
 
     def test_quarantine_only(self, tmp_path):
@@ -184,9 +184,9 @@ class TestRunLibraryCleanup:
     def test_a_failing_quarantine_step_does_not_stop_the_bin(self, tmp_path, monkeypatch):
         downloads, transfer, qfile, binned = _both(tmp_path)
 
-        def _boom(path):
+        def _boom(path, keep_days):
             raise RuntimeError("disk fell off")
-        monkeypatch.setattr(cleanup, "clear_quarantine_folder", _boom)
+        monkeypatch.setattr(cleanup, "purge_quarantine", _boom)
         said = []
         out = cleanup.run_library_cleanup(
             download_path=str(downloads), transfer_folder=str(transfer), keep_days=0,
@@ -229,3 +229,139 @@ class TestRunLibraryCleanup:
         assert out["removed"] == 0
         assert said[0] == ("Quarantine: no folder yet, nothing to clear", "info")
         assert said[1] == ("Recycle bin: emptied, 0 file(s) deleted for good", "info")
+
+
+# ── purge_quarantine: the scheduled sweeps keep what is still under review ──
+
+def _stamp(days_ago, now):
+    return (now - timedelta(days=days_ago)).strftime("%Y%m%d_%H%M%S")
+
+
+def _entry(q, stamp, name="Artist - Track"):
+    """What move_to_quarantine writes: the file and its sidecar, one stem."""
+    audio = q / f"{stamp}_{name}.flac.quarantined"
+    side = q / f"{stamp}_{name}.json"
+    audio.write_bytes(b"audio")
+    side.write_text("{}")
+    return audio, side
+
+
+class TestPurgeQuarantine:
+    NOW = datetime(2026, 12, 18, 12, 0, 0)
+
+    def test_only_entries_past_the_window_go_and_a_pair_goes_together(self, tmp_path):
+        q = tmp_path / "ss_quarantine"
+        q.mkdir()
+        old = _entry(q, _stamp(10, self.NOW), "old")
+        fresh = _entry(q, _stamp(2, self.NOW), "fresh")
+        out = cleanup.purge_quarantine(str(q), 7, now=self.NOW)
+        assert out == {"existed": True, "removed": 2, "errors": [], "mode": "expired",
+                       "keep_days": 7.0, "kept": 2}
+        assert not any(p.exists() for p in old)
+        assert all(p.exists() for p in fresh)
+
+    def test_the_age_is_the_stamp_not_the_mtime(self, tmp_path):
+        # the move keeps the uploader's mtime: a file shared since 2015 that was
+        # quarantined an hour ago must not look ten years old
+        q = tmp_path / "ss_quarantine"
+        q.mkdir()
+        audio, side = _entry(q, _stamp(0.04, self.NOW))
+        ancient = datetime(2015, 1, 1).timestamp()
+        os.utime(audio, (ancient, ancient))
+        out = cleanup.purge_quarantine(str(q), 7, now=self.NOW)
+        assert out["removed"] == 0 and audio.exists() and side.exists()
+
+    def test_an_entry_without_a_stamp_has_no_honest_age_and_stays(self, tmp_path):
+        q = tmp_path / "ss_quarantine"
+        q.mkdir()
+        (q / "dropped-by-hand.flac").write_bytes(b"")
+        (q / "some-folder").mkdir()
+        out = cleanup.purge_quarantine(str(q), 7, now=self.NOW)
+        assert out["removed"] == 0 and out["kept"] == 2
+        assert sorted(os.listdir(q)) == ["dropped-by-hand.flac", "some-folder"]
+
+    @pytest.mark.parametrize("keep", [0, 0.0, None, -3, "bad"])
+    def test_zero_or_nonsense_empties_everything_as_before(self, tmp_path, keep):
+        q = tmp_path / "ss_quarantine"
+        q.mkdir()
+        _entry(q, _stamp(1, self.NOW))
+        (q / "unstamped.flac").write_bytes(b"")
+        out = cleanup.purge_quarantine(str(q), keep, now=self.NOW)
+        assert out["mode"] == "all" and out["removed"] == 3 and os.listdir(q) == []
+
+    def test_a_missing_folder_is_an_empty_one(self, tmp_path):
+        out = cleanup.purge_quarantine(str(tmp_path / "nope"), 7)
+        assert out["existed"] is False and out["removed"] == 0 and out["kept"] == 0
+
+    def test_one_bad_entry_is_reported_and_the_rest_still_go(self, tmp_path, monkeypatch):
+        q = tmp_path / "ss_quarantine"
+        q.mkdir()
+        a = _entry(q, _stamp(30, self.NOW), "a")
+        b = _entry(q, _stamp(30, self.NOW), "b")
+        real_remove = os.remove
+
+        def _remove(p):
+            if p.endswith("_b.json"):
+                raise PermissionError("locked")
+            real_remove(p)
+        monkeypatch.setattr(cleanup.os, "remove", _remove)
+        out = cleanup.purge_quarantine(str(q), 7, now=self.NOW)
+        assert out["removed"] == 3
+        assert out["errors"] == [{"entry": b[1].name, "error": "locked"}]
+        assert sorted(os.listdir(q)) == [b[1].name]
+
+    def test_a_symlink_is_removed_not_followed(self, tmp_path):
+        real = tmp_path / "library"
+        real.mkdir()
+        (real / "keep.flac").write_bytes(b"")
+        q = tmp_path / "ss_quarantine"
+        q.mkdir()
+        os.symlink(real, q / f"{_stamp(30, self.NOW)}_linked")
+        out = cleanup.purge_quarantine(str(q), 7, now=self.NOW)
+        assert out["removed"] == 1 and (real / "keep.flac").exists()
+
+
+class TestQuarantineEntryTime:
+    def test_reads_the_stamp_move_to_quarantine_writes(self):
+        assert cleanup.quarantine_entry_time("20261217_212427_07. Artist - Track.flac.quarantined") == \
+            datetime(2026, 12, 17, 21, 24, 27)
+
+    def test_a_collision_suffix_keeps_the_same_stamp(self):
+        assert cleanup.quarantine_entry_time("20261217_212427_Track_3.json") == datetime(2026, 12, 17, 21, 24, 27)
+
+    @pytest.mark.parametrize("name", ["bad.flac", "2026_x.json", "20261399_999999_x.json", ""])
+    def test_anything_else_is_none(self, name):
+        assert cleanup.quarantine_entry_time(name) is None
+
+
+class _Cfg:
+    def __init__(self, values):
+        self.values = values
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+
+class TestQuarantineKeepDays:
+    @pytest.mark.parametrize("values,expected", [
+        ({}, 7.0), ({"quarantine.keep_days": None}, 7.0), ({"quarantine.keep_days": "x"}, 7.0),
+        ({"quarantine.keep_days": 0}, 0.0), ({"quarantine.keep_days": "30"}, 30.0),
+        ({"quarantine.keep_days": -1}, 0.0)])
+    def test_values(self, values, expected):
+        assert cleanup.quarantine_keep_days(_Cfg(values)) == expected
+
+    def test_a_broken_config_object_falls_back_to_the_default(self):
+        assert cleanup.quarantine_keep_days(None) == cleanup.DEFAULT_QUARANTINE_KEEP_DAYS
+
+
+class TestRunLibraryCleanupKeepsFreshQuarantine:
+    def test_a_file_quarantined_today_survives_the_weekly_sweep(self, tmp_path):
+        downloads, transfer, qfile, binned = _both(tmp_path)
+        today = datetime.now().strftime("%Y%m%d_%H%M%S")
+        fresh = downloads / "ss_quarantine" / f"{today}_waiting.flac.quarantined"
+        fresh.write_bytes(b"")
+        out = cleanup.run_library_cleanup(
+            download_path=str(downloads), transfer_folder=str(transfer), keep_days=0,
+            quarantine_keep_days=7)
+        assert fresh.exists() and not qfile.exists()
+        assert out["quarantine"]["kept"] == 1 and out["quarantine"]["removed"] == 1

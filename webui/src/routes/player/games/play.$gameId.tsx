@@ -1,0 +1,769 @@
+/**
+ * Desktop /player Full-Screen Play Stage (/player/games/play/$gameId).
+ *
+ * - Automatically starts or resumes (Instant Resume + per-profile SRAM) a server-hosted
+ *   session for $gameId, or attaches to an existing session via ?session=<id>&slot=<n>.
+ * - Full USB wired & Bluetooth controller support (W3C Gamepad API @ 120Hz + dual-rumble
+ *   + hot-plug controller switcher & tester modal) with keyboard fallback.
+ * - Full-screen cinema stage, F9 Telemetry HUD, Quick Save States (Slots 0-3),
+ *   Park & Instant Resume, Multi-Disc swap, Controller Handoff + Insurance Restore,
+ *   IGDB-gated Co-op slots, and collapsible Live Chat + Quick Chat + Emoji Reactions.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { appURL } from '@/platform/url-base';
+import {
+  type GameStartError,
+  endGameSession,
+  gameStartError,
+  fetchGameChat,
+  fetchGameSession,
+  installGamesCore,
+  joinGameCoop,
+  leaveGameCoop,
+  returnGameControl,
+  openGameHelp,
+  parkGameSession,
+  pauseGameSession,
+  postGameChat,
+  restoreGameInsurance,
+  saveGameSessionState,
+  loadGameSessionState,
+  fetchGameSaves,
+  startGameSession,
+  swapGameDisc,
+} from '@/routes/games/-games.api';
+import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
+import { GameHudLines } from '@/routes/games/-ui/game-hud';
+import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
+import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
+import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
+
+import { profilesQuery } from '../-player.api';
+import { ControllerModal } from '../-ui/controller-modal';
+import { GameSessionChat } from '../-ui/game-session-chat';
+import g from '../-ui/games-player.module.css';
+import st from '../-ui/games-stage.module.css';
+import { GamepadIcon } from '../-ui/icons';
+import { Badge, Empty, PlayerLink, styles as k } from '../-ui/kit';
+import { NotPartOfProfile } from '../-ui/not-part';
+import { useSections } from '../-ui/sections';
+import { useGameControllers } from '../-ui/use-game-controllers';
+import { newestSlotState, slotLoadReason } from './-games-slots';
+
+interface PlaySearch {
+  session?: string;
+  slot?: number;
+}
+
+export const Route = createFileRoute('/player/games/play/$gameId')({
+  validateSearch: (raw: Record<string, unknown>): PlaySearch => ({
+    session: typeof raw.session === 'string' && raw.session.trim() ? raw.session.trim() : undefined,
+    slot: typeof raw.slot === 'number' && Number.isFinite(raw.slot) ? raw.slot : undefined,
+  }),
+  component: PlayerGamePlayPage,
+});
+
+interface FloatingReaction {
+  id: string;
+  emoji: string;
+  leftPct: number;
+}
+
+function PlayerGamePlayPage() {
+  const sections = useSections();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const gameId = Number(Route.useParams().gameId);
+  const { session: initialSessionId, slot: initialSlot } = Route.useSearch();
+
+  const [sessionId, setSessionId] = useState<string | null>(initialSessionId ?? null);
+  const [startError, setStartError] = useState<GameStartError | null>(null);
+  const [starting, setStarting] = useState(!initialSessionId);
+  const [hudOpen, setHudOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [padModalOpen, setPadModalOpen] = useState(false);
+  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const seenMsgIds = useRef<Set<number>>(new Set());
+  const startedForGame = useRef<number | null>(null);
+  // a new launch after parking or ending what filled the cap
+  const [launchNonce, setLaunchNonce] = useState(0);
+  const relaunch = () => {
+    startedForGame.current = null;
+    setLaunchNonce((n) => n + 1);
+  };
+  const freeSlotMut = useMutation({
+    mutationFn: ({ id, how }: { id: string; how: 'park' | 'end' }) =>
+      how === 'park' ? parkGameSession(id) : endGameSession(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['player', 'games'] });
+      relaunch();
+    },
+    onError: (err: unknown) => setStartError(gameStartError(err)),
+  });
+
+  const { activeController, selectedIndex } = useGameControllers();
+  const profilesQ = useQuery(profilesQuery());
+  const profileNames = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const p of profilesQ.data ?? []) map.set(p.id, p.name);
+    return map;
+  }, [profilesQ.data]);
+
+  // Launch or resume a session when landing on /player/games/play/$gameId
+  useEffect(() => {
+    if (!sections.games || !Number.isFinite(gameId) || initialSessionId) return;
+    if (startedForGame.current === gameId) return;
+    startedForGame.current = gameId;
+    setStarting(true);
+    setStartError(null);
+    void startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true })
+      .then((res) => {
+        setSessionId(res.session.id);
+        if (res.toast) setBannerMsg(res.toast);
+      })
+      // the server's reasons, not just its words: the core to install, what's
+      // running when the cap is reached (the button for them was never shown)
+      .catch((err: unknown) => setStartError(gameStartError(err)))
+      .finally(() => setStarting(false));
+  }, [sections.games, gameId, initialSessionId, launchNonce]);
+
+  const sessionQ = useQuery({
+    queryKey: ['games', 'session', sessionId],
+    queryFn: () => fetchGameSession(sessionId!),
+    enabled: Boolean(sessionId),
+    refetchInterval: 3000,
+  });
+
+  const chatQ = useQuery({
+    queryKey: ['games', 'session', sessionId, 'chat'],
+    queryFn: () => fetchGameChat(sessionId!),
+    enabled: Boolean(sessionId),
+    refetchInterval: 2500,
+  });
+
+  const sess = sessionQ.data?.session ?? null;
+  const profileId = sessionQ.data?.current_profile_id;
+  const remote = Boolean(initialSlot && initialSessionId && sess?.host_profile_id !== profileId);
+  const watch = () =>
+    void navigate({
+      to: '/player/games/watch/$sessionId',
+      params: { sessionId: sessionId! },
+      replace: true,
+    });
+  // Reclaim and removal return a guest to the receive-only stream.
+  useEffect(() => {
+    if (
+      !remote ||
+      !sess ||
+      !profileId ||
+      !initialSlot ||
+      !sessionId ||
+      !sessionQ.isFetchedAfterMount
+    )
+      return;
+    const owner =
+      initialSlot === 1 ? sess.driver_profile_id : sess.slots[String(initialSlot)]?.profile_id;
+    if (owner !== profileId) {
+      void navigate({ to: '/player/games/watch/$sessionId', params: { sessionId }, replace: true });
+    }
+  }, [remote, sess, profileId, initialSlot, sessionId, sessionQ.isFetchedAfterMount, navigate]);
+  const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
+  const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
+
+  const { retryVideo, streamState, statusMessage, liveTelemetry, unavailable } = useGamesWebRtc({
+    sessionId: sessionId ?? '',
+    handoffEpoch: sess?.handoff_epoch ?? 1,
+    slot: initialSlot ?? 1,
+    gamepadIndex: selectedIndex,
+    videoRef,
+  });
+
+  // Spawn floating emoji bursts whenever a new reaction arrives in chat
+  useEffect(() => {
+    for (const m of messages) {
+      if (seenMsgIds.current.has(m.id)) continue;
+      seenMsgIds.current.add(m.id);
+      if (m.kind === 'reaction') {
+        const bubbleId = `${m.id}-${Date.now()}`;
+        const leftPct = 14 + ((m.id * 29) % 72);
+        setReactions((prev) => [...prev.slice(-10), { id: bubbleId, emoji: m.body, leftPct }]);
+        window.setTimeout(() => {
+          setReactions((prev) => prev.filter((r) => r.id !== bubbleId));
+        }, 2500);
+      }
+    }
+  }, [messages]);
+
+  // F9 toggles Telemetry HUD
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F9') {
+        e.preventDefault();
+        setHudOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const flash = (msg: string) => {
+    setBannerMsg(msg);
+    window.setTimeout(() => setBannerMsg((cur) => (cur === msg ? null : cur)), 4500);
+  };
+
+  const pauseMut = useMutation({
+    mutationFn: () => pauseGameSession(sessionId!),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      flash('Session paused.');
+    },
+  });
+
+  const parkMut = useMutation({
+    mutationFn: () => parkGameSession(sessionId!),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['player', 'games'] });
+      void navigate({ to: '/player/games' });
+    },
+  });
+
+  const endMut = useMutation({
+    mutationFn: () => endGameSession(sessionId!),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['player', 'games'] });
+      void navigate({ to: '/player/games' });
+    },
+  });
+
+  useEndedElsewhere(sess?.state, endMut.isPending || endMut.isSuccess, () => {
+    void qc.invalidateQueries({ queryKey: ['player', 'games'] });
+    void navigate({ to: '/player/games' });
+  });
+
+  // the states this profile saved for this game: a slot's newest is what Load loads
+  const savesQ = useQuery({
+    queryKey: ['games', 'saves', gameId],
+    queryFn: () => fetchGameSaves(gameId),
+    enabled: !!sessionId && Number.isFinite(gameId),
+  });
+  const slotState = (slot: number) => newestSlotState(savesQ.data?.states ?? [], slot);
+
+  const saveSlotMut = useMutation({
+    mutationFn: (slot: number) => saveGameSessionState(sessionId!, slot),
+    onSuccess: (_res, slot) => {
+      flash(`Saved state to Slot ${slot + 1}.`);
+      void qc.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
+    },
+    onError: (e) => flash(e instanceof Error ? e.message : 'That state could not be saved.'),
+  });
+
+  // saving worked and loading had no way in: a state saved could never be played from
+  const loadSlotMut = useMutation({
+    mutationFn: (stateId: number) => loadGameSessionState(sessionId!, stateId),
+    onSuccess: (res) =>
+      flash(
+        res.loaded ? 'State loaded.' : res.toast || res.error || 'That state could not be loaded.',
+      ),
+    onError: (e) => flash(e instanceof Error ? e.message : 'That state could not be loaded.'),
+  });
+
+  const helpMut = useMutation({
+    mutationFn: () => openGameHelp(sessionId!),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      flash('Help opened — any watcher can request controller handoff.');
+    },
+  });
+
+  const restoreInsMut = useMutation({
+    mutationFn: (idx: number) => restoreGameInsurance(sessionId!, idx),
+    onSuccess: (res) =>
+      flash(
+        res.loaded
+          ? 'Restored pre-handoff checkpoint.'
+          : res.toast || res.error || 'Restore unavailable.',
+      ),
+  });
+
+  const discMut = useMutation({
+    mutationFn: (idx: number) => swapGameDisc(sessionId!, idx),
+    onSuccess: (_res, idx) => {
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      flash(`Swapped to Disc ${idx + 1}.`);
+    },
+  });
+
+  const coopJoinMut = useMutation({
+    mutationFn: () => joinGameCoop(sessionId!, undefined, true),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      flash(`Bound Co-op Slot P${res.slot}.`);
+    },
+    onError: (err) => flash(err instanceof Error ? err.message : 'Co-op unavailable.'),
+  });
+
+  const coopLeaveMut = useMutation({
+    mutationFn: (slot: number) => leaveGameCoop(sessionId!, slot),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+  });
+  const release = useMutation({
+    mutationFn: async () => {
+      if (remote && initialSlot && initialSlot > 1) await leaveGameCoop(sessionId!, initialSlot);
+      else await returnGameControl(sessionId!);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      if (remote) watch();
+    },
+    onError: (err) =>
+      flash(err instanceof Error ? err.message : 'Could not release the controller.'),
+  });
+
+  const chatMut = useMutation({
+    mutationFn: ({ body, kind }: { body: string; kind: 'message' | 'quick_action' | 'reaction' }) =>
+      postGameChat(sessionId!, body, kind),
+    onSuccess: () =>
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId, 'chat'] }),
+  });
+
+  const installCoreMut = useMutation({
+    mutationFn: (coreId: string) => installGamesCore(coreId),
+    onSuccess: () => {
+      startedForGame.current = null;
+      setStartError(null);
+      setStarting(true);
+      void startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true })
+        .then((res) => setSessionId(res.session.id))
+        .catch((err: unknown) => setStartError(gameStartError(err, 'Launch failed.')))
+        .finally(() => setStarting(false));
+    },
+  });
+
+  const toggleFullscreen = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void el.requestFullscreen?.().catch(() => {});
+    }
+  };
+
+  if (!sections.games) return <NotPartOfProfile what="Games" />;
+
+  if (starting) {
+    return (
+      <div className={st.stagePage}>
+        <div className={k.skeleton} style={{ height: '66vh' }} />
+      </div>
+    );
+  }
+
+  if (startError || !sessionId) {
+    return (
+      <div className={st.stagePage}>
+        <Empty title="Could not start game session">
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.75rem',
+              alignItems: 'center',
+            }}
+          >
+            <span>{startError?.message ?? 'This game could not be launched right now.'}</span>
+            {startError?.code === 'concurrency_limit' && startError.sessions?.length ? (
+              <ul className={st.capList} aria-label="Games running now">
+                {startError.sessions.map((s) => (
+                  <li key={s.id} className={st.capRow}>
+                    <span className={st.capName}>
+                      {s.game_name ?? 'A game'}
+                      {s.mine ? '' : ' (someone else)'}
+                    </span>
+                    {s.can_control ? (
+                      <span className={st.capActions}>
+                        <button
+                          type="button"
+                          className={k.btn}
+                          disabled={freeSlotMut.isPending}
+                          onClick={() => freeSlotMut.mutate({ id: s.id, how: 'park' })}
+                          title="Save your place and stop it; Play picks up there"
+                        >
+                          Park
+                        </button>
+                        <button
+                          type="button"
+                          className={k.btn}
+                          disabled={freeSlotMut.isPending}
+                          onClick={() => freeSlotMut.mutate({ id: s.id, how: 'end' })}
+                        >
+                          End
+                        </button>
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {startError?.code === 'concurrency_limit' && sections.isAdmin ? (
+              <a
+                className={st.capLimit}
+                href={appURL('/settings?media=games&tab=quality&view=games')}
+              >
+                Change how many games can run at once
+              </a>
+            ) : null}
+            <div
+              style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center' }}
+            >
+              {startError?.coreId && sections.isAdmin ? (
+                <button
+                  type="button"
+                  className={k.btnPrimary}
+                  disabled={installCoreMut.isPending}
+                  onClick={() => installCoreMut.mutate(startError.coreId!)}
+                >
+                  {installCoreMut.isPending ? 'Installing core…' : 'Install required core'}
+                </button>
+              ) : null}
+              {sections.isAdmin ? (
+                <a
+                  className={k.btn}
+                  href={appURL('/settings?media=games&tab=library&view=emulation')}
+                >
+                  Open Emulation &amp; BIOS Settings
+                </a>
+              ) : null}
+              <PlayerLink href="/player/games" className={k.btn}>
+                Back to Games
+              </PlayerLink>
+            </div>
+          </div>
+        </Empty>
+      </div>
+    );
+  }
+
+  const recentToasts = !drawerOpen ? messages.slice(-3) : [];
+  const driverName = sess
+    ? (profileNames.get(sess.driver_profile_id) ?? `Player ${sess.driver_profile_id}`)
+    : 'Host';
+
+  return (
+    <div className={st.stagePage}>
+      <div className={st.topBar}>
+        <div className={st.topTitle}>
+          {sess ? <ConsoleLogo code={sess.system_code} size={26} /> : null}
+          <div className={st.topTitleText}>
+            <h1>{sess?.game_name ?? 'Loading session…'}</h1>
+            <span>
+              {sess
+                ? `${sess.system_code.toUpperCase()} · ${sess.core_id} · ${sess.viewer_count} watching`
+                : 'Connecting to emulator host…'}
+            </span>
+          </div>
+        </div>
+
+        <div className={st.topActions}>
+          <button
+            type="button"
+            className={g.controllerPill}
+            data-connected={activeController ? 'true' : undefined}
+            onClick={() => setPadModalOpen(true)}
+            data-nav
+          >
+            <span className={g.statusDot} data-live={activeController ? 'true' : undefined} />
+            <GamepadIcon />
+            <span>{activeController ? activeController.name : 'USB / BT Controller'}</span>
+          </button>
+
+          {/* a multi-disc game: the next disc in one press, whenever the game asks */}
+          {!remote && sess && sess.disc_count > 1 ? (
+            <button
+              type="button"
+              className={k.btn}
+              disabled={discMut.isPending}
+              onClick={() => discMut.mutate((sess.active_disc_index + 1) % sess.disc_count)}
+              title="Swap to the next disc"
+              data-nav
+            >
+              {`Disc ${sess.active_disc_index + 1} of ${sess.disc_count} · Next disc`}
+            </button>
+          ) : null}
+          <button type="button" className={k.btn} onClick={() => setHudOpen((v) => !v)} data-nav>
+            {hudOpen ? 'Hide HUD' : 'HUD (F9)'}
+          </button>
+          <button type="button" className={k.btn} onClick={toggleFullscreen} data-nav>
+            Fullscreen
+          </button>
+          <button type="button" className={k.btn} onClick={() => setDrawerOpen((v) => !v)} data-nav>
+            {drawerOpen ? 'Hide sidebar' : `Chat & Controls (${messages.length})`}
+          </button>
+          {remote || sess?.handoff_state === 'GUEST_DRIVING' ? (
+            <button
+              type="button"
+              className={k.btnPrimary}
+              disabled={release.isPending}
+              onClick={() => release.mutate()}
+              data-nav
+            >
+              {remote
+                ? initialSlot === 1
+                  ? 'Return control'
+                  : 'Leave co-op'
+                : 'Take control back'}
+            </button>
+          ) : null}
+          {!remote && (
+            <>
+              <button type="button" className={k.btn} onClick={() => pauseMut.mutate()} data-nav>
+                Pause
+              </button>
+              <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
+                Park &amp; Resume later
+              </button>
+              <button
+                type="button"
+                className={k.btnPrimary}
+                onClick={() => endMut.mutate()}
+                data-nav
+              >
+                End
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {bannerMsg ? (
+        <div className={g.readinessBar} data-ok="true" role="status">
+          <span>{bannerMsg}</span>
+          <button type="button" className={k.btn} onClick={() => setBannerMsg(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      <div className={st.stageGrid} data-drawer-closed={!drawerOpen ? 'true' : undefined}>
+        <div className={st.viewportFrame} ref={stageRef} data-games-player-viewport>
+          <video
+            ref={videoRef}
+            className={st.viewportVideo}
+            autoPlay
+            playsInline
+            muted={false}
+            style={
+              streamState === 'live'
+                ? undefined
+                : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
+            }
+          />
+          {streamState !== 'live' ? (
+            <div className={st.viewportPlaceholder}>
+              {retryVideo && (
+                <button type="button" onClick={retryVideo}>
+                  Play
+                </button>
+              )}
+              <GameStageMessage
+                state={streamState}
+                unavailable={unavailable}
+                message={statusMessage}
+                controller={
+                  activeController
+                    ? `${activeController.name} connected`
+                    : 'Connect a USB or Bluetooth controller, or use the keyboard (arrows + Z / X / Enter)'
+                }
+                settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
+              />
+            </div>
+          ) : null}
+
+          <div className={st.overlayTopLeft}>
+            {sess ? (
+              <>
+                <span className={st.hudChip}>Driver: {driverName}</span>
+                {sess.handoff_state !== 'HOST_DRIVING' ? (
+                  <span className={st.hudChip}>{sess.handoff_state}</span>
+                ) : null}
+                {sess.viewer_count > 0 ? (
+                  <span className={st.hudChip}>● {sess.viewer_count} watching</span>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+
+          {hudOpen && sess ? (
+            <div className={st.telemetryBar} data-games-telemetry-hud>
+              <GameHudLines telemetry={liveTelemetry} fallback={sess.telemetry} />
+            </div>
+          ) : null}
+
+          <div className={st.reactionLayer} aria-hidden="true">
+            {reactions.map((r) => (
+              <span key={r.id} className={st.reactionBubble} style={{ left: `${r.leftPct}%` }}>
+                {r.emoji}
+              </span>
+            ))}
+          </div>
+
+          {recentToasts.length > 0 ? (
+            <div className={st.chatToastStack} aria-live="polite">
+              {recentToasts.map((m) => (
+                <div key={m.id} className={st.chatToast}>
+                  <span className={st.chatAuthor}>
+                    {profileNames.get(m.profile_id) ?? `Player ${m.profile_id}`}
+                  </span>
+                  <span>{m.body}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {drawerOpen ? (
+          <aside className={st.drawer}>
+            <GameSessionChat
+              messages={messages}
+              quickActions={quickActions}
+              profileNames={profileNames}
+              sending={chatMut.isPending}
+              onSend={(body, kind) => chatMut.mutate({ body, kind })}
+              placeholder="Reply to watchers…"
+            />
+
+            {!remote && (
+              <section className={st.drawerCard} aria-label="Quick save states">
+                <div className={st.drawerTitle}>
+                  <span>Quick save states</span>
+                  <span>Your profile</span>
+                </div>
+                <div className={st.slotGrid}>
+                  {[0, 1, 2, 3].map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      className={st.slotBtn}
+                      disabled={saveSlotMut.isPending}
+                      onClick={() => saveSlotMut.mutate(slot)}
+                    >
+                      Save #{slot + 1}
+                    </button>
+                  ))}
+                  {[0, 1, 2, 3].map((slot) => {
+                    const state = slotState(slot);
+                    const why = slotLoadReason(state);
+                    return (
+                      <button
+                        key={`load-${slot}`}
+                        type="button"
+                        className={st.slotBtn}
+                        title={why}
+                        aria-label={`Load slot ${slot + 1}: ${why}`}
+                        disabled={!state || !state.compatible || loadSlotMut.isPending}
+                        onClick={() => state && loadSlotMut.mutate(state.id)}
+                      >
+                        Load #{slot + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+                {sess && sess.disc_count > 1 ? (
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {Array.from({ length: sess.disc_count }, (_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={st.slotBtn}
+                        onClick={() => discMut.mutate(idx)}
+                      >
+                        Disc {idx + 1}
+                        {sess.active_disc_index === idx ? ' ✓' : ''}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            )}
+
+            {!remote && sess ? (
+              <section className={st.drawerCard} aria-label="Handoff and co-op">
+                <div className={st.drawerTitle}>
+                  <span>Handoff &amp; Co-op</span>
+                  <Badge tone={sess.coop_available ? 'yes' : undefined}>
+                    {sess.coop_available ? `Up to ${sess.max_players}P` : '1P'}
+                  </Badge>
+                </div>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={k.btn}
+                    onClick={() => helpMut.mutate()}
+                    disabled={helpMut.isPending}
+                  >
+                    Ask for help (Handoff)
+                  </button>
+                  {sess.coop_available ? (
+                    <button
+                      type="button"
+                      className={k.btn}
+                      onClick={() => coopJoinMut.mutate()}
+                      disabled={coopJoinMut.isPending}
+                    >
+                      Add Co-op Slot
+                    </button>
+                  ) : null}
+                </div>
+                {Object.entries(sess.slots ?? {}).filter(([slotKey]) => Number(slotKey) > 1)
+                  .length > 0 ? (
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {Object.entries(sess.slots)
+                      .filter(([slotKey]) => Number(slotKey) > 1)
+                      .map(([slotKey, info]) => {
+                        const slotNum = Number(slotKey);
+                        return (
+                          <button
+                            key={slotKey}
+                            type="button"
+                            className={st.quickPill}
+                            onClick={() => coopLeaveMut.mutate(slotNum)}
+                          >
+                            P{slotNum}:{' '}
+                            {profileNames.get(info.profile_id) ?? `Player ${info.profile_id}`} ×
+                          </button>
+                        );
+                      })}
+                  </div>
+                ) : null}
+                {(sess.insurance_checkpoints ?? []).length > 0 ? (
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {sess.insurance_checkpoints.map((cp, idx) => (
+                      <button
+                        key={cp.created_at}
+                        type="button"
+                        className={st.quickPill}
+                        onClick={() => restoreInsMut.mutate(idx)}
+                      >
+                        Undo handoff #{idx + 1}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+          </aside>
+        ) : null}
+      </div>
+
+      {padModalOpen ? <ControllerModal onClose={() => setPadModalOpen(false)} /> : null}
+    </div>
+  );
+}

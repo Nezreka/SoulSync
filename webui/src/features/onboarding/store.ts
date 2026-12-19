@@ -56,6 +56,12 @@ export function stripSecrets(d: Draft): Draft {
       prowlarr: { ...d.video.prowlarr, apiKey: '' },
       client: { ...d.video.client, password: '', apiKey: '' },
     },
+    games: {
+      igdbClientId: d.games.igdbClientId,
+      igdbClientSecret: '',
+      screenscraperUser: d.games.screenscraperUser,
+      screenscraperPassword: '',
+    },
   };
 }
 

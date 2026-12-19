@@ -20,8 +20,32 @@ export interface GuideItem {
   href?: string;
   /** artwork, if the item has any */
   art?: string | null;
+  /**
+   * its landscape picture, for a wide card (the home's live rows): an
+   * episode's still, else its show's backdrop; a film's backdrop (#2819)
+   */
+  wide?: string | null;
   /** what it is: movie, episode, youtube, track */
   kind?: string;
+  /** a live tv airing: what its guide feed says about it (#2692 #2693 #2694) */
+  live?: LiveFacts;
+}
+
+/** what a live tv guide feed says about one airing */
+export interface LiveFacts {
+  description?: string | null;
+  /** the feed's episode number, as it writes it (S2 E5, 2.5) */
+  episode?: string | null;
+  categories: string[];
+  /** marked live by the feed (a live broadcast, not just "on now") */
+  live: boolean;
+  isNew: boolean;
+  repeat: boolean;
+  premiere: boolean;
+  quality?: 'SD' | 'HD' | 'UHD' | null;
+  rating?: string | null;
+  /** no guide data for the channel: a stand-in block */
+  placeholder?: boolean;
 }
 
 export interface GuideProgram extends GuideItem {

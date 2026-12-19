@@ -386,12 +386,17 @@ export function resolveLbMirrorTarget(
   rawTitle: string,
   creator: string | undefined,
   series?: LbSeriesMatch | null,
+  /** this card's place among cards with the very same title (1 = first, 0 =
+   *  no other). listenbrainz can give this week's and last week's
+   *  exploration one title (#2291): those can't share a rolling mirror,
+   *  so each keeps its own id and a numbered name */
+  sameTitle = 0,
 ): LbMirrorTarget {
   const title = rawTitle || 'ListenBrainz Playlist';
   let source = title.startsWith('Last.fm Radio:') ? 'lastfm' : 'listenbrainz';
   let sourcePlaylistId = playlistMbid;
-  let name = title;
-  if (series && series.matched) {
+  let name = sameTitle > 1 ? `${title} (${sameTitle})` : title;
+  if (series && series.matched && !sameTitle) {
     source = series.source || source;
     sourcePlaylistId = series.series_id || sourcePlaylistId;
     name = series.canonical_name || name;

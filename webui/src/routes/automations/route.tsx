@@ -23,9 +23,12 @@ function isReactOwned(): boolean {
 export const Route = createFileRoute('/automations')({
   validateSearch: automationsSearchSchema,
   beforeLoad: ({ context, search }) => {
-    // the video side's automations ask for video-automations (and the video
-    // side), not the music page's permission. same as the video dashboard.
-    guardPageAccess(context.shell.bridge, 'automations', search.media ? '?media=video' : undefined);
+    // video/games automations ask for that side's permission, not music's.
+    guardPageAccess(
+      context.shell.bridge,
+      'automations',
+      search.media ? `?media=${search.media}` : undefined,
+    );
   },
   loader: async ({ context }) => {
     if (!isReactOwned()) return;
@@ -55,5 +58,6 @@ function AutomationsRouteComponent() {
     return <LegacyRouteController pathname="/automations" />;
   }
   const { media } = Route.useSearch();
-  return <AutomationsPage side={media === 'video' ? 'video' : 'music'} />;
+  const side = media === 'video' ? 'video' : media === 'games' ? 'games' : 'music';
+  return <AutomationsPage side={side} />;
 }

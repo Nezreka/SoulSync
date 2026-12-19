@@ -42,6 +42,18 @@ function stubFetch(
     run?: { batchId: string; status: unknown };
     /** every POST, as [url, parsed body]. */
     posts?: [string, unknown][];
+    /** the stats read fails (#2689): the page must not say "empty" */
+    statsFail?: boolean;
+    /** the album tracks read fails */
+    tracksFail?: boolean;
+    /** every GET of the tracks, as its url */
+    trackReads?: string[];
+    /** what /api/wishlist/artist-images answers, by artist */
+    artistImages?: Record<string, string>;
+    /** the stats read never answers (#2649): the list must not wait on it */
+    statsHang?: boolean;
+    /** while it holds a promise, an album tracks read answers once it settles */
+    holdAlbums?: { hold?: Promise<void> };
   } = {},
 ) {
   const {
@@ -51,6 +63,12 @@ function stubFetch(
     routed = [],
     run,
     posts = [],
+    statsFail = false,
+    tracksFail = false,
+    trackReads = [],
+    artistImages = {},
+    statsHang = false,
+    holdAlbums,
   } = opts;
   const total = opts.total ?? albums.length + singles.length;
   vi.stubGlobal(
@@ -58,6 +76,16 @@ function stubFetch(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       if (url.includes('/api/audiobook-routes/check')) return routedAnswer(input, routed);
+      if (url.includes('/api/wishlist/artist-images')) {
+        const asked = ((await (input as Request).clone().json()) as { names?: string[] }).names;
+        return res({
+          success: true,
+          artist_images: Object.fromEntries(
+            Object.entries(artistImages).filter(([name]) => (asked ?? []).includes(name)),
+          ),
+          artist_images_fallback: {},
+        });
+      }
       const method = input instanceof Request ? input.method : init?.method;
       if (method === 'POST') {
         const raw =
@@ -73,6 +101,9 @@ function stubFetch(
       }
       if (url.includes('/api/download_status/batch'))
         return res({ batches: run ? { [run.batchId]: run.status } : {} });
+      if (url.includes('/api/wishlist/stats') && statsHang) return new Promise<Response>(() => {});
+      if (url.includes('/api/wishlist/stats') && statsFail)
+        return new Response('upstream timeout', { status: 504 });
       if (url.includes('/api/wishlist/stats'))
         return res({
           total,
@@ -87,8 +118,21 @@ function stubFetch(
           active_processes: run ? [{ playlist_id: 'wishlist', batch_id: run.batchId }] : [],
         });
       if (url.includes('/api/wishlist/cycle')) return res({ cycle: 'albums' });
-      if (url.includes('category=albums'))
-        return res({ tracks: albums, artist_images: { 'Aphex Twin': 'library.jpg' } });
+      if (url.includes('/api/wishlist/tracks')) trackReads.push(url);
+      if (url.includes('category=albums') && tracksFail)
+        return new Response('boom', { status: 500 });
+      if (url.includes('category=albums')) {
+        if (holdAlbums?.hold) await holdAlbums.hold;
+        // a page, as the server pages: offset/limit in the stored order
+        const params = new URL(url, 'http://x').searchParams;
+        const offset = Number(params.get('offset') ?? 0);
+        const limit = params.has('limit') ? Number(params.get('limit')) : albums.length;
+        return res({
+          tracks: albums.slice(offset, offset + limit),
+          total: albums.length,
+          artist_images: { 'Aphex Twin': 'library.jpg' },
+        });
+      }
       if (url.includes('category=singles')) return res({ tracks: singles, artist_images: {} });
       if (url.includes('/api/watchlist/artists')) return res({ success: true, artists: [] });
       throw new Error(`unexpected fetch: ${url}`);
@@ -1019,5 +1063,105 @@ describe('wishlist route survives a backend outage', () => {
     );
     expect(screen.queryByText('Something went wrong')).toBeNull();
     expect(router.state.location.pathname).toBe('/wishlist');
+  });
+
+  describe('a big wishlist loads honestly (#2689, #2690)', () => {
+    it('never says empty when the stats read fails: the tracks are the truth', async () => {
+      stubFetch({ statsFail: true, albums: [albumRow('Aphex Twin', 'SAW', 'Xtal')] });
+      renderRoute();
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
+      expect(screen.queryByText('Your wishlist is empty')).toBeNull();
+    });
+
+    it('says the wishlist did not load, and tries again, instead of "empty"', async () => {
+      stubFetch({ tracksFail: true });
+      renderRoute();
+      expect(await screen.findByText('Your wishlist didn’t load')).toBeTruthy();
+      expect(screen.queryByText('Your wishlist is empty')).toBeNull();
+      stubFetch({});
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
+    });
+
+    it('still says empty when it truly is', async () => {
+      stubFetch({ albums: [], singles: [] });
+      renderRoute();
+      expect(await screen.findByText('Your wishlist is empty')).toBeTruthy();
+    });
+
+    it('asks for the compact tracks, without the artist photo map', async () => {
+      const trackReads: string[] = [];
+      stubFetch({ trackReads });
+      renderRoute();
+      await screen.findAllByText('Aphex Twin');
+      expect(trackReads.length).toBeGreaterThanOrEqual(2);
+      for (const url of trackReads) {
+        expect(url).toContain('view=compact');
+        expect(url).toContain('images=0');
+      }
+    });
+
+    it('draws the list without waiting on the stats (#2649)', async () => {
+      stubFetch({ statsHang: true });
+      renderRoute();
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
+    });
+
+    it('reads a big category a page at a time, the next once the last answered', async () => {
+      const trackReads: string[] = [];
+      const albums = Array.from({ length: 2000 }, (_, i) => albumRow('Aphex Twin', 'SAW', `t${i}`));
+      albums.push(albumRow('Burial', 'Untrue', 'Archangel'));
+      stubFetch({ trackReads, albums });
+      renderRoute();
+      // Burial is only on the second page
+      expect((await screen.findAllByText('Burial')).length).toBeGreaterThan(0);
+      const albumReads = trackReads.filter((u) => u.includes('category=albums'));
+      expect(albumReads).toHaveLength(2);
+      expect(albumReads[0]).toContain('offset=0');
+      expect(albumReads[0]).toContain('limit=2000');
+      expect(albumReads[1]).toContain('offset=2000');
+    });
+
+    it('a refresh joins the read already going instead of asking again', async () => {
+      const trackReads: string[] = [];
+      const holdAlbums: { hold?: Promise<void> } = {};
+      stubFetch({ trackReads, holdAlbums });
+      renderRoute();
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
+      const albumReads = () => trackReads.filter((u) => u.includes('category=albums')).length;
+      const first = albumReads();
+      // a refresh whose read the server is slow to answer, then another
+      // (a run lands a track every few seconds): the second joins the first
+      let release = () => {};
+      holdAlbums.hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      act(() => {
+        window.dispatchEvent(new CustomEvent('ss:wishlist-changed'));
+      });
+      await waitFor(() => expect(albumReads()).toBe(first + 1));
+      act(() => {
+        window.dispatchEvent(new CustomEvent('ss:wishlist-changed'));
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(albumReads()).toBe(first + 1);
+      holdAlbums.hold = undefined;
+      release();
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
+    });
+
+    it('fetches the artists’ photos on their own, for the artists on screen', async () => {
+      const posts: [string, unknown][] = [];
+      stubFetch({
+        posts,
+        albums: [albumRow('Aphex Twin', 'SAW', 'Xtal'), albumRow('Burial', 'Untrue', 'Archangel')],
+        artistImages: { Burial: 'burial.jpg' },
+      });
+      renderRoute();
+      await screen.findAllByText('Burial');
+      await waitFor(() => expect(document.querySelector('img[src="burial.jpg"]')).not.toBeNull());
+      // the photo request isn't one of the page's actions
+      expect(posts.some(([url]) => url.includes('artist-images'))).toBe(false);
+    });
   });
 });

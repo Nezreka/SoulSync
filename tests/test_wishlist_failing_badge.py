@@ -77,15 +77,19 @@ def test_css_covers_every_class():
 
 def test_manual_search_opens_the_file_inspector():
     # "Search manually" is for when the automatic download failed: the person
-    # wants a FILE. It opens the candidate inspector on the wishlist's own
-    # source search and downloads exactly the pick. The old jump to the
-    # vanilla search page is gone, so there is one path, not two.
-    insp = (_ROOT / "webui" / "src" / "features" / "downloads" / "inspector-modal.tsx").read_text(
-        encoding="utf-8", errors="replace")
-    fn = insp[insp.index("export function openWishlistInspector"):]
-    fn = fn[:fn.index("\nexport function", 10)]
-    assert "searchUrl: '/api/wishlist/inspect'" in fn
-    assert "'/api/wishlist/inspect/download'" in fn
+    # wants a FILE. It opens the one Interactive Search (#2751) in wishlist
+    # mode, whose pick downloads exactly that file through the wishlist's
+    # pinned route. The old jump to the vanilla search page is gone, so there
+    # is one path, not two.
+    lib = _ROOT / "webui" / "src" / "routes" / "library"
+    host = (lib / "-ui" / "interactive-search-host.tsx").read_text(encoding="utf-8", errors="replace")
+    fn = host[host.index("export async function openWishlistSearch"):]
+    fn = fn[:fn.index("\nexport ", 10)]
+    assert "kind: 'wishlist'" in fn and "wishlistTrackId: track.id" in fn
+    api = (lib / "-library-v2.api.ts").read_text(encoding="utf-8", errors="replace")
+    grab = api[api.index("export async function grabWishlistCandidate"):]
+    grab = grab[:grab.index("\nexport ", 10)]
+    assert "apiClient.post('wishlist/inspect/download'" in grab
     api = (_ROOT / "webui" / "static" / "api-monitor.js").read_text(
         encoding="utf-8", errors="replace")
     assert "_searchWishlistTrackManually" not in api

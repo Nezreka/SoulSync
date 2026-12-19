@@ -403,14 +403,19 @@ describe('playOwnedTrack', () => {
 });
 
 describe('streamSearchTrack', () => {
-  it('#2545: a clean (kids) profile streams nothing outside the library', async () => {
+  it('#2752: a clean profile asks the server, which plays a clean clip or says why not', async () => {
     stubPerms({ ...ADULT, 'music.hide_explicit': true });
-    const asks: unknown[] = [];
     server.use(
-      http.post('/api/enhanced-search/stream-track', async ({ request }) => {
-        asks.push(await request.json());
-        return HttpResponse.json({ success: true, result: { username: 'someuser' } });
-      }),
+      http.post('/api/enhanced-search/stream-track', () =>
+        HttpResponse.json(
+          {
+            success: false,
+            restricted: true,
+            error: 'Only songs in your library and clean clips play on this profile',
+          },
+          { status: 404 },
+        ),
+      ),
     );
     const startStream = vi.fn();
     window.SoulSyncWebShellBridge = { startStream } as never;
@@ -420,10 +425,9 @@ describe('streamSearchTrack', () => {
     } finally {
       clearPerms();
     }
-    expect(asks).toEqual([]);
     expect(startStream).not.toHaveBeenCalled();
     expect(window.showToast).toHaveBeenCalledWith(
-      'Only songs in your library play on this profile',
+      'Only songs in your library and clean clips play on this profile',
       'info',
     );
   });

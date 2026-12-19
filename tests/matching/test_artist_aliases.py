@@ -390,3 +390,39 @@ class TestMultiValueCreditMatching:
         )
         assert matched is False
         assert score < 0.5
+
+    def test_known_band_with_ampersand_stays_whole_inside_collab(self):
+        # Direct sim is ~0.40 (< 0.60); keeping 'Above & Beyond' intact inside
+        # the larger credit lets the credit split match it at 1.0.
+        matched, score = artist_names_match(
+            'Above & Beyond',
+            'Above & Beyond, Mat Zo, Richard Bedford & Justine Suissa',
+        )
+        assert matched is True
+        assert score == 1.0
+
+    def test_expected_band_is_not_split_to_fuzzily_match_unrelated_artist(self):
+        # Album completeness relies on artist_names_match never splitting
+        # `expected`: "Above & Beyond" must not match "Beyonder" via "Beyond".
+        matched, _ = artist_names_match(
+            'Above & Beyond',
+            'Beyonder',
+            threshold=0.82,
+        )
+        assert matched is False
+
+        matched_solo, _ = artist_names_match(
+            'Simon & Garfunkel',
+            'Simon',
+            threshold=0.60,
+        )
+        assert matched_solo is False
+
+    def test_best_alias_match_finds_alias_inside_collab(self):
+        winner, score = best_alias_match(
+            'Hiroyuki Sawano',
+            '澤野弘之, Aimer',
+            aliases=['澤野弘之'],
+        )
+        assert winner == '澤野弘之'
+        assert score == 1.0

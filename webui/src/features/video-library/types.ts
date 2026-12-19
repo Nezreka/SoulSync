@@ -53,7 +53,15 @@ export interface LibraryFile {
   local_path?: string | null;
   /** null when soulsync can't see the folder; [] when it can and there are none. */
   subtitles?: SubtitleTrack[] | null;
-  naming?: { expected?: string; expected_name?: string; conforms: boolean } | null;
+  naming?: {
+    expected?: string;
+    expected_name?: string;
+    conforms: boolean;
+    /** both paths under the library folder, and which part a rename changes (#2658) */
+    current_rel?: string;
+    expected_rel?: string;
+    change?: 'none' | 'folder' | 'name' | 'both' | 'case';
+  } | null;
   best?: boolean;
   below_cutoff?: boolean;
   /** the profile's audio languages when this file has none of them (#2366) */

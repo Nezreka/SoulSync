@@ -289,6 +289,22 @@ const A = {
     title: 'Wanted & Cutoff-Unmet',
     lede: 'What the video side still wants',
   },
+  gOverview: { id: 'games-overview', title: 'Games in SoulSync', lede: 'What the games side does' },
+  gGetting: {
+    id: 'games-getting',
+    title: 'Getting games',
+    lede: 'Importing, finding and downloading',
+  },
+  gPlaying: {
+    id: 'games-playing',
+    title: 'Playing',
+    lede: 'Controllers, saves, co-op and watching',
+  },
+  gTrouble: {
+    id: 'games-troubleshooting',
+    title: 'Troubleshooting',
+    lede: 'When a game won’t start or stream',
+  },
   vdl: {
     id: 'vdl-queue',
     title: 'The Download Queue',
@@ -513,6 +529,80 @@ registerPageHelp({
   summary: 'A console for the Hydrabase metadata network.',
   articles: [A.hydra],
 });
+
+// ── games side ──────────────────────────────────────────────────────────
+
+for (const [id, title, summary, articles] of [
+  [
+    'games-dashboard',
+    'Games',
+    'Your games library at a glance: what you own, what’s coming, what needs you.',
+    ['gOverview', 'gGetting'],
+  ],
+  [
+    'games-search',
+    'Games Search',
+    'Find a game in the catalog, then get it or play it.',
+    ['gGetting'],
+  ],
+  [
+    'games-library',
+    'Games Library',
+    'Every verified game you own, by console.',
+    ['gOverview', 'gPlaying'],
+  ],
+  [
+    'games-wishlist',
+    'Games Wishlist',
+    'The games you want and don’t have yet, searched for until found.',
+    ['gGetting'],
+  ],
+  [
+    'games-watchlist',
+    'Games Watchlist',
+    'The series, developers and publishers you follow.',
+    ['gGetting'],
+  ],
+  [
+    'games-downloads',
+    'Games Downloads',
+    'Every game in flight, checked against the DAT before it’s filed.',
+    ['gGetting', 'gTrouble'],
+  ],
+  [
+    'games-requests',
+    'Game Requests',
+    'Games people asked for, and where each one is now.',
+    ['gGetting'],
+  ],
+  [
+    'games-issues',
+    'Game Issues',
+    'Problems reported with a game, and what happened to them.',
+    ['gTrouble'],
+  ],
+  [
+    'games-import',
+    'Games Import',
+    'Bring a folder or a whole collection in, verified.',
+    ['gGetting'],
+  ],
+  ['games-automations', 'Games Automations', 'Scheduled tasks for the games side.', ['gGetting']],
+  [
+    'games-tools',
+    'Games Tools',
+    'Audits, duplicates and conversions for the library.',
+    ['gTrouble'],
+  ],
+  [
+    'games-settings',
+    'Games Settings',
+    'Folders, sources, how a game plays, cores and BIOS.',
+    ['gPlaying', 'gTrouble'],
+  ],
+] as const) {
+  registerPageHelp({ id, icon: 'grid', title, summary, articles: articles.map((k) => A[k]) });
+}
 
 // ── video side ──────────────────────────────────────────────────────────
 

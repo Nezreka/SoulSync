@@ -245,13 +245,17 @@ function Variables() {
 
 const ALBUM_MORE = (
   <>
-    <code>$disc</code> (01), <code>$discnum</code> (1) and <code>$cdnum</code> (CD01) only appear on
-    a multi-disc album, so a single-disc album isn&apos;t stamped 01- on every file;{' '}
-    <code>$discalways</code> and <code>$discnumalways</code> appear on every album. They work in a
-    folder as well as the file name: <code>$albumartist/$album/Disc $discnum/$track - $title</code>{' '}
-    gives a disc folder only where there is more than one disc, and replaces the automatic disc
-    folder from Multi-disc folder label. <code>$quality</code> works in a folder too, where it is
-    the album&apos;s quality so one album stays in one folder. <code>$disambiguation</code> is the
+    <code>$disc</code> (01), <code>$discnum</code> (1), <code>$cdnum</code> (CD01) and{' '}
+    <code>$media</code> (the disc&apos;s format from MusicBrainz, like CD, Digital Media or 12&quot;
+    Vinyl, else Unknown) only appear on a multi-disc album, so a single-disc album isn&apos;t
+    stamped 01- on every file; with <code>$media</code> in the template, the release&apos;s number
+    of discs decides when it is known. <code>$discalways</code> and <code>$discnumalways</code>{' '}
+    appear on every album. They work in a folder as well as the file name:{' '}
+    <code>$albumartist/$album/Disc $discnum/$track - $title</code> gives a disc folder only where
+    there is more than one disc, and replaces the automatic disc folder from Multi-disc folder
+    label. Lidarr&apos;s multi-disc folder <code>{'{Medium Format} {medium:00}'}</code> is{' '}
+    <code>$media $disc</code> (CD 01). <code>$quality</code> works in a folder too, where it is the
+    album&apos;s quality so one album stays in one folder. <code>$disambiguation</code> is the
     release&apos;s edition note (like &ldquo;baby punk version&rdquo;) and{' '}
     <code>$track_disambiguation</code> the recording&apos;s version note (like
     &ldquo;acoustic&rdquo;); each is added on its own when the template leaves it out, unless
@@ -552,7 +556,8 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
           more={
             <>
               Ignored when your template places the disc itself with <code>$disc</code>,{' '}
-              <code>$discnum</code> or <code>$cdnum</code>: the template wins.
+              <code>$discnum</code> or <code>$cdnum</code>: the template wins. <code>$media</code>{' '}
+              alone doesn&apos;t count, since two CDs share one format.
             </>
           }
         >
@@ -661,9 +666,10 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
               Underscore is how SoulSync has always named it (<code>Vol. 4_ Live</code>). Smart
               writes a colon followed by a space as a dash between spaces (
               <code>Vol. 4 - Live</code>) and any other colon as a dash (<code>12:30</code> becomes{' '}
-              <code>12-30</code>). With lookalike characters on, Underscore gives the lookalike
-              instead. Music video names keep their own rules. New downloads only; run Reorganize to
-              rename what&apos;s already there.
+              <code>12-30</code>), as Lidarr does, so a colon at the end gives <code>Title-</code>.
+              With lookalike characters on, Underscore gives the lookalike instead. Music video
+              names keep their own rules. New downloads only; run Reorganize to rename what&apos;s
+              already there.
             </>
           }
         >
@@ -691,7 +697,14 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
               <code>!</code> and <code>*</code> as <code>-</code>, drops{' '}
               <code>&lt; &gt; | &quot;</code>, writes a run of the same dot, dash, underscore or
               space as one (<code>...</code> as <code>.</code>), trims leading dots and spaces, and
-              keeps a title&apos;s final dot inside a folder name (<code>DAMN. (2017)</code>). With
+              keeps a title&apos;s final dot inside a folder name (<code>DAMN. (2017)</code>). It
+              also follows Lidarr&apos;s other rules: a track title loses trailing spaces, dots and{' '}
+              <code>?</code> first; <code>$albumartisttheletter</code> uses Lidarr&apos;s letter
+              table (<code>Ø</code> as <code>O</code>, <code>Æ</code> as <code>A</code>;{' '}
+              <code>坂</code> and <code>웅</code> stay as they are; a name starting with a symbol
+              uses the next letter, else <code>_</code>); an artist-only folder is trimmed of spaces
+              and dots at both ends, and every other folder and the file name of a trailing{' '}
+              <code>-</code>, <code>.</code> or <code>_</code> (a leading dash stays). With
               lookalike characters on, Underscore gives the lookalike instead. Music video names
               keep their own rules. New downloads only; run Reorganize to rename what&apos;s already
               there.
@@ -831,6 +844,14 @@ export function MusicTagOptions({ store }: { store: SettingsStore }) {
 export function WishlistRules({ store }: { store: SettingsStore }) {
   const settings = useSettings(store);
   const wishlist = (settings.wishlist || {}) as Section;
+  const releaseMode = ['watchlist', 'custom'].includes(String(wishlist.auto_release_filter))
+    ? String(wishlist.auto_release_filter)
+    : 'all';
+  const rules = (
+    wishlist.auto_release_rules && typeof wishlist.auto_release_rules === 'object'
+      ? wishlist.auto_release_rules
+      : {}
+  ) as Record<string, boolean>;
   const ttl = useLoadedDraft(store, text(wishlist.ignore_ttl_days) || '30', (raw) => {
     const n = parseInt(raw, 10);
     store.set(
@@ -882,9 +903,68 @@ export function WishlistRules({ store }: { store: SettingsStore }) {
           onChange={(event) => ttl.onChange(event.target.value)}
         />
       </Row>
+      <Row
+        label="Scheduled runs retry"
+        htmlFor="wishlist-release-filter"
+        help="Which release types a scheduled Process Wishlist run searches for. Tracks it leaves out stay on the wishlist, aren't searched and don't count as failed tries; a run you start yourself takes everything."
+        more="A Process Wishlist action can pick its own in Automations. My Watchlist rules uses the release types set in Watchlist settings."
+      >
+        <Segmented
+          id="wishlist-release-filter"
+          label="Release types scheduled runs retry"
+          value={releaseMode}
+          options={[
+            { value: 'all', label: 'Everything' },
+            { value: 'watchlist', label: 'My Watchlist rules' },
+            { value: 'custom', label: 'Pick' },
+          ]}
+          onChange={(value) => store.set('wishlist', 'auto_release_filter', value)}
+        />
+      </Row>
+      {releaseMode === 'custom'
+        ? RELEASE_RULES.map(([key, label]) => (
+            <Row key={key} sub label={label} htmlFor={`wishlist-rule-${key}`}>
+              <Switch
+                id={`wishlist-rule-${key}`}
+                checked={rules[key] ?? RELEASE_RULE_DEFAULTS[key]}
+                onChange={(event) =>
+                  store.set('wishlist', 'auto_release_rules', {
+                    ...rules,
+                    [key]: event.target.checked,
+                  })
+                }
+              />
+            </Row>
+          ))
+        : null}
     </Card>
   );
 }
+
+// the release rules a scheduled wishlist run can follow (#2685), the same
+// names and fresh-install values as the Watchlist's (core/watchlist_defaults)
+const RELEASE_RULES: [string, string][] = [
+  ['include_albums', 'Albums'],
+  ['include_eps', 'EPs'],
+  ['include_singles', 'Singles'],
+  ['include_compilations', 'Compilations'],
+  ['include_live', 'Live albums'],
+  ['include_live_tracks', 'Live tracks on other releases'],
+  ['include_remixes', 'Remixes'],
+  ['include_acoustic', 'Acoustic versions'],
+  ['include_instrumentals', 'Instrumentals'],
+];
+const RELEASE_RULE_DEFAULTS: Record<string, boolean> = {
+  include_albums: true,
+  include_eps: true,
+  include_singles: true,
+  include_compilations: false,
+  include_live: false,
+  include_live_tracks: false,
+  include_remixes: false,
+  include_acoustic: false,
+  include_instrumentals: false,
+};
 
 // ── Import and files > Music: re-download what was deleted outside ──
 

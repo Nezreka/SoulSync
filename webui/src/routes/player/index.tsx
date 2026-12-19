@@ -13,6 +13,7 @@ import {
   studioCollectionCards,
 } from './-lib/collections';
 import { deviceId } from './-lib/device';
+import { FAVORITES_ROW, favoriteChannelCards } from './-lib/favorite-channels';
 import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
 import { parseGenreRow, type HomeLayout } from './-lib/home-layout';
 import {
@@ -43,7 +44,7 @@ import {
   recentYoutubeCards,
   showCard,
 } from './-lib/rails';
-import { hashSeed, programsInWindow, seededShuffle } from './-lib/schedule';
+import { hashSeed, programsInWindow, seededShuffle, type GuideItem } from './-lib/schedule';
 import { genresOf } from './-lib/video';
 import {
   recentAlbumsQuery,
@@ -55,8 +56,10 @@ import {
   discoverListQuery,
   discoverMoreLikeQuery,
   discoverPlaylistsQuery,
+  favoritesNowQuery,
   finishProgress,
   homeLayoutQuery,
+  playerGamesCatalogQuery,
   podcastSubsQuery,
   removeProgress,
   resetHomeLayout,
@@ -88,6 +91,7 @@ export const Route = createFileRoute('/player/')({
 const FALLBACK_ROWS = [
   'continue',
   'live-guide',
+  FAVORITES_ROW,
   'premieres',
   'new-episodes',
   'collections',
@@ -97,6 +101,9 @@ const FALLBACK_ROWS = [
   'seasonal',
   'because',
   'recent-music',
+  'continue-games',
+  'live-games',
+  'recent-games',
 ];
 
 const day = () => new Date().toISOString().slice(0, 10);
@@ -161,6 +168,17 @@ function useBecause(
   }, [rows.data, movies, shows, copies]);
 }
 
+/**
+ * a live card's picture: what's airing, wide (the episode's still, the
+ * film's backdrop), else its poster or cover shown whole (#2819). youtube
+ * and home videos are wide already
+ */
+function liveArt(item: GuideItem): Pick<RailCard, 'art' | 'fit'> {
+  if (item.wide) return { art: item.wide };
+  const wideKind = item.kind === 'youtube' || item.kind === 'home';
+  return { art: item.art ?? null, fit: item.art && !wideKind ? 'contain' : undefined };
+}
+
 function PlayerHome() {
   const sections = useSections();
   const queryClient = useQueryClient();
@@ -189,6 +207,10 @@ function PlayerHome() {
   const podcasts = useQuery({
     ...podcastSubsQuery(),
     enabled: sections.podcasts && secondaryReady,
+  });
+  const gamesCat = useQuery({
+    ...playerGamesCatalogQuery(),
+    enabled: sections.games && secondaryReady,
   });
   const saved = useQuery(homeLayoutQuery(device));
   const { customize } = Route.useSearch();
@@ -290,7 +312,7 @@ function PlayerHome() {
         key: `live-ch:${ch.id}`,
         title: airing.title,
         subtitle: `CH ${ch.number ?? ''} · ${ch.name}`,
-        art: airing.art ?? null,
+        ...liveArt(airing),
         href: `/player/guide`,
         shape: 'wide',
         badge: 'LIVE',
@@ -299,6 +321,16 @@ function PlayerHome() {
     }
     return out;
   }, [guideCat.data, commercials, premieresQ.data]);
+
+  // Favorite channels: what's on the profile's favorites now, as the server's guide airs it
+  const favoritesNow = useQuery({
+    ...favoritesNowQuery(),
+    enabled: sections.video && isOn(FAVORITES_ROW),
+  });
+  const favoriteCards = useMemo<RailCard[]>(
+    () => favoriteChannelCards(favoritesNow.data, Date.now()),
+    [favoritesNow.data],
+  );
 
   // Premieres tonight: what's new and when it airs, on the channel the guide airs it on
   const premiereCards = useMemo<RailCard[]>(() => {
@@ -312,7 +344,7 @@ function PlayerHome() {
         key: `premiere:${p.key}`,
         title: p.subtitle && p.kind === 'episode' ? `${p.title} · ${p.subtitle}` : p.title,
         subtitle: `${premiereWhen(p.at, now)} · CH ${channel.number ?? ''} ${channel.name}`,
-        art: item.art ?? null,
+        ...liveArt(item),
         href: '/player/guide',
         shape: 'wide',
         badge: p.at <= now ? 'LIVE' : 'NEW',
@@ -365,6 +397,7 @@ function PlayerHome() {
     const once = (cards: RailCard[], n = 50) => oneCardPerTitle(cards, copies).slice(0, n);
     out.continue = watching.map((r) => ({ title: r.label, cards: r.cards }));
     one('live-guide', 'On Live TV right now', liveGuideCards, '/player/guide');
+    one(FAVORITES_ROW, 'Favorite channels', favoriteCards, '/player/guide?filter=favorites');
     one('premieres', 'Premieres tonight', premiereCards, '/player/guide');
     one(
       'new-episodes',
@@ -470,6 +503,49 @@ function PlayerHome() {
       })),
       '/player/podcasts',
     );
+    if (sections.games && gamesCat.data) {
+      one(
+        'continue-games',
+        'Continue playing',
+        gamesCat.data.continue_playing.map((g) => ({
+          key: `gcont:${g.game_id}`,
+          title: g.game_name,
+          subtitle: `${g.system.toUpperCase()}${g.has_instant_resume ? ' · Instant Resume' : ' · Saved'}`,
+          art: remoteImage(g.boxart_url),
+          href: `/player/games/play/${g.game_id}`,
+          shape: 'poster' as const,
+          badge: g.has_instant_resume ? 'RESUME' : undefined,
+        })),
+        '/player/games',
+      );
+      one(
+        'live-games',
+        'Live games right now',
+        gamesCat.data.live_sessions.map((sess) => ({
+          key: `glive:${sess.id}`,
+          title: sess.game_name,
+          subtitle: `${sess.system_code.toUpperCase()} · ${sess.viewer_count} watching${sess.coop_available ? ' · Co-op' : ''}`,
+          art: remoteImage(sess.boxart_url),
+          href: `/player/games/watch/${encodeURIComponent(sess.id)}`,
+          shape: 'wide' as const,
+          badge: 'LIVE',
+        })),
+        '/player/games',
+      );
+      one(
+        'recent-games',
+        'Recently added games',
+        gamesCat.data.games.slice(0, 30).map((g) => ({
+          key: `game:${g.id}`,
+          title: g.name,
+          subtitle: [g.system_name, g.year].filter(Boolean).join(' · ') || g.system.toUpperCase(),
+          art: remoteImage(g.boxart_url),
+          href: `/player/games/${encodeURIComponent(g.system)}/${g.id}`,
+          shape: 'poster' as const,
+        })),
+        '/player/games',
+      );
+    }
     for (const r of layout.rows) {
       const g = parseGenreRow(r.id);
       if (!g) continue;
@@ -533,6 +609,7 @@ function PlayerHome() {
     memories.data,
     watching,
     liveGuideCards,
+    favoriteCards,
     premiereCards,
     collectionCards,
     seasonalInfo,
@@ -545,6 +622,8 @@ function PlayerHome() {
     albums.data,
     books.data,
     podcasts.data,
+    gamesCat.data,
+    sections.games,
     layout.rows,
   ]);
 

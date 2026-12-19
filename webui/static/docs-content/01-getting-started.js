@@ -170,7 +170,7 @@ SoulSync uses a **sidebar navigation** layout. The left sidebar holds links to e
 
 ## Show only what you use
 
-That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
+That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Once nobody uses a whole side (Movies & TV, Audiobooks, Podcasts or Games), an admin can turn it off for the server, and then nothing of it runs at all. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
 
 ## Video side pages
 
@@ -448,6 +448,7 @@ Requires Python 3.11.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | \`DATABASE_PATH\` | \`database/music_library.db\` | **File path** of the SQLite music database (Docker: \`/app/data/music_library.db\`). Mount a named volume here to persist data — never a host path (SQLite corruption risk). |
+| \`VIDEO_DATABASE_PATH\` / \`AUDIOBOOK_DATABASE_PATH\` / \`GAMES_DATABASE_PATH\` / \`PLAYER_DATABASE_PATH\` | beside the music database | Move one database somewhere else. Unset, each sits in the data folder (the folder \`DATABASE_PATH\` is in). Docker sets all four on \`/app/data\`. |
 | \`SOULSYNC_CONFIG_PATH\` | \`config/config.json\` | **File path** of \`config.json\`. The encryption key (\`.encryption_key\`) lives next to the database, not in config. |
 | \`SOULSYNC_COMMIT_SHA\` | (auto) | Baked in at build time. Used for update detection against GitHub's latest commit. |
 | \`PUID\` / \`PGID\` / \`UMASK\` | — | Run-as user/group and file creation mask. Match these to your host user. |
@@ -465,6 +466,9 @@ Requires Python 3.11.
 
 > [!WARNING]
 > **Database volume:** always use a named volume (\`soulsync_database:/app/data\`), never a host path mount. Host path mounts can cause SQLite corruption, especially on networked filesystems or when permissions don't align.
+
+> [!NOTE]
+> **Without Docker, where your data lives:** one data folder, the folder \`DATABASE_PATH\` points into (\`database/\` in the app folder when it is unset). It holds every database, \`.encryption_key\`, \`server_key\`, \`player-cache/\` and every automatic backup. If your updates replace the app folder (a Proxmox script, an unpacked release), set \`DATABASE_PATH\` outside it. Before 3.7.4 the video and audiobook databases and the encryption key stayed in the app folder's \`database/\` even then; 3.7.4 moves them into the data folder when it starts (checked copy, old file renamed \`.migrated\`, never overwriting, and System Health says when two copies differ). To recover from an update that emptied your video library: stop SoulSync, copy the old \`video_library.db\` (with its \`-wal\`), \`audiobooks.db\`, \`.encryption_key\` and the \`*.backup_*\` files into the data folder, start it again. Profile pictures (\`avatars/\`), playlist covers (\`playlist_covers/\`) and game saves (\`games_saves/\`) live there too from 3.7.4: they are copied on first start from \`storage/\` and \`config/games_saves/\` (old folders renamed \`.migrated\`). In Docker they now sit on the \`/app/data\` volume, so profile pictures and covers survive a recreate.
 
 > [!NOTE]
 > **Podman / rootless Docker:** supported — the entrypoint handles permission alignment automatically.

@@ -72,7 +72,7 @@ def _prepare(items: List[Dict[str, Any]], media_type: str, *, user_initiated: bo
     with _lock:
         for it in items:
             k = vpw.item_key(it, media_type)
-            if k in active or k in _inflight:
+            if vpw.in_flight(it, media_type, active) or k in _inflight:
                 continue
             _inflight.add(k)
             todo.append(it)
@@ -100,9 +100,10 @@ def _all_source_search(item: Dict[str, Any], media_type: str):
             continue
         out.extend(cands or [])
     # the same rank every picker uses (#2033). this sort read the flat score
-    # and an _avail that _evaluate_hits had already dropped
-    from core.video.release_rank import sort_ranked
-    out = sort_ranked(out)
+    # and an _avail that _evaluate_hits had already dropped. a pack search
+    # keeps the pack ahead of single episodes across sources (#2748)
+    from core.video.release_rank import sort_by_scope
+    out = sort_by_scope(out)
     if out:
         return out, "; ".join(skips) or None
     if len(skips) == len(chain):
@@ -150,13 +151,18 @@ class _Budget:
 
 
 def _one(item: Dict[str, Any], media_type: str, target: str, *, all_sources: bool = False,
-         budget: "_Budget | None" = None, user_initiated: bool = True) -> bool:
+         budget: "_Budget | None" = None, user_initiated: bool = True,
+         automatic: bool = False) -> bool:
     budget = budget or _Budget()
     try:
         if not budget.open():
             return False
         if user_initiated:
             item = {**item, "_user_initiated": True}
+        # who asked, for the grab guards (core/video/acq_guard.py, #2838): a
+        # person's search skips the waits and the breaker; the monitor's
+        # next-release retry is held to them like the wishlist run
+        item = {**item, "_auto_retry": True} if automatic else {**item, "_manual": True}
         found = _all_source_search(item, media_type) if all_sources else vpw._default_search(item, media_type)
         cands = found[0] if isinstance(found, tuple) else found
         best = vpw.pick_best(cands or [], int(item.get("_min_rank") or 0))
@@ -167,7 +173,9 @@ def _one(item: Dict[str, Any], media_type: str, target: str, *, all_sources: boo
         folder = vpw.grab_target_dir(item, media_type, target)   # before the slot is held
         if not budget.claim():
             return False
-        ok = bool(vpw._default_enqueue(item, best, cands or [], media_type, folder))
+        # the seam answers {ok, error}: a dict is always truthy, so a refused
+        # grab used to count as grabbed
+        ok = vpw.enqueue_outcome(vpw._default_enqueue(item, best, cands or [], media_type, folder))["ok"]
         if not ok:
             budget.give_back()
         return ok
@@ -178,7 +186,7 @@ def _one(item: Dict[str, Any], media_type: str, target: str, *, all_sources: boo
 
 
 def _run_batch(todo: List[Dict[str, Any]], media_type: str, *, all_sources: bool = False,
-               cap=None, user_initiated: bool = True) -> int:
+               cap=None, user_initiated: bool = True, automatic: bool = False) -> int:
     """Search and grab each item; the number grabbed."""
     grabbed = 0
     try:
@@ -191,7 +199,8 @@ def _run_batch(todo: List[Dict[str, Any]], media_type: str, *, all_sources: bool
         with ThreadPoolExecutor(max_workers=3, thread_name_prefix="wl-manual") as ex:
             grabbed = sum(1 for ok in ex.map(
                 lambda it: _one(it, media_type, target, all_sources=all_sources,
-                                budget=budget, user_initiated=user_initiated), todo) if ok)
+                                budget=budget, user_initiated=user_initiated,
+                                automatic=automatic), todo) if ok)
         logger.info("manual wishlist search: %d/%d %s item(s) grabbed%s%s", grabbed, len(todo), media_type,
                     (", %d left for later (cap %d)" % (budget.deferred, cap)) if budget.deferred else "",
                     (", %d skipped (stopped by cancel all)" % budget.stopped) if budget.stopped else "")
@@ -203,7 +212,7 @@ def _run_batch(todo: List[Dict[str, Any]], media_type: str, *, all_sources: bool
 def manual_search(scope: str, tmdb_id, season_number=None, episode_number=None,
                   *, all_sources: bool = False, profile_id: int = 1,
                   wait: bool = False, quality_profile_id=None,
-                  video_library_id=None) -> Dict[str, Any]:
+                  video_library_id=None, automatic: bool = False) -> Dict[str, Any]:
     """Kick a background search for one wished item (or a season/show of
     episodes). Returns immediately: {queued, skipped, total}. 'skipped' =
     already downloading / already being searched.
@@ -235,21 +244,24 @@ def manual_search(scope: str, tmdb_id, season_number=None, episode_number=None,
     # equal-quality replacement. bulk show/season searches must keep the normal
     # upgrade-until-cutoff guard so already-owned episodes are never overwritten
     # by equal-quality releases.
-    single_item = scope in ("movie", "episode")
+    # ``automatic``: the monitor's next-release retry, not a person (#2838)
+    single_item = scope in ("movie", "episode") and not automatic
     todo = _prepare(items, media_type, user_initiated=single_item)
     if todo and not vpw._default_target_dir(media_type):
         _finish(todo, media_type)
         return {"queued": 0, "skipped": len(items) - len(todo), "total": len(items),
                 "missing_target": media_type}
     if todo and wait:
-        grabbed = _run_batch(todo, media_type, all_sources=all_sources, user_initiated=single_item)
+        grabbed = _run_batch(todo, media_type, all_sources=all_sources, user_initiated=single_item,
+                             automatic=automatic)
         return {"queued": len(todo), "skipped": len(items) - len(todo), "total": len(items),
                 "grabbed": grabbed}
     if todo:
         threading.Thread(
             target=_run_batch,
             args=(todo, media_type),
-            kwargs={"all_sources": all_sources, "user_initiated": single_item},
+            kwargs={"all_sources": all_sources, "user_initiated": single_item,
+                    "automatic": automatic},
             daemon=True,
             name="wishlist-manual-search",
         ).start()

@@ -20,15 +20,12 @@ import { describe, expect, it } from 'vitest';
  * that matters here is structural. maintenance-hero.test.tsx renders it.
  */
 
-const PAGE = readFileSync(resolve(process.cwd(), 'src/routes/tools/-ui/tools-page.tsx'), 'utf8');
-const HERO = readFileSync(
-  resolve(process.cwd(), 'src/routes/tools/-ui/maintenance-hero.tsx'),
-  'utf8',
-);
-const OPERATIONS = readFileSync(
-  resolve(process.cwd(), 'src/routes/tools/-ui/operations.tsx'),
-  'utf8',
-);
+// git on windows can check these out with crlf; the matches below are written with \n
+const read = (rel: string) =>
+  readFileSync(resolve(process.cwd(), rel), 'utf8').replace(/\r\n/g, '\n');
+const PAGE = read('src/routes/tools/-ui/tools-page.tsx');
+const HERO = read('src/routes/tools/-ui/maintenance-hero.tsx');
+const OPERATIONS = read('src/routes/tools/-ui/operations.tsx');
 const CSS = readFileSync(resolve(process.cwd(), 'static/style.css'), 'utf8').replace(
   /\/\*[\s\S]*?\*\//g,
   '',
@@ -145,6 +142,7 @@ describe('what a member gets on the music side (S6, S14)', () => {
       'BackupManagerCard',
       'MetadataCacheCard',
       'BlacklistCard',
+      'ServerCompareCard',
     ]) {
       expect(member).not.toContain(`<${card} />`);
     }

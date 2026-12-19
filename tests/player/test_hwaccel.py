@@ -11,11 +11,13 @@ from core.player import hwaccel as H
 from core.player import transcode as T
 
 HEAD = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
-TAIL_COPY_AUDIO = ["-c:a", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]
+TAIL_COPY_AUDIO = ["-c:a", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
 GOP = ["-g", "48", "-keyint_min", "48", "-sc_threshold", "0"]
 MAP = ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
 # the real settings reader, before the fixture below stands in for it
 REAL_SETTINGS = H.settings
+# and the real kept-failure store and card name (tests/player/conftest stands in)
+REAL_STORE_LOAD, REAL_STORE_SAVE, REAL_GPU_ID = H._store_load, H._store_save, H.gpu_id
 
 
 @pytest.fixture(autouse=True)
@@ -342,3 +344,75 @@ def test_an_offline_copy_retries_on_the_cpu_and_only_then_blames_the_gpu(monkeyp
     with pytest.raises(RuntimeError):
         J._convert_video("ffmpeg", job, str(tmp_path / "o.part"), lambda f: None)
     assert marked == []
+
+
+# ── a refused GPU decode is kept across restarts, per card ──────────────
+
+def _restart(monkeypatch):
+    """what a server restart leaves: nothing in memory, the config kept"""
+    monkeypatch.setattr(H, "_decode_broken", {})
+    monkeypatch.setattr(H, "_decode_loaded", False)
+
+
+def test_a_refused_decode_is_kept_across_a_restart(monkeypatch, _no_kept_gpu_decode_failures):
+    kept = _no_kept_gpu_decode_failures
+    H.mark_failed("ffmpeg", H.as_hevc(H.make("nvenc")), ("av1", 8), "no AV1 here")
+    assert [(e["key"], e["gpu"], e["codec"], e["bit_depth"]) for e in kept] == [("nvenc", "test-gpu", "av1", 8)]
+    # the same failure again is one entry, not two
+    H.mark_failed("ffmpeg", H.make("nvenc"), ("av1", 8), "no AV1 here")
+    assert len(kept) == 1
+    _restart(monkeypatch)
+    assert not H.can_decode("nvenc", "av1", 8) and H.can_decode("nvenc", "hevc", 8)
+    job = T.build("ffmpeg", "x", T.plan("av1", "aac", height=2160, hevc=True,
+                                        codec_facts={"codec": "av1", "bit_depth": 8},
+                                        copyable=(("hevc",), ("aac",))), 0, H.make("nvenc"))
+    assert "-hwaccel" not in job.cmd and job.hw_decode is None and job.sw_cmd is None
+    assert job.cmd[job.cmd.index("-c:v") + 1] == "hevc_nvenc"
+    assert H.status(None)["decode_cpu"][0]["codec"] == "av1"
+
+
+def test_a_new_card_gets_its_own_go(monkeypatch, _no_kept_gpu_decode_failures):
+    H.mark_failed("ffmpeg", H.make("nvenc"), ("av1", 8), "no AV1 here")
+    _restart(monkeypatch)
+    monkeypatch.setattr(H, "gpu_id", lambda key, device="": "NVIDIA GeForce RTX 4070")
+    assert H.can_decode("nvenc", "av1", 8)
+
+
+def test_testing_the_gpu_again_forgets_the_kept_decode_failures(monkeypatch, _no_kept_gpu_decode_failures):
+    kept = _no_kept_gpu_decode_failures
+    H.mark_failed("ffmpeg", H.make("nvenc"), ("av1", 8), "no AV1 here")
+    H.forget()
+    assert kept == []
+    _restart(monkeypatch)
+    assert H.can_decode("nvenc", "av1", 8)
+
+
+def test_the_card_is_named_by_nvidia_smi_and_asked_once(monkeypatch):
+    monkeypatch.setattr(H, "gpu_id", REAL_GPU_ID)
+    asked = []
+
+    class Done:
+        stdout = "NVIDIA GeForce GTX 1080\n"
+
+    monkeypatch.setattr(H.subprocess, "run", lambda argv, **k: asked.append(argv[0]) or Done())
+    assert H.gpu_id("nvenc") == "NVIDIA GeForce GTX 1080"
+    assert H.gpu_id("nvenc") == "NVIDIA GeForce GTX 1080" and asked == ["nvidia-smi"]
+
+    def gone(argv, **k):
+        raise FileNotFoundError("nvidia-smi")
+
+    monkeypatch.setattr(H, "_gpu_ids", {})
+    monkeypatch.setattr(H.subprocess, "run", gone)
+    assert H.gpu_id("nvenc") == ""
+    assert H.gpu_id("videotoolbox") == ""
+
+
+def test_the_kept_failures_live_in_the_config(config, monkeypatch):
+    monkeypatch.setattr(H, "_store_load", REAL_STORE_LOAD)
+    monkeypatch.setattr(H, "_store_save", REAL_STORE_SAVE)
+    H.mark_failed("ffmpeg", H.make("nvenc"), ("av1", 10), "no AV1 here")
+    assert config.data[H.DECODE_CONFIG_KEY][0]["codec"] == "av1"
+    _restart(monkeypatch)
+    assert not H.can_decode("nvenc", "av1", 10)
+    H.forget()
+    assert config.data[H.DECODE_CONFIG_KEY] == []

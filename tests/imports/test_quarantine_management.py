@@ -255,6 +255,40 @@ def test_approve_returns_none_for_missing_entry(tmp_path):
     assert approve_quarantine_entry(str(tmp_path), "nope", str(tmp_path)) is None
 
 
+def test_approve_detailed_reports_distinct_failure_reasons(tmp_path, monkeypatch):
+    from core.imports.quarantine import approve_quarantine_entry_detailed
+
+    # Missing file/sidecar -> 404, not misreported as thin sidecar
+    res, err, status = approve_quarantine_entry_detailed(str(tmp_path), "nope", str(tmp_path / "r"))
+    assert res is None
+    assert status == 404
+    assert "not found" in (err or "").lower()
+
+    # Thin sidecar -> 400 with recover-to-staging hint
+    thin_dir = tmp_path / "thin"
+    thin_dir.mkdir()
+    _write_entry(thin_dir, "20260514_120000", "song.flac", with_context=False)
+    res, err, status = approve_quarantine_entry_detailed(str(thin_dir), "20260514_120000_song", str(tmp_path / "r"))
+    assert res is None
+    assert status == 400
+    assert "thin sidecar" in (err or "").lower()
+
+    # Move failure -> 500 with OS error detail, not misreported as thin sidecar
+    move_dir = tmp_path / "movefail"
+    move_dir.mkdir()
+    _write_entry(move_dir, "20260514_120001", "track.flac", with_context=True)
+
+    def _boom(_src, _dst):
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr("core.imports.quarantine.shutil.move", _boom)
+    monkeypatch.setattr("core.imports.quarantine.time.sleep", lambda _d: None)
+    res, err, status = approve_quarantine_entry_detailed(str(move_dir), "20260514_120001_track", str(tmp_path / "r"))
+    assert res is None
+    assert status == 500
+    assert "Permission denied" in (err or "")
+
+
 def test_approve_avoids_filename_collision(tmp_path):
     quarantine = tmp_path / "q"
     quarantine.mkdir()

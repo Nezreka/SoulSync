@@ -54,10 +54,10 @@ function echoes(line: string, sub: string): number {
 }
 
 const LIBRARY_KINDS: Record<string, string[]> = {
-  folders: ['music', 'audiobooks', 'podcasts', 'video'],
-  naming: ['music', 'audiobooks', 'podcasts', 'video'],
+  folders: ['music', 'audiobooks', 'podcasts', 'video', 'games'],
+  naming: ['music', 'audiobooks', 'podcasts', 'video', 'games'],
   tags: ['music', 'audiobooks', 'video'],
-  import: ['music', 'audiobooks', 'podcasts', 'video'],
+  import: ['music', 'audiobooks', 'podcasts', 'video', 'games'],
 };
 
 describe('what each pill is for', () => {

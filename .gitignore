@@ -20,6 +20,13 @@ database/*.db-shm
 database/*.db-wal*
 database/*.db.backup_*
 database/*.histbak
+# soul city's pack for the tv apps: built by ci and the docker image, or
+# downloaded by a source install into the data folder; never committed
+# (core/screensaver/roku_pack.py)
+webui/static/screensaver/roku/
+database/screensaver-roku/
+database/screensaver-roku.old/
+database/.roku-pack-*/
 database/backups/
 database/api_call_history.json
 database/connect_cert_*.pem
@@ -69,3 +76,34 @@ MusicVideos/
 # the server's root secret (core/connect/server_key.py) and the player's cache
 database/server_key
 database/player-cache/
+
+# more of what SoulSync writes while it runs: never part of the repo. a git
+# client that stashes "untracked files" on a branch switch took these off
+# disk with it (the connect cert, the key backups, the whisper model)
+database/.encryption_key.backup_*
+database/connect_local_cert.pem
+database/player_cache/
+database/subtitle_cache/
+database/whisper_models/
+data/
+logs/*.jsonl
+logs/*.jsonl.*
+logs/db-lock-*.txt
+storage/games_art/
+config/cores/
+config/games_dats/
+config/tools/
+# drafted issue replies and pr comments, kept beside the checkout
+issue_*_reply*.md
+pr_*_comment.md
+pr_*_review.md
+
+# the game host build (services/emu_host/build-windows.ps1, make)
+services/emu_host/bin/
+services/emu_host/soulsync-emu-host
+services/emu_host/soulsync-emu-host.exe
+services/emu_host/test_core/libtest_retro.so
+services/emu_host/test_core/libtest_retro.dll
+services/emu_host/build/
+services/emu_host/tests/stream_control_test
+services/emu_host/tests/stream_control_test.exe

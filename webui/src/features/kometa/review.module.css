@@ -1,0 +1,84 @@
+.content {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+}
+.box,
+.stats {
+  background: var(--white-a05);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+.content p {
+  margin: 8px 0;
+  line-height: 1.5;
+}
+.note,
+.row small {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.actions,
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.actions input {
+  flex: 1 1 230px;
+}
+.actions select {
+  max-width: 100%;
+}
+.actions,
+.row small {
+  display: flex;
+  margin-top: 8px;
+}
+.content :is(input:not([hidden]), select, button),
+.close {
+  padding: 9px 12px;
+  background: var(--white-a05);
+  color: var(--text-1);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-control);
+  font: inherit;
+  min-width: 0;
+}
+.content option {
+  background: var(--bg-1);
+}
+.content button,
+.close,
+.content summary {
+  cursor: pointer;
+}
+.content button:hover,
+.close:hover {
+  border-color: var(--accent);
+}
+.stats {
+  justify-content: space-between;
+}
+.stats strong {
+  display: block;
+  font-size: 20px;
+}
+.row {
+  border-top: 1px solid var(--line-a10);
+  padding: 12px 0;
+}
+.row b {
+  margin-right: 6px;
+}
+.row[open] summary {
+  margin-bottom: 12px;
+}
+.content [role='alert'] {
+  font-weight: 600;
+}

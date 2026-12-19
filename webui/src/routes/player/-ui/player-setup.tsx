@@ -21,10 +21,12 @@ import clsx from 'clsx';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { apiClient, refusalText } from '@/app/api-client';
+import { useSidesOff } from '@/platform/features';
 import { appURL } from '@/platform/url-base';
 
 import { posterSet } from '../-lib/images';
 import { moveNav } from '../-lib/nav-order';
+import { playerGamesCatalogQuery } from '../-player.api';
 import { HomeSourcesPanel } from './home-sources';
 import { styles as k } from './kit';
 import { NAV, NAV_GROUPS } from './sections';
@@ -113,6 +115,7 @@ const STEPS = [
   { label: 'Movies', group: 'Libraries' },
   { label: 'TV', group: 'Libraries' },
   { label: 'Home videos', group: 'Libraries' },
+  { label: 'Games', group: 'Libraries' },
   { label: 'Extras', group: '' },
   { label: 'Who sees what', group: '' },
   { label: 'Sidebar', group: '' },
@@ -125,6 +128,28 @@ export function setupStep(label: (typeof STEPS)[number]['label']): number {
     0,
     STEPS.findIndex((x) => x.label === label),
   );
+}
+
+// a side that's off for the whole server skips its steps (#2783)
+const SIDE_OF_STEP: Partial<Record<(typeof STEPS)[number]['label'], string>> = {
+  Movies: 'video',
+  TV: 'video',
+  'Home videos': 'video',
+  Games: 'games',
+};
+
+/** the steps that show, as indexes into the full list */
+export function shownSteps(sidesOff: readonly string[]): number[] {
+  return STEPS.map((_, i) => i).filter((i) => {
+    const side = SIDE_OF_STEP[STEPS[i].label];
+    return !side || !sidesOff.includes(side);
+  });
+}
+
+/** a step that doesn't show lands on the next one that does */
+export function landStep(shown: readonly number[], want: number): number {
+  if (shown.includes(want)) return want;
+  return shown.find((i) => i > want) ?? shown[shown.length - 1];
 }
 
 /** mounts in the player shell: shows setup when it is due or asked for */
@@ -241,7 +266,17 @@ function placesOf(data: SetupPayload): Record<string, string> {
 
 function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boolean }) {
   const queryClient = useQueryClient();
-  const [step, setStep] = useState(() => (firstTime ? 0 : wantedStep));
+  const sidesOff = useSidesOff();
+  const shown = useMemo(() => shownSteps(sidesOff), [sidesOff]);
+  const gamesCatalog = useQuery({
+    ...playerGamesCatalogQuery(),
+    enabled: !sidesOff.includes('games'),
+  });
+  const [wantStep, setStep] = useState(() => (firstTime ? 0 : wantedStep));
+  const step = landStep(shown, wantStep);
+  const at = shown.indexOf(step);
+  const nextStep = shown[at + 1];
+  const prevStep = shown[at - 1];
   const [name, setName] = useState(data.server_name);
   const [libs, setLibs] = useState<DraftLibrary[]>(() =>
     (data.libraries ?? []).map((l) => ({
@@ -864,28 +899,18 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
             </span>
           </div>
           <div className={s.progress} aria-hidden="true">
-            <span style={{ width: `${Math.round((step / (STEPS.length - 1)) * 100)}%` }} />
+            <span style={{ width: `${Math.round((at / (shown.length - 1)) * 100)}%` }} />
           </div>
           <ol className={s.steps}>
-            {STEPS.map((st, i) => (
-              <li key={st.label}>
-                {st.group && STEPS[i - 1]?.group !== st.group ? (
-                  <div className={s.stepGroup}>{st.group}</div>
-                ) : null}
-                <button
-                  type="button"
-                  className={s.step}
-                  aria-current={i === step ? 'step' : undefined}
-                  data-done={i < step ? 'true' : undefined}
-                  onClick={() => setStep(i)}
-                  data-nav
-                >
-                  <span className={s.dot} aria-hidden="true">
-                    {i < step ? '✓' : i + 1}
-                  </span>
-                  {st.label}
-                </button>
-              </li>
+            {shown.map((i, n) => (
+              <SetupRailStep
+                key={STEPS[i].label}
+                i={i}
+                n={n}
+                step={step}
+                newGroup={!!STEPS[i].group && STEPS[shown[n - 1]]?.group !== STEPS[i].group}
+                onPick={setStep}
+              />
             ))}
           </ol>
         </nav>
@@ -910,7 +935,7 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
                   placeholder="SoulSync"
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') setStep(1);
+                    if (e.key === 'Enter' && nextStep != null) setStep(nextStep);
                   }}
                   data-nav
                 />
@@ -928,6 +953,16 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
                       </span>
                     </div>
                   ))}
+                {gamesCatalog.data?.readiness.owned_games ? (
+                  <div>
+                    <b>{gamesCatalog.data.readiness.owned_games.toLocaleString()}</b>
+                    <span>
+                      {gamesCatalog.data.readiness.owned_games === 1 ? 'game' : 'games'} across{' '}
+                      {gamesCatalog.data.readiness.systems_count}{' '}
+                      {gamesCatalog.data.readiness.systems_count === 1 ? 'console' : 'consoles'}
+                    </span>
+                  </div>
+                ) : null}
                 <div>
                   <b>{people.length}</b>
                   <span>{people.length === 1 ? 'person' : 'people'} besides the admins</span>
@@ -980,6 +1015,82 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
                   </label>
                 </>
               ) : null}
+            </div>
+          ) : null}
+
+          {step === setupStep('Games') ? (
+            <div className={s.body}>
+              <div className={s.eyebrow}>Libraries · Games</div>
+              <h1 className={s.title}>Your games library</h1>
+              <p className={s.lead}>
+                Play retro consoles right inside SoulSync Player with per-profile saves, instant
+                resume, live spectating, controller handoff, and couch co-op. Each person’s Games
+                access and age-rating cap stay in Settings, People.
+              </p>
+              <div className={s.found} aria-label="Games readiness">
+                <div>
+                  <b>{(gamesCatalog.data?.readiness.owned_games ?? 0).toLocaleString()}</b>
+                  <span>
+                    owned games across {gamesCatalog.data?.readiness.systems_count ?? 0}{' '}
+                    {(gamesCatalog.data?.readiness.systems_count ?? 0) === 1
+                      ? 'console'
+                      : 'consoles'}
+                  </span>
+                </div>
+                <div>
+                  <b>
+                    {gamesCatalog.data?.readiness.cores_installed ?? 0}/
+                    {gamesCatalog.data?.readiness.cores_total ?? 0}
+                  </b>
+                  <span>emulator cores installed</span>
+                </div>
+                <div>
+                  <b>{gamesCatalog.data?.readiness.ready ? 'Ready' : 'Setup needed'}</b>
+                  <span>
+                    {gamesCatalog.data?.readiness.ready
+                      ? gamesCatalog.data.readiness.bios_missing_systems
+                        ? `${gamesCatalog.data.readiness.bios_missing_systems} disc system${gamesCatalog.data.readiness.bios_missing_systems === 1 ? '' : 's'} missing BIOS`
+                        : 'IGDB, ScreenScraper & folders configured'
+                      : gamesCatalog.data?.readiness.missing?.length
+                        ? `Missing: ${gamesCatalog.data.readiness.missing.join(', ')}`
+                        : 'Configure IGDB, ScreenScraper & folders in Settings'}
+                  </span>
+                </div>
+              </div>
+              <label className={s.homeEditors}>
+                {toggle(!gone.includes('/player/games'), 'Show Games in the player sidebar', () =>
+                  setGone((g) =>
+                    g.includes('/player/games')
+                      ? g.filter((x) => x !== '/player/games')
+                      : [...g, '/player/games'],
+                  ),
+                )}
+                <span>
+                  Show Games in the player sidebar for everyone with Games access (you can still
+                  toggle or reorder it in the Sidebar step).
+                </span>
+              </label>
+              <div className={s.next}>
+                <div className={s.stepGroup}>Configure Games in SoulSync</div>
+                <a
+                  className={s.nextCard}
+                  href={appURL('/settings?media=games&tab=library&view=folders&kind=games')}
+                  data-nav
+                >
+                  <b>ROM &amp; BIOS folders</b>
+                  <span>
+                    Point SoulSync at your ROM library, import folder, BIOS directory, and saves.
+                  </span>
+                </a>
+                <a
+                  className={s.nextCard}
+                  href={appURL('/settings?media=games&tab=library&view=emulation')}
+                  data-nav
+                >
+                  <b>Emulator cores &amp; BIOS checklist</b>
+                  <span>Download libretro cores on demand and verify disc-console BIOS files.</span>
+                </a>
+              </div>
             </div>
           ) : null}
 
@@ -1196,7 +1307,7 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
               </span>
             ) : (
               <span className={s.muted}>
-                Step {step + 1} of {STEPS.length}
+                Step {at + 1} of {shown.length}
               </span>
             )}
             <span className={s.grow} />
@@ -1216,19 +1327,19 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
                 Close
               </button>
             ) : null}
-            {step > 0 ? (
-              <button type="button" className={k.btn} onClick={() => setStep(step - 1)} data-nav>
+            {prevStep != null ? (
+              <button type="button" className={k.btn} onClick={() => setStep(prevStep)} data-nav>
                 Back
               </button>
             ) : null}
-            {step < last ? (
+            {nextStep != null ? (
               <button
                 type="button"
                 className={k.btnPrimary}
-                onClick={() => setStep(step + 1)}
+                onClick={() => setStep(nextStep)}
                 data-nav
               >
-                Next: {STEPS[step + 1].label}
+                Next: {STEPS[nextStep].label}
               </button>
             ) : null}
             {step === last || !firstTime ? (
@@ -1287,5 +1398,39 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
         </aside>
       </div>
     </div>,
+  );
+}
+
+/** one step in the rail, numbered by where it shows */
+function SetupRailStep({
+  i,
+  n,
+  step,
+  newGroup,
+  onPick,
+}: {
+  i: number;
+  n: number;
+  step: number;
+  newGroup: boolean;
+  onPick: (i: number) => void;
+}) {
+  return (
+    <li>
+      {newGroup ? <div className={s.stepGroup}>{STEPS[i].group}</div> : null}
+      <button
+        type="button"
+        className={s.step}
+        aria-current={i === step ? 'step' : undefined}
+        data-done={i < step ? 'true' : undefined}
+        onClick={() => onPick(i)}
+        data-nav
+      >
+        <span className={s.dot} aria-hidden="true">
+          {i < step ? '✓' : n + 1}
+        </span>
+        {STEPS[i].label}
+      </button>
+    </li>
   );
 }

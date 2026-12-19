@@ -46,8 +46,11 @@ export interface FeaturesPayload {
   admin_set?: boolean;
   /** admin view only: the member's own pick, null when they never made one */
   own_off?: string[] | null;
-  /** admins only: podcasts / audiobooks jobs, paused and hidden-by-everyone */
-  background?: Record<string, { paused: boolean; everyone_hid: boolean }>;
+  /** admins only, per side (podcasts, audiobooks, video, games): paused by
+   *  an admin, hidden by everyone, and so off for the server (#2783) */
+  background?: Record<string, { paused: boolean; everyone_hid: boolean; off?: boolean }>;
+  /** the sides off for the whole server, for everyone (#2783) */
+  sides_off?: string[];
   features: FeatureDef[];
   groups: { id: string; label: string }[];
   presets: { id: string; label: string; desc: string; off: string[] }[];
@@ -103,7 +106,12 @@ function writeCache(off: string[], pages: string[], locked: boolean): void {
 }
 
 function navPage(btn: Element): string {
-  return btn.getAttribute('data-page') || btn.getAttribute('data-video-page') || '';
+  return (
+    btn.getAttribute('data-page') ||
+    btn.getAttribute('data-video-page') ||
+    btn.getAttribute('data-games-page') ||
+    ''
+  );
 }
 
 /** a section title with nothing visible under it goes too */
@@ -144,12 +152,30 @@ export function applyFeatures(
   // a video-only profile can't hide its only side: music is a side it can't
   // open, so it would land on an empty sidebar with no way back (#2157)
   const videoOff = off.includes('video') && sides !== 'video';
-  root.querySelector('.side-toggle')?.classList.toggle(HIDDEN, videoOff);
+  const gamesOff = off.includes('games');
+  const toggle = root.querySelector('.side-toggle');
+  if (toggle) {
+    const btns = toggle.querySelectorAll<HTMLElement>('.side-toggle-btn');
+    if (btns.length) {
+      toggle.querySelector('[data-side-target="video"]')?.classList.toggle(HIDDEN, videoOff);
+      toggle.querySelector('[data-side-target="games"]')?.classList.toggle(HIDDEN, gamesOff);
+      let shown = 0;
+      btns.forEach((sb) => {
+        if (!sb.classList.contains(HIDDEN) && sb.style.display !== 'none') shown += 1;
+      });
+      toggle.classList.toggle(HIDDEN, shown <= 1);
+      toggle.setAttribute('data-visible-sides', String(shown));
+    } else {
+      toggle.classList.toggle(HIDDEN, videoOff);
+    }
+  }
   const side = root.body?.getAttribute('data-side');
   const sw = g._switchAppSide;
   if (videoOff && side === 'video') {
     if (typeof sw === 'function') sw('music', { force: true });
     movedOffVideo = true;
+  } else if (gamesOff && side === 'games') {
+    if (typeof sw === 'function') sw(sides === 'video' ? 'video' : 'music', { force: true });
   } else if (!videoOff && side !== 'video' && (movedOffVideo || sides === 'video')) {
     movedOffVideo = false;
     if (typeof sw === 'function') sw('video', { force: true });

@@ -3,14 +3,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { InspectorCandidate } from './inspector';
+
 import { extractFunction } from '../../test/vanilla-extract';
-import { CandidateInspectorModal } from './inspector-modal';
+import { SourceColumn } from './inspector-columns';
 
-/** #1911: hear a hit before taking it. */
-
-function ndjson(lines: unknown[]) {
-  return new Response(lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
-}
+/** #1911: hear a hit before taking it, in the source columns the redownload
+ *  modal shows (#2751: the song searches elsewhere are the Interactive
+ *  Search, whose own Listen is covered with it). */
 
 const accepted = { accepted: true, code: 'accepted', stage: 'decision', detail: '', score: 0.8 };
 
@@ -63,24 +63,35 @@ const REJECTED = {
 
 const startStream = vi.fn(async (_result: Record<string, unknown>) => {});
 
-function renderInspector(...lines: unknown[]) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => ndjson([...lines, { done: true }])),
-  );
+const onPick = vi.fn();
+
+function renderInspector(line: {
+  source: string;
+  candidates: object[];
+  rejected?: object[];
+  rejected_total?: number;
+  rejected_counts?: Record<string, number>;
+}) {
   window.startStream = startStream as unknown as typeof window.startStream;
   window.showToast = vi.fn();
+  const rows = (list: object[] = []) =>
+    list.map((row, i) => ({ ...row, _globalIdx: i }) as InspectorCandidate);
   render(
-    <CandidateInspectorModal
-      target={{
-        name: 'Christmas in July',
-        artist: 'Andrew Bundy',
-        album: 'Christmas in July',
-        searchUrl: '/api/wishlist/inspect',
-        searchBody: { track_id: 'w1' },
-        onGrab: vi.fn(async () => {}),
+    <SourceColumn
+      column={{
+        source: line.source,
+        candidates: rows(line.candidates),
+        rejected: {
+          rows: rows(line.rejected),
+          total: line.rejected_total ?? 0,
+          counts: line.rejected_counts ?? {},
+        },
       }}
-      onClose={vi.fn()}
+      selectedIdx={line.candidates.length ? 0 : null}
+      bestIdx={0}
+      onPick={onPick}
+      expected={{ name: 'Christmas in July', artist: 'Andrew Bundy', album: 'Christmas in July' }}
+      onOverride={vi.fn()}
     />,
   );
 }
@@ -89,6 +100,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   startStream.mockClear();
+  onPick.mockClear();
   Reflect.deleteProperty(window, 'startStream');
   delete window.showToast;
 });
@@ -110,6 +122,7 @@ describe('Listen in the inspector', () => {
       album: 'Christmas in July',
     });
     // listening is not choosing: the best row is still the pick
+    expect(onPick).not.toHaveBeenCalled();
     expect(radios[0].checked).toBe(true);
     expect(radios[1].checked).toBe(false);
   });

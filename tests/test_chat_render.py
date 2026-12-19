@@ -16,6 +16,14 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
 _CHAT_JS = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8", errors="replace")
+# the page is React since the handover; renderRich/renderPlain stay in chat.js
+# (the React page renders through them), the composer and clicks are React's
+_UI = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
+_COMPOSER = (_UI / "chat-composer.tsx").read_text(encoding="utf-8", errors="replace")
+_MESSAGES = (_UI / "chat-messages.tsx").read_text(encoding="utf-8", errors="replace")
+_LOGIC = (_UI.parent / "-chat.logic.ts").read_text(encoding="utf-8", errors="replace")
+_USE_CHAT = (_UI.parent / "-use-chat.ts").read_text(encoding="utf-8", errors="replace")
+_TOOLS = (_UI / "chat-tools.tsx").read_text(encoding="utf-8", errors="replace")
 
 
 def _node():
@@ -42,11 +50,9 @@ class TestWiring:
         assert "replace(/\\u0000/g, '')" in _CHAT_JS
 
     def test_toolbar_is_room_only(self):
-        assert "state.view === 'room' && state.canSend" in _CHAT_JS
-        html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8", errors="replace")
-        for hook in ("data-chat-toolbar", "data-chat-emoji-pop",
-                     'data-chat-fmt="bold"', 'data-chat-fmt="spoiler"'):
-            assert hook in html, f"missing {hook}"
+        # a room you can send in, and not plain text (markdown is the envelope)
+        gate = _COMPOSER[:_COMPOSER.index("<FormatToolbar")][-80:]
+        assert "p.canSend && p.isRoom && !p.plain" in gate
 
     def test_emoji_picker_can_actually_close(self):
         # display:grid on the popover would override the [hidden] UA rule —
@@ -54,24 +60,22 @@ class TestWiring:
         css = (_ROOT / "webui" / "static" / "style.css").read_text(
             encoding="utf-8", errors="replace")
         assert ".chat-emoji-pop[hidden] { display: none !important; }" in css
-        # and clicking anywhere else dismisses it
-        assert "toggleEmojiPicker(true);" in _CHAT_JS.split("page.addEventListener('click'")[1][:400]
 
     def test_spoiler_reveals_on_click(self):
-        assert "data-chat-spoiler" in _CHAT_JS
-        assert "chat-spoiler--shown" in _CHAT_JS
+        assert "data-chat-spoiler" in _CHAT_JS            # renderRich draws it
+        assert "t.classList.add('chat-spoiler--shown')" in _MESSAGES   # the page reveals it
 
     def test_own_room_echo_renders_rich(self):
-        assert "rich: state.view === 'room'" in _CHAT_JS
+        # our own line shows at once as rich unless it went out as plain text
+        assert "rich: !plain," in _USE_CHAT
 
     def test_external_clients_are_tagged_and_filterable(self):
         # a plaintext ROOM message = a non-SoulSync client; tagged + dimmed,
         # and the head toggle can hide them entirely (persisted)
-        assert "state.view === 'room' && !m.rich && !self" in _CHAT_JS
-        assert "chat-ext-tag" in _CHAT_JS and "via Soulseek" in _CHAT_JS
-        assert "data-chat-filter" in _CHAT_JS
-        assert "localStorage.setItem('chat_ss_only'" in _CHAT_JS
-        assert "from other Soulseek clients hidden" in _CHAT_JS
+        assert "const ext = opts.isRoom && !m.rich && !self;" in _LOGIC
+        assert "chat-ext-tag" in _MESSAGES and "via Soulseek" in _MESSAGES
+        assert "store.set('chat_ss_only'" in _USE_CHAT
+        assert "from other Soulseek clients" in _MESSAGES
 
     def test_auto_join_has_an_opt_out(self):
         ws = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="replace")
@@ -101,30 +105,26 @@ class TestUnreadAffordances:
     """chatbic P1 — multiline composer, jump pill, NEW divider."""
 
     def test_composer_is_a_real_textarea(self):
-        html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8", errors="replace")
-        assert '<textarea class="chat-input chat-input--area chat-input--bare" data-chat-input' in html   # composer redesign: bare input inside the fused panel
+        # composer redesign: bare input inside the fused panel
+        assert '<textarea' in _COMPOSER
+        assert 'className="chat-input chat-input--area chat-input--bare"' in _COMPOSER
         # Enter sends, Shift+Enter newlines — block syntax needs real newlines
-        assert "e.key === 'Enter' && !e.shiftKey" in _CHAT_JS
+        assert "e.key === 'Enter' && !e.shiftKey" in _COMPOSER
 
     def test_enter_respects_open_code_fences(self):
         # typing ``` then Enter must NEWLINE (Discord rule), not send the
         # fragment — this is why 'code blocks didn't work' live
-        assert "fences % 2 === 1) return;" in _CHAT_JS
-        assert "codeblock: ['```\\n', '\\n```']" in _CHAT_JS
-        html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8", errors="replace")
-        assert 'data-chat-fmt="codeblock"' in html
+        assert "if (fences % 2 === 1) return;" in _COMPOSER
+        assert "pair: ['```\\n', '\\n```']" in _TOOLS
 
     def test_pm_self_messages_wear_our_name(self):
         # live-verified: slskd stamps username = the PARTNER on BOTH directions
-        assert "if (self && state.view === 'pm') user = state.selfName || 'you';" in _CHAT_JS
+        assert "if (self && !opts.isRoom) user = opts.selfName || 'you';" in _LOGIC
 
     def test_jump_pill_and_new_divider(self):
-        assert "data-chat-jump" in _CHAT_JS
-        assert "showJumpPill(shown.length - state.renderedCount)" in _CHAT_JS
-        assert "chat-new-sep" in _CHAT_JS
+        assert 'className="chat-jump-pill"' in _MESSAGES
+        assert 'className="chat-new-sep"' in _MESSAGES
         # the divider position freezes on room open; reading at the bottom
         # advances only the STORED marker
-        assert "localStorage.getItem('chat_seen_'" in _CHAT_JS
-        assert "localStorage.setItem('chat_seen_'" in _CHAT_JS
-        # a filter flip must never masquerade as new messages
-        assert "a filter flip isn't 'new messages'" in _CHAT_JS
+        assert "newMarker: store.get(`chat_seen_${name}`)," in _USE_CHAT
+        assert "store.set(`chat_seen_${s.view.room}`, newest);" in _USE_CHAT

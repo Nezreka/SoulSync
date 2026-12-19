@@ -13,9 +13,10 @@ this table doesn't describe.
   verb         the button. says what will HAPPEN, not "Fix"
   blurb        one line on why you'd care, shown under the label
   destructive  approving moves, renames or deletes a file on disk
-  acquires     approving starts downloads (a grab, or rows on the wishlist).
-               nothing is lost, but a movie is gigabytes, so the one-click
-               "fix all safe" leaves these alone too
+  acquires     approving starts downloads (a grab, rows on the wishlist,
+               subtitle files). nothing is lost, but a movie is gigabytes, so
+               the one-click "fix all safe" leaves these alone too
+  needs_decision  a person's call (which title a file is); never one-click
   confirm      what the fix-all confirmation says when the generic line is wrong
 """
 
@@ -53,7 +54,9 @@ VIDEO_FINDING_TYPE_META = {
         "blurb": "Movies missing a summary, genres, art or a TMDB match.",
     },
     "wrong_match": {
-        "label": "Wrong Matches", "verb": "Fix Match",
+        # #2789: which title a file is, is a person's call; fix all safe and
+        # the automation leave it
+        "label": "Wrong Matches", "verb": "Fix Match", "needs_decision": True,
         "blurb": "Titles matched to another film or show with the same name.",
         "confirm": "Each one is re-pointed to the title found for it, or left unmatched "
                    "when none was sure.",
@@ -76,6 +79,12 @@ VIDEO_FINDING_TYPE_META = {
         "blurb": "Downloaded YouTube videos whose file is gone from disk.",
         "confirm": "They're marked deleted and won't be downloaded again. Files are "
                    "never touched.",
+    },
+    "youtube_broken_file": {
+        "label": "YouTube Broken Files", "verb": "Download Again", "acquires": True,
+        "blurb": "Downloaded YouTube videos whose file is damaged and won't play.",
+        "confirm": "Each one downloads again. The damaged file stays until the new one "
+                   "has downloaded and checked out, then it is replaced.",
     },
     "youtube_mass_missing": {
         "label": "Most YouTube Files Missing", "verb": "Flag Individually",
@@ -107,7 +116,8 @@ VIDEO_FINDING_TYPE_META = {
                    "from Discover; undo that from Discover's ignored list.",
     },
     "missing_subtitles": {
-        "label": "Missing Subtitles", "verb": "Queue Subtitles",
+        # #2789: fetches subtitle files from a provider, so it acquires
+        "label": "Missing Subtitles", "verb": "Queue Subtitles", "acquires": True,
         "blurb": "Videos with no subtitles in your languages.",
         "confirm": "They're queued for the subtitle worker, which fetches them within "
                    "your daily quota.",
@@ -142,6 +152,7 @@ VIDEO_JOB_CATEGORIES = {
     "leaving_soon": "Files & storage",
     "orphaned_downloads": "Files & storage",
     "youtube_ghosts": "Files & storage",
+    "youtube_broken_files": "Files & storage",
     "quality_upgrade": "Quality",
     "missing_subtitles": "Quality",
     "missing_episodes": "Collection gaps",
@@ -165,6 +176,7 @@ def job_category(job_id: str) -> str:
 
 def is_safe_type(finding_type: str) -> bool:
     """safe = approving only writes SoulSync's own data. no file is touched
-    and nothing is downloaded."""
-    meta = VIDEO_FINDING_TYPE_META.get(finding_type) or {}
-    return not meta.get("destructive") and not meta.get("acquires")
+    and nothing is downloaded. the same rule music uses
+    (core/repair_fix_kinds.is_safe_flags, #2789)"""
+    from core.repair_fix_kinds import is_safe_flags
+    return is_safe_flags(True, VIDEO_FINDING_TYPE_META.get(finding_type) or {})

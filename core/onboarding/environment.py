@@ -31,6 +31,7 @@ _FOLDERS = {
     "youtube": ("/media/youtube", ""),
     "podcasts": ("/app/podcasts", "./podcasts"),
     "audiobooks": ("/app/audiobooks", "./audiobooks"),
+    "games": ("/media/games", "./games"),
 }
 
 

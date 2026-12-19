@@ -10,7 +10,7 @@ music. this module only finds the bytes.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from core.player.playable import Refused, Source
 from core.player.sources import audio_mime
@@ -112,6 +112,68 @@ def hides_explicit() -> bool:
         return True
 
 
+def _from_files(files, track_id: int) -> Optional[Source]:
+    """the first of ``files`` that is on disk, as the source to play"""
+    if not files:
+        return None
+    duration = (files[0][3] or 0) / 1000 or None
+    for stored, fmt, bitrate, _, file_id, sample_rate, bit_depth, size_bytes, quality_tier in files:
+        local = _on_disk(stored)
+        if local:
+            # the file's id stays server side: its loudness is looked up by it
+            return Source(
+                "file",
+                audio_mime(local),
+                path=local,
+                duration=duration,
+                extra={
+                    "audio": _audio_info(fmt, bitrate, sample_rate, bit_depth, size_bytes, quality_tier)
+                },
+                private={"file_id": file_id, "track_id": track_id},
+            )
+    return None
+
+
+def _better_twin(conn, db, track_id: int, scope, hide: bool) -> Optional[int]:
+    from core.connect.may_play import may_play_track
+    from core.library2.best_copy import better_twin
+    try:
+        return better_twin(conn, db, track_id,
+                           lambda other: may_play_track(conn, other, scope=scope, hide_explicit=hide))
+    except Exception:  # noqa: BLE001 - the song asked for still plays
+        logger.exception("player: couldn't look for a better copy of track %s", track_id)
+        return None
+
+
+def _twin_label(conn, twin: int) -> dict:
+    row = conn.execute(
+        "SELECT al.title FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id WHERE t.id = ?",
+        (int(twin),)).fetchone()
+    return {"track_id": int(twin), "album": (row[0] if row else "") or ""}
+
+
+def better_copy_file(track_id: Any) -> Optional[dict]:
+    """for a player that plays by path (the web music player): the better
+    copy's file on disk, {path, track_id, album}, or None (#2679)"""
+    from database.music_database import get_database
+    try:
+        tid = int(track_id)
+    except (TypeError, ValueError):
+        return None
+    db = get_database()
+    from core.library2.best_copy import enabled
+    if not enabled(db):
+        return None
+    with db._get_connection() as conn:
+        twin = _better_twin(conn, db, tid, _scope(), hides_explicit())
+        if twin is None:
+            return None
+        found = _from_files(_track_files(conn, twin), tid)
+        if found is None:
+            return None
+        return {"path": found.path, **_twin_label(conn, twin)}
+
+
 def locate(item_id: str) -> Source:
     from database.music_database import get_database
 
@@ -128,24 +190,21 @@ def locate(item_id: str) -> Source:
             if hide and may_play_track(conn, track_id, scope=scope, hide_explicit=False):
                 raise Refused(403, "restricted", "That track isn't available on this profile.")
             raise Refused(404, "not_found", "That track isn't in your library.")
+        # the same recording on another release, in better quality (#2679):
+        # its file plays, the song asked for stays the song
+        twin = _better_twin(conn, db, track_id, scope, hide)
+        if twin is not None:
+            found = _from_files(_track_files(conn, twin), track_id)
+            if found is not None:
+                found.extra["better_copy"] = _twin_label(conn, twin)
+                return found
         files = _track_files(conn, track_id)
         if not files:
             raise Refused(404, "no_file", "That track has no file.")
         duration = (files[0][3] or 0) / 1000 or None
-        for stored, fmt, bitrate, _, file_id, sample_rate, bit_depth, size_bytes, quality_tier in files:
-            local = _on_disk(stored)
-            if local:
-                # the file's id stays server side: its loudness is looked up by it
-                return Source(
-                    "file",
-                    audio_mime(local),
-                    path=local,
-                    duration=duration,
-                    extra={
-                        "audio": _audio_info(fmt, bitrate, sample_rate, bit_depth, size_bytes, quality_tier)
-                    },
-                    private={"file_id": file_id, "track_id": track_id},
-                )
+        found = _from_files(files, track_id)
+        if found is not None:
+            return found
         url = _server_stream(conn, track_id)
     if url:
         from core.settings import config_manager

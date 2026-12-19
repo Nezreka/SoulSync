@@ -24,7 +24,9 @@ uses.
 
 the server checks the shape and size, not the row names: the player knows
 its rows and drops ones it doesn't (an old layout after an update, a row
-from a newer build). a layout is small: 60 rows at most, plus the rows
+from a newer build). "favorite-channels" (what's on the profile's
+favorite guide channels) has cards only when it has favorites; a saved
+layout without it gets it on, under "live-guide". a layout is small: 60 rows at most, plus the rows
 about libraries (two a library, and on this day).
 
 library rows (scrap/HOME_LIBRARIES_CONTRACT.md) follow the libraries the
@@ -75,6 +77,7 @@ ROWS = [
     ("recent-music", "Recently added music", "Newest albums", _SQUARE, "standard", True),
     ("youtube", "Recently added YouTube", "Fresh from the channels you follow", _WIDE, "wide", True),
     ("live-guide", "On Live TV right now", "Tune straight into what's airing across your channels", _WIDE, "wide", True),
+    ("favorite-channels", "Favorite channels", "What's on now on the channels you starred in the guide", _WIDE, "wide", True),
     ("premieres", "Premieres tonight", "What's new, and when it airs on the guide", _WIDE, "wide", True),
     ("discovery-playlists", "SoulSync Discovery Playlists", "Made for you, daily mixes, moods & curated playlists", _SQUARE, "standard", True),
     ("top-movies", "Top 10 movies today", "Today's most watched films that you have", _POSTER, "ranked", True),
@@ -88,12 +91,17 @@ ROWS = [
     ("genre-picks", "Today's picks", "A new handful from your top genre every day", _POSTER, "standard", False),
     ("top-rated", "Top rated in your library", "The highest rated films you have", _POSTER, "standard", False),
     ("rediscover", "Rediscover", "Films you've had a while", _POSTER, "standard", False),
+    ("continue-games", "Continue playing", "Games with your profile's saves ready to jump back into", _POSTER, "standard", True),
+    ("live-games", "Live games right now", "Watch live or join co-op in active household sessions", _WIDE, "wide", True),
+    ("recent-games", "Recently added games", "Newest verified games in your library", _POSTER, "standard", True),
 ]
 _ROW_BY_ID = {r[0]: r for r in ROWS}
 GENRE_ROW = re.compile(r"^genre:(movie|show):([^\x00-\x1f]{1,60})$")
 # rows about one library, and on this day (home videos)
 LIB_ROW = re.compile(r"^lib-(recent|continue):(\d{1,9})$")
 MEMORIES = "home-memories"
+# the profile's favorite guide channels, what's on now (GET /api/player/guide/favorites/now)
+FAVORITES = "favorite-channels"
 LIB_KINDS = ("movie", "show")
 # two rows a library, and on this day
 MAX_LIB_ROWS = 2 * MAX_LIBRARIES + 1
@@ -128,6 +136,51 @@ def ensure_schema(db: Any) -> None:
 
 def is_library_row(rid: str) -> bool:
     return rid == MEMORIES or bool(LIB_ROW.match(rid or ""))
+
+
+# whose rows are whose (#2783): a side that's off for the server has no rows
+# on anyone's home, and gets them back where they were when it comes back on.
+# music, live tv and discovery rows belong to no side and always stay.
+_SIDE_ROWS = {
+    "video": frozenset(("continue", "recent-movies", "new-episodes", "youtube", "premieres", "favorite-channels",
+                        "top-movies", "top-shows", "collections", "because", "seasonal",
+                        "recent-shows", "genre-picks", "top-rated", "rediscover")),
+    "audiobooks": frozenset(("audiobooks",)),
+    "podcasts": frozenset(("podcasts",)),
+    "games": frozenset(("continue-games", "live-games", "recent-games")),
+}
+
+
+def row_side(rid: str) -> Optional[str]:
+    """the side a row belongs to, None for music and the shared rows"""
+    rid = str(rid or "")
+    if is_library_row(rid) or is_collection_row(rid) or GENRE_ROW.match(rid):
+        return "video"
+    for side, ids in _SIDE_ROWS.items():
+        if rid in ids:
+            return side
+    return None
+
+
+def without_sides(layout: Dict[str, Any], off: Any) -> Dict[str, Any]:
+    """a layout (or a catalog) without the rows of the sides that are off; a copy"""
+    off = frozenset(off or ())
+    if not off:
+        return layout
+    return {**layout, "rows": [r for r in layout.get("rows") or [] if row_side(r.get("id")) not in off]}
+
+
+def _keep_off_rows(sent: Dict[str, Any], before: Optional[Dict[str, Any]], off: frozenset) -> Dict[str, Any]:
+    """a layout a client saved while some sides were off: the client never saw
+    their rows, so they come from the layout it was looking at, each back at
+    its old place with its old switch and style, not added at the end off"""
+    rows = [r for r in sent["rows"] if row_side(r["id"]) not in off]
+    old = before.get("rows") if isinstance(before, dict) and isinstance(before.get("rows"), list) else []
+    for i, r in enumerate(old):
+        if isinstance(r, dict) and row_side(r.get("id")) in off and not any(x["id"] == r.get("id") for x in rows):
+            rows.insert(min(i, len(rows)), {"id": str(r.get("id")), "style": r.get("style") or "standard",
+                                            "on": r.get("on") is not False})
+    return {**sent, "rows": rows}
 
 
 def is_collection_row(rid: str) -> bool:
@@ -232,6 +285,47 @@ def default_layout(libs: Optional[List[Dict[str, Any]]] = None,
                      libs, cols)
 
 
+# a profile that played a game this recently sees Continue playing right under
+# Continue watching on the default layout; past it the row keeps its own spot
+GAMES_RECENT_DAYS = 14
+
+
+def _played_at(value: Any) -> Optional[float]:
+    """a save's timestamp ('2026-12-15T10:00:00Z' or sqlite's
+    '2026-12-15 10:00:00', both utc) as epoch seconds, None when unreadable"""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    from datetime import datetime, timezone
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def promote_recent_games(layout: Dict[str, Any], last_played: Any,
+                         now: Optional[float] = None) -> Dict[str, Any]:
+    """the default layout with Continue playing moved right under Continue
+    watching when the profile played within GAMES_RECENT_DAYS. only for the
+    default: a layout someone saved keeps their order. a copy, never the input."""
+    ts = _played_at(last_played)
+    if ts is None:
+        return layout
+    if (now if now is not None else time.time()) - ts > GAMES_RECENT_DAYS * 86400:
+        return layout
+    rows = list(layout.get("rows") or [])
+    games = next((r for r in rows if r.get("id") == "continue-games"), None)
+    anchor = next((i for i, r in enumerate(rows) if r.get("id") == "continue"), None)
+    if games is None or anchor is None or not games.get("on"):
+        return layout
+    rows.remove(games)
+    anchor = next(i for i, r in enumerate(rows) if r.get("id") == "continue")
+    rows.insert(anchor + 1, games)
+    return {**layout, "rows": rows}
+
+
 def _with_collection_rows(rows: List[Dict[str, Any]], seen: set,
                           cols: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """the home collections a layout doesn't have yet, on, after the last
@@ -300,6 +394,12 @@ def normalize(layout: Any, libs: Optional[List[Dict[str, Any]]] = None,
     for r in ROWS:
         if r[0] not in seen and own < MAX_ROWS:
             own += 1
+            if r[0] == FAVORITES:
+                # it shows only when the profile starred channels, so it
+                # comes in on, right under the live row, the first time
+                at = next((i + 1 for i, x in enumerate(rows) if x["id"] == "live-guide"), len(rows))
+                rows.insert(at, {"id": r[0], "style": r[4], "on": True})
+                continue
             rows.append({"id": r[0], "style": r[4], "on": False})
     rows = _with_library_rows(rows, seen, libs)
     rows = _with_collection_rows(rows, seen, cols)
@@ -364,12 +464,41 @@ def get(db: Any, profile_id: int, device_id: str = ALL,
     return {"layout": default_layout(libs, cols), "scope": None}
 
 
+def _saved(db: Any, profile_id: int, device_id: str) -> Optional[Dict[str, Any]]:
+    """the layout this screen draws from, as stored (not cleaned against
+    today's libraries): its own, else the profile's shared one, else None"""
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT device_id, layout_json FROM {TABLE} WHERE profile_id = ? AND device_id IN (?, ?)",
+            (int(profile_id), device_id, ALL)).fetchall()
+    found = {r[0]: r[1] for r in rows}
+    for key in ([device_id] if device_id != ALL else []) + [ALL]:
+        if key in found:
+            try:
+                got = json.loads(found[key])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(got, dict):
+                return got
+    return None
+
+
 def put(db: Any, profile_id: int, layout: Any, device_id: str = ALL,
         libs: Optional[List[Dict[str, Any]]] = None,
-        cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        cols: Optional[List[Dict[str, Any]]] = None, off: Any = (),
+        from_device: Optional[str] = None) -> Dict[str, Any]:
     """save for one screen, or for all of them (which also clears this
-    screen's own, so it follows the shared one from now on)"""
+    screen's own, so it follows the shared one from now on). ``off`` is the
+    sides off right now: their rows keep what they had (#2783), as the layout
+    being edited had them: ``from_device``'s own when it saves for every screen."""
     cleaned = clean(layout, libs, cols)
+    off = frozenset(off or ())
+    if off:
+        looked_at = from_device if device_id == ALL and from_device and from_device != ALL else device_id
+        before = _saved(db, profile_id, looked_at) or {
+            "rows": [{"id": r[0], "style": r[4], "on": r[5]} for r in ROWS]}
+        cleaned = _keep_off_rows(cleaned, before, off)
     ensure_schema(db)
     with db._get_connection() as conn:
         conn.execute(

@@ -90,6 +90,7 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
       'use_file_tags',
       'compilation_origins',
       'artist_merge_review',
+      'provider_id_check',
       'album_release_year_repair',
       'comma_artist_splitter',
       'genre_cleanup',
@@ -101,6 +102,7 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
       // fixes by itself), so checking or scheduling the area can't write a file
       'library_retag',
       'album_edition_review',
+      'misfiled_song_repair',
     ],
     findingTypes: [
       'album_tag_inconsistency',
@@ -109,10 +111,12 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
       'artist_merge_made',
       'artist_merge_doubt',
       'artist_merged_by_mistake',
+      'provider_id_mismatch',
       'album_release_year_mismatch',
       'comma_artist_split',
       'genre_cleanup',
       'suspect_album_tag',
+      'misfiled_song_repair',
       'track_number_mismatch',
       'untagged_download',
       // the two biggest tag types had no area, so this one read "Clean" over
@@ -340,7 +344,8 @@ export const STUDIO_CONFIG: Record<ToolsMedia, StudioConfig> = {
     playbooks: PLAYBOOK_PRESETS,
     spotlight: true,
     safeHint: 'These only write tags and data. No file is moved or deleted.',
-    callHint: 'Fixing these moves, deletes or replaces files, so each one asks first.',
+    callHint:
+      'Fixing these moves or removes files, starts downloads, or decides something only you should. Each one asks first.',
     reviewHint: 'Reported for you to look at. There is no automatic fix.',
   },
   video: {

@@ -23,7 +23,7 @@ def test_search_all_and_bulk_show_search_keep_upgrade_guard(monkeypatch):
         prepare_calls.append((media_type, user_initiated))
         return list(items)
 
-    def fake_run_batch(todo, media_type, *, all_sources=False, cap=None, user_initiated=True):
+    def fake_run_batch(todo, media_type, *, all_sources=False, cap=None, user_initiated=True, **_kw):
         batch_calls.append((media_type, user_initiated))
         return len(todo)
 

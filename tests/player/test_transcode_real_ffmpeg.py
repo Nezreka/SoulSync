@@ -215,3 +215,50 @@ def test_a_long_gap_between_keyframes_is_converted_not_copied(clips, tmp_path, m
         assert 18 <= _first_pts(sess.seg_path(3)) - 1.4 < 18.2
     finally:
         HLS.close_all()
+
+
+# ── Dec 16 2026: copied AC3/EAC3, and HEVC out ──────────────────────────
+
+@pytest.mark.parametrize("codec", ["ac3", "eac3"])
+def test_copied_ac3_and_eac3_make_a_stream(tmp_path, codec):
+    """a device that plays AC3/EAC3 gets it copied beside a converted
+    picture. without delay_moov ffmpeg 8 wrote nothing ("Cannot write moov
+    atom before EAC3 packets parsed")"""
+    src = _make(tmp_path / "s.mkv", "testsrc2=size=640x360:rate=24:duration=3", "-c:v", "libx264",
+                "-preset", "ultrafast", "-c:a", codec)
+    p = T.plan("vc1", codec, quality="480p", height=360, copyable=({"h264"}, {"aac", codec}))
+    assert p.copy_audio and not p.copy_video
+    out = tmp_path / "o.mp4"
+    run = _run(_to_file(T.command(FFMPEG, src, p, 0, hwaccel.CPU), out))
+    assert run.returncode == 0, run.stderr[-300:]
+    assert any(s["codec_name"] == codec for s in _probe(out)["streams"])
+
+
+def test_4k_hdr10_becomes_4k_hevc_with_its_hdr_on_the_gpu(gpu, tmp_path):
+    works, ten = hwaccel.hevc_support(FFMPEG, gpu)
+    if not (works and ten):
+        pytest.skip("this GPU doesn't make 10-bit HEVC")
+    src = _make(tmp_path / "hdr.mkv", "testsrc2=size=3840x2160:rate=24:duration=2", "-c:v", "libx265",
+                "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020",
+                "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-x265-params",
+                "log-level=error:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:"
+                "master-display=G(13250,34500)B(7500,3000)R(34000,16000)"
+                "WP(15635,16450)L(10000000,1):max-cll=1000,400", "-c:a", "aac")
+    p = T.plan("hevc", "aac", quality="original", height=2160, hdr="HDR10", hevc=True, ten_bit=True,
+               show_hdr=True, codec_facts=_facts(src), pace_key="k")
+    job = T.build(FFMPEG, src, p, 0, gpu, can_tonemap=True)
+    out = tmp_path / "o.mp4"
+    cmd = [str(tmp_path / "progress.txt") if a == T.PROGRESS_SLOT else a for a in job.cmd]
+    run = _run(_to_file(cmd, out))
+    assert run.returncode == 0, run.stderr[-500:]
+    info = json.loads(_run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=codec_name,codec_tag_string,profile,height,pix_fmt,color_transfer"
+                            ":stream_side_data=side_data_type", "-of", "json", str(out)]).stdout)
+    v = info["streams"][0]
+    assert (v["codec_name"], v["codec_tag_string"], v["profile"], int(v["height"])) == \
+        ("hevc", "hvc1", "Main 10", 2160)
+    assert v["color_transfer"] == "smpte2084"
+    kinds = {d.get("side_data_type") for d in v.get("side_data_list") or []}
+    assert "Mastering display metadata" in kinds
+    from core.player import pace
+    assert pace.out_seconds((tmp_path / "progress.txt").read_text()) > 1.5

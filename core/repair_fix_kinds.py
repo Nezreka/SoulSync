@@ -1,0 +1,202 @@
+"""what approving a finding does, per type, and which types fix themselves (#2789).
+
+one table, read by everything that has to know: the finding-type catalog the
+Tools page shows, "Fix all safe", and the maintenance automation's "apply
+fixes when the scan ends". the page used to promise "nothing on disk moves and
+nothing is downloaded" while the server only kept destructive types out, so
+36 music types counted as safe, downloads, file moves and merges included.
+
+each fixable music type has one nature:
+
+  data         writes SoulSync's own data only
+  tags         writes tags, art or lyrics into the files; nothing moves
+  files        moves, renames, remuxes or writes new files
+  acquires     starts downloads (the Wishlist, an upgrade search, a release)
+  decision     made for a person to decide; a bulk run must not guess
+  destructive  moves to the deleted-files folder or deletes
+
+safe is data or tags: what the page promises. a person picks per type what
+fixes itself: data and tags are on unless switched off, files and downloads
+are off unless switched on, decisions and destructive types are never on.
+the switches live in ``repair.auto_fix_types`` ({type: bool}, only what the
+user changed), so a type added later gets its default and an install that
+never touched them lands on the safe ones.
+
+video's catalog (core/video/repair/catalog.py) carries the same flags and asks
+:func:`is_safe_flags` too, so both sides mean the same thing by safe. no
+imports from the rest of SoulSync: the catalog, the worker and the tests all
+read it.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, Mapping, Optional
+
+DATA = 'data'
+TAGS = 'tags'
+FILES = 'files'
+ACQUIRES = 'acquires'
+DECISION = 'decision'
+DESTRUCTIVE = 'destructive'
+
+NATURES = (DATA, TAGS, FILES, ACQUIRES, DECISION, DESTRUCTIVE)
+
+# what a person may switch on, and what is on until they switch it off
+SWITCHABLE = frozenset({DATA, TAGS, FILES, ACQUIRES})
+ON_BY_DEFAULT = frozenset({DATA, TAGS})
+
+AUTO_FIX_CONFIG_KEY = 'repair.auto_fix_types'
+
+# two types that fix the same thing in opposite directions. Library Re-tag
+# writes SoulSync's info into the files; File Tags Differ takes the files'
+# tags into SoulSync. both fixing themselves would undo each other on every
+# run, so only one direction may: switching one on switches the other off.
+OPPOSITE_DIRECTIONS: Dict[str, str] = {
+    'library_retag': 'file_tags_differ',
+    'file_tags_differ': 'library_retag',
+}
+
+# which way each of them goes, in words the Tools page shows on its card
+DIRECTION_WORDS: Dict[str, str] = {
+    'library_retag': "Writes SoulSync's info into your files.",
+    'file_tags_differ': "Takes your files' tags into SoulSync.",
+}
+
+# a decision a person may still hand to automation, off until they do. "the
+# library follows my files" is a choice about whose tags are right, never a
+# default (a library with bad tags would be made worse), but someone who
+# fixes tags outside SoulSync can make it the direction that runs by itself.
+OPT_IN_DECISIONS = frozenset({'file_tags_differ'})
+
+MUSIC_FIX_NATURE: Dict[str, str] = {
+    # data: SoulSync's own rows only
+    'missing_artist_art': DATA,           # the artist row's photo
+    'genre_cleanup': DATA,                # a stored genre list
+    'genre_enrichment': DATA,             # adds genres, deletes none
+    'stale_index_path': DATA,             # repoints an index row at a file already there
+    'comma_artist_split': DATA,           # confirmed splits only; Re-tag and Reorganize act by their own settings
+    # tags: written into the files, nothing moves
+    'missing_cover_art': TAGS,            # embeds + cover.jpg
+    'missing_lyrics': TAGS,               # .lrc beside the file + embedded
+    'missing_replaygain': TAGS,
+    'replaygain_retag': TAGS,
+    'mbid_mismatch': TAGS,
+    'album_mbid_mismatch': TAGS,
+    'untagged_download': TAGS,
+    'metadata_gap': TAGS,
+    'bpm_backfill': TAGS,
+    'album_tag_inconsistency': TAGS,
+    'album_release_year_mismatch': TAGS,
+    'library_retag': TAGS,                # a tag-scan finding only fills blanks in bulk; a Re-tag job's stored diff overwrites what differs
+    # files: something on disk moves or is rewritten
+    'path_mismatch': FILES,               # moves the file to the template path
+    'misfiled_song_repair': FILES,        # moves the song file into its own album's folder
+    'track_number_mismatch': FILES,       # renames through Reorganize when "Reorganize files" is on (default)
+    'unknown_artist': FILES,              # re-files the track; Reorganize moves it (default)
+    'zero_length_mp4': FILES,             # remuxes the file in place
+    'missing_lossy_copy': FILES,          # writes a new file; may delete the original by profile
+    # acquires: starts downloads
+    'incomplete_album': ACQUIRES,         # monitors the missing tracks
+    'missing_discography_release': ACQUIRES,  # requests the release
+    'missing_discography_track': ACQUIRES,    # retired: adds to the Wishlist
+    'quality_below_cutoff': ACQUIRES,     # queues the upgrade search
+    'quality_upgrade_review': ACQUIRES,   # opts the track in and queues the upgrade
+    # decision: for a person, never a bulk guess
+    'artist_merge_doubt': DECISION,       # merges into whichever has more albums
+    'artist_merge_made': DECISION,        # undoes a merge
+    'artist_merged_by_mistake': DECISION,
+    'provider_id_mismatch': DECISION,     # moves or drops an artist's provider id (#2786)
+    'canonical_version': DECISION,        # pins an edition
+    'file_tags_differ': DECISION,         # the library takes what the files say
+    'compilation_track_origin': DECISION, # refiles compilation songs
+    'suspect_album_tag': DECISION,        # only Re-identify can pick the release
+    'quality_format_not_targeted': DECISION,  # review the profile first
+    'quality_unknown': DECISION,          # inspect before replacing
+    # destructive: files leave, or the library forgets them
+    'orphan_file': DESTRUCTIVE,           # default 'staging' MOVES the file; 'delete' removes it
+    'dead_file': DESTRUCTIVE,             # 'remove' drops the library row + file
+    'library_unreachable': DESTRUCTIVE,   # marks every unreachable file missing: a person's call, never Fix All
+    'corrupt_audio': DESTRUCTIVE,         # moves to the deleted-files folder, re-wishlists
+    'fake_lossless': DESTRUCTIVE,         # moves the transcode to the deleted-files folder
+    'unwanted_content': DESTRUCTIVE,      # deletes/quarantines live + spoken content
+    'short_preview_track': DESTRUCTIVE,   # deletes the clip, re-wishlists the real track
+    'expired_download': DESTRUCTIVE,      # deletes the aged download
+    'empty_folder': DESTRUCTIVE,          # removes the folder
+    'duplicate_tracks': DESTRUCTIVE,      # no fix any more; an old finding still reads as one
+    'native_duplicate_tracks': DESTRUCTIVE,   # approved, journalled quarantine of redundant copies
+    'native_duplicate_releases': DESTRUCTIVE,  # catalogue merge requires a survivor choice
+    'single_album_redundant': DESTRUCTIVE,  # no fix any more; deleted the redundant single
+    'quality_upgrade': DESTRUCTIVE,       # 'delete' variant removes the below-profile file
+    'acoustid_mismatch': DESTRUCTIVE,     # 'delete'/'relocate' both touch files
+}
+
+
+def music_nature(finding_type: str) -> str:
+    """the nature of a music type. one nobody classified is a decision: a new
+    handler fixes nothing by itself until someone says what it does"""
+    return MUSIC_FIX_NATURE.get(finding_type, DECISION)
+
+
+def nature_flags(nature: Optional[str]) -> Dict[str, bool]:
+    """the flags the catalog sends, the same names video sends"""
+    return {
+        'destructive': nature == DESTRUCTIVE,
+        'acquires': nature == ACQUIRES,
+        'moves_files': nature == FILES,
+        'writes_tags': nature == TAGS,
+        'needs_decision': nature == DECISION,
+    }
+
+
+def is_safe_flags(fixable: bool, flags: Mapping[str, Any]) -> bool:
+    """safe = approving only writes data or tags: nothing on disk moves,
+    nothing is deleted, nothing is downloaded and nobody's decision is
+    guessed. the Tools page's isSafeType is this same rule over the same
+    flags (webui/src/routes/tools/fix-kinds-parity.json holds both to it)."""
+    return bool(fixable) and not any(
+        flags.get(key) for key in ('destructive', 'acquires', 'moves_files', 'needs_decision'))
+
+
+def can_switch(finding_type: str) -> bool:
+    """whether a person may switch this type's "Fix automatically" """
+    return music_nature(finding_type) in SWITCHABLE or finding_type in OPT_IN_DECISIONS
+
+
+def clean_auto_fix_choices(saved: Any) -> Dict[str, bool]:
+    """what is kept of a saved switch map: booleans for types a person may
+    switch, never a decision or destructive type whatever the map says"""
+    if not isinstance(saved, Mapping):
+        return {}
+    return {str(t): bool(on) for t, on in saved.items()
+            if isinstance(on, bool) and can_switch(str(t))}
+
+
+def _own_switch(finding_type: str, choices: Mapping[str, bool]) -> bool:
+    if not can_switch(finding_type):
+        return False
+    if finding_type in choices:
+        return bool(choices[finding_type])
+    return music_nature(finding_type) in ON_BY_DEFAULT
+
+
+def auto_fix_on(finding_type: str, choices: Mapping[str, bool]) -> bool:
+    """whether this type fixes itself: the person's switch when they set one
+    and may, else its default. never both of two opposite directions: an
+    opt-in direction a person switched on wins over its opposite's default"""
+    if not _own_switch(finding_type, choices):
+        return False
+    other = OPPOSITE_DIRECTIONS.get(finding_type)
+    if other and _own_switch(other, choices):
+        # both on: the one a person opted into wins (switching one on turns
+        # the other off, so only a map edited by hand gets here)
+        return finding_type in OPT_IN_DECISIONS
+    return True
+
+
+def load_auto_fix_choices(config_manager: Any) -> Dict[str, bool]:
+    if config_manager is None:
+        return {}
+    try:
+        return clean_auto_fix_choices(config_manager.get(AUTO_FIX_CONFIG_KEY, {}))
+    except Exception:  # noqa: BLE001 - unreadable config falls back to the defaults
+        return {}

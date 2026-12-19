@@ -53,6 +53,26 @@ export function backdropSet(kind: 'movie' | 'show', id: number) {
   };
 }
 
+/**
+ * one of our own video art paths the server picked for a card (#2819:
+ * landscape_url, poster_url), with the widths it comes in. a still or a
+ * backdrop sizes as a still; a poster as a poster
+ */
+export function videoArtSet(
+  url: string | null | undefined,
+): { src: string; srcSet?: string } | null {
+  if (!url) return null;
+  const path = url.replace(/[?&]w=\d+/, '').replace(/\?$/, '');
+  if (!/^\/api\/video\/(poster|backdrop)\//.test(path)) {
+    const src = remoteImage(url);
+    return src ? { src } : null;
+  }
+  const widths = /^\/api\/video\/poster\/(movie|show|season)\//.test(path)
+    ? POSTER_WIDTHS
+    : STILL_WIDTHS;
+  return { src: appURL(url), srcSet: srcSet(path, widths) };
+}
+
 /** library v2 artwork at card size: the 256px thumb kept beside the master */
 export function libraryThumb(url: string | null | undefined): string | null {
   if (!url) return null;

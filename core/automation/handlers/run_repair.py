@@ -46,8 +46,13 @@ def auto_run_repair_job(config: Dict[str, Any], deps: AutomationDeps) -> Dict[st
     else:
         return {'status': 'error', 'error': f"unknown maintenance job '{want}'"}
 
+    # #2761: off by default. the same set as Fix all safe once each job's
+    # scan has finished: the types switched to Fix automatically in Tools
+    # (#2789; data and tags unless changed, never a decision or a deletion)
+    fix_safe = bool((config or {}).get('apply_safe_fixes'))
     queued = [job_id for job_id in targets
-              if deps.run_repair_job_now(job_id, respect_enabled=True)]
+              if (deps.run_repair_job_now(job_id, respect_enabled=True, then_fix_safe=True)
+                  if fix_safe else deps.run_repair_job_now(job_id, respect_enabled=True))]
     names = ', '.join(jobs[job_id].display_name for job_id in queued)
 
     if not queued:
@@ -61,7 +66,8 @@ def auto_run_repair_job(config: Dict[str, Any], deps: AutomationDeps) -> Dict[st
 
     deps.update_progress(
         automation_id, status='finished', progress=100, phase='Queued',
-        log_line=f'Queued {names} (findings appear in Library Maintenance)',
+        log_line=(f'Queued {names}; its automatic fixes apply when the scan ends' if fix_safe
+                  else f'Queued {names} (findings appear in Library Maintenance)'),
         log_type='success')
     return {'status': 'completed', 'queued': len(queued), 'jobs': ', '.join(queued),
             'summary': f'Queued {len(queued)} maintenance job(s)',

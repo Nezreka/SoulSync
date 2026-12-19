@@ -1053,11 +1053,12 @@ def _same_song(leftover: Any, kept: Any, album_title: Any, artist_name: Any) -> 
     return not all(lengths) or abs(lengths[0] - lengths[1]) <= _SAME_SONG_MS
 
 
-def fold_leftover_rows(conn: Any, album_ids=None) -> Dict[str, int]:
+def fold_leftover_rows(conn: Any, album_ids=None, commit_each: bool = False) -> Dict[str, int]:
     """every leftover row in the library (or in ``album_ids``), not only the
     ones a removal just made. a file that moved to another row of its album
     (a retag, a re-identify) left its old row behind with no removal to fold
-    it, so the album read 14 of 24 (#2094). Does not commit."""
+    it, so the album read 14 of 24 (#2094). Does not commit, unless
+    ``commit_each`` (see fold_fileless_twins)."""
     live = "COALESCE(f.file_state, 'active') NOT IN ('deleted', 'missing_confirmed')"
     scope, params = "", []
     if album_ids is not None:
@@ -1088,7 +1089,8 @@ def fold_leftover_rows(conn: Any, album_ids=None) -> Dict[str, int]:
     # a reviewed and locked album keeps its tracklist as the person left it
     open_albums = {album for album in {a for _t, a in rows} if not _reviewed(conn, "album", album)}
     ids = [track for track, album in rows if album in open_albums]
-    return {"leftover_tracks_folded": fold_fileless_twins(conn, ids) if ids else 0}
+    return {"leftover_tracks_folded":
+            fold_fileless_twins(conn, ids, commit_each=commit_each) if ids else 0}
 
 
 def fold_leftovers_after_scan(database: Any) -> int:
@@ -1098,7 +1100,10 @@ def fold_leftovers_after_scan(database: Any) -> int:
     (#2094). best effort, a scan never fails on it."""
     try:
         with closing(database._get_connection()) as conn:
-            folded = fold_leftover_rows(conn)["leftover_tracks_folded"]
+            # one commit per fold: the sweep folds 100-200 rows after a scan,
+            # and as one transaction it held the write lock for 7-9 s, so
+            # every download, import and repair write queued behind it
+            folded = fold_leftover_rows(conn, commit_each=True)["leftover_tracks_folded"]
             if folded:
                 conn.commit()
             return folded
@@ -1169,7 +1174,7 @@ def _fold_leftover_into(conn: Any, row: Any, keep: Any) -> None:
     _delete_placeholder_track(cursor, track_id)
 
 
-def fold_fileless_twins(conn: Any, track_ids) -> int:
+def fold_fileless_twins(conn: Any, track_ids, commit_each: bool = False) -> int:
     """A track that just lost its last file, and shares its album, title and
     position with a track that still has one, is that track's leftover row
     (#1985). Two copies of a song in one album are two track rows; removing
@@ -1180,7 +1185,9 @@ def fold_fileless_twins(conn: Any, track_ids) -> int:
     "Daylight", #2094) and their lengths agree. The leftover goes: its plays and server mappings
     move to the track that has the file, its removed-file records travel
     along as history, and its wishes are withdrawn. A track with no such twin
-    is a missing track and stays. Does not commit."""
+    is a missing track and stays. Does not commit, unless ``commit_each``:
+    then each fold is committed on its own, so a long sweep never holds the
+    write lock across the reads that look for the next leftover."""
     folded = 0
     for track_id in sorted({int(t) for t in track_ids or ()}):
         row, slot = _leftover_and_slot(conn, track_id)
@@ -1191,6 +1198,8 @@ def fold_fileless_twins(conn: Any, track_ids) -> int:
             continue
         _fold_leftover_into(conn, row, twins[0])
         folded += 1
+        if commit_each:
+            conn.commit()
     if folded:
         logger.info("Folded %d leftover track row(s) into the copy that kept its file", folded)
     return folded

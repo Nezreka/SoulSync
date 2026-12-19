@@ -109,10 +109,19 @@ class VideoRepairWorker:
                                         daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 5.0) -> None:
         self._stop_event.set()
         self._cancel_current.set()
         self._wake.set()
+        # wait for it (#2783: the video side going off must really stop it,
+        # and a start right after must not find the old thread still alive)
+        t = self._thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout)
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
 
     def pause(self) -> None:
         self._paused = True
@@ -379,7 +388,7 @@ class VideoRepairWorker:
     def get_finding_type_catalog(self) -> list:
         """every finding type, with how the ui should treat it. the music
         /finding-types shape, plus blurb and acquires."""
-        from core.video.repair.catalog import VIDEO_FINDING_TYPE_META
+        from core.video.repair.catalog import VIDEO_FINDING_TYPE_META, is_safe_type
         fixable = self._fixable_types()
         on_record = self.db.repair_finding_job_ids()
         owners: dict = {}
@@ -398,6 +407,12 @@ class VideoRepairWorker:
                 "fixable": can_fix,
                 "destructive": bool(meta.get("destructive")),
                 "acquires": bool(meta.get("acquires")),
+                "needs_decision": bool(meta.get("needs_decision")),
+                # #2789: the music shape. video has no per-type switch: what
+                # fix all safe runs is the safe set
+                "safe": can_fix and is_safe_type(slug),
+                "auto_fix": can_fix and is_safe_type(slug),
+                "auto_fix_switch": False,
                 "blurb": meta.get("blurb") or "",
                 "job_ids": sorted(set(on_record.get(slug, [])) | owners.get(slug, set())),
             }

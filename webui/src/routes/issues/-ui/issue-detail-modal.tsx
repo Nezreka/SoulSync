@@ -43,6 +43,7 @@ import {
   ISSUE_CATEGORY_META,
   parseSnapshot,
 } from '../-issues.helpers';
+import { useIssuesSide } from '../-issues.side';
 import { ISSUE_PRIORITY_VALUES } from '../-issues.types';
 import { requestArtistEdit } from '../../artist-detail/-artist-detail.edit-focus';
 import { ArtPicker } from '../../artist-detail/-ui/art-picker';
@@ -80,10 +81,11 @@ export function IssueDetailModal({
   onMutationSuccess: () => void;
 }) {
   const { isAdmin, profileId } = useProfile();
+  const side = useIssuesSide();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const selectedIssueQuery = useQuery({
-    ...issueDetailQueryOptions(profileId, issueId ?? 0),
+    ...issueDetailQueryOptions(profileId, issueId ?? 0, side),
     enabled: issueId != null,
   });
   const issue = selectedIssueQuery.data ?? null;
@@ -133,7 +135,7 @@ export function IssueDetailModal({
   };
 
   const updateMutation = useMutation({
-    mutationFn: (updates: IssueUpdatePayload) => updateIssue(issue!.id, updates),
+    mutationFn: (updates: IssueUpdatePayload) => updateIssue(issue!.id, updates, side),
     onSuccess: (_, updates) => {
       if (updates.status === 'resolved') notify('Marked resolved', 'success');
       if (updates.title !== undefined) {
@@ -147,7 +149,7 @@ export function IssueDetailModal({
   });
 
   const replyMutation = useMutation({
-    mutationFn: (body: string) => addIssueComment(issue!.id, body),
+    mutationFn: (body: string) => addIssueComment(issue!.id, body, side),
     onSuccess: () => {
       setReply('');
       refresh();
@@ -156,7 +158,7 @@ export function IssueDetailModal({
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => deleteIssue(id),
+    mutationFn: (id: number) => deleteIssue(id, side),
     onSuccess: () => {
       notify('Issue removed', 'info');
       onMutationSuccess();

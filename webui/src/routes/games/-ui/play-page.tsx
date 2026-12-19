@@ -1,0 +1,406 @@
+/**
+ * Desktop Server-Hosted Play Surface (/games/play/$sessionId — P3 + P4).
+ *
+ * WebRTC low-latency player (pinned H.264, 2s IDR, 0 B-frames, playoutDelayHint=0),
+ * unreliable DataChannel input (Gamepad API + keyboard), opt-in Telemetry HUD,
+ * Save State / Instant Resume / Multi-Disc swap, Ask for Help + Handoff +
+ * Insurance restore, Co-op slots P2-P4 (IGDB-gated), and session chat.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
+
+import { PageFrame, PageHeader } from '@/components/page-header';
+import { Badge, Skeleton } from '@/components/primitives';
+import { appURL } from '@/platform/url-base';
+
+import {
+  endGameSession,
+  fetchGameChat,
+  fetchGameSession,
+  joinGameCoop,
+  leaveGameCoop,
+  openGameHelp,
+  parkGameSession,
+  pauseGameSession,
+  postGameChat,
+  restoreGameInsurance,
+  saveGameSessionState,
+  swapGameDisc,
+} from '../-games.api';
+import { GameHudLines } from './game-hud';
+import { GameStageMessage } from './game-stage-message';
+import styles from './games.module.css';
+import { useEndedElsewhere } from './use-ended-elsewhere';
+import { useGamesWebRtc } from './use-games-webrtc';
+
+export function GamesPlayPage({ sessionId }: { sessionId: string }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [hudOpen, setHudOpen] = useState(true);
+  const [chatInput, setChatInput] = useState('');
+
+  const sessionQuery = useQuery({
+    queryKey: ['games', 'session', sessionId],
+    queryFn: () => fetchGameSession(sessionId),
+    refetchInterval: 3000,
+  });
+  const chatQuery = useQuery({
+    queryKey: ['games', 'session', sessionId, 'chat'],
+    queryFn: () => fetchGameChat(sessionId),
+    refetchInterval: 3000,
+  });
+
+  const { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable } =
+    useGamesWebRtc({
+      sessionId,
+      handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
+      videoRef,
+    });
+
+  // Hotkey F9 toggles the Telemetry HUD (§6).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'F9') {
+        event.preventDefault();
+        setHudOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const pauseMut = useMutation({
+    mutationFn: () => pauseGameSession(sessionId),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+  });
+  const parkMut = useMutation({
+    mutationFn: () => parkGameSession(sessionId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.('Session parked — Instant Resume snapshot saved.', 'success');
+      void navigate({ to: '/games' });
+    },
+  });
+  const endMut = useMutation({
+    mutationFn: () => endGameSession(sessionId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.('Session ended.', 'info');
+      void navigate({ to: '/games' });
+    },
+  });
+  useEndedElsewhere(sessionQuery.data?.session.state, endMut.isPending || endMut.isSuccess, () => {
+    void queryClient.invalidateQueries({ queryKey: ['games'] });
+    void navigate({ to: '/games' });
+  });
+  const saveStateMut = useMutation({
+    mutationFn: () => saveGameSessionState(sessionId, 0),
+    onSuccess: () => window.showToast?.('Version-tagged save state saved (Slot 0).', 'success'),
+  });
+  const discMut = useMutation({
+    mutationFn: (idx: number) => swapGameDisc(sessionId, idx),
+    onSuccess: (_res, idx) => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      window.showToast?.(`Swapped to Disc ${idx + 1}.`, 'success');
+    },
+  });
+  const helpMut = useMutation({
+    mutationFn: () => openGameHelp(sessionId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      window.showToast?.('Help request opened — watchers can accept and run preflight.', 'info');
+    },
+  });
+  const restoreInsMut = useMutation({
+    mutationFn: (idx: number) => restoreGameInsurance(sessionId, idx),
+    onSuccess: (res) => {
+      window.showToast?.(
+        res.loaded
+          ? 'Restored pre-handoff insurance checkpoint.'
+          : res.toast || res.error || 'Could not restore.',
+        res.loaded ? 'success' : 'error',
+      );
+    },
+  });
+  const coopJoinMut = useMutation({
+    mutationFn: () => joinGameCoop(sessionId, undefined, true),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+      window.showToast?.(`Bound co-op controller slot P${res.slot}.`, 'success');
+    },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'Co-op unavailable.', 'error'),
+  });
+  const coopLeaveMut = useMutation({
+    mutationFn: (slot: number) => leaveGameCoop(sessionId, slot),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+  });
+  const chatMut = useMutation({
+    mutationFn: ({ body, kind }: { body: string; kind?: string }) =>
+      postGameChat(sessionId, body, kind),
+    onSuccess: () => {
+      setChatInput('');
+      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId, 'chat'] });
+    },
+  });
+
+  if (sessionQuery.isPending) {
+    return (
+      <PageFrame>
+        <Skeleton style={{ height: 360, borderRadius: 14 }} />
+      </PageFrame>
+    );
+  }
+
+  const sess = sessionQuery.data?.session;
+  if (!sess) {
+    return (
+      <PageFrame>
+        <PageHeader title="Session not found" />
+        <p className={styles.empty}>
+          That play session has ended. <Link to="/games">Back to Games</Link>
+        </p>
+      </PageFrame>
+    );
+  }
+
+  const messages = chatQuery.data?.messages ?? [];
+  const quickActions = chatQuery.data?.quick_actions ?? sessionQuery.data?.quick_actions ?? [];
+
+  return (
+    <PageFrame>
+      <PageHeader
+        title={sess.game_name}
+        subtitle={`${sess.system_code.toUpperCase()} · ${sess.core_id} · ${sess.viewer_count} watching`}
+        actions={
+          <div className={styles.actionRow}>
+            <Badge tone={sess.state === 'playing' ? 'success' : 'warning'}>{sess.state}</Badge>
+            <button
+              className={styles.buttonPlain}
+              type="button"
+              onClick={() => setHudOpen((prev) => !prev)}
+            >
+              {hudOpen ? 'Hide HUD (F9)' : 'Telemetry HUD (F9)'}
+            </button>
+            <button
+              className={styles.buttonPlain}
+              type="button"
+              onClick={() => saveStateMut.mutate()}
+            >
+              Save state
+            </button>
+            <button className={styles.buttonPlain} type="button" onClick={() => pauseMut.mutate()}>
+              Pause
+            </button>
+            <button className={styles.buttonPlain} type="button" onClick={() => parkMut.mutate()}>
+              Park &amp; Resume later
+            </button>
+            <button className={styles.button} type="button" onClick={() => endMut.mutate()}>
+              End session
+            </button>
+          </div>
+        }
+      />
+
+      <div className={styles.playerLayout}>
+        <div className={styles.page}>
+          <div className={styles.viewportWrap} data-games-player-viewport>
+            <video
+              ref={videoRef}
+              className={styles.viewportVideo}
+              autoPlay
+              playsInline
+              muted={false}
+              style={
+                streamState === 'live'
+                  ? undefined
+                  : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
+              }
+            />
+            {streamState !== 'live' ? (
+              <div className={styles.viewportPlaceholder}>
+                {retryVideo && (
+                  <button type="button" onClick={retryVideo}>
+                    Play
+                  </button>
+                )}
+                <GameStageMessage
+                  state={streamState}
+                  unavailable={unavailable}
+                  message={statusMessage}
+                  controller={
+                    gamepadConnected
+                      ? 'Controller connected'
+                      : 'Connect a controller, or use the keyboard (arrows + Z / X / Enter)'
+                  }
+                  settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
+                />
+              </div>
+            ) : null}
+            <div className={styles.driverBanner}>
+              Driver: Profile {sess.driver_profile_id} ({sess.handoff_state})
+            </div>
+            {hudOpen ? (
+              <div className={styles.hudOverlay} data-games-telemetry-hud>
+                <GameHudLines telemetry={liveTelemetry} fallback={sess.telemetry} />
+                <span>
+                  Server CPU: {sess.cpu_cost_pct}% · GPU enc: {sess.gpu_encode_pct}%
+                </span>
+              </div>
+            ) : null}
+          </div>
+
+          {sess.disc_count > 1 ? (
+            <section className={styles.panelCard}>
+              <div className={styles.wishlistTitleRow}>
+                <strong>
+                  Disc {sess.active_disc_index + 1} of {sess.disc_count}
+                </strong>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={discMut.isPending}
+                  onClick={() => discMut.mutate((sess.active_disc_index + 1) % sess.disc_count)}
+                >
+                  Next disc
+                </button>
+                {Array.from({ length: sess.disc_count }, (_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={idx === sess.active_disc_index ? styles.button : styles.buttonPlain}
+                    onClick={() => discMut.mutate(idx)}
+                  >
+                    Disc {idx + 1}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
+
+        <aside className={styles.sidePanel}>
+          <section className={styles.panelCard}>
+            <div className={styles.wishlistTitleRow}>
+              <strong>Help &amp; Handoff</strong>
+              <Badge tone="neutral">{sess.handoff_state}</Badge>
+            </div>
+            <div className={styles.actionRow}>
+              <button
+                className={styles.buttonPlain}
+                type="button"
+                disabled={sess.handoff_state !== 'HOST_DRIVING'}
+                onClick={() => helpMut.mutate()}
+              >
+                Ask for help
+              </button>
+              <Link
+                className={styles.buttonPlain}
+                to="/games/watch/$sessionId"
+                params={{ sessionId }}
+              >
+                Spectator view
+              </Link>
+            </div>
+            {sess.insurance_checkpoints.length > 0 ? (
+              <div className={styles.page}>
+                <span className={styles.recentMeta}>Insurance checkpoints (undo helper):</span>
+                {sess.insurance_checkpoints.map((cp) => (
+                  <button
+                    key={cp.index}
+                    type="button"
+                    className={styles.buttonPlain}
+                    onClick={() => restoreInsMut.mutate(cp.index)}
+                  >
+                    Restore: {cp.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </section>
+
+          <section className={styles.panelCard}>
+            <div className={styles.wishlistTitleRow}>
+              <strong>Controller slots</strong>
+              <Badge tone={sess.coop_available ? 'success' : 'neutral'}>
+                {sess.coop_available ? `Up to ${sess.max_players}P co-op` : '1P only'}
+              </Badge>
+            </div>
+            {Object.entries(sess.slots).map(([slot, info]) => (
+              <div key={slot} className={styles.recentRow}>
+                <span>
+                  P{slot} — Profile {info.profile_id} ({info.client_kind})
+                </span>
+                {slot !== '1' ? (
+                  <button
+                    type="button"
+                    className={styles.buttonPlain}
+                    onClick={() => coopLeaveMut.mutate(Number(slot))}
+                  >
+                    Boot
+                  </button>
+                ) : null}
+              </div>
+            ))}
+            {sess.coop_available ? (
+              <button
+                type="button"
+                className={styles.buttonPlain}
+                onClick={() => coopJoinMut.mutate()}
+              >
+                Bind next co-op slot
+              </button>
+            ) : null}
+          </section>
+
+          <section className={styles.panelCard}>
+            <strong>Session chat ({sess.viewer_count} watching)</strong>
+            <div className={styles.actionRow}>
+              {quickActions.map((qa) => (
+                <button
+                  key={qa.id}
+                  type="button"
+                  className={styles.buttonPlain}
+                  onClick={() => chatMut.mutate({ body: qa.label, kind: 'quick_action' })}
+                >
+                  {qa.label}
+                </button>
+              ))}
+            </div>
+            <ul className={styles.chatList}>
+              {messages.map((m) => (
+                <li key={m.id} className={styles.chatRow}>
+                  <b>P{m.profile_id}:</b> {m.body}
+                </li>
+              ))}
+            </ul>
+            <form
+              className={styles.actionRow}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (chatInput.trim()) chatMut.mutate({ body: chatInput.trim() });
+              }}
+            >
+              <input
+                className={styles.searchInput}
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Say something…"
+                aria-label="Session chat message"
+              />
+              <button className={styles.button} type="submit">
+                Send
+              </button>
+            </form>
+          </section>
+        </aside>
+      </div>
+    </PageFrame>
+  );
+}

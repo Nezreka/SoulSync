@@ -16,9 +16,45 @@ export interface Query {
   year: number | null;
 }
 
+// a title is folded once, not once a keystroke: search scored every field of
+// every movie, show, song and game on each key, and folding (a unicode
+// normalize and four regexes) was most of the 140-600 ms a key took on a
+// big library. bounded: past the limit it starts over
+const FOLD_CACHE_MAX = 150_000;
+const foldCache = new Map<string, string>();
+const wordsCache = new Map<string, { words: string[]; squashed: string; masks: number[] }>();
+
+/** the letters (and digits) a word has, as bits: a cheap test for "too far
+ *  apart to be a typo" before the edit distance */
+function letterMask(word: string): number {
+  let m = 0;
+  for (let i = 0; i < word.length; i++) {
+    const c = word.charCodeAt(i);
+    if (c >= 97 && c <= 122) m |= 1 << (c - 97);
+    else if (c >= 48 && c <= 57) m |= 1 << (26 + ((c - 48) % 6));
+    else m |= 1 << 31;
+  }
+  return m;
+}
+
+function bits(n: number): number {
+  let x = n - ((n >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
 /** lowercase, accents off, punctuation to spaces, "&" to "and", no leading "the" */
 export function fold(value: string | null | undefined): string {
   if (!value) return '';
+  const hit = foldCache.get(value);
+  if (hit !== undefined) return hit;
+  if (foldCache.size >= FOLD_CACHE_MAX) foldCache.clear();
+  const out = foldNow(value);
+  foldCache.set(value, out);
+  return out;
+}
+
+function foldNow(value: string): string {
   return value
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
@@ -32,6 +68,17 @@ export function fold(value: string | null | undefined): string {
 
 /** the same text with its spaces gone: "spider man" matches "spiderman" */
 const squash = (value: string) => value.replace(/ /g, '');
+
+/** a folded title's words and squashed form, worked out once */
+function shape(folded: string): { words: string[]; squashed: string; masks: number[] } {
+  const hit = wordsCache.get(folded);
+  if (hit) return hit;
+  if (wordsCache.size >= FOLD_CACHE_MAX) wordsCache.clear();
+  const words = folded.split(' ');
+  const out = { words, squashed: squash(folded), masks: words.map(letterMask) };
+  wordsCache.set(folded, out);
+  return out;
+}
 
 export function parseQuery(raw: string): Query {
   const folded = fold(raw);
@@ -59,15 +106,20 @@ export function editDistance(a: string, b: string, max = 2): number {
   return prev[b.length];
 }
 
-/** a word in the query is "close" to a word in the title: a typo away */
-function closeWord(q: string, words: string[]): boolean {
+/** a word in the query is "close" to a word in the title: a typo away.
+ *  each letter of the query a word lacks costs at least one edit, so a word
+ *  missing more of them than the typos allowed is skipped unmeasured */
+function closeWord(q: string, words: string[], masks?: number[]): boolean {
   if (q.length < 4) return false;
   const max = q.length >= 8 ? 2 : 1;
-  return words.some(
-    (w) =>
-      editDistance(q, w, max) <= max ||
-      (w.length > q.length && editDistance(q, w.slice(0, q.length), 1) <= 1),
-  );
+  const qm = letterMask(q);
+  return words.some((w, i) => {
+    const missing = bits(qm & ~(masks ? masks[i] : letterMask(w)));
+    return (
+      (missing <= max && editDistance(q, w, max) <= max) ||
+      (missing <= 1 && w.length > q.length && editDistance(q, w.slice(0, q.length), 1) <= 1)
+    );
+  });
 }
 
 /**
@@ -77,13 +129,16 @@ export function scoreText(value: string | null | undefined, q: Query): number {
   if (!q.text) return 0;
   const t = fold(value);
   if (!t) return 0;
-  if (t === q.text || squash(t) === squash(q.text)) return 100;
+  const { words, squashed } = shape(t);
+  const qSquashed = shape(q.text).squashed;
+  if (t === q.text || squashed === qSquashed) return 100;
   if (t.startsWith(q.text)) return 80;
-  const words = t.split(' ');
   if (words.some((w) => w.startsWith(q.text))) return 65;
   if (q.words.length > 1 && q.words.every((qw) => words.some((w) => w.startsWith(qw)))) return 55;
-  if (t.includes(q.text) || squash(t).includes(squash(q.text))) return 45;
-  if (q.words.every((qw) => words.some((w) => w.startsWith(qw)) || closeWord(qw, words))) return 25;
+  if (t.includes(q.text) || squashed.includes(qSquashed)) return 45;
+  const { masks } = shape(t);
+  if (q.words.every((qw) => words.some((w) => w.startsWith(qw)) || closeWord(qw, words, masks)))
+    return 25;
   return 0;
 }
 

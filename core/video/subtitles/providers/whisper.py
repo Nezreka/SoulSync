@@ -148,7 +148,8 @@ def valid_model_name(name: Any) -> str | None:
 def default_models_dir() -> Path:
     """<data>/whisper_models — beside the video DB on the persisted volume,
     mirroring overlays' AssetStore.default_root()."""
-    db = os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
+    from core.data_dir import video_db_path
+    db = video_db_path()
     return Path(db).resolve().parent / "whisper_models"
 
 

@@ -265,6 +265,32 @@ def test_the_queue_shows_held_asks_to_whoever_may_answer_them(cfg, asker, made):
     assert r.status_code == 403
 
 
+def test_the_pick_search_refuses_who_may_not_pick(cfg, asker, made):
+    """#2751: the Interactive Search for a held track (no patching): a member
+    is refused, and so is a moderator searching their own request."""
+    pid, _tag = asker
+    cfg.set('requests.acquisition.music', 'manual')
+    admin = _as(1)
+    admin.post('/api/requests/music/approve', json={'profile_id': pid, 'key': _waiting(admin, pid)['key']})
+    track_id = admin.get('/api/requests/awaiting').get_json()['music'][0]['track_ids'][0]
+    body = {'profile_id': pid, 'track_id': track_id}
+    assert _as(made()).post('/api/requests/music/pick/search', json=body).status_code == 403
+
+    mod_pid = made(**{'music.get': 'ask', 'requests.moderate': True})
+    for t in _album(uuid4().hex[:6]):
+        _db().add_to_wishlist(spotify_track_data=t, source_type='album', profile_id=mod_pid,
+                              user_initiated=True)
+    admin.post('/api/requests/music/approve',
+               json={'profile_id': mod_pid, 'key': _waiting(admin, mod_pid)['key']})
+    own_track = _db().get_awaiting_request_rows(mod_pid)[0]['spotify_track_id']
+    r = _as(mod_pid).post('/api/requests/music/pick/search',
+                          json={'profile_id': mod_pid, 'track_id': own_track})
+    assert r.status_code == 403
+    # an unknown track isn't searched either
+    assert admin.post('/api/requests/music/pick/search',
+                      json={'profile_id': pid, 'track_id': 'nope'}).status_code == 404
+
+
 def test_a_pick_downloads_into_the_requesters_library_and_moves_the_request_on(cfg, asker, notes, made,
                                                                               monkeypatch):
     pid, tag = asker

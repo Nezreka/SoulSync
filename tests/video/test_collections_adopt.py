@@ -126,7 +126,7 @@ def test_adopted_sync_updates_the_same_server_object_and_keeps_art(db):
     assert r["ok"] and sync_src.created == []              # bound ledger → adopted, not recreated
     assert sync_src.added == [("k1", ["m2"])]              # only ADDS the mapped-but-absent one
     assert gen_calls == []                                 # keep_server_art → no auto poster
-    assert sync_src.meta["poster_url"] is None and sync_src.meta["poster_bytes"] is None
+    assert sync_src.meta is None                      # untouched adopted: no meta write at all (#2790)
 
 
 # ── API seam ─────────────────────────────────────────────────────────────────

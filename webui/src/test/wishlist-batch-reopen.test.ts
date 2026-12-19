@@ -16,7 +16,7 @@ const SRC = readFileSync(resolve(process.cwd(), 'static/downloads.js'), 'utf8');
 function load(): (batchId: string) => Promise<{ name: string; artists: string[] }[] | null> {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   return new Function(
-    `${extractFunction('_wishlistBatchTracks', SRC)}; return _wishlistBatchTracks;`,
+    `${extractFunction('_wishlistBatchRows', SRC)}; ${extractFunction('_wishlistBatchTracks', SRC)}; return _wishlistBatchTracks;`,
   )();
 }
 
@@ -48,12 +48,56 @@ describe('reopening a running wishlist batch', () => {
     ]);
   });
 
-  it('gives null while the batch has no tasks, so the wishlist is read instead', async () => {
+  it('gives null while a batch with no tasks names no rows (an older server)', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response(JSON.stringify({ tasks: [] }))),
     );
     expect(await load()('batch-7')).toBeNull();
+  });
+
+  // #2782 (gskinner): one hearted song opened as "the whole album, every
+  // track On Wishlist". With no tasks yet the modal read the whole wishlist
+  // and called it this batch. It shows the batch's own rows now.
+  it('shows only the batch rows while it has no tasks, never the whole wishlist', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url === '/api/wishlist/tracks'
+        ? new Response(
+            JSON.stringify({
+              tracks: [
+                { spotify_track_id: 'trk-1::alb-1', name: 'Song 1', artists: ['Singer'] },
+                { spotify_track_id: 'trk-3::alb-1', name: 'Hit Song', artists: ['Singer'] },
+                { spotify_track_id: 'trk-5::alb-1', name: 'Song 5', artists: ['Singer'] },
+              ],
+            }),
+          )
+        : new Response(
+            JSON.stringify({ phase: 'queued', wishlist_rows: [{ key: 'trk-3::alb-1', index: 1 }] }),
+          ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const tracks = await load()('batch-7');
+    expect(tracks?.map((t) => t.name)).toEqual(['…', 'Hit Song']);
+  });
+
+  it('reads the wishlist as before when the batch names an empty list', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ phase: 'queued', wishlist_rows: [] }))),
+    );
+    expect(await load()('batch-7')).toBeNull();
+  });
+
+  it('shows an empty batch when its rows have left the wishlist', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url === '/api/wishlist/tracks'
+        ? new Response(JSON.stringify({ tracks: [{ spotify_track_id: 'other', name: 'Other' }] }))
+        : new Response(
+            JSON.stringify({ phase: 'analysis', wishlist_rows: [{ key: 'gone', index: 0 }] }),
+          ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await load()('batch-7')).toEqual([]);
   });
 
   it('never filters the wishlist by a cycle that is not a category', () => {

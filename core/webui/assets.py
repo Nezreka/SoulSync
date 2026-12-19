@@ -106,6 +106,32 @@ def _warn_missing_entry(entry: str, manifest: dict, manifest_path: Any) -> None:
             path, entry, ", ".join(sorted(manifest)) or "nothing")
 
 
+def _static_import_css(manifest: dict[str, Any], entry: str) -> list[str]:
+    """the stylesheets of the entry and of every chunk it imports statically,
+    imported chunks first (the order vite applies them in dev). vite puts a
+    shared chunk's css on that chunk, not on the entry, so linking only the
+    entry's own css leaves the page unstyled the day a split moves styles
+    into a shared chunk (#2817: the player's classes landed in store-*.css)"""
+    css: list[str] = []
+    seen: set[str] = set()
+
+    def walk(key: str) -> None:
+        if key in seen:
+            return
+        seen.add(key)
+        meta = manifest.get(key)
+        if not isinstance(meta, dict):
+            return
+        for child in meta.get("imports", []) or []:
+            walk(child)
+        for file in meta.get("css", []) or []:
+            if file not in css:
+                css.append(file)
+
+    walk(entry)
+    return css
+
+
 def _static_import_files(manifest: dict[str, Any], entry: str) -> list[str]:
     """the entry's file and every chunk it imports statically, entry first.
     dynamic imports stay lazy."""
@@ -138,7 +164,9 @@ def build_webui_vite_assets(
     manifest_loader: Callable[[], dict[str, Any]] | None = None,
     static_url_builder: Callable[[str], str] | None = None,
 ) -> str:
-    """Return HTML tags for the WebUI bundle or dev client."""
+    """Return HTML tags for the WebUI bundle or dev client. the head links
+    the css of the entry and of every chunk it imports statically; lazy
+    chunks bring their own css when they load."""
     if placement not in ("head", "body"):
         return ""
 
@@ -178,9 +206,10 @@ def build_webui_vite_assets(
             f'<link rel="modulepreload" href="{static_url(f"dist/{file}")}">'
             for file in _static_import_files(manifest, entry)
         ]
+        css_files = _static_import_css(manifest, entry)
         css = [
             f'<link rel="stylesheet" href="{static_url(f"dist/{css_file}")}">'
-            for css_file in entry_meta.get("css", [])
+            for css_file in css_files
         ]
         return "\n".join(preload + css)
 

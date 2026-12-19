@@ -213,29 +213,11 @@ def mark_watched():
         for iid in ids:
             marked = _mark_if_allowed(item_type, iid, watched_flag=is_watched)
             ok = ok or marked
-            # Keep local watch_progress in sync so Continue Watching updates immediately
+            # the player's own rows too (core/player/watched.reset_places, the
+            # video detail toggle does the same): either way the next play
+            # starts at 0 and continue watching drops it
             try:
-                if item_type in ("movie", "episode"):
-                    if is_watched:
-                        progress.finish(player_db(), pid, item_type, iid)
-                    else:
-                        progress.remove(player_db(), pid, item_type, iid)
-                elif item_type in ("show", "season"):
-                    vdb = get_video_db()
-                    with vdb._get_connection() as conn:
-                        if item_type == "show":
-                            ep_rows = conn.execute(
-                                "SELECT id FROM episodes WHERE show_id = ?", (int(iid),)
-                            ).fetchall()
-                        else:
-                            ep_rows = conn.execute(
-                                "SELECT id FROM episodes WHERE season_id = ?", (int(iid),)
-                            ).fetchall()
-                    for (eid,) in ep_rows:
-                        if is_watched:
-                            progress.finish(player_db(), pid, "episode", str(eid))
-                        else:
-                            progress.remove(player_db(), pid, "episode", str(eid))
+                watched.reset_places(player_db(), pid, item_type, iid, is_watched, video_db=get_video_db())
             except Exception:  # noqa: BLE001
                 logger.debug("watched progress sync skipped for %s %s", item_type, iid, exc_info=True)
         return jsonify({"success": True, "watched": ok if is_watched else False, "state": is_watched})
@@ -298,8 +280,11 @@ def delete_progress():
     if pid is None:
         return _signed_out()
     try:
-        removed = progress.remove(player_db(), pid, request.args.get("item_type"),
-                                  request.args.get("item_id"))
+        kind, iid = request.args.get("item_type"), request.args.get("item_id")
+        if request.args.get("dismiss") == "1":
+            progress.dismiss(player_db(), pid, kind, iid)
+            return jsonify({"success": True, "removed": True, "dismissed": True})
+        removed = progress.remove(player_db(), pid, kind, iid)
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -322,7 +307,11 @@ def continue_rail():
         items = progress.merge_media_server_continue(
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
             finished_here=progress.finished_at(player_db(), pid),
+            dismissed=progress.dismissed_at(player_db(), pid),
         )
+        # landscape_url / poster_url / still_url: the card picks by its shape (#2819)
+        from core.player import card_art
+        items = card_art.attach(items, get_video_db())
         items = _link_youtube(items)
     except progress.ProgressError as e:
         return _bad(e)
@@ -459,72 +448,103 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
 # 10 minutes: after that idle, the next page open (search, home) paid a cold
 # 3-7s read. the 30s fresh window still bounds how old a busy server's is
 _CACHE_STALE_SECONDS = 6 * 3600
-_cache_refreshing: set = set()
-_cache_key_locks: dict = {}
+# how long a request waits for a build with no copy to serve (a cold start,
+# ?refresh=1) before it gives its thread back with a 503 busy (#2816)
+_COLD_WAIT_SECONDS = 20.0
+
+from core.single_flight import SingleFlight, StillBuilding  # noqa: E402
+
+# one catalog build per view at a time, on its own thread (#2816): every
+# request used to build its own on a request thread, and under load 28 of 32
+# threads sat in the same builds for minutes
+_catalog_builds = SingleFlight("player-catalog")
 
 
-def _refresh_catalog_bg(key, sees_movies, sees_shows, sees_youtube):
+def _disk_fingerprint(vdb, conn):
+    """what a kept catalog must match (core/player/catalog_disk.py), or None"""
     try:
+        from core.player import catalog_disk
+        from core.player import libraries as player_libraries
+        return catalog_disk.fingerprint(conn, vdb.database_path, player_libraries.libraries(player_db()))
+    except Exception:  # noqa: BLE001 - nothing kept, nothing served from disk
+        logger.debug("video catalog fingerprint failed", exc_info=True)
+        return None
+
+
+def _build_catalog(key):
+    sees_movies, sees_shows, sees_youtube = key
+    started = time.monotonic()
+    vdb = get_video_db()
+    library_of = _library_of(vdb)
+    conn = vdb._get_connection()
+    try:
+        fp = _disk_fingerprint(vdb, conn)
+        raw = catalog.read_all(conn, sees_movies, sees_shows, sees_youtube, library_of)
+    finally:
+        conn.close()
+    with _cache_lock:
+        _cache[key] = (started, raw)
+    if fp:
+        # kept for the next restart, so its first page is instant (#2816)
+        from core.player import catalog_disk
+        catalog_disk.save(key, raw, fp)
+    return raw
+
+
+def _kept_catalog(key):
+    """the copy kept on disk before a restart, if it still matches the
+    library; None otherwise"""
+    try:
+        from core.player import catalog_disk
         vdb = get_video_db()
-        library_of = _library_of(vdb)
         conn = vdb._get_connection()
         try:
-            raw = catalog.read_all(conn, sees_movies, sees_shows, sees_youtube, library_of)
+            fp = _disk_fingerprint(vdb, conn)
         finally:
             conn.close()
-        with _cache_lock:
-            _cache[key] = (time.monotonic(), raw)
-    except Exception:  # noqa: BLE001
-        logger.debug("background video catalog refresh failed", exc_info=True)
-    finally:
-        with _cache_lock:
-            _cache_refreshing.discard(key)
+        return catalog_disk.load(key, fp) if fp else None
+    except Exception:  # noqa: BLE001 - read the library instead
+        logger.debug("kept video catalog unreadable", exc_info=True)
+        return None
 
 
 def _read_catalog(sees_movies, sees_shows, sees_youtube, *, force: bool = False):
-    """Stale-while-revalidate video catalog read:
-    - < 30s old: instant cache hit (<1ms)
-    - 30s..600s old: instant stale hit + background refresh thread (never blocks Home!)
-    - cold start or force=True (?refresh=1): synchronous DB read.
+    """Stale-while-revalidate video catalog read, one build per view at a time:
+    - < 30s old: the cached copy
+    - up to _CACHE_STALE_SECONDS old: the cached copy now, a build behind it
+    - none (cold start) or force=True (?refresh=1): the running build, or a
+      new one, waited for at most _COLD_WAIT_SECONDS; StillBuilding after
+      that (the route answers 503 busy and the build carries on)
     """
     key = (sees_movies, sees_shows, sees_youtube)
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(key)
-        if not force and hit:
-            age = now - hit[0]
-            if age < _CACHE_SECONDS:
-                return hit[1]
-            if age < _CACHE_STALE_SECONDS:
-                if key not in _cache_refreshing:
-                    _cache_refreshing.add(key)
-                    threading.Thread(
-                        target=_refresh_catalog_bg,
-                        args=(key, sees_movies, sees_shows, sees_youtube),
-                        daemon=True,
-                        name="player-catalog-swr",
-                    ).start()
-                return hit[1]
-        key_lock = _cache_key_locks.setdefault(key, threading.Lock())
-    # the read runs outside _cache_lock: a cold read of one view used to hold
-    # every catalog request (every view) and the background refreshes behind
-    # it. the same view asking twice still reads once (single flight)
-    with key_lock:
-        with _cache_lock:
-            hit = _cache.get(key)
-            if hit and not force and time.monotonic() - hit[0] < _CACHE_SECONDS:
-                return hit[1]
-        started = time.monotonic()
-        vdb = get_video_db()
-        library_of = _library_of(vdb)
-        conn = vdb._get_connection()
-        try:
-            raw = catalog.read_all(conn, sees_movies, sees_shows, sees_youtube, library_of)
-        finally:
-            conn.close()
-        with _cache_lock:
-            _cache[key] = (started, raw)
-        return raw
+    if not force and hit:
+        age = now - hit[0]
+        if age < _CACHE_SECONDS:
+            return hit[1]
+        if age < _CACHE_STALE_SECONDS:
+            _catalog_builds.start(key, lambda: _build_catalog(key))
+            return hit[1]
+    if not force and not hit and not _catalog_builds.running(key):
+        # after a restart: the copy kept on disk now, a fresh build behind it
+        kept = _kept_catalog(key)
+        if kept is not None:
+            with _cache_lock:
+                _cache.setdefault(key, (now - _CACHE_SECONDS, kept))
+            _catalog_builds.start(key, lambda: _build_catalog(key))
+            return kept
+    return _catalog_builds.run(key, lambda: _build_catalog(key), _COLD_WAIT_SECONDS)
+
+
+def _busy_building():
+    """the catalog is still being built: ask again in a few seconds"""
+    resp = jsonify({"success": False, "error": "busy",
+                    "message": "SoulSync is still reading the library, try again in a few seconds."})
+    resp.status_code = 503
+    resp.headers["Retry-After"] = "5"
+    return resp
 
 
 @bp.route("/api/player/youtube-poster/<video_id>", methods=["GET"])
@@ -616,6 +636,9 @@ def video_catalog():
     schedules and the home rails show. read only."""
     try:
         sees_movies, sees_shows, sees_youtube, cap = _video_view()
+        if "video" in _off_sides():
+            # off for the server (#2783): the rails and the guide see no titles
+            sees_movies = sees_shows = sees_youtube = False
         force = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
 
         def shaped():
@@ -696,6 +719,8 @@ def video_catalog():
             from core.player.watched_overlay import youtube_places
             out["progress"]["youtube"] = youtube_places(out["youtube"])
         return jsonify({"success": True, **out})
+    except StillBuilding:
+        return _busy_building()
     except Exception:  # noqa: BLE001
         logger.exception("player video catalog failed")
         return jsonify({"success": False, "error": "Could not read the video library"}), 500
@@ -790,16 +815,20 @@ def guide_premieres():
 @device_playback
 @requires_any("movies.access", "tv.access")
 def collection_poster(collection_id: int):
-    """Serve a Collection Studio generated poster to any player profile or mobile device."""
+    """Serve a Collection Studio poster to any player profile or mobile device:
+    the generated one, or with ?art=server the server's own poster cached for
+    an adopted or server-following collection (#2792)."""
     from flask import Response
-    from core.video.collections import poster_gen
+    from core.video.collections import poster_gen, server_art
 
-    data = poster_gen.read_poster(collection_id)
+    server = request.args.get("art") == "server"
+    data = (server_art.read_server_art(collection_id) if server
+            else poster_gen.read_poster(collection_id))
     if not data:
         return jsonify({"success": False, "error": "Poster not found"}), 404
     return Response(
         data,
-        mimetype="image/jpeg",
+        mimetype=(server_art.image_mimetype(data) if server else None) or "image/jpeg",
         headers={"Cache-Control": "public, max-age=86400"},
     )
 
@@ -1045,15 +1074,35 @@ def music_channels():
     if kept is not None:
         _music_cache[key] = (now, kept)
         return jsonify({"success": True, "channels": kept})
+    # the build runs off the request: it reads through the caller's library
+    # scope (#1199), caught here, as a streamed body does
+    from core.library_scope import current_library_scope, reset_library_scope, set_library_scope
+    scope = current_library_scope()
+
+    def build():
+        token = set_library_scope(scope)
+        try:
+            with closing(get_database()._get_connection()) as conn:
+                built = mc.read(conn, hide_explicit=clean)
+        finally:
+            reset_library_scope(token)
+        _music_cache[key] = (time.monotonic(), built)
+        _music_disk_put(key, built)
+        return built
+
+    # one build per profile and scope at a time, off the request thread: a
+    # request waits for it a bounded time, never the whole pass (#2816)
     try:
-        with closing(get_database()._get_connection()) as conn:
-            channels = mc.read(conn, hide_explicit=clean)
+        channels = _music_builds.run(key, build, _COLD_WAIT_SECONDS)
+    except StillBuilding:
+        return _busy_building()
     except Exception:  # noqa: BLE001
         logger.exception("player music channels failed")
         return jsonify({"success": False, "error": "Could not read the music library"}), 500
-    _music_cache[key] = (time.monotonic(), channels)
-    _music_disk_put(key, channels)
     return jsonify({"success": True, "channels": channels})
+
+
+_music_builds = SingleFlight("player-music-channels")
 
 
 _listening_cache: dict = {}
@@ -1190,6 +1239,36 @@ def _home_libraries():
     return _visible_libraries(sees_movies, sees_shows)
 
 
+def _off_sides() -> frozenset:
+    """the sides off for the whole server (#2783): their home rows go"""
+    from core import sides
+    return frozenset(sides.off_sides())
+
+
+def _home_rows_about(off):
+    """(libraries, collections) home has rows about; none while video is off,
+    without loading the video side to ask"""
+    if "video" in off:
+        return [], []
+    return _home_libraries(), _home_collections()
+
+
+def _games_last_played(pid: int):
+    """when this profile last played a game (its newest save), None when
+    games was never set up here or the lookup fails: the home page never
+    waits on it, and never makes the games database to ask"""
+    try:
+        from pathlib import Path
+
+        from database.games_database import default_path
+        if not Path(default_path()).exists():
+            return None
+        from api.games import get_games_library
+        return get_games_library().saves.last_played_at(int(pid))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @bp.route("/api/player/home-layout", methods=["GET"])
 @device_playback
 @self_only
@@ -1204,10 +1283,14 @@ def get_home_layout():
         return _signed_out()
     try:
         device = home_layout.device(request.args.get("device"))
-        libs = _home_libraries()
-        cols = _home_collections()
-        return jsonify({"success": True, **home_layout.get(player_db(), pid, device, libs, cols),
-                        "catalog": home_layout.catalog(libs, cols)})
+        off = _off_sides()
+        libs, cols = _home_rows_about(off)
+        got = home_layout.get(player_db(), pid, device, libs, cols)
+        if got["scope"] is None and "games" not in off:  # the default: a saved layout keeps its order
+            got["layout"] = home_layout.promote_recent_games(got["layout"], _games_last_played(pid))
+        got["layout"] = home_layout.without_sides(got["layout"], off)
+        return jsonify({"success": True, **got,
+                        "catalog": home_layout.without_sides(home_layout.catalog(libs, cols), off)})
     except home_layout.LayoutError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -1228,11 +1311,14 @@ def put_home_layout():
     try:
         device = home_layout.device(body.get("device"))
         db = player_db()
-        saved = home_layout.put(db, pid, body.get("layout"), device, _home_libraries(),
-                                _home_collections())
-        if device == home_layout.ALL and body.get("from_device"):
-            home_layout.reset(db, pid, home_layout.device(body.get("from_device")))
-        return jsonify({"success": True, "layout": saved,
+        off = _off_sides()
+        libs, cols = _home_rows_about(off)
+        source = home_layout.device(body.get("from_device")) if body.get("from_device") else None
+        saved = home_layout.put(db, pid, body.get("layout"), device, libs, cols, off=off,
+                                from_device=source)
+        if device == home_layout.ALL and source:
+            home_layout.reset(db, pid, source)
+        return jsonify({"success": True, "layout": home_layout.without_sides(saved, off),
                         "scope": "all" if device == home_layout.ALL else "device"})
     except home_layout.LayoutError as e:
         return _bad(e)
@@ -1973,14 +2059,29 @@ def _profiles_by_id() -> dict:
     return _who["map"]
 
 
+_PLATFORM_APPS = {"roku": "SoulSync for Roku", "ios": "SoulSync for iOS", "tvos": "SoulSync for Apple TV"}
+
+
+def app_product(app, platform, name=None) -> str:
+    """a paired device's player as Server Activity names it: the app a
+    token was minted for ("player") said nothing, and cut the line short"""
+    app = str(app or "").strip()
+    plat = str(platform or "").strip().lower()
+    if app and app.lower() not in ("player", "app", "soulsync"):
+        return app
+    if plat == "android":
+        return "SoulSync for Android TV" if " tv" in f" {str(name or '').lower()}" else "SoulSync for Android"
+    return _PLATFORM_APPS.get(plat, "SoulSync")
+
+
 def _beat_client() -> dict:
     """what the screen is, from the request: a paired device's own name and
     platform, else the browser and system its user agent names"""
     from flask import g
     dev = getattr(g, "device", None) if getattr(g, "device_auth", False) else None
     if isinstance(dev, dict) and dev:
-        return {k: v for k, v in (("product", dev.get("app")), ("name", dev.get("name")),
-                                  ("platform", dev.get("platform"))) if v}
+        return {k: v for k, v in (("product", app_product(dev.get("app"), dev.get("platform"), dev.get("name"))),
+                                  ("name", dev.get("name")), ("platform", dev.get("platform"))) if v}
     from core.security.devices import device_label
     label = device_label(request.headers.get("User-Agent", ""))
     browser, _, system = label.partition(" on ")
@@ -2436,6 +2537,115 @@ def get_guide_lineup():
     if pid is None:
         return _signed_out()
     return jsonify({"success": True, "entries": lineup.get_lineup(player_db(), pid)})
+
+
+def _guide_fetch():
+    """the guide's inputs, read through their own routes in-process with this
+    caller's own credentials (its session or device token, its address), so
+    permissions, kids caps and the day's frozen pool apply exactly as they do
+    when the app asks itself"""
+    from flask import current_app
+    skip = {"host", "content-length", "content-type", "accept-encoding", "if-none-match",
+            "if-modified-since", "connection"}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in skip}
+    environ = {"REMOTE_ADDR": request.remote_addr or "127.0.0.1"}
+    app = current_app._get_current_object()
+
+    def fetch(path):
+        from core.request_watchdog import in_process_client
+        try:
+            # use_cookies=False: a client with its own (empty) cookie jar
+            # drops the caller's Cookie header, and every read went out
+            # signed out (a browser session's guide came back empty).
+            # buffered: the answer is read whole and its response closed
+            resp = in_process_client(app, use_cookies=False).get(
+                path, headers=headers, environ_base=environ, buffered=True)
+        except Exception:  # noqa: BLE001 - a missing input is left out, as the page does
+            logger.debug("guide input %s unreadable", path, exc_info=True)
+            return None
+        try:
+            if resp.status_code != 200:
+                return None
+            return resp.get_json(silent=True)
+        except Exception:  # noqa: BLE001
+            return None
+        finally:
+            resp.close()
+    return fetch
+
+
+@bp.route("/api/player/guide/schedule", methods=["GET"])
+@device_playback
+@self_only
+def guide_schedule():
+    """the guide scheduled on the server for the TV and phone apps
+    (core/player/guide): this profile's numbered channels and every program
+    in [from, to) (epoch ms; the half hour before now and four hours on by
+    default, at most a day). ?offset= & limit= page the channels, ?ids= picks
+    some. while the first schedule of the day is still being made the answer
+    is 202 {building: true}: ask again shortly"""
+    from core.player.guide import service
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    now = time.time() * 1000
+    try:
+        frm = int(request.args.get("from") or ((now - 1_800_000) // 1_800_000) * 1_800_000)
+        to = int(request.args.get("to") or frm + 4 * 3_600_000)
+        offset = max(0, int(request.args.get("offset") or 0))
+        limit = int(request.args.get("limit") or 0) or None
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_request", "message": "from, to, offset and limit are numbers"}), 400
+    to = min(max(to, frm + 60_000), frm + 24 * 3_600_000)
+    only = {x for x in (request.args.get("ids") or "").split(",") if x} or None
+    # under the apps' own 10 s request deadline: a longer first build answers
+    # 202 and they ask again
+    built = service.guide_for(str(pid), _guide_fetch(), refresh=request.args.get("refresh") == "1", wait=8.0)
+    if built is None:
+        why = service.failed(str(pid))
+        if why:
+            # the apps schedule the guide themselves on anything but 200 / 202.
+            # 500, not 503: a 503 is the request watchdog's "busy, ask again"
+            return jsonify({"success": False, "error": why}), 500
+        return jsonify({"success": True, "building": True, "retry_after": 2}), 202
+    return jsonify(service.window(built, frm, to, offset=offset, limit=limit, only=only))
+
+
+@bp.route("/api/player/guide/favorites/now", methods=["GET"])
+@device_playback
+@self_only
+def guide_favorites_now():
+    """home's Favorite channels row, for every player: this profile's
+    favorite channels in its order, each as /guide/schedule draws a channel
+    (programs from now to ?hours= on, 3 by default, at most 12) plus ``now``,
+    the index of the program airing now (-1 when none). one read of the
+    favorites and one window of the cached guide, over the favorites only.
+    no favorites, or the video side off for the server: no channels, and
+    the guide isn't built to say so. 202 {building: true} while the day's
+    first guide is still being made, as /guide/schedule answers"""
+    from core.player import favorites
+    from core.player.guide import service
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        hours = min(12.0, max(0.5, float(request.args.get("hours") or 3)))
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_request", "message": "hours is a number"}), 400
+    try:
+        favs = [] if "video" in _off_sides() else favorites.get(player_db(), pid)
+    except Exception:  # noqa: BLE001
+        return _failed("favorites read")
+    now = time.time() * 1000
+    if not favs:
+        return jsonify({"success": True, "version": 1, "now": int(now), "total": 0, "channels": []})
+    built = service.guide_for(str(pid), _guide_fetch(), wait=8.0)
+    if built is None:
+        why = service.failed(str(pid))
+        if why:
+            return jsonify({"success": False, "error": why}), 500
+        return jsonify({"success": True, "building": True, "retry_after": 2, "channels": []}), 202
+    return jsonify(service.favorites_now(built, favs, now, hours * 3_600_000))
 
 
 @bp.route("/api/player/guide/lineup", methods=["PUT"])
@@ -3040,6 +3250,8 @@ def _forget_catalog_views():
     """who sees what just changed: the next catalog read is a fresh one"""
     with _cache_lock:
         _cache.clear()
+    from core.player import catalog_disk
+    catalog_disk.forget()
 
 
 # ── player media issue reports (all media types: movie/episode/youtube/track/podcast/audiobook) ──

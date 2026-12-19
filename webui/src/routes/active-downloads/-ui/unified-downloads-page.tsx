@@ -11,6 +11,8 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { fetchGamesDownloads } from '@/routes/games/-games.api';
+
 import type { DownloadsMedia, DownloadsMediaState } from './dl-header';
 
 import { fetchVideoDownloads } from '../-vdl.api';
@@ -18,6 +20,7 @@ import { vdlIsActive } from '../-vdl.helpers';
 import { Route } from '../route';
 import { ActiveDownloadsPage } from './active-downloads-page';
 import { DownloadsMediaContext } from './dl-header';
+import { GamesDownloadsView } from './games-downloads-view';
 import { VideoDownloadsView } from './video-downloads-view';
 
 export type { DownloadsMedia };
@@ -34,6 +37,7 @@ export function UnifiedDownloadsPage() {
         ? window.__soulsyncMusicActiveDownloads
         : null,
     video: null,
+    games: null,
   }));
 
   const reportActive = useCallback((side: DownloadsMedia, count: number) => {
@@ -60,13 +64,41 @@ export function UnifiedDownloadsPage() {
 
   // video: nothing pushes it, so count it gently while it's the hidden side
   useEffect(() => {
-    if (media !== 'music') return undefined;
+    if (media === 'video') return undefined;
     let alive = true;
     const count = async () => {
       if (document.hidden) return;
-      const data = await fetchVideoDownloads();
-      if (alive && data.downloads) {
-        reportActive('video', data.downloads.filter((d) => vdlIsActive(d.status)).length);
+      try {
+        const data = await fetchVideoDownloads();
+        if (alive && data.downloads) {
+          reportActive('video', data.downloads.filter((d) => vdlIsActive(d.status)).length);
+        }
+      } catch {
+        // video side unavailable — leave count as-is
+      }
+    };
+    void count();
+    const timer = setInterval(() => void count(), OTHER_SIDE_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [media, reportActive]);
+
+  // games: gently count active games downloads when hidden (409 setup-incomplete is quiet)
+  useEffect(() => {
+    if (media === 'games') return undefined;
+    let alive = true;
+    const count = async () => {
+      if (document.hidden) return;
+      try {
+        // only the counts are read: ask for one row, not the whole list
+        const data = await fetchGamesDownloads({ limit: 1, jobLimit: 1 });
+        if (alive && data.counts) {
+          reportActive('games', data.counts.active);
+        }
+      } catch {
+        // setup incomplete or games API unavailable — stay quiet
       }
     };
     void count();
@@ -85,7 +117,13 @@ export function UnifiedDownloadsPage() {
   return (
     <DownloadsMediaContext.Provider value={value}>
       <div className="page-shell pgf-shell adl-unified">
-        {media === 'video' ? <VideoDownloadsView /> : <ActiveDownloadsPage />}
+        {media === 'video' ? (
+          <VideoDownloadsView />
+        ) : media === 'games' ? (
+          <GamesDownloadsView />
+        ) : (
+          <ActiveDownloadsPage />
+        )}
       </div>
     </DownloadsMediaContext.Provider>
   );

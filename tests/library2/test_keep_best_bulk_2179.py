@@ -178,7 +178,7 @@ def _bare_worker(results):
     worker._bulk_fix_stop_event = threading.Event()
     worker._bulk_fix_lock = threading.Lock()
     worker._bulk_fix_thread = None
-    worker.fix_finding = lambda fid, fix_action=None: results[fid]
+    worker.fix_finding = lambda fid, fix_action=None, **kw: results[fid]
     worker._types_for_findings = lambda ids: {i: "native_duplicate_tracks" for i in ids}
     return worker
 

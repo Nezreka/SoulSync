@@ -34,6 +34,7 @@
     var SIDE_KEY = 'soulsync_side';
     var MUSIC_SUBTITLE = 'Music Sync & Manager';
     var VIDEO_SUBTITLE = 'Movies, TV & YouTube';
+    var GAMES_SUBTITLE = 'Retro Games & Emulation';
     var DEFAULT_VIDEO_PAGE = 'video-dashboard';
 
     // ── URL routing — REAL links, mirroring music's /artist-detail/<source>/<id>.
@@ -170,9 +171,16 @@
             updateBackLabels();
             return;
         }
-        // The URL is no longer a video path (Back crossed back into music). Hand the
+        // Back/Forward onto a games path (/games/* or /active-downloads?media=games):
+        // stay on the games side and highlight the matching sidebar nav button.
+        if (isGamesUrl(path, window.location.search)) {
+            if (readSide() !== 'games') { persistSide('games'); applySide('games'); }
+            syncGamesNavActive();
+            return;
+        }
+        // The URL is no longer a video or games path (Back crossed back into music). Hand the
         // side back so music's own router can show the page for this URL.
-        if (document.body.getAttribute('data-side') === 'video') {
+        if (document.body.getAttribute('data-side') === 'video' || document.body.getAttribute('data-side') === 'games') {
             persistSide('music');
             applySide('music');
             _backStack = [];
@@ -212,12 +220,15 @@
     // same docs page as the music side (it'll host video + music docs together);
     // Settings is the shared, per-side-filtered settings page.
     // (Settings is the React /settings page on ?media=video since
-    // SETTINGS_PORT.md step V4c: handed off by gotoUnifiedSettings below)
-    var SHARED_PAGES = { 'video-help': 'help', 'video-chat': 'chat' };
+    // SETTINGS_PORT.md step V4c: handed off by gotoUnifiedSettings below;
+    // Chat is the React /chat page on ?media=video since its handover, handed
+    // off by gotoUnifiedChat)
+    var SHARED_PAGES = { 'video-help': 'help' };
 
     function readSide() {
         try {
-            return localStorage.getItem(SIDE_KEY) === 'video' ? 'video' : 'music';
+            var stored = localStorage.getItem(SIDE_KEY);
+            return stored === 'video' ? 'video' : stored === 'games' ? 'games' : 'music';
         } catch (e) {
             return 'music';
         }
@@ -255,6 +266,60 @@
         slot.textContent = '';
         slot.appendChild(h2);
         slot.appendChild(note);
+    }
+
+    // the video side off for the whole server (#2783): the live answer once
+    // the features load, else what the page was served with
+    function sideOffForServer(side) {
+        var list = null;
+        try {
+            var f = window.SoulSyncFeatures && window.SoulSyncFeatures.get && window.SoulSyncFeatures.get();
+            list = f && f.payload && f.payload.sides_off;
+        } catch (e) { /* not loaded yet */ }
+        if (!list) list = window.SOULSYNC_SIDES_OFF || [];
+        return list.indexOf(side) > -1;
+    }
+    function videoSideOff() { return sideOffForServer('video'); }
+
+    // a link or bookmark into the video side while it's off lands here, never
+    // on a blank page or an error. built from static text only.
+    function showSideOff() {
+        document.body.setAttribute('data-video-page', 'video-off');
+        var host = document.getElementById('video-page-host');
+        if (!host) return;
+        var subpages = host.querySelectorAll('.video-subpage');
+        for (var i = 0; i < subpages.length; i++) subpages[i].hidden = true;
+        var slot = document.getElementById('video-placeholder-slot');
+        if (!slot) return;
+        slot.hidden = false;
+        slot.textContent = '';
+        var box = document.createElement('div');
+        box.className = 'video-side-off';
+        box.setAttribute('role', 'status');
+        box.setAttribute('data-testid', 'side-turned-off');
+        var h2 = document.createElement('h2');
+        h2.className = 'header-title';
+        var span = document.createElement('span');
+        span.textContent = 'Movies & TV is turned off on this server';
+        h2.appendChild(span);
+        var cp = knownProfile();
+        var admin = !!(cp && (cp.is_admin || cp.id === 1));
+        var note = document.createElement('p');
+        note.className = 'video-placeholder-note';
+        note.textContent = admin
+            ? 'It was turned off for everyone. Turn it back on and everything comes back as it was.'
+            : 'An admin turned it off for everyone. Everything comes back as it was when it\u2019s turned on again.';
+        box.appendChild(h2);
+        box.appendChild(note);
+        if (admin && typeof window.openFeaturePicker === 'function') {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn--primary';
+            btn.textContent = 'Turn it back on';
+            btn.addEventListener('click', function () { window.openFeaturePicker(); });
+            box.appendChild(btn);
+        }
+        slot.appendChild(box);
     }
 
     // Per-page scroll memory: leaving a page remembers where you were, coming
@@ -405,7 +470,7 @@
     var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, youtube: 1 };
     // video pages that are really a React route on a video tab: navigate()
     // hands them off, so their /video-<page> url never stays in the bar.
-    var HANDED_OFF = { 'video-wishlist': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1 };
+    var HANDED_OFF = { 'video-wishlist': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1 };
     function lastVideoWishlistTab() {
         try {
             var t = sessionStorage.getItem('soulsync.videoWishlistTab');
@@ -434,6 +499,8 @@
         // /settings?media=video is the video side's settings (the one page,
         // its video sections loading on the video side)
         if (path === '/settings') return media === 'video' ? 'video-settings' : null;
+        // /chat?media=video is the one chat page, opened from the video side
+        if (path === '/chat') return media === 'video' ? 'video-chat' : null;
         if (path !== '/wishlist') return null;
         if (!VIDEO_WISHLIST_TABS[media]) return null;
         try { sessionStorage.setItem('soulsync.videoWishlistTab', media); } catch (e2) { /* ignore */ }
@@ -553,6 +620,27 @@
         catch (e2) { window.location.href = '/settings?media=video'; }
     }
 
+    // chat is one page for the whole app: the React /chat page, on
+    // ?media=video so the shell stays on the video side (the same hand-off as
+    // settings). It used to be the music #chat-page revealed by css.
+    function gotoUnifiedChat(mode) {
+        _backStack = [];
+        setActiveNav('video-chat');
+        document.body.setAttribute('data-video-page', 'video-chat');
+        var replace = mode === 'replace' || mode === 'restore';
+        var here = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
+        if (mode === 'restore' && here === '/chat') return;
+        try {
+            var wsr = window.SoulSyncWebRouter;
+            if (wsr && typeof wsr.navigateToPage === 'function') {
+                wsr.navigateToPage('chat', { query: { media: 'video' }, replace: replace });
+                return;
+            }
+        } catch (e) { /* fall through to a real redirect */ }
+        try { window.location.assign('/chat?media=video'); }
+        catch (e2) { window.location.href = '/chat?media=video'; }
+    }
+
     function gotoUnifiedAutomations(mode) {
         _backStack = [];
         setActiveNav('video-automations');
@@ -577,6 +665,115 @@
     }
 
     // a React page on its video view (/tools?media=video, /active-downloads?media=video...)
+    function isGamesUrl(path, search) {
+        var clean = (path || '').replace(/\/+$/, '') || '/';
+        if (clean === '/games' || clean.indexOf('/games/') === 0) return true;
+        var media = null;
+        try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
+        return (clean === '/active-downloads' || clean === '/settings' || clean === '/automations') && media === 'games';
+    }
+
+    // /video or a video page, detail or shared link (#2783)
+    function isVideoSidePath() {
+        var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
+        return path === '/video' || !!parseDetailPath(path) || !!parsePagePath(path);
+    }
+    function isGamesPath() {
+        var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
+        return isGamesUrl(path, window.location.search);
+    }
+
+    function syncGamesNavActive(explicitHref) {
+        var buttons = document.querySelectorAll('.games-nav .nav-button[data-games-path]');
+        if (!buttons.length) return;
+        var curPath = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '') || '/';
+        var curSearch = window.location.search || '';
+        if (explicitHref) {
+            var q = explicitHref.indexOf('?');
+            curPath = (q >= 0 ? explicitHref.slice(0, q) : explicitHref).replace(/\/+$/, '') || '/';
+            curSearch = q >= 0 ? explicitHref.slice(q) : '';
+        }
+        var media = null;
+        try { media = new URLSearchParams(curSearch).get('media'); } catch (e) { media = null; }
+        var matched = '/games';
+        if (curPath === '/active-downloads' && media === 'games') {
+            matched = '/active-downloads?media=games';
+        } else if (curPath === '/automations' && media === 'games') {
+            matched = '/automations?media=games';
+        } else if ((curPath === '/settings' && media === 'games') || curPath.indexOf('/games/settings') === 0) {
+            matched = '/settings?media=games';
+        } else if (curPath.indexOf('/games/search') === 0) {
+            matched = '/games/search';
+        } else if (curPath.indexOf('/games/import') === 0) {
+            matched = '/games/import';
+        } else if (curPath.indexOf('/games/library') === 0) {
+            matched = '/games/library';
+        } else if (curPath.indexOf('/games/wishlist') === 0) {
+            matched = '/games/wishlist';
+        } else if (curPath.indexOf('/games/watchlist') === 0) {
+            matched = '/games/watchlist';
+        } else if (curPath.indexOf('/games/tools') === 0 || curPath.indexOf('/games/metadata') === 0) {
+            matched = '/games/tools';
+        } else if (curPath.indexOf('/games/requests') === 0) {
+            matched = '/games/requests';
+        } else if (curPath.indexOf('/games/issues') === 0) {
+            matched = '/games/issues';
+        } else if (/^\/games\/[a-z0-9_-]+(\/[^/]+)?$/i.test(curPath) && curPath.indexOf('/games/play') !== 0
+                   && curPath.indexOf('/games/company') !== 0 && curPath.indexOf('/games/watch') !== 0) {
+            // a console's page or a game's page lives in the library
+            matched = '/games/library';
+        }
+        for (var i = 0; i < buttons.length; i++) {
+            buttons[i].classList.toggle('active', buttons[i].getAttribute('data-games-path') === matched);
+        }
+        if (Date.now() - gamesBadgeAt > 5000) {
+            gamesBadgeAt = Date.now();
+            startGamesBadges();
+            refreshGamesBadges();
+        }
+    }
+    var gamesBadgeAt = 0;
+    window._syncGamesNav = syncGamesNavActive;
+
+    // the games sidebar's little numbers (wishlist, watchlist, downloads
+    // moving), like the music and video sides show. polled while the games
+    // sidebar is the one on screen
+    var gamesBadgeTimer = null;
+    // the games sidebar is on screen. asked of the nav, never of a badge: a
+    // badge with nothing to count is display:none, so asking it kept every
+    // games badge at 0 for good (none had a count, so none was ever fetched)
+    function gamesNavShown() {
+        var nav = document.querySelector('.games-nav');
+        return !!(nav && nav.offsetParent && nav.querySelector('[data-games-badge]'));
+    }
+    function refreshGamesBadges() {
+        if (!gamesNavShown() || document.hidden) return;
+        fetch('/api/games/nav-counts', { credentials: 'same-origin' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (!d) return;
+                document.querySelectorAll('[data-games-badge]').forEach(function (b) {
+                    var n = Number(d[b.getAttribute('data-games-badge')] || 0);
+                    b.textContent = String(n);
+                    b.classList.toggle('hidden', n <= 0);
+                });
+                // an admin's games Requests count is asks waiting on them (#2821)
+                var admin = typeof currentProfile !== 'undefined' && currentProfile
+                    && (currentProfile.is_admin || currentProfile.id === 1);
+                if (window.reportRequestsPending) window.reportRequestsPending('games', admin ? Number(d.requests || 0) : 0);
+            })
+            .catch(function () { /* the badges just keep their last numbers */ });
+    }
+    // the repeat starts the first time the games sidebar is on screen (the
+    // games nav syncing), never at load for someone on the music side
+    function startGamesBadges() {
+        if (gamesBadgeTimer) return;
+        if (!gamesNavShown()) return;
+        gamesBadgeTimer = setInterval(refreshGamesBadges, 30000);
+        document.addEventListener('visibilitychange', refreshGamesBadges);
+    }
+    window._refreshGamesBadges = refreshGamesBadges;
+
     function onSharedVideoUrl() {
         var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
         if (parseSharedPath(path, window.location.search)) return true;
@@ -589,6 +786,7 @@
         // Music-only profile: there is no video page to fall back to — punt the
         // whole navigation back to the music side instead.
         if (!sideAllowed('video')) { switchSide('music', { force: true }); return; }
+        if (videoSideOff()) { setActiveNav(pageId); showSideOff(); return; }
         if (!videoPageAllowed(pageId)) { pageId = landingPage(); mode = 'replace'; }
         // The music + video downloads pages are unified into the React
         // /active-downloads page — the old video shell subpage is gone, so
@@ -601,6 +799,7 @@
         if (pageId === 'video-dashboard') { gotoUnifiedDashboard(mode); return; }
         if (pageId === 'video-automations') { gotoUnifiedAutomations(mode); return; }
         if (pageId === 'video-settings') { gotoUnifiedSettings(mode); return; }
+        if (pageId === 'video-chat') { gotoUnifiedChat(mode); return; }
         setActiveNav(pageId);
         showPage(pageId);
         if (DETAIL_PAGES[pageId] || mode === 'restore') return;
@@ -619,7 +818,7 @@
     function applySide(side) {
         document.body.setAttribute('data-side', side);
         var subtitle = document.querySelector('.sidebar-header .app-subtitle');
-        if (subtitle) subtitle.textContent = side === 'video' ? VIDEO_SUBTITLE : MUSIC_SUBTITLE;
+        if (subtitle) subtitle.textContent = side === 'video' ? VIDEO_SUBTITLE : side === 'games' ? GAMES_SUBTITLE : MUSIC_SUBTITLE;
         var toggleButtons = document.querySelectorAll('.side-toggle-btn');
         for (var i = 0; i < toggleButtons.length; i++) {
             toggleButtons[i].classList.toggle(
@@ -628,9 +827,30 @@
         // Global (music) search is hidden on the video side — recompute its
         // visibility/active state the moment the side flips.
         if (typeof _gsUpdateVisibility === 'function') _gsUpdateVisibility();
+        if (side === 'games' && typeof syncGamesNavActive === 'function') syncGamesNavActive();
     }
 
     function switchSide(side, opts) {
+        if (side === 'games') {
+            // Games is its own React section, not a music/video side: it is
+            // not part of the per-profile side system (sideAllowed knows only
+            // music/video), so it skips that gate — the games page itself is
+            // guarded by the shell bridge like every other React page.
+            persistSide('games');
+            applySide('games');
+            if (onPlayerNow()) return;
+            try {
+                var gamesRouter = window.SoulSyncWebRouter;
+                if (gamesRouter && typeof gamesRouter.navigateToPage === 'function') {
+                    gamesRouter.navigateToPage('games');
+                    return;
+                }
+            } catch (e) { /* fall through to a real redirect */ }
+            var gamesPath = window.SoulSyncURL && typeof window.SoulSyncURL.resolve === 'function'
+                ? window.SoulSyncURL.resolve('/games') : '/games';
+            try { window.location.assign(gamesPath); } catch (e2) { window.location.href = gamesPath; }
+            return;
+        }
         if (side !== 'music' && side !== 'video') return;
         // Per-profile side access: a profile locked to one side can't switch
         // away from it. `force` is the profile-apply path (init.js) moving the
@@ -640,6 +860,20 @@
         applySide(side);
         // the profile-apply force switch runs on /player too: flip the chrome, stay put
         if (onPlayerNow()) return;
+        // a link into a side that's off for the server stays put under the
+        // music sidebar: the page there says it's turned off (#2783)
+        if (side === 'music' && isGamesPath() && sideOffForServer('games')) return;
+        if (side === 'music' && videoSideOff() && isVideoSidePath()) return;
+        if (side === 'music' && isGamesPath()) {
+            // Leaving the games section for music: games pages are React, so
+            // route home through the shell router — a bare replaceState would
+            // leave the games page mounted under the music chrome.
+            var gamesHome = typeof getProfileHomePage === 'function' ? getProfileHomePage() : 'dashboard';
+            try {
+                var musicRouter = window.SoulSyncWebRouter;
+                if (musicRouter && typeof musicRouter.navigateToPage === 'function') { musicRouter.navigateToPage(gamesHome); return; }
+            } catch (e) { /* fall through to the generic handling below */ }
+        }
         if (side === 'video') {
             // Land on the last-active video page and give it a real URL.
             var active = document.querySelector('.video-nav .nav-button.active');
@@ -698,6 +932,30 @@
                     navigate(btn.getAttribute('data-video-page'));
                 });
             })(navButtons[j]);
+        }
+
+        var gamesButtons = document.querySelectorAll('.games-nav .nav-button[data-games-path]');
+        for (var g = 0; g < gamesButtons.length; g++) {
+            (function (btn) {
+                btn.addEventListener('click', function (e) {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                    e.preventDefault();
+                    var href = btn.getAttribute('data-games-path') || '/games';
+                    persistSide('games');
+                    applySide('games');
+                    syncGamesNavActive(href);
+                    try {
+                        var router = window.SoulSyncWebRouter;
+                        if (router && typeof router.navigateToHref === 'function') {
+                            router.navigateToHref(href);
+                            return;
+                        }
+                    } catch (err) { /* fall through to location.assign */ }
+                    var full = window.SoulSyncURL && typeof window.SoulSyncURL.resolve === 'function'
+                        ? window.SoulSyncURL.resolve(href) : href;
+                    try { window.location.assign(full); } catch (e2) { window.location.href = full; }
+                });
+            })(gamesButtons[g]);
         }
 
         // In-page jumps (e.g. dashboard Quick Action tiles) navigate the same
@@ -761,13 +1019,16 @@
                 // doesn't bounce back onto the redirecting URL.
                 var rstate = { videoDetail: { kind: d.kind, id: d.id, source: d.source || 'library',
                                               layer: _backStack.length } };
-                try { history.replaceState(rstate, '', buildDetailPath(d.source, d.kind, d.id)); } catch (e2) { /* ignore */ }
+                // the season the redirected link asked for goes along
+                try { history.replaceState(rstate, '', buildDetailPath(d.source, d.kind, d.id) + (window.location.search || '')); } catch (e2) { /* ignore */ }
             } else if (!d._restore) {
                 _backStack.push(origin);
                 var state = { videoDetail: { kind: d.kind, id: d.id, source: d.source || 'library',
                                              layer: _backStack.length } };
-                var path = buildDetailPath(d.source, d.kind, d.id);
-                if ((window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname) !== path) history.pushState(state, '', path);
+                // a season it was opened for stays in the address (#2716): a reload or Back lands on it
+                var path = buildDetailPath(d.source, d.kind, d.id) +
+                    (d.season != null && !isNaN(+d.season) ? '?season=' + (+d.season) : '');
+                if ((window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname) + window.location.search !== path) history.pushState(state, '', path);
                 else history.replaceState(state, '', path);
             }
             updateBackLabels();
@@ -794,10 +1055,14 @@
         if (defaultNav) defaultNav.classList.add('active');
 
         var bootSide = (bootDetail || bootPage || bootShared) ? 'video' : readSide();
+        // A /games (or /active-downloads?media=games) deep link boots on the games
+        // side whatever was persisted: games is its own section, outside music/video.
+        if (isGamesUrl(BOOT_PATH, BOOT_SEARCH)) bootSide = 'games';
         // Side access: if the profile is already known at boot (fast path),
         // land straight on the allowed side. When the profile loads later, the
         // profile-apply in init.js force-switches — this just avoids the flash.
-        if (!sideAllowed(bootSide)) bootSide = bootSide === 'video' ? 'music' : 'video';
+        // (games skips the flip: sideAllowed only knows music/video.)
+        if (bootSide !== 'games' && !sideAllowed(bootSide)) bootSide = bootSide === 'video' ? 'music' : 'video';
         applySide(bootSide);
 
         // On the video side without a detail deep link, show the initial page (the

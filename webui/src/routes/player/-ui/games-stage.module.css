@@ -1,0 +1,432 @@
+/* Full-screen Desktop /player Play & Watch Live cinema stages (100% SoulSync tokens). */
+
+.stagePage {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.85);
+  padding: calc(var(--u) * 0.85) var(--pl-gutter) calc(var(--u) * 2);
+  min-height: calc(100vh - calc(var(--u) * 5.5));
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.65);
+  padding: calc(var(--u) * 0.65) calc(var(--u) * 0.95);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background: var(--pl-panel);
+}
+
+.topTitle {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.65);
+  min-width: 0;
+}
+
+.topTitleText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.topTitleText h1 {
+  margin: 0;
+  font-size: calc(var(--u) * 1.15);
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topTitleText span {
+  font-size: calc(var(--u) * 0.78);
+  color: var(--pl-text-3);
+}
+
+.topActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.45);
+}
+
+.stageGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--u) * 23);
+  gap: calc(var(--u) * 0.9);
+  flex: 1;
+  min-height: calc(var(--u) * 28);
+}
+
+.stageGrid[data-drawer-closed='true'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.viewportFrame {
+  position: relative;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--pl-line);
+  background: var(--pl-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(var(--u) * 28);
+}
+
+.viewportVideo {
+  width: 100%;
+  height: 100%;
+  max-height: 76vh;
+  object-fit: contain;
+  display: block;
+  background: var(--pl-bg);
+}
+
+.viewportPlaceholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: calc(var(--u) * 0.55);
+  padding: calc(var(--u) * 2);
+  color: var(--pl-text-2);
+  max-width: calc(var(--u) * 34);
+}
+
+.viewportPlaceholder strong {
+  font-size: calc(var(--u) * 1.15);
+  color: var(--pl-text);
+}
+
+.viewportPlaceholder span {
+  font-size: calc(var(--u) * 0.85);
+  color: var(--pl-text-3);
+}
+
+.overlayTopLeft {
+  position: absolute;
+  top: calc(var(--u) * 0.75);
+  left: calc(var(--u) * 0.75);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.45);
+  pointer-events: none;
+}
+
+.hudChip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.35);
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.6);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--pl-ink-rgb), 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-a14);
+  font-size: calc(var(--u) * 0.74);
+  font-weight: 700;
+  color: var(--pl-text);
+}
+
+.telemetryBar {
+  position: absolute;
+  left: calc(var(--u) * 0.75);
+  bottom: calc(var(--u) * 0.75);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.65);
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.75);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--pl-ink-rgb), 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-a12);
+  font-family: var(--font-mono);
+  font-size: calc(var(--u) * 0.72);
+  color: var(--pl-text-2);
+  pointer-events: none;
+}
+
+/* Floating reaction bursts & collapsed-chat toasts */
+
+.reactionLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+@keyframes floatBurst {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.7);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-20px) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-190px) scale(0.95);
+  }
+}
+
+.reactionBubble {
+  position: absolute;
+  bottom: calc(var(--u) * 2.5);
+  font-size: calc(var(--u) * 2);
+  animation: floatBurst 2.4s var(--pl-ease) forwards;
+}
+
+.chatToastStack {
+  position: absolute;
+  right: calc(var(--u) * 0.85);
+  bottom: calc(var(--u) * 0.85);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.35);
+  max-width: calc(var(--u) * 20);
+  pointer-events: none;
+}
+
+.chatToast {
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.7);
+  border-radius: var(--radius-md);
+  background: rgba(var(--pl-ink-rgb), 0.82);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line-a14);
+  font-size: calc(var(--u) * 0.8);
+  color: var(--pl-text);
+}
+
+/* ── Side Drawer (Chat, Quick Chat, Handoff, Co-op, Save Slots) ──────────── */
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.75);
+  min-height: 0;
+}
+
+.drawerCard {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.65);
+  padding: calc(var(--u) * 0.95);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pl-line);
+  background: var(--pl-panel);
+}
+
+.drawerCardGrow {
+  flex: 1;
+  min-height: calc(var(--u) * 18);
+  max-height: 62vh;
+}
+
+.drawerTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: calc(var(--u) * 0.78);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--pl-text-3);
+}
+
+.slotGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: calc(var(--u) * 0.4);
+}
+
+.slotBtn {
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.35);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a04);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.76);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.slotBtn:hover {
+  background: var(--elev-a10);
+  color: var(--pl-text);
+}
+
+/* ── Live Chat + Quick Chat ──────────────────────────────────────────────── */
+
+.chatFeed {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.45);
+  padding-right: calc(var(--u) * 0.2);
+}
+
+.chatEmpty {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.82);
+  text-align: center;
+  padding: calc(var(--u) * 1.5) 0;
+}
+
+.chatItem {
+  padding: calc(var(--u) * 0.42) calc(var(--u) * 0.62);
+  border-radius: var(--radius-sm);
+  background: var(--elev-a04);
+  font-size: calc(var(--u) * 0.84);
+  line-height: 1.38;
+  color: var(--pl-text);
+  overflow-wrap: anywhere;
+}
+
+.chatItem[data-kind='quick_action'] {
+  background: rgba(var(--accent-rgb), 0.14);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+}
+
+.chatItem[data-kind='reaction'] {
+  background: var(--elev-a06);
+  font-size: calc(var(--u) * 0.92);
+}
+
+.chatAuthor {
+  font-weight: 800;
+  color: var(--accent-light);
+  margin-right: calc(var(--u) * 0.35);
+}
+
+.emojiStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.3);
+}
+
+.emojiBtn {
+  flex: 1;
+  padding: calc(var(--u) * 0.32) 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a04);
+  font-size: calc(var(--u) * 1.05);
+  cursor: pointer;
+  transition:
+    transform 120ms var(--pl-ease),
+    background 120ms var(--pl-ease);
+}
+
+.emojiBtn:hover {
+  transform: scale(1.1);
+  background: var(--elev-a10);
+}
+
+.quickChatRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.35);
+}
+
+.quickPill {
+  padding: calc(var(--u) * 0.26) calc(var(--u) * 0.58);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a06);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.74);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 120ms var(--pl-ease),
+    color 120ms var(--pl-ease),
+    border-color 120ms var(--pl-ease);
+}
+
+.quickPill:hover {
+  background: rgba(var(--accent-rgb), 0.2);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--pl-text);
+}
+
+.chatForm {
+  display: flex;
+  gap: calc(var(--u) * 0.45);
+}
+
+.chatInput {
+  flex: 1;
+  min-width: 0;
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 0.75);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--pl-line);
+  background: var(--elev-a06);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.85);
+}
+
+.chatInput::placeholder {
+  color: var(--pl-text-3);
+}
+
+@media (max-width: 1024px) {
+  .stageGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .drawerCardGrow {
+    max-height: 44vh;
+  }
+}
+
+/* the cap was reached: what's running, each with Park and End */
+.capList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(100%, 30rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.capRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--white-a12);
+  border-radius: var(--radius-md);
+  background: var(--white-a06);
+}
+
+.capName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.capActions {
+  display: flex;
+  flex: none;
+  gap: 0.4rem;
+}
+
+.capLimit {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  text-decoration: underline;
+}

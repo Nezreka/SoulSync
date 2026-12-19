@@ -48,7 +48,7 @@ RETRY_AFTER_S = 24 * 3600
 IDLE_SLEEP_S = 30 * 60
 COUNTS_MAX_AGE_S = 45        # the live strip asks every few seconds: counting 300k rows isn't free
 UNREACHABLE_RETRY_S = 3600   # a file that couldn't be reached is looked at again after this
-UNREACHABLE_STREAK = 3       # this many unreachable in a row: the drive is gone, rest
+UNREACHABLE_STREAK = 3       # this many unreachable in a row, their library folder gone too: rest
 FAIL_STREAK = 5              # this many failures in a row: something's wrong, rest
 REST_S = 600
 REST_MAX_S = 6 * 3600
@@ -67,7 +67,10 @@ def _version() -> int:
 
 
 def _live_file_sql(f: str = "f") -> str:
-    return (f"COALESCE({f}.file_state, 'active') NOT IN ('deleted', 'missing_confirmed') "
+    # a file the library scan already found missing (suspected or confirmed)
+    # is a known miss: asking for it again only told us what we knew, and
+    # thousands of them read as a drive that was gone (Discord, Dec 17)
+    return (f"COALESCE({f}.file_state, 'active') NOT IN ('deleted', 'missing_confirmed', 'missing_suspected') "
             f"AND COALESCE({f}.import_status, 'imported') = 'imported' AND {f}.track_id IS NOT NULL "
             f"AND COALESCE({f}.is_primary, 1) = 1")
 
@@ -198,13 +201,15 @@ class MusicAnalysisWorker:
                  analyze: Optional[Callable[[str], Dict[str, Any]]] = None,
                  resolve: Optional[Callable[[str], Optional[str]]] = None,
                  write_tags: Optional[Callable[..., bool]] = None,
-                 gate: Optional[Callable[[], Optional[str]]] = None):
+                 gate: Optional[Callable[[], Optional[str]]] = None,
+                 root_healthy: Optional[Callable[[str], bool]] = None):
         self.db = db
         self.config_manager = config_manager
         self._analyze = analyze
         self._resolve = resolve
         self._write = write_tags
         self._gate = gate
+        self._root_healthy = root_healthy
         self.running = False
         self.paused = False
         self.waiting: Optional[str] = None
@@ -217,7 +222,7 @@ class MusicAnalysisWorker:
         self._seen_up_to: Optional[int] = None   # new arrivals are past this
         self._cursor: Optional[int] = None       # the backlog walks down from here
         self.stats = {"analyzed": 0, "failed": 0, "tags_written": 0, "unreachable": 0,
-                      "started": time.time()}
+                      "missing": 0, "started": time.time()}
         self._unreachable: Dict[int, float] = {}  # file id -> when it couldn't be reached
         self._miss_streak = 0
         self._fail_streak = 0
@@ -339,10 +344,34 @@ class MusicAnalysisWorker:
         self._rest_until = time.time() + seconds
         self._rest_why = why
 
+    def _drive_there(self, stored: Any) -> bool:
+        """whether the library folder this file lives under can be seen: its
+        own folder, a folder above it inside a library root, or every
+        declared root mounted (``missing_path_root_is_healthy``, the rule the
+        library scan judges a miss by)"""
+        try:
+            if self._root_healthy is not None:
+                return bool(self._root_healthy(str(stored or "")))
+            from core.library2.paths import missing_path_root_is_healthy
+            return bool(missing_path_root_is_healthy(str(stored or "")))
+        except Exception:  # noqa: BLE001 - can't tell: treat it as the drive, rest
+            logger.debug("library folder check failed for %s", stored, exc_info=True)
+            return False
+
     def _unreachable_file(self, row: Dict[str, Any]) -> None:
         """not reachable from here right now: not the file's fault, the next
-        pass tries again"""
+        pass tries again.
+
+        one missing file is just skipped. only files whose library folder is
+        gone too count towards resting: three missing files in a row used to
+        park the job for good on a library with a few thousand stale records
+        (renamed outside SoulSync, a made-up server path), saying the drive
+        was gone while it was right there"""
         self._unreachable[int(row["id"])] = time.time()
+        if self._drive_there(row.get("path")):
+            self.stats["missing"] += 1
+            self._miss_streak = 0
+            return
         self.stats["unreachable"] += 1
         self._miss_streak += 1
         if self._miss_streak >= UNREACHABLE_STREAK:

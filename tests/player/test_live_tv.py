@@ -5,6 +5,7 @@ sharing & idle reaping, and /api/live/* endpoints."""
 from __future__ import annotations
 
 import gzip
+import os
 import sqlite3
 import time
 
@@ -197,7 +198,12 @@ def test_live_api_routes_end_to_end(tmp_path, monkeypatch):
     import api.live as live_api
     db = _TempPlayerDB(str(tmp_path / "player.db"))
     monkeypatch.setattr(live_api, "_db", lambda: db)
-    sup = relay.LiveRelaySupervisor(cache_root=str(tmp_path / "live"), spawner=lambda ch, d: _FakeProc())
+    def spawn(ch, work_dir):
+        # ffmpeg's first playlist, which the tune now waits for (#2666)
+        open(os.path.join(work_dir, "stream.m3u8"), "w").close()
+        return _FakeProc()
+
+    sup = relay.LiveRelaySupervisor(cache_root=str(tmp_path / "live"), spawner=spawn)
     monkeypatch.setattr(relay, "get_supervisor", lambda: sup)
 
     m3u_file = tmp_path / "channels.m3u"

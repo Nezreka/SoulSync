@@ -477,12 +477,18 @@ def test_room_poll_joins_again_after_opt_in(chat_app):
 
 
 def test_join_gate_wired_in_frontend():
+    # the chat page is React since the handover (chat.js's renderJoinGate left
+    # with its page code); behaviour pinned by -ui/chat-page.test.tsx "shows the
+    # join gate when auto-join is off" and -chat.store.test.ts
     from pathlib import Path
-    js = Path("webui/static/chat.js").read_text(encoding="utf-8")
-    assert "res.body.joined === false" in js
-    assert "renderJoinGate" in js
-    assert "auto_join: true" in js               # the gate's Join button opts back in
-    assert "form.hidden = false" in js           # composer restored after rejoin
+    chat = Path("webui/src/routes/chat")
+    store = (chat / "-chat.store.ts").read_text(encoding="utf-8")
+    page = (chat / "-ui" / "chat-page.tsx").read_text(encoding="utf-8")
+    assert "if (a.body.joined === false) {" in store
+    assert "state.joined === false ? (" in page
+    assert ".saveSettings({ auto_join: true })" in page   # the gate's Join button opts back in
+    # the composer can't send while out of the room, and comes back once joined
+    assert "canSend={state.canSend && !state.search && state.joined !== false}" in page
 
 
 # ── multi-room (chat best-in-class P1) ───────────────────────────────────────

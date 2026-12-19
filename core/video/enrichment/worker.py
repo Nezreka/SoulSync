@@ -165,6 +165,13 @@ class VideoEnrichmentWorker:
             if item["kind"] == "show" and hasattr(self.client, "season_episodes"):
                 nums = [s["season_number"] for s in (result.get("metadata") or {}).get("seasons") or []]
                 self._cascade_episodes(item["id"], result["id"], nums)
+        elif result and result.get("gone_id"):
+            # the id it carries is gone from the provider: flagged for the
+            # person, not stamped matched and not re-asked (#2662)
+            self.db.enrichment_apply(self.service, item["kind"], item["id"], matched=False, review=True)
+            self.stats["not_found"] += 1
+            logger.info("%s has no %s %s any more: '%s' waits for Fix match", self.display_name,
+                        item["kind"], result["gone_id"], item["title"])
         else:
             self.db.enrichment_apply(self.service, item["kind"], item["id"], matched=False)
             self.stats["not_found"] += 1
@@ -283,6 +290,8 @@ class VideoEnrichmentWorker:
                 self.db.enrichment_apply("tmdb", item["kind"], item["id"], matched=True,
                                          external_id=result["id"], metadata=result.get("metadata"))
                 logger.info("Backfilled details for %s '%s'", item["kind"], item["title"])
+            elif result and result.get("gone_id"):
+                self.db.enrichment_apply("tmdb", item["kind"], item["id"], matched=False, review=True)
             self.db.mark_details_synced(item["kind"], item["id"])   # attempted once → don't re-pick
         except Exception:
             # Transient call failure — leave details_synced=0 so it retries later.

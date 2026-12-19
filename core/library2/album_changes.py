@@ -83,13 +83,30 @@ def _file_column(column: str) -> str:
 
 
 def album_signatures(conn, *, include_missing: bool = False,
-                     unread: Optional[Set[int]] = None) -> Dict[int, bytes]:
+                     unread: Optional[Set[int]] = None,
+                     album_ids: Optional[Iterable[Any]] = None,
+                     files_out: Optional[Dict[int, Set[int]]] = None) -> Dict[int, bytes]:
     """{album_id: signature} for every album holding an active file (or a
     missing one, with ``include_missing``). Streams the rows: no table is held
     in memory, only one 12-byte digest per album. ``unread`` collects the
     albums holding a file whose tags were never read: a job that reads them
     within a per-run budget may not have reached them, so they are never
-    recorded as judged."""
+    recorded as judged.
+
+    ``album_ids`` limits it to those albums (each signature is the one the
+    whole library would give it); ``files_out`` collects each album's file ids."""
+    if album_ids is not None:
+        ids = sorted({int(a) for a in album_ids})
+        out: Dict[int, bytes] = {}
+        for i in range(0, len(ids), 500):
+            out.update(_album_signatures(conn, include_missing, unread, ids[i:i + 500], files_out))
+        return out
+    return _album_signatures(conn, include_missing, unread, None, files_out)
+
+
+def _album_signatures(conn, include_missing: bool, unread: Optional[Set[int]],
+                      ids: Optional[List[int]],
+                      files_out: Optional[Dict[int, Set[int]]]) -> Dict[int, bytes]:
     from core.library2.sql_util import owner_clause
     state = ("COALESCE(f.file_state,'active')<>'deleted'" if include_missing
              else "COALESCE(f.file_state,'active')='active'")
@@ -100,11 +117,14 @@ def album_signatures(conn, *, include_missing: bool = False,
     rcols = [c for c in _ARTIST_COLUMNS if c in have]
 
     # the album row and its lead artist, once per album
+    marks = ",".join("?" * len(ids)) if ids else ""
+    params = list(ids or ())
     heads: Dict[int, bytes] = {}
     for row in conn.execute(
             "SELECT al.id, " + ", ".join(f"al.{c}" for c in acols) + ", "
             + ", ".join(f"ar.{c}" for c in rcols)
-            + " FROM lib2_albums al LEFT JOIN lib2_artists ar ON ar.id=al.primary_artist_id"):
+            + " FROM lib2_albums al LEFT JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+            + (f" WHERE al.id IN ({marks})" if ids else ""), params):
         heads[row[0]] = _digest(tuple(row))
 
     # the credits of each album's tracks, in a stable order
@@ -114,7 +134,8 @@ def album_signatures(conn, *, include_missing: bool = False,
             "SELECT t.album_id, ta.track_id, ta.artist_id, ta.role, ta.position "
             "FROM lib2_track_artists ta JOIN lib2_tracks t ON t.id=ta.track_id "
             "WHERE t.album_id IS NOT NULL "
-            "ORDER BY t.album_id, ta.track_id, ta.artist_id, ta.role, ta.position"):
+            + (f"AND t.album_id IN ({marks}) " if ids else "")
+            + "ORDER BY t.album_id, ta.track_id, ta.artist_id, ta.role, ta.position", params):
         if album_id != cur_album:
             if h is not None:
                 credits[cur_album] = h.digest()
@@ -130,6 +151,7 @@ def album_signatures(conn, *, include_missing: bool = False,
            + " FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id"
            f" WHERE t.album_id IS NOT NULL AND f.path IS NOT NULL AND f.path<>'' AND {state}"
            + owner_clause(column="f.owner_profile_id")
+           + (f" AND t.album_id IN ({marks})" if ids else "")
            + " ORDER BY t.album_id, f.id")
 
     def _close(album_id, hasher):
@@ -138,8 +160,11 @@ def album_signatures(conn, *, include_missing: bool = False,
         out[album_id] = hasher.digest()
 
     tags_at = 1 + fcols.index("tags_json") if "tags_json" in fcols else None
-    for row in conn.execute(sql):
+    id_at = 1 + fcols.index("id") if "id" in fcols else None
+    for row in conn.execute(sql, params):
         album_id = row[0]
+        if files_out is not None and id_at is not None:
+            files_out.setdefault(album_id, set()).add(row[id_at])
         if unread is not None and tags_at is not None and row[tags_at] in (None, "", "{}", "null"):
             unread.add(album_id)
         if album_id != cur_album:
@@ -259,6 +284,7 @@ class AlbumChanges:
         self._signatures: Dict[int, bytes] = {}
         self._unread: Set[int] = set()
         self._wanted: Optional[Set[int]] = None
+        self._include_missing = include_missing
         self.total_albums = 0
         now = time.time() if now is None else now
         started = time.monotonic()
@@ -329,14 +355,23 @@ class AlbumChanges:
     def album_count(self) -> Optional[int]:
         return None if self._wanted is None else len(self._wanted)
 
-    def checked(self, album_ids: Iterable[Any], now: Optional[float] = None) -> None:
+    def checked(self, album_ids: Iterable[Any], now: Optional[float] = None,
+                judged_files: Optional[Dict[Any, Set[Any]]] = None) -> None:
         """remember these albums as judged, with the signature they had when
         the run started (a change made during the run is judged next time).
         An album with a file whose tags were never read is never remembered:
-        the job's read budget may not have reached it."""
+        the job's read budget may not have reached it.
+
+        ``judged_files`` ({album_id: file ids the job judged}): those albums
+        keep their signature as it is now, when their files are still exactly
+        the ones judged. a job that writes tags (Library Re-tag) changes its
+        own albums' signatures, and with the run's first one a restart judged
+        every album it had fixed again; an album that gained or lost a file
+        meanwhile keeps the first one, so that file is judged next time."""
         if not self._signatures:
             return
         at = time.time() if now is None else now
+        fresh, fresh_unread = self._judged_signatures(judged_files)
         rows, unread = [], []
         for album_id in album_ids:
             try:
@@ -346,6 +381,12 @@ class AlbumChanges:
             signature = self._signatures.get(key)
             if signature is None or not self.wanted(key):
                 continue
+            if key in fresh:
+                signature = self._signatures[key] = fresh[key]
+                if key in fresh_unread:
+                    self._unread.add(key)
+                else:
+                    self._unread.discard(key)
             if key in self._unread:
                 unread.append((self.job_id, key))
             else:
@@ -361,6 +402,8 @@ class AlbumChanges:
                     conn.executemany("DELETE FROM lib2_job_album_checks WHERE job_id=? AND album_id=?", unread)
                     conn.executemany("INSERT OR REPLACE INTO lib2_job_album_checks"
                                      " (job_id, album_id, signature, checked_at) VALUES (?, ?, ?, ?)", rows)
+                    if fresh:
+                        self._refresh_shared(conn, fresh, fresh_unread)
                     conn.commit()
                 finally:
                     conn.close()
@@ -372,6 +415,46 @@ class AlbumChanges:
                 logger.warning("album checks for %s not saved (%d albums): %s",
                                self.job_id, len(rows), exc)
                 return
+
+    def _judged_signatures(self, judged_files) -> tuple:
+        """({album: signature now}, {albums with an unread file}) for the
+        judged albums whose files are still the ones judged. nothing on any
+        problem: the run's first signatures are kept, as before."""
+        if not judged_files:
+            return {}, set()
+        try:
+            judged = {int(a): {int(f) for f in files} for a, files in judged_files.items()
+                      if a is not None and files}
+        except (TypeError, ValueError):
+            return {}, set()
+        judged = {a: f for a, f in judged.items() if a in self._signatures and self.wanted(a)}
+        if not judged:
+            return {}, set()
+        now_files: Dict[int, Set[int]] = {}
+        now_unread: Set[int] = set()
+        try:
+            conn = self.database._get_connection()
+            try:
+                now_sigs = album_signatures(conn, include_missing=self._include_missing,
+                                            unread=now_unread, album_ids=judged, files_out=now_files)
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001 - the first signatures still do
+            logger.debug("judged album signatures for %s skipped: %s", self.job_id, exc)
+            return {}, set()
+        same = {a: sig for a, sig in now_sigs.items() if now_files.get(a) == judged.get(a)}
+        return same, now_unread & set(same)
+
+    def _refresh_shared(self, conn, fresh: Dict[int, bytes], fresh_unread: Set[int]) -> None:
+        """the kept signature set holds these albums as they are now, so a
+        job or a restart reusing it does not see the job's own changes as new"""
+        kind = SIGNATURE_VERSION * 10 + (1 if self._include_missing else 0)
+        try:
+            conn.executemany("UPDATE lib2_album_signature_cache SET signature=?, unread=?"
+                             " WHERE kind=? AND album_id=?",
+                             [(sig, 1 if a in fresh_unread else 0, kind, a) for a, sig in fresh.items()])
+        except Exception as exc:  # noqa: BLE001 - no kept set: nothing to refresh
+            logger.debug("kept album signatures not refreshed: %s", exc)
 
     def record_run(self, now: Optional[float] = None) -> None:
         """the run went through every album it was given (call it only for a

@@ -657,6 +657,40 @@ describe('match & import', () => {
     return view;
   }
 
+  it('matches an external torrent to a game on the chosen system', async () => {
+    mockAll();
+    let adopted: unknown;
+    server.use(
+      http.get('/api/clients/match/files', () => HttpResponse.json({ visible: true })),
+      http.get('/api/games/downloads/match-systems', () =>
+        HttpResponse.json({ systems: [{ code: 'ps2', name: 'PlayStation 2' }] }),
+      ),
+      http.get('/api/games/search', ({ request }) =>
+        HttpResponse.json({
+          results:
+            new URL(request.url).searchParams.get('system') === 'ps2'
+              ? [{ id: 42, name: 'Final Fantasy X', system: 'ps2', region: 'USA' }]
+              : [],
+        }),
+      ),
+      http.post('/api/games/downloads/adopt', async ({ request }) => {
+        adopted = await request.json();
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const view = render(<AdlClientsTab games />);
+    await waitFor(() => expect(pill(view.container, 'torrent')).not.toBeNull());
+    fireEvent.click(pill(view.container, 'torrent'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Match & import' }));
+    await screen.findByRole('option', { name: 'PlayStation 2' });
+    fireEvent.change(screen.getByLabelText('Game system'), { target: { value: 'ps2' } });
+    fireEvent.click(await screen.findByRole('radio', { name: /Final Fantasy X/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Match & import' }));
+    await waitFor(() =>
+      expect(adopted).toEqual({ source: 'torrent', client_ref: 'HASH2', game_id: 42 }),
+    );
+  });
+
   it('leads a download soulsync does not follow with match & import', async () => {
     mockAll();
     const { container } = await openTorrents();
@@ -750,6 +784,46 @@ describe('match & import', () => {
     await waitFor(() =>
       expect(toasts.some((t) => t.startsWith('Matched to Project Hail Mary'))).toBe(true),
     );
+  });
+
+  it('matches a whole-show pack as the series, with no season (#2755)', async () => {
+    mockAll({ torrent: SEEDING_UNKNOWN });
+    let adopted: { kind?: string; search_ctx?: Record<string, unknown> } | undefined;
+    server.use(
+      http.get('/api/clients/match/suggest', () =>
+        HttpResponse.json({
+          success: true,
+          kind: 'series',
+          query: 'Hilda',
+          year: 2018,
+          season: null,
+          episode: null,
+        }),
+      ),
+      http.get('/api/clients/match/files', () => HttpResponse.json({ success: false })),
+      http.get('/api/video/search', () =>
+        HttpResponse.json({
+          results: [{ kind: 'show', tmdb_id: 74081, title: 'Hilda', year: '2018' }],
+        }),
+      ),
+      http.post('/api/video/downloads/adopt', async ({ request }) => {
+        adopted = (await request.json()) as typeof adopted;
+        return HttpResponse.json({ ok: true, id: 9 });
+      }),
+    );
+    const { container } = await openTorrents();
+    await waitFor(() => expect(container.textContent).toContain('Project.Hail.Mary'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Match & import' })[0] as HTMLElement);
+    fireEvent.click(await screen.findByRole('radio', { name: /Hilda/ }));
+    expect(screen.getByRole('radio', { name: 'Whole show' }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    // a whole show asks for no season or episode
+    expect(screen.queryByText('Season', { selector: 'span' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Match & import' }));
+    await waitFor(() => expect(adopted).toBeTruthy());
+    expect(adopted?.kind).toBe('show');
+    expect(adopted?.search_ctx).toMatchObject({ scope: 'series', season: null, episode: null });
   });
 
   it("shows the server's reason when a match is refused", async () => {

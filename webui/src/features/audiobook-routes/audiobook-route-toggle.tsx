@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
+import { useSideOff } from '@/platform/features';
+
 import {
   routedNamesQueryOptions,
   useAudiobookFolderConfigured,
@@ -24,6 +26,10 @@ export function AudiobookRouteToggle({ name, className }: Props) {
   const unknown = query.isPending || query.isError;
   // Switching an artist off must always work; switching one on needs a folder to file into.
   const noFolder = !useAudiobookFolderConfigured() && !routed;
+  // audiobooks off for the server (#2783): nothing to offer, but an artist
+  // already filed as audiobooks can still be switched back to music
+  const sideOff = useSideOff('audiobooks');
+  if (sideOff && !routed) return null;
 
   return (
     <button

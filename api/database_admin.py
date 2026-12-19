@@ -1237,6 +1237,26 @@ def _run_deep_scan_task(server_type, run_epoch=None):
     db_update_worker.run_deep_scan()
 
 
+def _scan_history(db, server_source):
+    """when each scan kind last finished for this server, and how its newest
+    run went (#2721). read fresh, not from the stats cache: a run that just
+    ended shows at once. a run on record as running while no scan is going
+    died with the process that ran it"""
+    from core.library import scan_history
+
+    try:
+        hist = scan_history.history_for(db, server_source)
+    except Exception as e:
+        logger.debug("scan history unreadable: %s", e)
+        return None
+    running = bool(db_update_state) and db_update_state.get("status") == "running"
+    for slot in hist.values():
+        att = slot.get("last_attempt") or {}
+        if att.get("outcome") == "running" and not running:
+            slot["last_attempt"] = {**att, "outcome": "interrupted"}
+    return hist
+
+
 # what a member gets from /api/database/stats (#2207): how big their
 # library is. the database's size and path, the server and the scan times
 # are the admin's
@@ -1255,6 +1275,8 @@ def get_database_stats():
         stats = db.get_database_info_for_server()
         if not is_admin_request():
             stats = {k: stats.get(k, 0) for k in MEMBER_DB_STATS_KEYS}
+        else:
+            stats = {**stats, 'scan_history': _scan_history(db, stats.get('server_source'))}
         return jsonify(stats)
     except Exception as e:
         logger.error(f"Error getting database stats: {e}")
@@ -1430,7 +1452,7 @@ def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotat
         logger.debug("backup meta sidecar write: %s", e)
     # Rolling cleanup, counted in backups (not in the files beside them), and
     # never dropping the most-recent verified-healthy one.
-    rotate_backups(db_path, max_backups)
+    rotate_backups(db_path, max_backups, verified=backup_path)
     # the player's and the audiobooks' databases ride along (core/backup_companions.py)
     from core.backup_companions import backup_companions
     also = backup_companions(timestamp, max_backups)

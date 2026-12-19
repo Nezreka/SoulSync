@@ -117,11 +117,12 @@ def test_generic_blocks_appear_on_both_sides():
 
 def test_music_scope_matches_legacy_full_lists_minus_video():
     """scope='music' must reproduce the pre-scope behaviour: everything that
-    isn't explicitly video-only. Guards against accidentally hiding a music
-    block when new scope tags are added."""
+    isn't explicitly video-only or games-only. Guards against accidentally
+    hiding a music block when new scope tags are added."""
     music = blocks.blocks_for_scope('music')
     for key in ('triggers', 'actions', 'notifications'):
-        expected = {b['type'] for b in getattr(blocks, key.upper()) if b.get('scope') != 'video'}
+        expected = {b['type'] for b in getattr(blocks, key.upper())
+                    if b.get('scope') not in ('video', 'games')}
         assert {b['type'] for b in music[key]} == expected
 
 

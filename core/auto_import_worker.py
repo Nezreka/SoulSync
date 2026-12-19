@@ -93,6 +93,14 @@ class _ActiveImport:
     track_name: str = ''
 
 
+def _same_artist(source_name: Any, tag_name: Any) -> bool:
+    """the metadata source's artist is the one the tags name (#2762)"""
+    from core.library2.artist_id_names import id_names_fit_credits
+    if not str(source_name or "").strip():
+        return False
+    return id_names_fit_credits([source_name], [tag_name])
+
+
 def _compute_folder_hash(audio_files: List[str]) -> str:
     """Deterministic hash of folder contents for change detection."""
     items = []
@@ -1654,7 +1662,10 @@ class AutoImportWorker:
                 # search result had one — without this the standalone
                 # library write can't populate the source-id column on
                 # the artists row even though we know the ID.
-                'artist_id': result.get('artist_id', '') if result else '',
+                # only when the search result's artist is the tags' artist: its
+                # id beside another name put a cast's id on a singer (#2762)
+                'artist_id': (result.get('artist_id', '') if result and _same_artist(
+                    result.get('artist_name'), artist) else ''),
                 'track_name': title,
                 'image_url': result.get('image_url', '') if result else '',
                 'release_date': tags.get('year', '') or (result.get('release_date', '') if result else ''),
@@ -2375,6 +2386,7 @@ class AutoImportWorker:
         processed = 0
         errors = []
         reid_final_paths = []   # #889: where the pipeline landed each file (same-home guard)
+        imported_paths = []     # the files this run wrote, for the album's release id fill
         all_matches = list(match_result.get('matches', []))
 
         # Album total duration — sum of every matched track's duration.
@@ -2662,6 +2674,7 @@ class AutoImportWorker:
                 _landed = final_path
                 if _landed:
                     reid_final_paths.append(_landed)
+                    imported_paths.append(_landed)
                 logger.info(f"[Auto-Import] Processed: {track_number}. {track_name}")
 
             except Exception as e:
@@ -2670,6 +2683,14 @@ class AutoImportWorker:
                 match['import_status'] = 'failed'
                 match['import_error'] = str(e)
                 logger.warning(f"[Auto-Import] Error processing track: {e}")
+
+        # every track looks its musicbrainz release up on its own; one whose
+        # lookup failed (a 503) is written with no release id while the rest
+        # of the album has it, and navidrome shows the album twice (jojo5568).
+        # auto-import has no album pass, so the album's own files settle it
+        if imported_paths:
+            from core.album_consistency import fill_album_release_ids
+            fill_album_release_ids(imported_paths, '[Auto-Import]')
 
         # Leftovers split two ways. A quality-dedup loser — the lower-bitrate
         # copy of a track that DID import — is the expected outcome of a healthy

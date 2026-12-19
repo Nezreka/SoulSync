@@ -62,7 +62,14 @@ it('a tab click opens it: the title, the open mark, and its pills', () => {
     [...document.querySelectorAll('[role="tablist"] [role="tab"]')]
       .filter((pill) => pill.id.startsWith('stg-pill-'))
       .map((pill) => pill.textContent),
-  ).toEqual(['Folders', 'Naming', 'Tags and artwork', 'Import and files', 'Subtitles']);
+  ).toEqual([
+    'Folders',
+    'Naming',
+    'Tags and artwork',
+    'Import and files',
+    'Subtitles',
+    'Emulation & BIOS',
+  ]);
   // a tab with one page shows no pills
   act(() => document.querySelector<HTMLButtonElement>('.stg-tab[data-tab="people"]')!.click());
   expect(document.querySelector('[id^="stg-pill-"]')).toBeNull();
@@ -114,7 +121,7 @@ it('Connections shows MetaSync, Give back and Notifications on both sides (#2403
     [...document.querySelectorAll('[role="tablist"] [role="tab"]')]
       .filter((pill) => pill.id.startsWith('stg-pill-'))
       .map((pill) => pill.textContent);
-  const all = ['Servers and services', 'MetaSync', 'Give back', 'Notifications'];
+  const all = ['Servers and services', 'MetaSync', 'Give back', 'Notifications', 'Games'];
   act(() => nav.go('connections'));
   expect(pills()).toEqual(all);
   document.body.setAttribute('data-side', 'video');

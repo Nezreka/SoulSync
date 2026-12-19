@@ -111,7 +111,7 @@ def test_another_episode_has_its_own_count(db):
 
 def test_nothing_left_to_grab_is_announced(db, monkeypatch):
     dl = _row(db)
-    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False: False)
+    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False, automatic=False: False)
     assert monitor._next_release_now(db, dl, "Aborted · trying the next release") is False
 
     error = db.get_video_download(dl["id"])["error"]
@@ -121,7 +121,7 @@ def test_nothing_left_to_grab_is_announced(db, monkeypatch):
 
 def test_a_grabbed_replacement_is_quiet(db, monkeypatch):
     dl = _row(db)
-    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False: True)
+    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False, automatic=False: True)
     assert monitor._next_release_now(db, dl, "Aborted · trying the next release") is True
     assert db.published == []
 
@@ -247,6 +247,8 @@ def test_the_search_ranks_items_under_the_given_profile(monkeypatch, db):
     import core.video.numbering as numbering
     monkeypatch.setattr(numbering, "annotate", lambda items: items)
     ran = []
+    # the fake batch never releases the in-flight marks: keep them to this test
+    monkeypatch.setattr(ws, "_inflight", set())
     monkeypatch.setattr(ws, "_run_batch", lambda todo, media_type, **k: ran.extend(todo) or 1)
     db.add_episodes_to_wishlist(1399, "Show", [{"season_number": 1, "episode_number": 2}])
     ws.manual_search("episode", 1399, season_number=1, episode_number=2, wait=True,

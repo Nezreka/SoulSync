@@ -61,7 +61,7 @@ _os.environ.setdefault('SOULSYNC_STATUS_COUNTS_TTL', '0')
 _XDIST_WORKER = _os.environ.get('PYTEST_XDIST_WORKER', '')
 if _XDIST_WORKER and 'soulsync-testdb-' in _os.environ.get('DATABASE_PATH', ''):
     for _var in ('SOULSYNC_TEST_DB_READY', 'DATABASE_PATH',
-                 'VIDEO_DATABASE_PATH', 'SOULSYNC_CONFIG_PATH'):
+                 'VIDEO_DATABASE_PATH', 'GAMES_DATABASE_PATH', 'SOULSYNC_CONFIG_PATH'):
         _os.environ.pop(_var, None)
 if _XDIST_WORKER and 'soulsync-test-imagecache-' in _os.environ.get('SOULSYNC_IMAGE_CACHE_DIR', ''):
     _os.environ.pop('SOULSYNC_IMAGE_CACHE_DIR', None)
@@ -75,10 +75,21 @@ for _var, _mark in (('SOULSYNC_PLAYLIST_COVER_DIR', 'soulsync-test-covers-'),
     if _XDIST_WORKER and _mark in _os.environ.get(_var, ''):
         _os.environ.pop(_var, None)
 
+# the app folder's database/ is where an older version kept its data, and
+# core/data_dir.py moves what it finds there into the data folder at start
+# (and refuses to make a database empty while one sits there). in a checkout
+# that folder may be a developer's LIVE data, and the suite's data folder is a
+# temp dir: no old places at all, ever. tests of the move set their own.
+_os.environ['SOULSYNC_LEGACY_DATA_DIRS'] = ''
+_os.environ['SOULSYNC_LEGACY_APP_DIRS'] = ''
+
 if not _os.environ.get('SOULSYNC_TEST_DB_READY'):
     _TEST_DB_DIR = _tempfile.mkdtemp(prefix='soulsync-testdb-')
     _os.environ['DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_music_library.db')
     _os.environ['VIDEO_DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_video_library.db')
+    # the games side's own db (database/games_library.db) the same way: a
+    # route or automation a test reaches would otherwise open the real one
+    _os.environ['GAMES_DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_games_library.db')
     # The REAL config/config.json has the same hazard as the real DBs: with the
     # test music DB empty, config_manager "migrates" from config.json — so the
     # developer's live Plex/Jellyfin/slskd credentials leak into the suite and
@@ -171,6 +182,18 @@ from flask_socketio import SocketIO, join_room, leave_room
 # tests/library2 named every file with the default template), so those
 # passed alone and failed together.
 import core.settings  # noqa: E402,F401
+
+
+@pytest.fixture(autouse=True)
+def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):
+    """a games library with no saves folder set wrote its saves under the
+    repo's own config/games_saves: every test gets a temp one instead"""
+    import core.data_dir as _data_dir
+    import core.games.saves as _saves
+    folder = str(tmp_path_factory.mktemp("games_saves"))
+    monkeypatch.setattr(_saves, "DEFAULT_SAVES_DIR", folder)
+    # the default is the data folder's games_saves now (core/data_dir.py)
+    monkeypatch.setattr(_data_dir, "games_saves_dir", lambda: folder)
 
 
 @pytest.fixture(autouse=True)
@@ -1445,6 +1468,22 @@ def _inert_video_enrichment_engine():
     yield engine
 
 
+def pytest_collectstart(collector):
+    """mark the video download monitor started before any test file imports.
+
+    a file that imports web_server at module level boots the side workers
+    during collection, before the session fixture below runs, and that started
+    a real monitor thread in the test process (#2783: test_side_routes and
+    test_sides_routes). collection is the first point every file passes.
+    """
+    if getattr(collector.config, "_soulsync_monitor_inert", False):
+        return
+    import core.video.download_monitor as monitor
+    with monitor._lock:
+        monitor._started = True
+    collector.config._soulsync_monitor_inert = True
+
+
 @pytest.fixture(autouse=True, scope='session')
 def _inert_video_download_monitor():
     """Pre-mark the video download monitor as started so no test can spawn it.
@@ -1971,3 +2010,12 @@ def _fresh_upgradable_counts():
     forget_upgradable_counts()
     yield
     forget_upgradable_counts()
+
+
+@pytest.fixture(autouse=True)
+def _no_approved_audiobook_search(monkeypatch):
+    """an approved book is searched right away while the audiobook wishlist
+    automation is on (#2641). no test reaches a real indexer through it; the
+    ones about it switch it back on with their own fakes"""
+    from core.requests import book_search
+    monkeypatch.setattr(book_search, "_drain_on", lambda: False)

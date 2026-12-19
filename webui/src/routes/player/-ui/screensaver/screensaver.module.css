@@ -1,0 +1,165 @@
+/* the screensaver: a full-screen scene over everything, and the
+   strip of controls that fades in along its bottom on a mouse move */
+
+/* the header button copies the bell's pill */
+.headerButton {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 2.6);
+  height: calc(var(--u) * 2.6);
+  padding: 0;
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a05);
+  color: var(--pl-text);
+  cursor: pointer;
+}
+
+.headerButton:hover {
+  background: var(--elev-a10);
+}
+
+.headerButton svg {
+  width: calc(var(--u) * 1.25);
+  height: calc(var(--u) * 1.25);
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: var(--pl-bg);
+  cursor: none;
+}
+
+/* the pointer shows with the controls, anywhere on the scene (#2714): it
+   only appeared once it reached the strip, so finding the strip was a guess */
+.overlay[data-controls='true'] {
+  cursor: default;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* the ?ssfps=1 frame-time readout, a dev aid */
+.fps {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 0.5em 0.75em;
+  font: 12px/1.35 monospace;
+  color: white;
+  background: var(--pl-panel-solid);
+  pointer-events: none;
+  white-space: pre;
+}
+
+.strip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--u) * 2.2);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  padding: calc(var(--u) * 0.55) calc(var(--u) * 0.8);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--pl-panel-solid) 82%, transparent);
+  color: var(--pl-text);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+  cursor: default;
+}
+
+.strip[data-shown='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.stripButton {
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 2.2);
+  height: calc(var(--u) * 2.2);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--pl-text);
+  cursor: pointer;
+}
+
+.stripButton:hover {
+  background: var(--elev-a10);
+}
+
+.stripButton svg {
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 1.15);
+}
+
+.flip {
+  display: grid;
+  place-items: center;
+  transform: scaleX(-1);
+}
+
+.sceneName {
+  min-width: calc(var(--u) * 9);
+  text-align: center;
+  font-size: calc(var(--u) * 1.05);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.divider {
+  width: 1px;
+  height: calc(var(--u) * 1.4);
+  background: var(--pl-line);
+}
+
+.idlePick {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.35);
+  padding: 0 calc(var(--u) * 0.4);
+  color: var(--pl-text);
+}
+
+.idlePick svg {
+  width: calc(var(--u) * 1.05);
+  height: calc(var(--u) * 1.05);
+  opacity: 0.75;
+}
+
+.idlePick select {
+  color-scheme: dark;
+  max-width: min(16vw, 11em);
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: calc(var(--u) * 0.95);
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .strip {
+    width: max-content;
+    max-width: 96vw;
+    flex-wrap: wrap;
+    justify-content: center;
+    /* wrapped onto two rows it can't be a pill */
+    border-radius: var(--radius-card);
+  }
+  .idlePick select {
+    max-width: 28vw;
+  }
+}

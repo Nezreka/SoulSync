@@ -8,6 +8,10 @@ folder both imports landed in one directory with every shared song twice.
 
 from __future__ import annotations
 
+import os
+
+import pytest
+
 import core.imports.paths as import_paths
 
 ALBUM = "юность в стиле панк"
@@ -287,3 +291,24 @@ def test_end_to_end_toggle_off_no_suffix(monkeypatch, tmp_path):
 
     artist_dir = tmp_path / "Transfer" / ARTIST
     assert path == str(artist_dir / f"{ARTIST} - {ALBUM}" / "01 - рэпер.flac")
+
+
+# ── the customised single template ───────────────────────────────────────────
+
+@pytest.mark.parametrize("single_path,auto,folder", [
+    ("$albumartist/$album [$disambiguation]/$title", True, f"{ALBUM} [Single]"),
+    ("$albumartist/$album/$title", True, f"{ALBUM} (Single)"),
+    ("$albumartist/$album/$title", False, ALBUM),
+])
+def test_single_template_disambiguation(monkeypatch, tmp_path, single_path, auto, folder):
+    monkeypatch.setattr(import_paths, "_get_config_manager", lambda: _config(
+        tmp_path, auto_disambiguation=auto, single_path=single_path))
+    monkeypatch.setattr(import_paths, "_get_album_tracks_for_source", lambda *a: None)
+    _no_reuse(monkeypatch)
+    ctx = _context(BABY_PUNK, "Single")
+    ctx["album"]["album_type"] = "single"
+    info = {"is_album": True, "album_name": ALBUM, "track_number": 1, "disc_number": 1}
+    path, _ = import_paths.build_final_path_for_track(
+        ctx, {"name": ARTIST}, info, ".flac", create_dirs=False)
+    parts = os.path.relpath(path, tmp_path / "Transfer").replace("\\", "/").split("/")
+    assert parts == [ARTIST, folder, "рэпер.flac"]

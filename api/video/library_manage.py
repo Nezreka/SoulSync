@@ -271,27 +271,10 @@ def register_routes(bp):
         ids = _file_ids(request.args.get("file_ids"))
         if not ids:
             return jsonify({"success": False, "error": "file_ids is required"}), 400
-        db = get_video_db()
-        changes, conforming, unreachable = [], 0, 0
-        rows = db.library_file_rows(ids)          # each title read once
-        finder = file_ops.Locator(db)             # and each folder
-        for file_id in ids:
-            try:
-                plan = (file_ops.rename_plan(db, file_id, row=rows[file_id], finder=finder)
-                        if file_id in rows else {"error": "gone"}) or {}
-            except Exception:   # noqa: BLE001 - one unreadable file never ends the preview
-                plan = {"error": "could not be read"}
-            if plan.get("error"):
-                unreachable += 1
-            elif plan.get("conforms"):
-                conforming += 1
-            else:
-                changes.append({"file_id": file_id, "current": plan.get("current"),
-                                "expected": plan.get("expected")})
-        return jsonify({"success": True, "files": len(ids), "to_rename": len(changes),
-                        "already_named": conforming, "unreachable": unreachable,
-                        "changes": changes[:_PREVIEW_ROWS],
-                        "more": max(0, len(changes) - _PREVIEW_ROWS)})
+        lib = request.args.get("video_library")
+        lib = int(lib) if str(lib or "").isdigit() and int(lib) > 0 else None
+        out = file_ops.rename_preview(get_video_db(), ids, library_id=lib, limit=_PREVIEW_ROWS)
+        return jsonify({"success": True, **out})
 
     @bp.route("/files/delete-preview", methods=["GET"])
     def video_files_delete_preview():

@@ -62,7 +62,14 @@ def test_video_pauses_only_while_every_profile_hides_it():
     db = _Db([ADMIN, KID], off={1: ['video'], 3: ['video']})
     assert uf.set_paused(db, 'video', True) == ['video']
     assert uf.background_paused(db, 'video')
-    db.rows['ui_features_off:3'] = json.dumps([])          # the kid uses video
+    # once off for the server, the kid showing it again only changes their
+    # view (#2783 review M1): the admin's switch turns it back on
+    db.rows['ui_features_off:3'] = json.dumps([])
+    assert uf.background_paused(db, 'video')
+    uf.set_paused(db, 'video', False)
+    assert not uf.background_paused(db, 'video')
+    # paused again while the kid uses it: it keeps running
+    uf.set_paused(db, 'video', True)
     assert not uf.background_paused(db, 'video')
 
 
@@ -119,7 +126,7 @@ def test_the_guest_and_disabled_profiles_dont_keep_a_part_running():
     gone = {'id': 4, 'is_admin': False, 'allowed_pages': None, 'disabled': True}
     db = _Db([ADMIN, guest, gone], off={1: ['video']}, paused=['video'])
     assert uf.background_paused(db, 'video')
-    db.rows['ui_features_off:1'] = json.dumps([])          # the admin turns video on
+    uf.set_paused(db, 'video', False)                      # the admin turns video on
     assert not uf.background_paused(db, 'video')
 
 

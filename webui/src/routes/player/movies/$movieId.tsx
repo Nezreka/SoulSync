@@ -170,6 +170,8 @@ function MoviePage() {
                 kind: 'movie',
                 page: true,
                 id: String(id),
+                // the library's check; without one it may still be watched on plex: both offered
+                watched: m.watched ? true : undefined,
                 title: m.title,
                 artwork: m.has_poster ? `/api/video/poster/movie/${id}` : null,
                 download: best ? { type: 'movie', id: String(id) } : null,

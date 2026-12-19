@@ -22,12 +22,17 @@ import { describe, expect, it } from 'vitest';
 
 const JS = readFileSync(resolve(process.cwd(), 'static/chat.js'), 'utf8');
 const CSS = readFileSync(resolve(process.cwd(), 'static/style.css'), 'utf8');
-const HTML = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
-
-const BLOCK = JS.slice(
-  JS.indexOf('function _ovToast'),
-  JS.indexOf("// ── shared file card (filepost.dev links dressed by envelope 'f') ────"),
+// the page is React since the handover: the attach panel is chat-tools.tsx's
+const TOOLS = readFileSync(resolve(process.cwd(), 'src/routes/chat/-ui/chat-tools.tsx'), 'utf8');
+// ...and it sends through useChat's sendOverlay (chat.js's _sendOverlayShare
+// left with its page code; the card and adopting it are still chat.js's)
+const USE_CHAT = readFileSync(resolve(process.cwd(), 'src/routes/chat/-use-chat.ts'), 'utf8');
+const SEND = USE_CHAT.slice(
+  USE_CHAT.indexOf('const sendOverlay = useCallback('),
+  USE_CHAT.indexOf('const retry = useCallback('),
 );
+
+const BLOCK = JS.slice(JS.indexOf('function _ovToast'), JS.indexOf('// ── shared file card'));
 
 describe('the card', () => {
   it('says what the template IS before you commit to it', () => {
@@ -93,16 +98,20 @@ describe('adopting one', () => {
 
 describe('sending one', () => {
   it('is offered beside Upload, which is the same gesture', () => {
-    expect(HTML).toContain('data-chat-attach-overlay');
+    const attach = TOOLS.slice(TOOLS.indexOf('export function AttachPanel'));
+    expect(attach.indexOf('Share an overlay')).toBeGreaterThan(attach.indexOf('Upload a file'));
   });
 
   it('refuses in a PM, where an envelope-only message would arrive as nothing', () => {
     // PMs are sent as plaintext by design.
-    expect(BLOCK).toContain("state.view !== 'room'");
-    expect(BLOCK).toContain('can only be shared in a room');
+    expect(SEND).toContain("v?.kind !== 'room'");
+    expect(SEND).toContain('can only be shared in a room');
+    // and never as plain text, which has no envelope either
+    expect(SEND).toContain('can only be shared in SoulSync format');
   });
 
   it('surfaces the server reason, which names the half that did not fit', () => {
-    expect(BLOCK).toContain('res.body && res.body.error');
+    // the api client turns the server's error into the thrown message
+    expect(SEND).toContain('e instanceof Error && e.message ? e.message');
   });
 });

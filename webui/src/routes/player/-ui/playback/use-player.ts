@@ -46,6 +46,11 @@ const setVideoOpen = (open: boolean) => {
   for (const l of viewListeners) l();
 };
 
+/** is the full video view up right now (playing or not)? */
+export function isVideoOpen(): boolean {
+  return videoOpen;
+}
+
 export function useVideoOpen(): [boolean, (open: boolean) => void] {
   const open = useSyncExternalStore(
     (l) => {

@@ -17,11 +17,18 @@ import { type ComponentType, useEffect, useSyncExternalStore } from 'react';
 import type { SettingsTabProps } from '../../host';
 import type { SettingsStore } from '../../settings-store';
 
-import { nav, useNav } from '../../nav';
+import { type SettingsSide, nav, useNav } from '../../nav';
 import { Hero, KindBar, KindSay, Segmented } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { aboutOf } from '../about';
 import { ViewPanel } from '../downloads/downloads-page';
+import {
+  GamesEmulationAndBios,
+  GamesLibraryArtwork,
+  GamesLibraryFolders,
+  GamesLibraryImport,
+  GamesLibraryNaming,
+} from '../games-settings';
 import {
   AudiobookFolders,
   AudiobookImport,
@@ -38,7 +45,7 @@ import { VideoTitlesCard } from '../library-video-prefs';
 
 const TAB = 'library';
 
-type Part = ComponentType<{ store: SettingsStore }>;
+type Part = ComponentType<{ store: SettingsStore; open?: boolean }>;
 
 /** what each pill shows for each kind: its cards and how they save */
 const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>> = {
@@ -56,6 +63,10 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
       body: VideoFoldersBody,
       say: 'A folder saves when you leave it. More libraries save with their own Save.',
     },
+    games: {
+      body: ({ store, open }) => <GamesLibraryFolders store={store} open={open} />,
+      say: 'A folder saves when you leave it. Each folder is checked as you go.',
+    },
   },
   naming: {
     music: { body: MusicNaming, say: 'Saves with the page.' },
@@ -71,11 +82,19 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
       ),
       say: 'A template saves when you leave it; a pick saves at once.',
     },
+    games: {
+      body: ({ open }) => <GamesLibraryNaming open={open} />,
+      say: 'A template saves when you leave it; a pick saves at once.',
+    },
   },
   tags: {
     music: { body: MusicTags, say: 'Saves with the page.' },
     audiobooks: { body: AudiobookTags, say: 'Saves with the page.' },
     video: { body: () => <VideoTags />, say: 'Saves at once.' },
+    games: {
+      body: ({ open }) => <GamesLibraryArtwork open={open} />,
+      say: 'IGDB metadata + ScreenScraper / Libretro / IGDB artwork waterfall.',
+    },
   },
   import: {
     music: { body: MusicImport, say: 'Saves with the page.' },
@@ -84,6 +103,10 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
     video: {
       body: () => <VideoImport />,
       say: 'A switch saves at once; a field when you leave it.',
+    },
+    games: {
+      body: ({ open }) => <GamesLibraryImport open={open} />,
+      say: 'Strict DAT hash verification on every ROM import.',
     },
   },
 };
@@ -95,20 +118,23 @@ function VideoFoldersBody({ store }: { store: SettingsStore }) {
   return <VideoFolders docker={loads ? !!settings._environment?.docker : null} />;
 }
 
-function useSide(): 'music' | 'video' {
+function useSide(): SettingsSide {
   return useSyncExternalStore(
     (listener) => {
       const observer = new MutationObserver(listener);
       observer.observe(document.body, { attributes: true, attributeFilter: ['data-side'] });
       return () => observer.disconnect();
     },
-    () => (document.body.getAttribute('data-side') === 'video' ? 'video' : 'music'),
+    () => {
+      const raw = document.body.getAttribute('data-side');
+      return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
+    },
     () => 'music',
   );
 }
 
 /** a pill's kind: the address when it names one this pill has, else the side */
-export function kindFor(view: string, asked: string | null, side: 'music' | 'video'): Media {
+export function kindFor(view: string, asked: string | null, side: SettingsSide): Media {
   const kinds = Object.keys(PAGES[view] ?? {}) as Media[];
   if (asked && kinds.includes(asked as Media)) return asked as Media;
   return kinds.includes(side) ? side : (kinds[0] ?? 'music');
@@ -125,7 +151,7 @@ function KindPage({
   store: SettingsStore;
   here: boolean;
   asked: string | null;
-  side: 'music' | 'video';
+  side: SettingsSide;
 }) {
   const pages = PAGES[view];
   const kinds = Object.keys(pages) as Media[];
@@ -156,7 +182,7 @@ function KindPage({
             className={s.cards}
             hidden={k !== kind}
           >
-            <Body store={store} />
+            <Body store={store} open={here && k === kind} />
           </div>
         );
       })}
@@ -193,6 +219,11 @@ export function LibraryPage({ store }: SettingsTabProps) {
       <ViewPanel tab={TAB} view="subtitles" open={view === 'subtitles'}>
         <div className={s.cards}>
           <VideoSubtitles />
+        </div>
+      </ViewPanel>
+      <ViewPanel tab={TAB} view="emulation" open={view === 'emulation'}>
+        <div className={s.cards}>
+          <GamesEmulationAndBios open={here && view === 'emulation'} />
         </div>
       </ViewPanel>
     </div>

@@ -16,6 +16,8 @@ import type {
   Session,
 } from '@/shell/server-activity-types';
 
+import { appURL } from '@/platform/url-base';
+
 import { imageSrc, sendMessage, stopStream } from './api';
 import {
   METHOD_LABEL,
@@ -23,6 +25,9 @@ import {
   connectionNote,
   deviceLabel,
   duration,
+  gameFrameLine,
+  gameRate,
+  gameSendLine,
   isBookKind,
   mbps,
   mbpsNumber,
@@ -35,7 +40,8 @@ import {
   transcoderEngine,
   transcoderLine,
   transcoderMix,
-  whoLine,
+  whereLabel,
+  SERVER_LOGOS,
   serverWord,
 } from './format';
 import { ChevronDown, MessageIcon, OpenIcon, QuietIcon, ServerIcon, StopIcon } from './icons';
@@ -232,7 +238,12 @@ function Sparkline({ series, at }: { series: BandwidthSeries; at: number }) {
 
 // ── one stream ──
 
-const STATE_LABEL = { playing: 'Playing', paused: 'Paused', buffering: 'Buffering' } as const;
+const STATE_LABEL = {
+  playing: 'Playing',
+  paused: 'Paused',
+  buffering: 'Buffering',
+  waiting: 'Waiting for viewer',
+} as const;
 
 type Mode = null | 'stop' | 'message';
 
@@ -266,7 +277,9 @@ export const StreamCard = memo(function StreamCard({
   const book = isBookKind(s.kind) ? s.book?.progress : null;
   const art = imageSrc(s.backdrop, s.art || s.thumb, BACKDROP_WIDTH);
   const badges = qualityBadges(s);
-  const who = whoLine(s, multiServer);
+  const device = deviceLabel(s.player);
+  // a game's player connects to the game host, not here: no place to say
+  const where = s.game ? '' : whereLabel(s.connection.remote, s.connection.location);
   const drawn = useDrawn(open);
   useEffect(() => {
     if (!open) setMode(null);
@@ -314,16 +327,29 @@ export const StreamCard = memo(function StreamCard({
             <span className={n.sub}>{sessionSubtitle(s)}</span>
             <span className={n.who}>
               <Avatar name={s.user} url={s.user_avatar} />
-              <b>{s.user}</b>
-              {who.map((bit) => (
-                <span key={bit} className={n.whoBit}>
+              <b className={n.whoName}>{s.user}</b>
+              {where ? (
+                <span className={n.whoWhere}>
                   <span className={n.sep} aria-hidden="true">
                     ·
                   </span>
-                  {bit}
+                  {where}
                 </span>
-              ))}
+              ) : null}
             </span>
+            {device || multiServer ? (
+              <span className={n.device} title={device || undefined}>
+                {multiServer && SERVER_LOGOS[s.server] ? (
+                  <img
+                    className={n.serverMark}
+                    src={appURL(SERVER_LOGOS[s.server])}
+                    alt={serverWord(s.server)}
+                    draggable={false}
+                  />
+                ) : null}
+                <span className={n.deviceName}>{device || serverWord(s.server)}</span>
+              </span>
+            ) : null}
             <span className={n.badges}>
               <MethodBadge method={s.playback.method} />
               {badges.map((badge) => (
@@ -334,7 +360,9 @@ export const StreamCard = memo(function StreamCard({
         </button>
 
         <div className={n.progress}>
-          {book ? (
+          {s.game ? (
+            <GameRunning session={s} now={now} />
+          ) : book ? (
             <BookProgressBars session={s} elapsed={elapsed} />
           ) : (
             <>
@@ -380,6 +408,19 @@ export const StreamCard = memo(function StreamCard({
     </article>
   );
 });
+
+/** a game has no length: how long it has run, and where it is */
+function GameRunning({ session: s, now }: { session: Session; now: number }) {
+  const g = s.game!;
+  const ran = s.started_at ? Math.max(0, now - s.started_at * 1000) : null;
+  const where = [g.disc, g.watchers ? `${g.watchers} watching` : null].filter(Boolean).join(' · ');
+  return (
+    <div className={n.times}>
+      <span>{ran != null ? `On for ${duration(ran)}` : 'Just started'}</span>
+      <span>{where}</span>
+    </div>
+  );
+}
 
 function BookProgressBars({ session, elapsed }: { session: Session; elapsed: number }) {
   const p = session.book!.progress!;
@@ -569,55 +610,80 @@ function StreamDetail({
         </div>
       ) : null}
 
-      <CompareTable session={s} />
+      {s.game ? null : <CompareTable session={s} />}
 
-      <div className={n.facts}>
-        {t ? (
-          <Fact
-            label="Transcoder"
-            value={transcoderEngine(t)}
-            sub={transcoderLine(t)}
-            meter={t.progress_pct}
-          />
-        ) : (
+      {s.game ? (
+        <div className={n.facts}>
+          <Fact label="Emulating" value={gameRate(s)} sub={gameFrameLine(s) || null} />
           <Fact
             label="Stream"
-            value={
-              s.bandwidth_kbps
-                ? mbps(s.bandwidth_kbps)
-                : s.playback.method
-                  ? METHOD_LABEL[s.playback.method]
-                  : 'Not reported'
-            }
+            value={s.bandwidth_kbps ? mbps(s.bandwidth_kbps) : 'Not reported'}
             sub={
-              s.playback.method === 'direct_play'
-                ? 'Sent as stored, nothing converted'
-                : s.playback.method
-                  ? 'Repackaged, the picture and sound untouched'
-                  : "The player didn't say how it plays"
+              gameSendLine(s) || (s.game.native ? null : 'No game host numbers for this session')
             }
           />
-        )}
-        <Fact
-          label="Connection"
-          value={[c.remote ? 'Remote' : 'Home', c.ip].filter(Boolean).join(' · ')}
-          sub={
-            [place ?? (c.remote ? 'Place not known yet' : null), note]
+          <Fact label="Player" value={deviceLabel(p) || 'SoulSync Games'} sub="SoulSync Games" />
+          <Fact
+            label="Session"
+            value={s.started_at ? `Started ${timeOfDay(s.started_at)}` : 'Just started'}
+            sub={[
+              s.game.system_name || s.game.system,
+              s.game.players > 1 ? `${s.game.players} players` : null,
+              server,
+            ]
               .filter(Boolean)
-              .join(' · ') || null
-          }
-        />
-        <Fact
-          label="Player"
-          value={[p.product || deviceLabel(p), p.version].filter(Boolean).join(' ')}
-          sub={playerDetail || null}
-        />
-        <Fact
-          label="Session"
-          value={s.started_at ? `Started ${timeOfDay(s.started_at)}` : 'Just started'}
-          sub={[paused ?? 'No pauses', server].join(' · ')}
-        />
-      </div>
+              .join(' · ')}
+          />
+        </div>
+      ) : (
+        <div className={n.facts}>
+          {t ? (
+            <Fact
+              label="Transcoder"
+              value={transcoderEngine(t)}
+              sub={transcoderLine(t)}
+              meter={t.progress_pct}
+            />
+          ) : (
+            <Fact
+              label="Stream"
+              value={
+                s.bandwidth_kbps
+                  ? mbps(s.bandwidth_kbps)
+                  : s.playback.method
+                    ? METHOD_LABEL[s.playback.method]
+                    : 'Not reported'
+              }
+              sub={
+                s.playback.method === 'direct_play'
+                  ? 'Sent as stored, nothing converted'
+                  : s.playback.method
+                    ? 'Repackaged, the picture and sound untouched'
+                    : "The player didn't say how it plays"
+              }
+            />
+          )}
+          <Fact
+            label="Connection"
+            value={[c.remote ? 'Remote' : 'Home', c.ip].filter(Boolean).join(' · ')}
+            sub={
+              [place ?? (c.remote ? 'Place not known yet' : null), note]
+                .filter(Boolean)
+                .join(' · ') || null
+            }
+          />
+          <Fact
+            label="Player"
+            value={[p.product || deviceLabel(p), p.version].filter(Boolean).join(' ')}
+            sub={playerDetail || null}
+          />
+          <Fact
+            label="Session"
+            value={s.started_at ? `Started ${timeOfDay(s.started_at)}` : 'Just started'}
+            sub={[paused ?? 'No pauses', server].join(' · ')}
+          />
+        </div>
+      )}
 
       {mode ? (
         <ControlSheet
@@ -632,7 +698,7 @@ function StreamDetail({
           {s.controls.stop ? (
             <Button tone="stop" onClick={() => setMode('stop')} ref={stopButton}>
               <StopIcon size={11} />
-              Stop stream…
+              {s.game ? 'Stop game…' : 'Stop stream…'}
             </Button>
           ) : s.controls.stop_note ? (
             <span className={n.note}>{s.controls.stop_note}</span>
@@ -687,12 +753,15 @@ function ControlSheet({
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const go = useRef<HTMLButtonElement>(null);
   const fieldId = useId();
   const device = deviceLabel(s.player) || 'player';
   const stop = mode === 'stop';
+  // a game's stop is its own Exit: it saves, then ends. its player shows no message
+  const game = stop && !!s.game;
 
   useEffect(() => {
-    area.current?.focus({ preventScroll: true });
+    (area.current ?? go.current)?.focus({ preventScroll: true });
   }, []);
 
   const submit = async (event: FormEvent) => {
@@ -716,7 +785,10 @@ function ControlSheet({
       );
       return;
     }
-    if (stop) {
+    if (game) {
+      setDone(`Stopped. ${s.title} saved first, so ${s.user} picks up where they were.`);
+      onDone();
+    } else if (stop) {
       setDone(
         result.data.message_shown === false
           ? `Stopped. ${s.user}'s ${device} can't show messages, so the stream just ended.`
@@ -743,56 +815,62 @@ function ControlSheet({
         {stop ? `Stop ${s.title} for ${s.user}?` : `Send ${s.user} a message`}
       </div>
       <div className={n.sheetSub}>
-        {stop
-          ? `${s.user}'s ${device} shows this message when the stream ends.`
-          : `It shows on ${s.user}'s ${device}. The stream keeps playing.`}
+        {game
+          ? 'SoulSync saves the game first, then ends it, the same as Exit in the game.'
+          : stop
+            ? `${s.user}'s ${device} shows this message when the stream ends.`
+            : `It shows on ${s.user}'s ${device}. The stream keeps playing.`}
       </div>
-      <label className={n.srOnly} htmlFor={fieldId}>
-        Message
-      </label>
-      <textarea
-        id={fieldId}
-        ref={area}
-        className={n.textarea}
-        rows={2}
-        maxLength={240}
-        value={text}
-        disabled={busy || !!done}
-        placeholder={stop ? 'The server administrator ended this stream.' : 'Write a message'}
-        onChange={(event) => setText(event.target.value)}
-      />
-      {presets.length ? (
-        <div className={n.presets} role="group" aria-label="Ready-made messages">
-          {presets.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className={n.preset}
-              data-on={text === preset || undefined}
-              aria-pressed={text === preset}
-              title={preset}
-              disabled={busy || !!done}
-              onClick={() => {
-                setText(preset);
-                area.current?.focus();
-              }}
-            >
-              {presetChip(preset)}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={n.preset}
+      {game ? null : (
+        <>
+          <label className={n.srOnly} htmlFor={fieldId}>
+            Message
+          </label>
+          <textarea
+            id={fieldId}
+            ref={area}
+            className={n.textarea}
+            rows={2}
+            maxLength={240}
+            value={text}
             disabled={busy || !!done}
-            onClick={() => {
-              setText('');
-              area.current?.focus();
-            }}
-          >
-            Custom…
-          </button>
-        </div>
-      ) : null}
+            placeholder={stop ? 'The server administrator ended this stream.' : 'Write a message'}
+            onChange={(event) => setText(event.target.value)}
+          />
+          {presets.length ? (
+            <div className={n.presets} role="group" aria-label="Ready-made messages">
+              {presets.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={n.preset}
+                  data-on={text === preset || undefined}
+                  aria-pressed={text === preset}
+                  title={preset}
+                  disabled={busy || !!done}
+                  onClick={() => {
+                    setText(preset);
+                    area.current?.focus();
+                  }}
+                >
+                  {presetChip(preset)}
+                </button>
+              ))}
+              <button
+                type="button"
+                className={n.preset}
+                disabled={busy || !!done}
+                onClick={() => {
+                  setText('');
+                  area.current?.focus();
+                }}
+              >
+                Custom…
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
       {error ? (
         <div className={n.sheetError} role="alert">
           {error}
@@ -807,8 +885,18 @@ function ControlSheet({
           <Button tone="ghost" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" tone={stop ? 'go' : 'primary'} busy={busy} disabled={busy}>
-            {busy ? (stop ? 'Stopping…' : 'Sending…') : stop ? 'Stop stream' : 'Send message'}
+          <Button type="submit" tone={stop ? 'go' : 'primary'} busy={busy} disabled={busy} ref={go}>
+            {busy
+              ? game
+                ? 'Saving…'
+                : stop
+                  ? 'Stopping…'
+                  : 'Sending…'
+              : game
+                ? 'Save and stop'
+                : stop
+                  ? 'Stop stream'
+                  : 'Send message'}
           </Button>
         </div>
       )}

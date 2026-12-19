@@ -80,6 +80,15 @@ def _intent_fields(
     artist_context = _mapping(artist_context)
     artist = _first_artist(track)
     artist_name = _text(artist.get("name") or artist_context.get("name"))
+    # the id goes with the name it came with. deezer's album track list names
+    # each song's artist without an id, and the album artist's id stood in:
+    # "Ship's Chorus" got Alan Menken's 2912 and every Alan Menken credit was
+    # renamed after them (#2784)
+    artist_id = _text(artist.get("id"))
+    if not artist_id and artist_context.get("id"):
+        from core.library2.artist_id_names import names_agree
+        if names_agree(artist_context.get("name"), artist_name):
+            artist_id = _text(artist_context.get("id"))
     track_title = _text(track.get("name") or track.get("title"))
 
     raw_album = track.get("album")
@@ -124,9 +133,7 @@ def _intent_fields(
             _text(album_artist.get("id")) or None) if album_artist_name else None,
         "album_title": album_title,
         "album_type": album_type,
-        "artist_provider_id": _text(
-            artist.get("id") or artist_context.get("id")
-        ) or None,
+        "artist_provider_id": artist_id or None,
         "album_provider_id": _text(
             album.get("id") or album_context.get("id")
         ) or None,

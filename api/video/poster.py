@@ -10,7 +10,7 @@ from __future__ import annotations
 from core.connect.device_access import device_playback
 
 from flask import Response, abort, request, send_file
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, NotFound
 
 from utils.logging_config import get_logger
 
@@ -48,6 +48,30 @@ def _cached_file(url):
 
 
 _ART_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def _show_of_episode(episode_id):
+    """the show an episode belongs to, or None"""
+    from contextlib import closing
+    from . import get_video_db
+    with closing(get_video_db()._get_connection()) as conn:
+        row = conn.execute("SELECT show_id FROM episodes WHERE id=?", (int(episode_id),)).fetchone()
+    return row[0] if row else None
+
+
+def still_or_show_backdrop(stream_art, show_of, episode_id):
+    """an episode's still, else its show's backdrop. a just-added episode
+    often has a still path the server hasn't made a picture for yet (plex
+    answers 404 until it does), and a wide card with nothing in it looks
+    broken (#2819): the show's backdrop is the next best wide picture"""
+    try:
+        return stream_art("episode", episode_id, "poster")
+    except NotFound:
+        pass
+    show_id = show_of(episode_id)
+    if not show_id:
+        abort(404)
+    return stream_art("show", show_id, "backdrop")
 
 
 def _local_art(path):
@@ -95,7 +119,10 @@ def register_routes(bp):
         try:
             import requests
             w = _req_width()
+            # an episode's still is 16:9 like a backdrop: sized as one, it
+            # isn't fetched three times too tall and cut down (#2819)
             backdrop = art == "backdrop"
+            wide = backdrop or kind == "episode"
             path = ref["poster_url"]
             if path.startswith("local:"):
                 # the poster.jpg in the title's own folder, found by soulsync's
@@ -110,7 +137,7 @@ def register_routes(bp):
             # stream it directly; otherwise it's a server path needing the token.
             if path.startswith("http://") or path.startswith("https://"):
                 if w and "image.tmdb.org" in path:
-                    path = _tmdb_resize(path, w, backdrop)
+                    path = _tmdb_resize(path, w, wide)
                 # Serve through the shared disk cache. Without this the video
                 # side re-fetched every poster from TMDB on EVERY request and
                 # leaned entirely on the browser cache — so a hard refresh, a
@@ -147,7 +174,7 @@ def register_routes(bp):
                     # Plex photo transcoder → a right-sized JPEG instead of full art;
                     # fall back to the original if a server has transcoding disabled.
                     from urllib.parse import quote
-                    h = int(w * (9 / 16 if backdrop else 3 / 2))
+                    h = int(w * (9 / 16 if wide else 3 / 2))
                     url = (base + "/photo/:/transcode?width=%d&height=%d&minSize=1&upscale=1&url=%s"
                            % (w, h, quote(ref["poster_url"], safe="")))
                     fallback = base + ref["poster_url"]
@@ -203,6 +230,10 @@ def register_routes(bp):
             resp = Response(upstream.iter_content(8192), content_type=ctype)
             resp.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
             return resp
+        except HTTPException:
+            # an expected miss (the server has no picture there yet): a quiet 404,
+            # never a traceback per view (an episode's still falls back to its show)
+            raise
         except Exception:
             logger.exception("video %s proxy failed for %s/%s", art, kind, item_id)
             abort(404)
@@ -210,12 +241,119 @@ def register_routes(bp):
     @bp.route("/poster/<kind>/<int:item_id>", methods=["GET"])
     @device_playback
     def video_poster(kind, item_id):
+        if kind == "episode":
+            return still_or_show_backdrop(_stream_art, _show_of_episode, item_id)
         return _stream_art(kind, item_id, "poster")
 
     @bp.route("/backdrop/<kind>/<int:item_id>", methods=["GET"])
     @device_playback
     def video_backdrop(kind, item_id):
         return _stream_art(kind, item_id, "backdrop")
+
+    def _clean_backdrop_of(db, conn, row):
+        """the show's backdrop with no words in it, looked up once and saved
+        (shows.banner_backdrop_url), or None: then no logo goes on"""
+        import json
+        import time
+        from core.player import banner
+        show_id, tmdb_id, tvdb_id, saved, locked_raw = row
+        try:
+            locked = "backdrop_url" in (json.loads(locked_raw) if locked_raw else [])
+        except (TypeError, ValueError):
+            locked = False
+
+        def tmdb(ident):
+            from core.video.enrichment.engine import get_video_enrichment_engine
+            return get_video_enrichment_engine().clean_backdrop("show", ident)
+
+        def fanart(ident):
+            return banner.fanart_background(ident, (db.get_setting("fanart_api_key") or "").strip())
+
+        url, store = banner.pick_backdrop(saved, locked, tmdb_id, tvdb_id, time.time(), tmdb, fanart)
+        if store is not None:
+            try:
+                conn.execute("UPDATE shows SET banner_backdrop_url=? WHERE id=?", (store, int(show_id)))
+                conn.commit()
+            except Exception:   # noqa: BLE001 - looked up again next time
+                logger.debug("banner backdrop not saved for show %s", show_id, exc_info=True)
+        return url
+
+    def _fetch_image(url, w):
+        """an image url's bytes, through the shared art cache; None on a miss"""
+        if "image.tmdb.org" in url:
+            url = _tmdb_resize(url, max(w, 1280), True)
+        cached = _cached_file(url)
+        if cached is not None:
+            with open(cached.path, "rb") as f:
+                return f.read()
+        import requests
+        got = requests.get(url, timeout=15)
+        return got.content if got.status_code == 200 else None
+
+    @bp.route("/banner/show/<int:show_id>", methods=["GET"])
+    @device_playback
+    def video_show_banner(show_id):
+        """the show's title logo on a backdrop with no words in it: the wide
+        episode cards' picture (core/player/banner.py). no clean backdrop or
+        no logo: the show's own backdrop, as it is"""
+        import hashlib
+        from contextlib import closing
+        from core.player import banner
+        from .kids import library_title_allowed, video_cap
+        from . import get_video_db
+        db = get_video_db()
+        cap = video_cap()
+        if cap is not None and not library_title_allowed(db, "show", show_id, cap):
+            abort(404)
+        with closing(db._get_connection()) as conn:
+            row = conn.execute("SELECT id, tmdb_id, tvdb_id, banner_backdrop_url, locked_fields, logo_url "
+                               "FROM shows WHERE id=?", (int(show_id),)).fetchone()
+            if not row:
+                abort(404)
+            logo_url = row[5] or ""
+            clean = _clean_backdrop_of(db, conn, tuple(row[:5])) if logo_url.startswith(("http://", "https://")) else None
+        w = _req_width() or 780
+        ref = db.get_art_ref("show", show_id, "backdrop") or {}
+        key = (int(show_id), w, clean or ref.get("poster_url") or "", logo_url if clean else "")
+        etag = hashlib.sha1(repr(key).encode("utf-8")).hexdigest()[:20]
+        data = banner.cached(key)
+        if data is None:
+            raw = logo = None
+            if clean:
+                try:
+                    raw = _fetch_image(clean, w)
+                    logo = _fetch_image(logo_url, w)
+                except Exception:   # noqa: BLE001 - the show's own backdrop instead
+                    logger.debug("banner art fetch failed for show %s", show_id, exc_info=True)
+                if not raw or not logo:
+                    raw = logo = None
+            if raw is None:
+                # the show's own backdrop through the route every card uses
+                # (media server token, disk cache). this request's
+                # If-None-Match is for the banner, never the backdrop: without
+                # it out of the way the backdrop could answer 304 with no body
+                saved = {k: request.environ.pop(k) for k in ("HTTP_IF_NONE_MATCH", "HTTP_IF_MODIFIED_SINCE")
+                         if k in request.environ}
+                try:
+                    resp = _stream_art("show", show_id, "backdrop")
+                    resp.direct_passthrough = False
+                    raw = resp.get_data()
+                finally:
+                    request.environ.update(saved)
+                if resp.status_code != 200 or not raw:
+                    abort(404)
+            try:
+                data = banner.compose(raw, logo, w)
+            except Exception:   # noqa: BLE001 - a backdrop pillow can't open: send it as it is
+                logger.debug("banner compose failed for show %s", show_id, exc_info=True)
+                out = Response(raw, content_type="image/jpeg")
+                out.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
+                return out
+            banner.remember(key, data)
+        out = Response(data, content_type="image/jpeg")
+        out.set_etag(etag)
+        out.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
+        return out.make_conditional(request)
 
     @bp.route("/img", methods=["GET"])
     @device_playback

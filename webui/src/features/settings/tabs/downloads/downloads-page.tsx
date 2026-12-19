@@ -22,7 +22,7 @@ import { type PolicyScope, PoliciesView } from './policies-view';
 import { SourcePanelsHome, SourceSheet, SourcesView } from './sources-view';
 
 const TAB = 'downloads';
-const POLICY_SCOPES = new Set<string>(['shared', 'music', 'video', 'audiobooks']);
+const POLICY_SCOPES = new Set<string>(['shared', 'music', 'video', 'audiobooks', 'games']);
 
 /** one pill's page: in the document always, on screen when it is the open
  *  one. It opens with what the pill is for (about.ts); a pill whose kinds
@@ -58,7 +58,10 @@ export function ViewPanel({
   );
 }
 
-const side = () => (document.body.getAttribute('data-side') === 'video' ? 'video' : 'music');
+const side = (): PolicyScope => {
+  const raw = document.body.getAttribute('data-side');
+  return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
+};
 
 /** the address and the sources model say the same kind and the same open
  *  sheet, whichever of them changed (a link, Back, a click, an old caller) */

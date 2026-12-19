@@ -74,6 +74,14 @@ SENTENCE_SOURCES = {
     'video_purge_recycle_bin': ('video_purge_recycle.py', ('removed', 'freed_bytes')),
     'video_clean_youtube_episodes': ('video_clean_youtube.py', ('deleted', 'freed_bytes')),
     'video_extto_fresh_refresh': ('video_extto_fresh.py', ('rows', 'matched')),
+    'games_process_wishlist': ('games_automation.py', ('checked', 'grabbed')),
+    'games_clean_wishlist': ('games_automation.py', ('removed',)),
+    'games_scan_watchlist': ('games_automation.py', ('watches_checked', 'wishlisted_new')),
+    'games_seeding_sweep': ('games_automation.py', ('released',)),
+    'games_clean_downloads': ('games_automation.py', ('removed', 'hidden')),
+    'games_backup_saves': ('games_automation.py', ('backed_up',)),
+    'games_audit_health': ('games_automation.py', ('hash_drift', 'missing_bios_systems')),
+    'games_sync_dats': ('games_automation.py', ('synced', 'failed')),
 }
 
 

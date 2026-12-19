@@ -16,6 +16,7 @@ from collections import deque
 from typing import Any, Callable, Dict, List, Optional
 
 import core.server_activity as sa
+from core.server_activity import games as gm
 from core.server_activity import geo, images, links, store
 from core.server_activity import jellyfin as jf
 from core.server_activity import plex as px
@@ -205,8 +206,10 @@ def _summary(sessions: List[Dict[str, Any]], cpu: Optional[Dict[str, Any]], uplo
         "streams": len(sessions),
         "watching": sum(1 for s in sessions if s["activity"] == "watching"),
         "listening": sum(1 for s in sessions if s["activity"] == "listening"),
+        "gaming": sum(1 for s in sessions if s["activity"] == "gaming"),
         "playing": sum(1 for s in sessions if s["state"] == "playing"),
         "paused": sum(1 for s in sessions if s["state"] == "paused"),
+        "waiting": sum(1 for s in sessions if s["state"] == "waiting"),
         "direct_play": direct,
         "direct_stream": sum(1 for s in sessions if s["playback"]["method"] == "direct_stream"),
         "transcodes": len(trans),
@@ -322,6 +325,11 @@ def poll(db=None, now: Optional[float] = None) -> Dict[str, Any]:
         s["play_key"] = facts.get("play_key")
         s["group_key"] = facts.get("group_key")
         _legacy(s)
+    # game streams join after the recorder: they aren't plays in the log
+    game_sessions = gm.sessions(server_name=own_info.get("name") or "SoulSync")
+    for s in game_sessions:
+        _legacy(s)
+    sessions += game_sessions
 
     cpu = None
     if plex_info and plex_info.get("reachable"):
@@ -329,7 +337,7 @@ def poll(db=None, now: Optional[float] = None) -> Dict[str, Any]:
         if srv is not None:
             cpu = px.cpu(srv)
     summary = _summary(sessions, cpu, settings.get("upload_mbps"))
-    if media_servers or own_sessions:
+    if media_servers or own_sessions or game_sessions:
         _sample(now, summary)
         if summary["streams"]:
             writer.put([("minute", int(now // 60), summary["streams"], summary["transcodes"],
@@ -351,7 +359,8 @@ def poll(db=None, now: Optional[float] = None) -> Dict[str, Any]:
     # soulsync's player is always a server: a down plex or jellyfin is only
     # the view's error while nobody plays on the player (the servers list
     # still says which one isn't answering)
-    if media_servers and not any(i["reachable"] for i in media_servers) and not own_sessions:
+    if media_servers and not any(i["reachable"] for i in media_servers) and not own_sessions \
+            and not game_sessions:
         out.update(ok=False, reason="unreachable", message="Couldn't reach the media server.")
     return out
 
@@ -422,11 +431,18 @@ def _find(session_key: str) -> Optional[Dict[str, Any]]:
 def stop_session(session_key: str, message: str = "", db=None) -> Dict[str, Any]:
     """end a stream with a message the viewer sees. ``session_key`` is the
     session's ``session_key`` (plex), ``jellyfin:<id>`` or
-    ``soulsync:<profile>:<screen>``."""
+    ``soulsync:<profile>:<screen>`` or ``game:<session>`` (a game: its
+    player's own exit, so it saves first)."""
     key = str(session_key or "").strip()
     if not key:
         return {"ok": False, "error": "no session"}
     text = str(message or "").strip()[:500] or "The server administrator ended this stream."
+    if key.startswith(gm.PREFIX):
+        res = gm.stop(key)
+        if res.get("ok"):
+            with _poll_lock:
+                _snapshot.update(at=0.0)
+        return res
     if key.startswith(ss.PREFIX):
         res = ss.stop(key, text)
         if res.get("ok"):
@@ -463,6 +479,8 @@ def message_session(session_key: str, message: str, header: str = "", db=None) -
     """a message without stopping. jellyfin and soulsync's player: plex has
     no such call."""
     key = str(session_key or "").strip()
+    if key.startswith(gm.PREFIX):
+        return {"ok": False, "error": "A game can't show a message."}
     if key.startswith(ss.PREFIX):
         return ss.message(key, message, header=header)
     if not key.startswith("jellyfin:"):
@@ -513,7 +531,8 @@ def sampler_tick(has_subscribers: bool, emit: Optional[Callable[[Dict[str, Any]]
     """one round: poll when a server is configured or the player is playing,
     feed the recorder (the poll does), push to open drawers. returns the
     payload it used."""
-    if not sa.any_server_configured() and not ss.is_active() and not _soulsync_plays_open():
+    if not sa.any_server_configured() and not ss.is_active() and not _soulsync_plays_open() \
+            and not gm.is_active():
         return None
     data = get_activity(max_age=LIVE_INTERVAL - 0.5 if has_subscribers else IDLE_INTERVAL - 0.5, stale_ok=0)
     if has_subscribers and emit is not None:
@@ -527,7 +546,7 @@ def run_sampler_forever(sleep: Callable[[float], None], should_stop: Callable[[]
                         emit: Callable[[Dict[str, Any]], None]) -> None:
     """the loop web_server starts once. 3 s while a drawer is open, 10 s while
     nobody looks (so plays are still recorded), nothing with no server and
-    nobody playing on the player."""
+    nobody playing on the player or a game."""
     while not should_stop():
         try:
             subs = bool(has_subscribers())

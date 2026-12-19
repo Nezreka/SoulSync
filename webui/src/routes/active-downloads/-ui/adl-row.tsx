@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
 
-import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
+import {
+  canSearchDownloadTask,
+  openDownloadTaskSearch,
+} from '@/routes/library/-ui/interactive-search-host';
 
 import type { AdlDownload, AdlTaskDetail } from '../-adl.types';
 import type { DlFact } from './dl-parts';
@@ -16,6 +19,7 @@ import {
   upgradeLine,
   verificationHistoryId,
 } from '../-adl.helpers';
+import { ADL_REVIEW_STATUSES } from '../-adl.types';
 import { unverifiedAudit, unverifiedPlay } from '../-adl.verif-actions';
 import {
   clockTime,
@@ -343,6 +347,7 @@ export function AdlRow({
   // track: it's grabbed again from search, never from the inspector
   const canSearch =
     canInspect &&
+    canSearchDownloadTask() &&
     (dl.status === 'failed' || dl.status === 'not_found') &&
     !dl.is_persistent_history &&
     !dl.release_pick;
@@ -367,7 +372,10 @@ export function AdlRow({
       : '';
   const label = statusLabel(downloadFailureSummary(dl)?.status ?? dl.status).text;
 
-  const play = historyId ? () => void unverifiedPlay(dl, historyId) : undefined;
+  const isReviewRow = ADL_REVIEW_STATUSES.includes(String(dl.verification_status));
+  const play = historyId
+    ? () => void unverifiedPlay(dl, historyId, { review: isReviewRow })
+    : undefined;
   const search = canSearch
     ? () =>
         // the library's Interactive Search for a library track, else the inspector

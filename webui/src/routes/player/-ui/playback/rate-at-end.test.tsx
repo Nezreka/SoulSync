@@ -19,6 +19,8 @@ vi.mock('@tanstack/react-router', () => ({
     </a>
   ),
   useNavigate: () => () => undefined,
+  // the end screen's way back to the page (end-return.test.tsx)
+  useRouter: () => ({ state: { location: { pathname: '/' } }, navigate: () => undefined }),
 }));
 
 const engine = vi.hoisted(() => ({

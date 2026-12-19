@@ -5,13 +5,13 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from core.automation.deps import AutomationDeps
-from core.podcast_automation import scan_and_auto_download_podcasts
 
 
 def auto_scan_watchlist_podcasts(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:
     """Check watchlisted podcast feeds, auto-download the latest episode, and prune expired."""
     try:
         profile_id = config.get('_profile_id', 1)
+        from core.podcast_automation import scan_and_auto_download_podcasts  # when it runs (#2783)
         res = scan_and_auto_download_podcasts(profile_id=profile_id)
         if not res.get("success"):
             return {

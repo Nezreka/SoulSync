@@ -27,6 +27,13 @@ from core.metadata_service import (
 )
 from core.library.path_resolver import resolve_library_file_path
 from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
+from core.repair_fix_kinds import (
+    AUTO_FIX_CONFIG_KEY, DESTRUCTIVE as FIX_DESTRUCTIVE, MUSIC_FIX_NATURE,
+    DIRECTION_WORDS as FIX_DIRECTION_WORDS, OPPOSITE_DIRECTIONS as FIX_OPPOSITES,
+    auto_fix_on, can_switch as can_switch_auto_fix,
+    clean_auto_fix_choices, is_safe_flags, load_auto_fix_choices, music_nature,
+    nature_flags,
+)
 from core.repair_jobs import get_all_jobs
 from core.repair_jobs.base import JobContext, JobResult, RepairJob
 from utils.logging_config import get_logger
@@ -42,6 +49,11 @@ _CHANGE_SYNC_BATCH = 25
 _CHANGE_SYNC_MAX_ATTEMPTS = 3
 #: A claim older than this is treated as abandoned (process died mid-fix).
 _FIX_CLAIM_TIMEOUT_MINUTES = 30
+
+# repair_job_runs kept per job: the newest RUN_HISTORY_KEEP runs, and every
+# run from the last RUN_HISTORY_DAYS days
+RUN_HISTORY_KEEP = 100
+RUN_HISTORY_DAYS = 30
 
 # Consecutive transient LRCLib failures after which a background bulk
 # fix stops early instead of grinding through a whole lyrics backlog
@@ -127,23 +139,11 @@ _RETAG_HAS_A_BLANK = (
 LOCKED_FIX_MESSAGE = ('This {what} is locked, so a bulk fix left it alone. '
                       'Fix it from the finding itself, or unlock it.')
 
-DESTRUCTIVE_FINDING_TYPES = frozenset({
-    'orphan_file',            # default 'staging' MOVES the file; 'delete' removes it
-    'dead_file',              # 'remove' drops the library row + file
-    'library_unreachable',    # marks every unreachable file missing: a person's call, never Fix All
-    'corrupt_audio',          # moves to the deleted-files folder, re-wishlists
-    'fake_lossless',          # moves the transcode to the deleted-files folder
-    'unwanted_content',       # deletes/quarantines live + spoken content
-    'short_preview_track',    # deletes the clip, re-wishlists the real track
-    'expired_download',       # deletes the aged download
-    'empty_folder',           # removes the folder
-    'duplicate_tracks',       # keeps one copy, deletes the others
-    'native_duplicate_tracks', # approved, journalled quarantine of redundant copies
-    'native_duplicate_releases', # catalogue merge requires a survivor choice
-    'single_album_redundant', # deletes the redundant single
-    'quality_upgrade',        # 'delete' variant removes the below-profile file
-    'acoustid_mismatch',      # 'delete'/'relocate' both touch files
-})
+# the types whose fix deletes files or moves them to the deleted-files
+# folder. what each one does lives in core/repair_fix_kinds.py, the one table
+# of what every fix does (#2789)
+DESTRUCTIVE_FINDING_TYPES = frozenset(
+    t for t, nature in MUSIC_FIX_NATURE.items() if nature == FIX_DESTRUCTIVE)
 
 # Display metadata for every finding type the jobs can emit. The UI used to
 # keep its own copy of this (20 types) while the backend had 29 handlers, so
@@ -184,6 +184,8 @@ FINDING_TYPE_META = {
                                  'confirm': 'The merged artist comes back with its albums, credits and ids, and the two are never merged again.'},
     'artist_merge_doubt':       {'label': 'Same Artist?', 'verb': 'Merge Artists',
                                  'confirm': 'The two become one artist. The merge is recorded and can be undone from Artist Merge Review.'},
+    'provider_id_mismatch':     {'label': 'Wrong Provider ID', 'verb': 'Remove ID',
+                                 'confirm': 'The id comes off this artist, the same as Unmatch, and goes to the library artist of the provider\'s name when there is one without an id from that provider. Nothing on disk is touched.'},
     'artist_merged_by_mistake': {'label': 'Merged by Mistake', 'verb': 'Split Artists',
                                  'confirm': 'The listed albums move to an artist of the other name. Nothing on disk is touched.'},
     'compilation_track_origin': {'label': 'Compilation Songs', 'verb': 'Move to Original Albums',
@@ -213,6 +215,7 @@ FINDING_TYPE_META = {
                                              'they can be restored until retention clears them, and the '
                                              'tracks are downloaded again under their quality profile.')},
     'canonical_version':        {'label': 'Canonical Version', 'verb': 'Pin Version'},
+    'misfiled_song_repair': {'label': 'Misfiled Song', 'verb': 'Move Song'},
     'genre_cleanup':            {'label': 'Genre Cleanup', 'verb': 'Clean Genres'},
     'comma_artist_split':       {'label': 'Combined Artists', 'verb': 'Split Artists'},
     # Emitted, but no handler exists — the UI must show review-only, never a
@@ -272,6 +275,7 @@ JOB_CATEGORIES = {
     'artist_merge_review': 'Tags & metadata',
     'library_retag': 'Tags & metadata',
     'mbid_mismatch_detector': 'Tags & metadata',
+    'provider_id_check': 'Tags & metadata',
     'genre_cleanup': 'Tags & metadata',
     'genre_enrichment': 'Tags & metadata',
     'comma_artist_splitter': 'Tags & metadata',
@@ -289,6 +293,7 @@ JOB_CATEGORIES = {
     'album_catalogue_backfill': 'Collection gaps',
     'album_completeness': 'Collection gaps',
     'album_edition_review': 'Tags & metadata',
+    'misfiled_song_repair': 'Tags & metadata',
     'native_duplicate_detector': 'Files & storage',
     'cache_evictor': 'System',
     'skip_audit_cleanup': 'System',
@@ -770,6 +775,11 @@ RETAG_NEEDS_EDITION = (
 #: the action that lets a bulk run replace tags a file already has. without it
 #: a bulk run over the tag scan's findings only fills blank tags
 RETAG_REPLACE_ACTION = 'replace_differences'
+#: a Library Re-tag finding answered the other way: the Library takes the file's tags (#2794)
+USE_FILE_TAGS_ACTION = 'use_file_tags'
+#: a Dead File answered with "use the file that's there": the record follows
+#: the file on disk, or folds into the live copy of the same song
+DEAD_FILE_USE_LIVE_ACTION = 'use_live_file'
 
 RETAG_ONLY_QUIET = (
     "The only differences here are ones your Library Re-tag settings leave alone "
@@ -991,6 +1001,17 @@ def _is_lock_error(error) -> bool:
     """sqlite says "database is locked" or "database table is locked"."""
     return isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower()
 
+
+def _findings_put_back():
+    """the file -> finding map reads the pending count only now and then;
+    a finding put back to pending must be seen at once"""
+    try:
+        from core.library2.validation import forget_pending_count
+        forget_pending_count()
+    except Exception:  # noqa: BLE001, S110 - the map counts again within 30 s anyway
+        pass
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -1046,6 +1067,9 @@ class RepairWorker:
         # Optional per-run scope for user-triggered runs (job_id -> scope dict,
         # e.g. {'artist_name': ...}); consumed by _run_job, never persisted.
         self._force_run_scopes: Dict[str, dict] = {}
+        # queued runs whose safe fixes are applied once the scan ends (#2761:
+        # an automation's "apply safe fixes after the scan")
+        self._fix_safe_after: set = set()
         # queued runs another job asked for (request_projection /
         # request_split): they wait out the maintenance pause and are no
         # manual runs. A Run Now click on the same job makes it one again.
@@ -1639,21 +1663,27 @@ class RepairWorker:
             conn = self.db._get_connection()
             try:
                 marks = ','.join('?' for _ in NATIVE_SUBJECT_FINDING_TYPES)
-                cursor = conn.execute(
-                    f"DELETE FROM repair_findings WHERE status = 'pending' "
-                    f"AND finding_type IN ({marks}) "
+                legacy_subject = (
+                    f"status = 'pending' AND finding_type IN ({marks}) "
                     f"AND entity_id IS NOT NULL AND entity_id <> '' "
-                    f"AND entity_id NOT LIKE 'lib2:%'",
-                    tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES)),
-                )
-                pruned = cursor.rowcount
+                    f"AND entity_id NOT LIKE 'lib2:%'")
                 # Track Number Repair's old folder scan named files, not
                 # tracks; its findings wrote tags and renamed files itself.
                 # The healer raises them again against the track
-                pruned += conn.execute(
-                    "DELETE FROM repair_findings WHERE status = 'pending' "
-                    "AND finding_type = 'track_number_mismatch' "
-                    "AND COALESCE(entity_id, '') = ''").rowcount
+                file_subject = ("status = 'pending' AND finding_type = 'track_number_mismatch' "
+                                "AND COALESCE(entity_id, '') = ''")
+                types = tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES))
+                pruned = 0
+                # look with a plain read first: a DELETE takes the write lock
+                # before it searches, and on a large findings table that search
+                # ran at every startup with the lock held (79 s once, behind the
+                # startup writers) to delete nothing
+                for where, params in ((legacy_subject, types), (file_subject, ())):
+                    if conn.execute(f"SELECT 1 FROM repair_findings WHERE {where} LIMIT 1",
+                                    params).fetchone() is None:
+                        continue
+                    pruned += conn.execute(f"DELETE FROM repair_findings WHERE {where}",
+                                           params).rowcount
                 if pruned:
                     logger.info(
                         "Pruned %d pending findings whose subject predates "
@@ -1850,6 +1880,11 @@ class RepairWorker:
                 if forced_job:
                     self._run_job(forced_job, forced=True, background=background,
                                   run_scope=run_scope)
+                    with self._force_run_lock:
+                        fix_safe = forced_job in self._fix_safe_after
+                        self._fix_safe_after.discard(forced_job)
+                    if fix_safe:
+                        self._apply_safe_after_scan(forced_job)
                     if self._sleep_or_stop(2):
                         break
                     continue
@@ -2276,7 +2311,8 @@ class RepairWorker:
             return False
 
     def run_job_now(self, job_id: str, scope: Optional[dict] = None,
-                    respect_enabled: bool = False, background: bool = False) -> bool:
+                    respect_enabled: bool = False, background: bool = False,
+                    then_fix_safe: bool = False) -> bool:
         """Queue a job for immediate execution by the main worker loop.
 
         Uses a thread-safe queue instead of spawning a separate thread
@@ -2348,11 +2384,37 @@ class RepairWorker:
                 self._background_runs.discard(job_id)
             elif not queued:
                 self._background_runs.add(job_id)
+            if then_fix_safe:
+                self._fix_safe_after.add(job_id)
             if job_id not in self._force_run_queue:
                 self._force_run_queue.append(job_id)
                 logger.info("Job %s queued for immediate run%s", job_id,
                             f" (scope: {scope})" if scope else "")
         return True
+
+    def _apply_safe_after_scan(self, job_id: str, *, wait_seconds: float = 20.0,
+                               attempts: int = 30) -> None:
+        """#2761: the job's fixes that fix themselves, the same set Fix all
+        safe runs (#2789: data and tags by default, a download or file type
+        only when switched on, never a decision or a destructive type), once
+        its scan is done. one bulk fix runs at a
+        time: a run already going is waited for (up to ten minutes), never
+        a failure"""
+        def run():
+            for _ in range(max(1, attempts)):
+                res = self.start_bulk_fix(job_id=job_id, safe_only=True)
+                if res.get('started'):
+                    logger.info("Applying %s safe fix(es) for %s after its scan", res.get('total'), job_id)
+                    return
+                if not res.get('already_running'):
+                    logger.info("No safe fixes to apply for %s after its scan (%s)",
+                                job_id, res.get('error') or 'nothing pending')
+                    return
+                if self._sleep_or_stop(wait_seconds):
+                    return
+            logger.info("Safe fixes for %s skipped: another bulk fix kept running", job_id)
+
+        threading.Thread(target=run, name=f"repair-fix-safe-{job_id}", daemon=True).start()
 
     def request_projection(self, track_ids, *, retag: bool = True, reorganize: bool = True,
                            reason: str = "") -> Dict[str, Any]:
@@ -2600,16 +2662,21 @@ class RepairWorker:
             # and mtime change on every in-place tag write, so with them a
             # ReplayGain, lyrics or BPM pass on the same file brought every
             # dismissed finding back. the size/mtime form is still accepted
-            # below for rows dismissed before this
+            # below for rows dismissed before this. the device number is left
+            # out (#2677): zfs and other per-mount filesystems hand the same
+            # dataset a new one on every mount, which brought every dismissal
+            # back after a reboot. the path is already the lookup key
             legacy_payloads = []
             file_identity = None
             if file_path and os.path.isfile(file_path):
                 try:
                     stat = os.stat(file_path)
-                    file_identity = {"ino": stat.st_ino, "dev": stat.st_dev}
+                    file_identity = {"ino": stat.st_ino}
                     # rows dismissed under the earlier fingerprints still match
                     legacy_payloads.append({**full_payload, "_file_stat": {
                         "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}})
+                    legacy_payloads.append({**full_payload, "_file_stat": {
+                        "ino": stat.st_ino, "dev": stat.st_dev}})
                     legacy_payloads.append({**full_payload, "_file_stat": dict(file_identity)})
                     fingerprint_payload["_file_stat"] = dict(file_identity)
                 except OSError:
@@ -2646,11 +2713,23 @@ class RepairWorker:
                     for side in (mine, theirs):
                         side.pop('library_v2', None)
                         side.pop('library_owner_id', None)
-                if old.get('_file_identity') is not None:
-                    theirs["_file_stat"] = old['_file_identity']
+                old_identity = old.get('_file_identity')
+                if isinstance(old_identity, dict):
+                    # a row stored with the device number is judged on the
+                    # inode alone, so a remount does not undo it (#2677)
+                    theirs["_file_stat"] = {"ino": old_identity.get("ino")}
                     if file_identity is not None:
                         mine["_file_stat"] = dict(file_identity)
                 return _fingerprint(mine) == _fingerprint(theirs)
+
+            def _dismissal_holds(row) -> bool:
+                try:
+                    details = json.loads(row[3] or "{}")
+                except (TypeError, ValueError):
+                    details = {}
+                fingerprint = details.get("_dedup_fingerprint")
+                return (not fingerprint or fingerprint in same_fingerprints
+                        or _same_problem(details))
 
             # A file finding is keyed by its concrete path, not merely by its
             # parent track: multiple active files for one track are independent
@@ -2691,7 +2770,30 @@ class RepairWorker:
                                          WHEN 'dismissed' THEN 1 ELSE 2 END,
                              id DESC
                 """, (job_id, finding_type, *subject_params))
-            for previous in cursor.fetchall():
+            previous_rows = cursor.fetchall()
+
+            def _identity(row) -> dict:
+                try:
+                    found = json.loads(row[3] or "{}").get("_file_identity")
+                except (TypeError, ValueError, AttributeError):
+                    return {}
+                return found if isinstance(found, dict) else {}
+
+            def _refiled_by_a_remount(pending, rows) -> bool:
+                """the pending row is a dismissed one filed again only because
+                the device number moved: same inode, same problem"""
+                mine = _identity(pending)
+                if "dev" not in mine:
+                    return False
+                for row in rows:
+                    theirs = _identity(row)
+                    if (row[1] == "dismissed" and "dev" in theirs
+                            and theirs.get("ino") == mine.get("ino")
+                            and theirs.get("dev") != mine.get("dev")
+                            and _dismissal_holds(row)):
+                        return True
+                return False
+            for previous in previous_rows:
                 # Some lightweight tests deliberately use sqlite's default
                 # tuple rows; production connections use sqlite.Row. Keep the
                 # lifecycle boundary valid for both connection shapes.
@@ -2699,10 +2801,16 @@ class RepairWorker:
                 existing_status = previous[1]
                 resolved_at = previous[2]
                 if existing_status == "pending":
-                    cursor.execute("""
+                    # a pending row filed again beside a dismissal of the same
+                    # problem (a remount before #2677 did this) goes back to
+                    # dismissed instead of waiting for a second dismissal
+                    refiled = (not supersede and file_path is not None
+                               and _refiled_by_a_remount(previous, previous_rows))
+                    cursor.execute(f"""
                         UPDATE repair_findings
                         SET severity=?, title=?, description=?, details_json=?,
                             last_error=NULL, updated_at=CURRENT_TIMESTAMP
+                            {", status='dismissed', resolved_at=CURRENT_TIMESTAMP" if refiled else ""}
                         WHERE id=?
                     """, (
                         severity, title, description,
@@ -2727,9 +2835,7 @@ class RepairWorker:
                     # historical meaning of a permanent dismissal. Once both
                     # sides are fingerprinted, only the exact dismissed
                     # snapshot is suppressed; a new file/target may surface.
-                    if (not old_fingerprint
-                            or old_fingerprint in same_fingerprints
-                            or _same_problem(old_details)):
+                    if _dismissal_holds(previous):
                         return False
                     continue
                 # A replaced file or changed target is new information and may
@@ -3512,6 +3618,7 @@ class RepairWorker:
                 (json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'kept': sorted(set(kept)),
                              'cover_left': cover_left}), finding_id))
             conn.commit()
+            _findings_put_back()
         finally:
             if conn:
                 conn.close()
@@ -3544,6 +3651,7 @@ class RepairWorker:
                 WHERE id = ? AND status IN ('resolved', 'dismissed')
             """, (finding_id,))
             conn.commit()
+            _findings_put_back()
             return cursor.rowcount > 0
         except Exception as e:
             logger.error("Error reopening finding %s: %s", finding_id, e)
@@ -3592,6 +3700,7 @@ class RepairWorker:
                 query += f" AND {library}"
             cursor.execute(query, params)
             conn.commit()
+            _findings_put_back()
             count = cursor.rowcount
             logger.info("Reopened %d dismissed findings (job_id=%s, finding_type=%s)",
                         count, job_id, finding_type)
@@ -3927,7 +4036,8 @@ class RepairWorker:
             return None
         return {'success': False, 'locked': True, 'error': LOCKED_FIX_MESSAGE.format(what=held[0])}
 
-    def fix_finding(self, finding_id: int, fix_action: str = None, explicit: bool = False) -> dict:
+    def fix_finding(self, finding_id: int, fix_action: str = None, explicit: bool = False,
+                    unattended: bool = False) -> dict:
         """Execute the appropriate fix action for a finding, then mark it resolved.
 
         Args:
@@ -3941,6 +4051,10 @@ class RepairWorker:
                 compilation or soundtrack, so any caller that forgets
                 the flag — a new bulk loop, an automation — gets the
                 gated behavior, never the explicit one.
+            unattended: the run fixes by itself (Fix all safe, the
+                automation's "apply fixes when the scan ends", #2789). a
+                fixer that could delete or move as a side effect skips that
+                leg: what fixes itself never deletes.
         """
         # Refresh transfer folder from config before each fix — same logic as _run_next_job
         if self._config_manager:
@@ -4000,6 +4114,10 @@ class RepairWorker:
             # in the stored finding, so a finding row cannot carry an
             # explicit request from one run into a later bulk run.
             details['_explicit_single_fix'] = bool(explicit)
+            details['_unattended'] = bool(unattended) and not explicit
+            # which finding a move came from, for its journal row (#2829).
+            # in memory only, like the two flags above
+            details['_finding_id'] = fid
 
             # review 4 R4-C-4: an expired-download finding filed before G08-3
             # says 'track' with a download-history id; read as a track, the
@@ -4024,6 +4142,12 @@ class RepairWorker:
             # what the fix changed stays on the row, not in the reply
             changes = result.pop('changes', None)
 
+            if result.get('success') and finding_type in FIX_OPPOSITES:
+                # the other direction's open findings for these files were
+                # judged against what this just changed: applied later they
+                # would undo it. they settle as obsolete; the next run of
+                # their job files them again if they still hold
+                self._settle_opposite_tag_findings(finding_type, entity_id)
             if result.get('success'):
                 try:
                     from core.library2.maintenance_sync import sync_repair_change
@@ -4195,22 +4319,80 @@ class RepairWorker:
         # actually on record — a type missing from the meta table must still
         # be listed rather than vanish from the UI.
         slugs = set(FINDING_TYPE_META) | set(handlers) | set(jobs_by_type)
+        choices = load_auto_fix_choices(getattr(self, '_config_manager', None))
         catalog = []
         for slug in sorted(slugs):
             meta = FINDING_TYPE_META.get(slug, {})
             fixable = slug in handlers
+            # #2789: what approving does, and whether it fixes itself. a type
+            # with no fix has no nature: there is nothing to approve
+            nature = music_nature(slug) if fixable else None
+            flags = nature_flags(nature)
             catalog.append({
                 'type': slug,
                 'label': meta.get('label') or slug.replace('_', ' ').title(),
                 'verb': (meta.get('verb') or 'Fix') if fixable else None,
                 'fixable': fixable,
-                'destructive': slug in DESTRUCTIVE_FINDING_TYPES,
+                **flags,
+                'nature': nature,
+                'safe': is_safe_flags(fixable, flags),
+                'auto_fix': fixable and auto_fix_on(slug, choices),
+                'auto_fix_default': fixable and auto_fix_on(slug, {}),
+                'auto_fix_switch': fixable and can_switch_auto_fix(slug),
+                # which way the fix goes, and the type that goes the other way:
+                # only one of the two may fix itself
+                **({'direction': FIX_DIRECTION_WORDS[slug]} if slug in FIX_DIRECTION_WORDS else {}),
+                **({'auto_fix_opposite': FIX_OPPOSITES[slug]} if slug in FIX_OPPOSITES else {}),
                 'job_ids': sorted(jobs_by_type.get(slug, [])),
                 # What the bulk-fix confirmation says for this type, where the
                 # generic "moves or deletes files ... cannot be undone" is wrong.
                 **({'confirm': meta['confirm']} if meta.get('confirm') else {}),
             })
         return catalog
+
+    def auto_fix_types(self) -> set:
+        """#2789: the fixable types that fix themselves, by the person's
+        switches or their defaults. what "Fix all safe" and the automation's
+        "apply fixes when the scan ends" both run (``safe_only``); never a
+        decision or a destructive type"""
+        choices = load_auto_fix_choices(getattr(self, '_config_manager', None))
+        return {t for t in self._fix_handlers() if auto_fix_on(t, choices)}
+
+    def set_auto_fix(self, finding_type: str, on: bool) -> dict:
+        """switch one type's "Fix automatically". only the types a person may
+        switch are stored; a switch back to the default is dropped, so a
+        default changed later still reaches them"""
+        if finding_type not in self._fix_handlers():
+            return {'success': False, 'error': f'No fix for finding type: {finding_type}'}
+        if not can_switch_auto_fix(finding_type):
+            return {'success': False, 'error': 'This one always waits for you: it decides '
+                                              'something or removes files'}
+        if not self._config_manager:
+            return {'success': False, 'error': 'Settings are not available'}
+        choices = load_auto_fix_choices(self._config_manager)
+
+        def store(slug, value):
+            if bool(value) == auto_fix_on(slug, {}):
+                choices.pop(slug, None)
+            else:
+                choices[slug] = bool(value)
+
+        other = FIX_OPPOSITES.get(finding_type)
+        was_on = bool(other) and auto_fix_on(other, choices)
+        store(finding_type, on)
+        reply = {'success': True, 'type': finding_type, 'auto_fix': bool(on)}
+        if on and other and can_switch_auto_fix(other):
+            # the two directions would undo each other on every run: one only
+            choices[other] = False
+            if not auto_fix_on(other, {}):
+                choices.pop(other, None)
+            if was_on:
+                label = (FINDING_TYPE_META.get(other) or {}).get('label') or other
+                reply['turned_off'] = other
+                reply['note'] = (f"{label} stopped fixing itself: it goes the other way, "
+                                 f"and the two would undo each other.")
+        self._config_manager.set(AUTO_FIX_CONFIG_KEY, clean_auto_fix_choices(choices))
+        return reply
 
     def _fix_handlers(self) -> dict:
         """Single source of truth for finding_type → fix handler.
@@ -4250,6 +4432,7 @@ class RepairWorker:
             'compilation_track_origin': self._fix_compilation_track_origin,
             'artist_merge_made': self._fix_artist_merge_made,
             'artist_merge_doubt': self._fix_artist_merge_doubt,
+            'provider_id_mismatch': self._fix_provider_id_mismatch,
             'artist_merged_by_mistake': self._fix_artist_merged_by_mistake,
             'path_mismatch': self._fix_path_mismatch,
             'missing_lossy_copy': self._fix_missing_lossy_copy,
@@ -4270,6 +4453,7 @@ class RepairWorker:
             'native_duplicate_tracks': self._fix_native_duplicate_review,
             'native_duplicate_releases': self._fix_native_catalogue_duplicate,
             'canonical_version': self._fix_canonical_version,
+            'misfiled_song_repair': self._fix_misfiled_song,
             'genre_cleanup': self._fix_genre_cleanup,
             'genre_enrichment': self._fix_genre_enrichment,
             'comma_artist_split': self._fix_comma_artist_split,
@@ -4623,6 +4807,10 @@ class RepairWorker:
         from core.library2.native_enrich import heal_combined_artist, split_confirmed
 
         wanted = split_projection(self._config_manager)
+        if details.get('_unattended'):
+            # #2789: a split that fixes by itself only heals the catalogue and
+            # asks Re-tag; it never queues Reorganize, which could move files
+            wanted = {**wanted, 'reorganize': False}
         try:
             with closing(self.db._get_connection()) as conn:
                 artist_id = self._comma_split_artist(conn, entity_id, details, combined)
@@ -4744,6 +4932,10 @@ class RepairWorker:
             if conn is not None:
                 conn.close()
         return ''
+
+    def _fix_misfiled_song(self, entity_type, entity_id, file_path, details):
+        from core.repair_jobs.misfiled_song_repair import apply_suggestion
+        return apply_suggestion(self.db, self._config_manager, entity_type, entity_id, details)
 
     def _fix_canonical_version(self, entity_type, entity_id, file_path, details):
         """Apply an approved native edition review through the manual pin contract."""
@@ -5231,6 +5423,8 @@ class RepairWorker:
             return stale
 
         fix_action = details.get('_fix_action', 'redownload')
+        if fix_action == DEAD_FILE_USE_LIVE_ACTION:
+            return self._dead_file_use_live(details)
         # A finding is a snapshot. If the file is on disk now, Fix would drop
         # a reference or re-download a track that is fine, so say so instead.
         download_folder = (self._config_manager.get('soulseek.download_path', '')
@@ -5275,6 +5469,62 @@ class RepairWorker:
                 f'The track keeps its other file.'
             )
         return payload
+
+    def _settle_opposite_tag_findings(self, finding_type, entity_id) -> int:
+        """Settle the open findings of the other tag direction that cover the
+        files a fix just changed (OPPOSITE_DIRECTIONS). Library Re-tag is per
+        track, File Tags Differ per album: a track's re-tag settles its
+        album's File Tags Differ finding, an album's Use File Tags settles the
+        re-tag findings of its tracks. Index-backed (idx_rf_entity). Returns
+        how many were settled; never raises."""
+        other = FIX_OPPOSITES.get(finding_type)
+        native = _lib2_id(entity_id)
+        if not other or native is None:
+            return 0
+        conn = None
+        try:
+            conn = self.db._get_connection()
+            if finding_type == 'library_retag':
+                row = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (native,)).fetchone()
+                entities = [('album', f'lib2:{row[0]}')] if row and row[0] is not None else []
+            else:
+                entities = [('track', f'lib2:{r[0]}') for r in conn.execute(
+                    "SELECT id FROM lib2_tracks WHERE album_id=?", (native,))]
+            settled = 0
+            for start in range(0, len(entities), 400):
+                part = entities[start:start + 400]
+                kind = part[0][0]
+                ids = [e[1] for e in part]
+                cur = conn.execute(
+                    "UPDATE repair_findings SET status='resolved', user_action='obsolete', "
+                    "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP "
+                    f"WHERE entity_type=? AND entity_id IN ({','.join('?' * len(ids))}) "
+                    "AND finding_type=? AND status='pending'", (kind, *ids, other))
+                settled += cur.rowcount or 0
+            conn.commit()
+            if settled:
+                logger.info("%s applied on %s: %d open %s finding(s) settled, they went the "
+                            "other way", finding_type, entity_id, settled, other)
+            return settled
+        except Exception as exc:  # noqa: BLE001 - the fix itself already landed
+            logger.debug("settling opposite tag findings failed: %s", exc)
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def _dead_file_use_live(self, details):
+        """"Use the file that's there": the record points at its file when a
+        fallback finds it, or folds into the live copy of the same song
+        (core/library2/dead_file_twins). Nothing on disk is touched and
+        nothing is downloaded."""
+        linked = (details or {}).get('library_v2') or {}
+        file_id = linked.get('file_id') or ((details or {}).get('dedup_file') or {}).get('id')
+        if file_id in (None, ''):
+            return {'success': False, 'error': 'This finding names no file record. Run Dead File '
+                                               'Cleaner again to list it with one.'}
+        from core.library2.dead_file_twins import use_live_file
+        return use_live_file(self.db, int(file_id))
 
     def _load_lib2_redownload_row(self, native_track_id: int) -> Optional[Dict[str, Any]]:
         """Load the redownload payload fields for a native Library-v2 track in
@@ -5467,6 +5717,10 @@ class RepairWorker:
         if native_track_id is None:
             return {'success': False,
                     'error': 'No Library track associated with this finding'}
+        if details.get('_fix_action') == USE_FILE_TAGS_ACTION:
+            # #2794: the other direction. the file is right, the Library
+            # follows it. reads the file, never writes it
+            return self._retag_use_file_tags(native_track_id, details)
         if file_path:
             from core.library2.paths import missing_path_root_is_healthy
             resolved, _ = self._resolve_finding_path(entity_id, file_path)
@@ -5868,13 +6122,16 @@ class RepairWorker:
           'delete'  — delete file from disk
           'delete_confirmed' — delete, after the user saw the library track
                                that shares its filename
+          'index'   — add it to the library where it is, identity from its
+                      own tags (#2794). Only a file in a music library
+                      folder; nothing on disk is moved or written
         If no action specified, returns an error asking the user to choose.
         """
         fix_action = details.get('_fix_action', '')
         confirmed = fix_action == 'delete_confirmed'
         if confirmed:
             fix_action = 'delete'
-        if fix_action not in ('staging', 'delete'):
+        if fix_action not in ('staging', 'delete', 'index'):
             return {'success': False, 'error': 'Please choose an action: move to staging or delete',
                     'needs_action': True}
 
@@ -5923,6 +6180,9 @@ class RepairWorker:
                 return {'success': False, 'needs_confirm': True, 'library_paths': library_paths,
                         'error': 'A library track has the same filename in another folder. '
                                  'Check it is the same song before deleting this file.'}
+
+            if fix_action == 'index':
+                return self._index_orphan_in_place(resolved)
 
             if fix_action == 'staging':
                 # Move to staging folder
@@ -7370,6 +7630,8 @@ class RepairWorker:
         as several albums keeps #2072's fix (``_fix_server_split_tags``)."""
         if details.get('server_split'):
             return self._fix_server_split_tags(entity_type, entity_id, file_path, details)
+        if details.get('sibling_fill'):
+            return self._fix_release_id_gap(details)
         from core.repair_jobs.album_tag_consistency import RETAG_FIELDS
         from core.repair_jobs.follow import follow_approved, follow_note
         inconsistencies = details.get('inconsistencies', [])
@@ -7394,6 +7656,59 @@ class RepairWorker:
         return {'success': True, 'action': 'normalized_tags',
                 'message': f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
                            + follow_note(followed)}
+
+    def _fix_release_id_gap(self, details):
+        """An album whose tracks agree on a MusicBrainz release id that some of
+        them lack (jojo5568): the tracks without one take the album-level tags
+        of the tracks that have it. Read from the files again here, so a file
+        written or an edition added since the scan is judged as it is now."""
+        from core.album_consistency import fill_missing_album_ids
+        from core.metadata.common import get_file_lock
+        from core.library2.paths import resolve_lib2_path
+
+        def _resolved(infos):
+            out = {}
+            for info in infos or []:
+                stored = info.get('file_path') or ''
+                path = resolve_lib2_path(stored, config_manager=self._config_manager) if stored else None
+                if not path and stored and os.path.isfile(stored):
+                    path = stored
+                if path and os.path.exists(path):
+                    out[path] = info
+            return out
+
+        targets = _resolved(details.get('tracks'))
+        donors = _resolved(details.get('donor_tracks'))
+        if not targets:
+            return {'success': False, 'stale': True, 'error': 'The tracks without a release id are gone; rerun the scan'}
+        if not donors:
+            return {'success': False, 'stale': True, 'error': 'No track of the album carries a release id any more; rerun the scan'}
+        outcome = fill_missing_album_ids(list(targets), donor_paths=list(donors), file_lock_fn=get_file_lock)
+        if outcome.get('written'):
+            from core.library2.tag_cache import fetch_tag_snapshot
+            conn = self.db._get_connection()
+            try:
+                for path, info in targets.items():
+                    if info.get('file_id'):
+                        try:
+                            fetch_tag_snapshot(conn, int(info['file_id']), path)
+                        except Exception as e:  # noqa: BLE001 - the next scan reads it
+                            logger.debug("snapshot refresh of %s failed: %s", path, e)
+                conn.commit()
+            finally:
+                conn.close()
+        if outcome.get('errors'):
+            return {'success': False, 'retryable': True,
+                    'error': f"{outcome['errors']} file(s) not written; {outcome.get('written', 0)} written"}
+        if outcome.get('ambiguous'):
+            return {'success': False, 'error': 'The album\'s tracks now carry different release ids; '
+                                               'pick the edition with Re-identify'}
+        if not outcome.get('written'):
+            return {'success': True, 'action': 'already_consistent',
+                    'message': 'Every track already carries a release id'}
+        return {'success': True, 'action': 'normalized_tags',
+                'message': f"Gave {outcome['written']} track(s) the album's release id "
+                           f"{(outcome.get('release_mbids') or [''])[0]}"}
 
     def _fix_server_split_tags(self, entity_type, entity_id, file_path, details):
         """A release the library holds as several albums (#2072): the files of
@@ -7559,6 +7874,28 @@ class RepairWorker:
             done = artist_merges.undo(conn, int(merge_id))
             return {'success': True, 'action': 'merge_undone',
                     'message': f"{done['name']} is its own artist again, with {done['albums']} album(s) back"}
+        return self._artist_merge_change(change)
+
+    def _fix_provider_id_mismatch(self, entity_type, entity_id, file_path, details):
+        """Take a provider id off the artist the provider doesn't call by
+        that name (#2786), and give it to the library artist it names."""
+        details = details or {}
+        artist_id = _lib2_id(entity_id) or details.get('artist_id')
+        provider, provider_id = details.get('provider'), details.get('provider_id')
+        if not artist_id or not provider or not provider_id:
+            return {'success': False, 'error': 'No id in finding'}
+
+        def change(conn):
+            from core.library2.artist_id_names import remove_provider_id
+            from core.library2.artist_merges import MergeUndoError
+            try:
+                done = remove_provider_id(conn, int(artist_id), str(provider), str(provider_id),
+                                          move_to=details.get('other_artist_id'))
+            except LookupError as exc:
+                raise MergeUndoError(str(exc)) from exc
+            moved = (f", now on {details.get('other_artist_name')}" if done['moved_to'] else '')
+            return {'success': True, 'action': 'provider_id_removed',
+                    'message': f"{provider} id {provider_id} taken off {details.get('artist_name')}{moved}"}
         return self._artist_merge_change(change)
 
     def _fix_artist_merge_doubt(self, entity_type, entity_id, file_path, details):
@@ -7766,6 +8103,91 @@ class RepairWorker:
         finally:
             conn.close()
 
+    def _orphan_library_folder(self, path):
+        """True when ``path`` sits in a music library folder: the library's
+        own folders (the transfer folder, a profile's own library) or
+        Settings > Library > music paths. A download or staging folder is
+        not one: a file there is imported, never adopted where it lies."""
+        from core.library2.library_roots import load_roots, owner_for_path
+        candidates = {os.path.abspath(path), path}
+        conn = self.db._get_connection()
+        try:
+            roots = load_roots(conn)
+        finally:
+            conn.close()
+        if any(owner_for_path(roots, c)[0] for c in candidates):
+            return True
+        extra = []
+        if self._config_manager:
+            extra = self._config_manager.get('library.music_paths', []) or []
+        if isinstance(extra, str):
+            extra = [extra]
+        real = os.path.normcase(os.path.realpath(path))
+        for root in extra:
+            base = os.path.normcase(os.path.realpath(str(root or '')))
+            if not str(root or '').strip():
+                continue
+            try:
+                if os.path.commonpath([real, base]) == base:
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    def _index_orphan_in_place(self, resolved):
+        """Orphan Files' "Add to library" (#2794): a file in a library folder
+        the catalogue lacks is indexed where it is, with the identity its own
+        tags give (album artist, artist, album, title, numbers, release id),
+        through the same writer a library scan uses. No match, no move, no tag
+        written: for a library someone tags in Picard."""
+        if not self._orphan_library_folder(resolved):
+            return {'success': False, 'error': (
+                'Only a file in a music library folder can be added where it is. '
+                'Move it to staging to import it instead.')}
+        from core.library2.media_server_sync import adopt_scanned_file
+        conn = self.db._get_connection()
+        try:
+            added = adopt_scanned_file(conn.cursor(), resolved, None, 'orphan_index')
+            conn.commit()
+        finally:
+            conn.close()
+        if not added:
+            return {'success': False, 'error': (
+                'The file could not be added from its tags: it has no artist and title '
+                'tags and its folders do not name them, or it is not playable audio.')}
+        return {'success': True, 'action': 'indexed_in_place',
+                'message': 'Added to the library from its own tags. The file was not moved or changed.'}
+
+    def _retag_use_file_tags(self, track_id, details):
+        """A Library Re-tag finding answered with "Use file tags" (#2794): the
+        Library takes the file's title, track and disc number, album, year and
+        genre, saved as manual edits so enrichment doesn't put the old value
+        back (``tags_to_library``, the album menu's Use file tags). No tag is
+        written. Artist names are not taken, so a finding about an artist
+        stays open; dismissing it is how the file's artist is kept."""
+        from core.library2 import tags_to_library
+        done = tags_to_library.apply(
+            self.db, [int(track_id)], profile_id=int((details or {}).get('library_owner_id') or 1),
+            allow_rename=False)
+        failed = done.get('failed') or []
+        if failed:
+            return {'success': False, 'retryable': True,
+                    'error': 'The Library could not take the file\'s tags'}
+        parts = []
+        if done.get('albums_changed'):
+            parts.append('album details updated')
+        if done.get('tracks_changed'):
+            parts.append('track updated')
+        if done.get('moved'):
+            parts.append('track moved to the album its tag names')
+        if not parts:
+            return {'success': False, 'error': (
+                'The Library already says what the file says for the fields it takes '
+                '(title, numbers, album, year, genre). Artist names are left alone: '
+                'dismiss this finding to keep the file as it is.')}
+        return {'success': True, 'action': 'used_file_tags',
+                'message': ', '.join(parts).capitalize() + ' from the file. The file was not changed.'}
+
     def _fix_file_tags_differ(self, entity_type, entity_id, file_path, details):
         """The Library takes what the album's files say (#2074): the album
         menu's Use file tags, run from a finding. The plan is worked out again
@@ -7941,6 +8363,61 @@ class RepairWorker:
         )
         return ' '.join(lines)
 
+    def _path_mismatch_check(self, entity_id, details, src, dst) -> dict:
+        """#2829: may this saved move run now? ``{'result': reply}`` when not
+        (or when there is nothing to move), else ``{'src_root', 'dst_root'}``.
+
+        1. the destination is inside a folder SoulSync files music into.
+        2. a file only leaves its library folder for another one when the
+           run says so (``fix_action='cross_library'``), and never in a run
+           that fixes by itself.
+        3. today's plan for the track still says this file goes to this
+           destination. a finding saved before the music library folder (or
+           the naming) changed would put files where nothing points any more:
+           it is stale, the next scan raises it with the right destination.
+        """
+        from core.library import path_moves
+        roots = path_moves.library_roots(self._config_manager)
+        src_root, dst_root, kind = path_moves.classify(src, dst, roots)
+        if kind == 'outside':
+            logger.warning("Path mismatch fix: %s is not in a library folder, refused", dst)
+            return {'result': {
+                'success': False, 'skipped_by_design': True, 'needs_you': 'outside_library',
+                'error': (f'Would move to {dst}, which is not in any of your library folders. '
+                          'Nothing was moved. Run the scan again to get a fresh destination.')}}
+        if kind == 'cross':
+            allowed = (details.get('_fix_action') == path_moves.CROSS_LIBRARY_ACTION
+                       and not details.get('_unattended'))
+            if not allowed:
+                return {'result': {
+                    'success': False, 'skipped_by_design': True, 'needs_you': 'cross_library',
+                    'error': (f'Would move from {path_moves.describe(src_root)} to '
+                              f'{path_moves.describe(dst_root)}. Files only move between '
+                              'libraries when you allow it for the run.')}}
+
+        album_id = details.get('lib2_album_id') or details.get('album_id')
+        track_id = details.get('lib2_track_id') or _lib2_id(entity_id)
+        src_there = os.path.isfile(src)
+        planned_from = src if src_there else dst
+        item = path_moves.replan(self.db, self._config_manager, album_id, track_id, planned_from)
+        stale_reply = {
+            'success': False, 'stale': True, 'skipped_by_design': True,
+            'error': ('Your library settings or this file changed since the scan, so the saved '
+                      'destination is out of date. Nothing was moved. Run the scan again.')}
+        if not src_there:
+            if (os.path.isfile(dst) and item is not None and item.get('unchanged')):
+                return {'result': {'success': True, 'action': 'already_moved',
+                                   'message': 'File already at expected location'}}
+            logger.info("Path mismatch fix: %s is gone and the plan moved on, stale", src)
+            return {'result': stale_reply}
+        if (item is None or item.get('unchanged') or not item.get('matched')
+                or item.get('collision')
+                or not path_moves.same_path(item.get('new_path_abs'), dst)):
+            logger.info("Path mismatch fix: saved destination %s is not today's (%s), stale",
+                        dst, (item or {}).get('new_path_abs'))
+            return {'result': stale_reply}
+        return {'src_root': src_root, 'dst_root': dst_root}
+
     def _fix_path_mismatch(self, entity_type, entity_id, file_path, details):
         """Move a file from its current location to the expected template path."""
         # A `path_mismatch` names a catalogue row, so it earns the same
@@ -7982,14 +8459,15 @@ class RepairWorker:
                 logger.warning("Path mismatch fix: legacy finding escapes the music library folder — re-scan to refresh. src=%s, dst=%s, transfer=%s", src, dst, transfer_norm)
                 return {'success': False, 'error': 'Path escapes the music library folder (legacy finding — re-scan the library to refresh)'}
 
-        logger.info("Path mismatch fix: src=%s dst=%s", src, dst)
+        # #2829: the saved destination is only what the scan worked out. it
+        # is checked against today's library folders and today's plan, and a
+        # move between libraries needs the run to say so
+        checked = self._path_mismatch_check(entity_id, details, src, dst)
+        if checked.get('result') is not None:
+            return checked['result']
+        src_root, dst_root = checked.get('src_root'), checked.get('dst_root')
 
-        if not os.path.isfile(src):
-            # Source may have been moved already — check if destination already exists
-            if os.path.isfile(dst):
-                return {'success': True, 'action': 'already_moved', 'message': 'File already at expected location'}
-            logger.warning("Path mismatch fix: source file not found: %s", src)
-            return {'success': False, 'error': f'Source file not found: {rel_from}'}
+        logger.info("Path mismatch fix: src=%s dst=%s", src, dst)
 
         if os.path.exists(dst) and not os.path.samefile(src, dst):
             logger.warning("Path mismatch fix: destination already exists (different file): %s", dst)
@@ -8013,16 +8491,23 @@ class RepairWorker:
             dst_dir = os.path.dirname(dst)
             src_stem = os.path.splitext(os.path.basename(src))[0]
             dst_stem = os.path.splitext(os.path.basename(dst))[0]
-            sidecar_exts = {'.lrc', '.jpg', '.jpeg', '.png', '.nfo', '.txt', '.cue'}
-            for ext in sidecar_exts:
+            from core.library.path_moves import SIDECAR_EXTS, record_move
+            moved_sidecars = []
+            for ext in SIDECAR_EXTS:
                 sidecar_src = os.path.join(src_dir, src_stem + ext)
                 if os.path.isfile(sidecar_src):
                     sidecar_dst = os.path.join(dst_dir, dst_stem + ext)
                     if not os.path.exists(sidecar_dst):
                         try:
                             shutil.move(sidecar_src, sidecar_dst)
+                            moved_sidecars.append((sidecar_src, sidecar_dst))
                         except Exception as e:
                             logger.debug("Failed to move sidecar %s: %s", sidecar_src, e)
+            # every move goes in the journal, so a run can be put back (#2829)
+            record_move(self.db, src=src, dst=dst,
+                        track_id=details.get('lib2_track_id') or entity_id,
+                        finding_id=details.get('_finding_id'), src_root=src_root,
+                        dst_root=dst_root, sidecars=moved_sidecars)
 
             # Update DB file path
             conn = None
@@ -8196,6 +8681,12 @@ class RepairWorker:
             bitrate = self._config_manager.get('lossy_copy.bitrate', '320')
             delete_original = bool(
                 self._config_manager.get('lossy_copy.delete_original', False))
+        # #2789: a run that fixes by itself never deletes. it converts and
+        # keeps the original; the delete waits for a fix someone asks for
+        kept_for_unattended = bool(delete_original and isinstance(details, dict)
+                                   and details.get('_unattended'))
+        if kept_for_unattended:
+            delete_original = False
         # Opus max per-channel bitrate is 256kbps — cap to avoid encoding failures
         if codec == 'opus' and int(bitrate) > 256:
             bitrate = '256'
@@ -8374,7 +8865,9 @@ class RepairWorker:
                     logger.debug("Blasphemy mode error: %s", e)
 
             return {'success': True, 'action': 'converted',
-                    'message': f'Created {quality_label} copy',
+                    'message': (f'Created {quality_label} copy; the original was kept, '
+                                'a fix that runs by itself never deletes'
+                                if kept_for_unattended else f'Created {quality_label} copy'),
                     'output_path': out_path,
                     **_lossy_provenance(source_replaced=False)}
 
@@ -8424,8 +8917,11 @@ class RepairWorker:
         two can never drift apart again (a stale copy of this list silently
         skipped genre_cleanup / replaygain_retag findings in Fix All).
 
-        ``safe_only`` drops every DESTRUCTIVE_FINDING_TYPES row, which is what
-        makes a one-click "fix everything harmless" honest.
+        ``safe_only`` keeps only the types that fix themselves
+        (``auto_fix_types``, #2789): by default the ones that write data or
+        tags, plus any download or file type the person switched on, never a
+        decision or a destructive type. the Tools page counts the same set
+        from the catalog's ``auto_fix``, so the count and the run agree.
         """
         conn = None
         try:
@@ -8433,7 +8929,7 @@ class RepairWorker:
             cursor = conn.cursor()
             fixable = set(self._fix_handlers().keys())
             if safe_only:
-                fixable -= DESTRUCTIVE_FINDING_TYPES
+                fixable &= self.auto_fix_types()
             if finding_type:
                 fixable &= {finding_type}
             if not fixable:
@@ -8477,6 +8973,10 @@ class RepairWorker:
             ids_to_fix = self._pending_fixable_ids(
                 job_id=job_id, severity=severity, finding_ids=finding_ids,
                 replace_tags=fix_action == RETAG_REPLACE_ACTION)
+            # one run's file moves are one batch to look at and undo (#2829)
+            from core.library import path_moves
+            path_moves.begin_batch()
+            path_moves.forget_plans()
 
             fixed = 0
             failed = 0
@@ -8525,6 +9025,9 @@ class RepairWorker:
         except Exception as e:
             logger.error("Error bulk fixing findings: %s", e, exc_info=True)
             return {'fixed': 0, 'failed': 0, 'skipped': 0, 'total': 0, 'error': str(e)}
+        finally:
+            from core.library import path_moves
+            path_moves.end_batch()
 
     # ------------------------------------------------------------------
     # Background bulk fix — "Fix All" at library scale
@@ -8623,9 +9126,14 @@ class RepairWorker:
                 # Per-type tallies so a mixed run can say WHAT it is fixing
                 # ("312 cover art, 40 lyrics") instead of one opaque number.
                 'per_type': {},
+                # the journal batch this run's file moves went into (#2829)
+                'move_batch': None,
             }
+            # the library the ids were picked from: a thread starts without it
+            # and would look for every file in the shared one
+            from core.library_scope import carrying_scope
             self._bulk_fix_thread = threading.Thread(
-                target=self._run_bulk_fix, args=(list(ids), fix_action),
+                target=carrying_scope(self._run_bulk_fix), args=(list(ids), fix_action),
                 daemon=True, name='repair-bulk-fix')
             self._bulk_fix_thread.start()
             logger.info("Background bulk fix started: %d finding(s)%s",
@@ -8654,11 +9162,11 @@ class RepairWorker:
             if finding_ids:
                 where.append(f"id IN ({_JSON_IDS})")
                 params.append(_json_ids(finding_ids))
-            if safe_only and DESTRUCTIVE_FINDING_TYPES:
-                destructive = sorted(DESTRUCTIVE_FINDING_TYPES)
-                marks = ','.join('?' for _ in destructive)
-                where.append(f"finding_type NOT IN ({marks})")
-                params.extend(destructive)
+            if safe_only:
+                # the same set the run takes (#2789)
+                auto = sorted(self.auto_fix_types())
+                where.append(f"finding_type IN ({','.join('?' for _ in auto) or 'NULL'})")
+                params.extend(auto)
             library = _findings_library_clause()
             if library:
                 where.append(library)
@@ -8670,6 +9178,36 @@ class RepairWorker:
             return {str(row[0]) for row in rows}
         finally:
             conn.close()
+
+    def path_mismatch_scope(self, job_id: str = None, severity: str = None,
+                            finding_ids: List[int] = None) -> dict:
+        """#2829: what a Path Mismatch group fix would move, by source folder
+        and destination folder, before anything moves. Read from the saved
+        destinations; each fix checks its own again before moving."""
+        from core.library.path_moves import scope_summary
+        where = ["status='pending'", "finding_type='path_mismatch'"]
+        params: List[Any] = []
+        if job_id:
+            where.append("job_id=?")
+            params.append(job_id)
+        if severity:
+            where.append("severity=?")
+            params.append(severity)
+        if finding_ids:
+            where.append(f"id IN ({_JSON_IDS})")
+            params.append(_json_ids(finding_ids))
+        library = _findings_library_clause()
+        if library:
+            where.append(library)
+        conn = self.db._get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT json_extract(details_json, '$.from_abs'), "
+                "json_extract(details_json, '$.to_abs') FROM repair_findings "
+                f"WHERE {' AND '.join(where)}", params).fetchall()
+        finally:
+            conn.close()
+        return scope_summary(((r[0], r[1]) for r in rows), self._config_manager)
 
     def _types_for_findings(self, ids: List[int]) -> Dict[int, str]:
         """finding_id → finding_type, read once so the bulk loop can tally per
@@ -8707,6 +9245,10 @@ class RepairWorker:
         # "failed" fixes for what is one outage).
         lrclib_transient_streak = 0
         lrclib_tripped = False
+        # one run's file moves are one batch to look at and undo (#2829)
+        from core.library import path_moves
+        state['move_batch'] = path_moves.begin_batch()
+        path_moves.forget_plans()
         try:
             for fid in ids:
                 if self._bulk_fix_stop_event.is_set() or self.should_stop:
@@ -8722,7 +9264,8 @@ class RepairWorker:
                     state['done'] += 1
                     continue
                 try:
-                    result = self.fix_finding(fid, fix_action=fix_action)
+                    result = self.fix_finding(fid, fix_action=fix_action,
+                                              unattended=bool(state.get('safe_only')))
                 except Exception as e:  # fix_finding shouldn't raise, but never kill the run
                     result = {'success': False, 'error': str(e)}
                 state['done'] += 1
@@ -8849,6 +9392,7 @@ class RepairWorker:
             # loop raises, and if start_bulk_fix re-assigns the reference after
             # a very fast run it can only store an already-dead thread, which
             # the guard reads as not-running anyway.
+            path_moves.end_batch()
             self._bulk_fix_thread = None
             state['running'] = False
             logger.info("Background bulk fix finished: %d fixed, %d failed of %d",
@@ -9122,6 +9666,17 @@ class RepairWorker:
                     WHERE id = ?
                 """, (duration, result.scanned, result.findings_created,
                       result.auto_fixed, result.errors, status, run_id))
+            # the table grew forever. keep each job's newest 100 runs and
+            # every run from the last 30 days; the scheduler reads only the
+            # latest run of a job, which is always kept
+            cursor.execute("""
+                DELETE FROM repair_job_runs
+                WHERE job_id = ?
+                  AND started_at < datetime('now', ?)
+                  AND id NOT IN (
+                    SELECT id FROM repair_job_runs WHERE job_id = ?
+                    ORDER BY id DESC LIMIT ?)
+            """, (job_id, f"-{RUN_HISTORY_DAYS} days", job_id, RUN_HISTORY_KEEP))
             conn.commit()
         except Exception as e:
             logger.debug("Error recording job finish: %s", e)

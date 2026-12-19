@@ -11,6 +11,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { appURL } from '@/platform/url-base';
+import { fetchLiveGameSessions } from '@/routes/games/-games.api';
 
 import type { PlayItem } from './-engine/types';
 import type { TogetherTitle, WatchParty, WatchingSession } from './-player.api';
@@ -36,6 +37,7 @@ import { Empty, PageTitle, PlayerLink, styles as k } from './-ui/kit';
 import { setActiveWatchPartyId } from './-ui/playback/party-reactions';
 import { channelByIdTune } from './-ui/playback/tuner';
 import { playItems } from './-ui/playback/use-player';
+import { useSections } from './-ui/sections';
 import s from './-ui/social.module.css';
 import wp from './-ui/watch-party.module.css';
 
@@ -1590,11 +1592,17 @@ function WatchPartyRoomModal({ partyId, onClose }: { partyId: string; onClose: (
 
 function WatchingPage() {
   const qc = useQueryClient();
+  const sections = useSections();
   const search = Route.useSearch();
   const now = useQuery(watchingNowQuery());
   const together = useQuery(togetherQuery());
   const partiesQ = useQuery(watchPartiesQuery());
   const settings = useQuery(playerSettingsQuery());
+  const liveGamesQ = useQuery({
+    queryKey: ['games', 'sessions', 'live'],
+    queryFn: fetchLiveGameSessions,
+    refetchInterval: 10_000,
+  });
   const [createSeed, setCreateSeed] = useState<PartySeed | null | undefined>(undefined);
   const [activePartyId, setActivePartyId] = useState<string | null>(null);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
@@ -1648,6 +1656,9 @@ function WatchingPage() {
   };
 
   const sessions = now.data?.sessions ?? [];
+  // anyone can watch a live game, with or without Games (the server keeps
+  // the age rating); playing and co-op stay with Games
+  const liveGames = liveGamesQ.data ?? [];
   const parties = partiesQ.data ?? [];
   const featuredParty = parties[0] ?? null;
   const extraParties = parties.slice(1);
@@ -1837,6 +1848,68 @@ function WatchingPage() {
           </Empty>
         )}
       </section>
+
+      {/* Section 2b: Live Games (Watch Live / Join Co-op) */}
+      {liveGames.length ? (
+        <section className={k.rail} aria-label="Live games">
+          <div className={k.railHead}>
+            <h2 className={k.sectionTitle}>Live games</h2>
+            <span className={k.railMore}>
+              {liveGames.length} {liveGames.length === 1 ? 'session' : 'sessions'}
+            </span>
+          </div>
+          <div className={wp.cinemaGrid}>
+            {liveGames.map((sess) => {
+              const art = remoteImage(sess.boxart_url);
+              const boundCount = Object.keys(sess.slots ?? {}).length || 1;
+              const coopOpen =
+                sess.coop_available && boundCount < Math.max(2, sess.max_players || 2);
+              return (
+                <article key={sess.id} className={wp.cinemaCard}>
+                  {art ? <img className={wp.cinemaBg} src={art} alt="" loading="lazy" /> : null}
+                  <div className={wp.cinemaScrim} />
+                  <div className={wp.cinemaTop}>
+                    <span className={wp.livePill}>
+                      <span className={`${wp.liveDot} ${wp.liveDotActive}`} aria-hidden="true" />
+                      PLAYING · {sess.system_code.toUpperCase()}
+                    </span>
+                    <span className={wp.whoChip}>
+                      <span>{sess.viewer_count} watching</span>
+                    </span>
+                  </div>
+                  <div className={wp.cinemaBody}>
+                    <h3 className={wp.cinemaTitle}>{sess.game_name}</h3>
+                    <p className={wp.cinemaSub}>
+                      {sess.coop_available
+                        ? `Up to ${sess.max_players || 2}P co-op · Live chat & handoff`
+                        : 'Live stream · Live chat & controller handoff'}
+                    </p>
+                    <div className={wp.cardActions}>
+                      <PlayerLink
+                        href={`/player/games/watch/${encodeURIComponent(sess.id)}`}
+                        className={`${wp.glassBtn} ${wp.glassBtnPrimary}`}
+                        data-nav
+                      >
+                        <PlayIcon />
+                        {coopOpen && sections.games ? 'Watch or Join Co-op' : 'Watch Live'}
+                      </PlayerLink>
+                      {sections.games ? (
+                        <PlayerLink
+                          href={`/player/games/${encodeURIComponent(sess.system_code)}/${sess.game_id}`}
+                          className={wp.glassBtn}
+                          data-nav
+                        >
+                          Details
+                        </PlayerLink>
+                      ) : null}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {/* Section 3: Finish Together (60-Day Shared Watch History) */}
       {together.data?.length ? (

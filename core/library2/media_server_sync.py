@@ -455,6 +455,40 @@ def owned_track_by_file_twin(cursor, file_path: Any, file_size: Any, *,
     return tracks.pop() if len(tracks) == 1 else None
 
 
+def _dead_twin_track(cursor, album_id, title, track_number, disc_number, duration,
+                     file_path) -> Optional[tuple]:
+    """the one track of this album, title and number whose files are all
+    missing, for a file on this disk no record holds.
+
+    the server's id for a song can change with its path (a rename Navidrome
+    made a new id for). the old record was already confirmed missing, so
+    nothing above recognised the song, and the scan adopted the file as a
+    second track beside the dead one: a Dead File finding for a song that is
+    right there (Discord, Dec 17). the track that lost its file takes it
+    back instead (``follow_played_file``, once the mapping is written)."""
+    if not file_path or track_number is None or not os.path.isfile(str(file_path)):
+        return None
+    rows = cursor.execute(
+        "SELECT t.id FROM lib2_tracks t WHERE t.album_id=? AND LOWER(t.title)=LOWER(?)"
+        " AND t.track_number=? AND COALESCE(t.disc_number,1)=COALESCE(?,1)"
+        " AND (? IS NULL OR t.duration IS NULL OR ABS(t.duration-?)<=3000)"
+        " AND EXISTS (SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
+        "             AND f.file_state IN ('missing_suspected','missing_confirmed'))"
+        " AND NOT EXISTS (SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
+        "                 AND COALESCE(f.file_state,'active')='active' AND TRIM(f.path)<>'')"
+        " ORDER BY t.id LIMIT 2",
+        (album_id, title, track_number, disc_number, duration, duration)).fetchall()
+    if len(rows) != 1:
+        return None
+    from core.library2.track_files import path_spellings
+    forms = tuple(path_spellings(str(file_path))) or (str(file_path),)
+    if cursor.execute(
+            f"SELECT 1 FROM lib2_track_files WHERE path IN ({','.join('?' * len(forms))})"
+            " AND COALESCE(file_state,'active')<>'deleted' LIMIT 1", forms).fetchone():
+        return None
+    return (int(rows[0][0]),)
+
+
 def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
                  artist_id: int, title: str, track_number=None, disc_number=None,
                  duration=None, track_artist: Optional[str] = None,
@@ -497,6 +531,9 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
              track_number, track_number, disc_number),
         ).fetchall()
         row = candidates[0] if len(candidates) == 1 else None
+    if row is None and not allow_create:
+        row = _dead_twin_track(cursor, album_id, title, track_number, disc_number,
+                               duration, file_path)
     if row is None:
         if not allow_create:
             return None
@@ -775,8 +812,24 @@ def follow_played_file(cursor, server_source: str, server_id: str, path: Optiona
             " AND COALESCE(file_state,'active')<>'deleted' LIMIT 1", forms).fetchone():
         return False
     from core.library2.paths import resolve_lib2_path
-    if any(resolve_lib2_path(str(row[1])) for row in rows):
+    found = [(row, resolve_lib2_path(str(row[1]))) for row in rows]
+    if any(real and not _same_file(real, path) for _row, real in found):
         return False
+    from core.library2.path_drift import found_by_fallback
+    if any(real and not found_by_fallback(str(row[1]), real) for row, real in found):
+        # the record finds the file by its own album folder and name, through
+        # another mount or root: that is the catalogue's spelling, kept as is
+        return False
+    same = [row for row, real in found if real]
+    if same:
+        # the record finds the played file only by a fallback (a made-up or
+        # renamed path, Discord Dec 17): the record follows it, so the next
+        # lookup is the path itself. same record, so plays, ratings and
+        # playlists stay where they are
+        _repoint_record(cursor, int(same[0][0]), path, size, bitrate)
+        logger.info("%s scan: track %s's record now names the file the server plays, %s (was %s)",
+                    server_source, track_id, path, same[0][1])
+        return True
     cursor.executemany(
         "UPDATE lib2_track_files SET file_state='missing_confirmed', is_primary=0, primary_manual=0,"
         " missing_since=COALESCE(missing_since, CURRENT_TIMESTAMP), updated_at=CURRENT_TIMESTAMP"
@@ -797,6 +850,26 @@ def follow_played_file(cursor, server_source: str, server_id: str, path: Optiona
     logger.info("%s scan: track %s now has the file the server plays, %s (was %s)",
                 server_source, track_id, path, rows[0][1])
     return True
+
+
+def _same_file(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _repoint_record(cursor, file_id: int, path: str, size=None, bitrate=None) -> None:
+    """one record names ``path`` from now on, as a live file"""
+    from core.library2.track_files import set_file_state
+    cursor.execute(
+        "UPDATE lib2_track_files SET path=?, size=COALESCE(?,size), bitrate=COALESCE(?,bitrate),"
+        " missing_since=NULL, missing_scan_count=0, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+        (path, size, bitrate, int(file_id)))
+    set_file_state(cursor, int(file_id), "active")
+    row = cursor.execute("SELECT track_id FROM lib2_track_files WHERE id=?", (int(file_id),)).fetchone()
+    if row and row[0] is not None:
+        elect_primary_file(cursor, int(row[0]))
 
 
 def _upsert_file(cursor, track_id: int, path: str, size, bitrate,

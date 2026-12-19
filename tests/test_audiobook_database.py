@@ -521,11 +521,15 @@ def test_an_explicit_path_wins_over_the_env_override(tmp_path, monkeypatch):
     db.close()
 
 
-def test_without_the_override_the_default_is_unchanged(monkeypatch):
-    from core.audiobook_database import DEFAULT_DB_PATH, resolve_db_path
+def test_without_the_override_it_sits_beside_the_music_database(monkeypatch, tmp_path):
+    """not database/ under the working folder: on a native install that is
+    the app folder, and an update replaced it (core/data_dir.py)"""
+    import os
+    from core.audiobook_database import resolve_db_path
 
     monkeypatch.delenv("AUDIOBOOK_DATABASE_PATH", raising=False)
-    assert resolve_db_path() == DEFAULT_DB_PATH
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "data" / "music_library.db"))
+    assert resolve_db_path() == os.path.join(str(tmp_path / "data"), "audiobooks.db")
 
 
 def _remove_owned(on: bool):

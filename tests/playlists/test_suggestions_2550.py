@@ -53,6 +53,24 @@ def test_suggests_the_artists_and_their_neighbours_never_whats_there(mdb):
     assert pool["source"] == "spotify" and pool["source_id"] == "sp9"
 
 
-def test_an_empty_playlist_has_nothing_to_go_on(mdb):
+def test_an_empty_playlist_with_no_listening_has_nothing_to_go_on(mdb, monkeypatch):
+    monkeypatch.setattr(SG, "_listening_seeds", lambda db, pid: [])
     pl = _playlist(mdb, [])
-    assert SG.suggest(mdb, pl, 1) == {"tracks": [], "based_on": []}
+    assert SG.suggest(mdb, pl, 1) == {"tracks": [], "based_on": [], "from_listening": False}
+
+
+def test_an_empty_playlist_suggests_from_what_you_play(mdb):
+    """#2726: a new playlist's Add songs showed only recent plays"""
+    import core.listening_scope as LS
+
+    with mdb._get_connection() as conn:
+        for _ in range(3):
+            conn.execute("INSERT INTO listening_history (profile_id, title, artist, played_at) "
+                         "VALUES (?, 'Teardrop', 'Massive Attack', datetime('now'))", (LS.listening_owner(mdb, 1),))
+        conn.commit()
+    pl = _playlist(mdb, [])
+    out = SG.suggest(mdb, pl, 1)
+    assert out["from_listening"] is True
+    assert out["based_on"] == ["Massive Attack"]
+    names = {t["track_name"] for t in out["tracks"]}
+    assert {"Teardrop", "La Femme", "Kelly Watch the Stars"} <= names

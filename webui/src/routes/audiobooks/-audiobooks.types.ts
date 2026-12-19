@@ -52,6 +52,8 @@ export interface AudiobookItem {
   rating?: AudiobookRating | null;
   genres: string[];
   language: string;
+  /** The language as one key ("en", "de", "pt-br"); set on search results. */
+  language_key?: string;
   format_type: string;
   is_adult: boolean;
   /** True when this book is already in the audiobook library on disk. Set by
@@ -88,10 +90,29 @@ export interface AudiobookHome {
 /** Search modes. Narrator is the one nothing else can do. */
 export type AudiobookSearchType = 'keywords' | 'title' | 'author' | 'narrator';
 
+/** One language present in a set of search results. */
+export interface AudiobookLanguageFacet {
+  /** iso 639-1, with a region where editions differ ("pt-br"), or a slug. */
+  key: string;
+  /** English name, for when the browser cannot name the key itself. */
+  label: string;
+  count: number;
+}
+
 export interface AudiobookSearchResult {
   results: AudiobookItem[];
   /** Which level of the hierarchy answered, so the UI can stop promising narrators. */
   source: AudiobookSource;
+  /** Languages in everything the server read, most common first. */
+  languages: AudiobookLanguageFacet[];
+  /** False when the answering source reports no language (Apple). */
+  languageApplies: boolean;
+  /** The storefront the search ran on, e.g. "us". */
+  storefront: string;
+  /** Storefronts that sell the chosen language; empty with no language. */
+  languageStorefronts: string[];
+  /** False when a catalogue page the search needed did not answer. */
+  complete: boolean;
 }
 
 /** What the sample player bar is currently holding. */
@@ -180,6 +201,9 @@ export interface AudiobookWishlistEntry {
   last_attempt_at: number;
   last_error: string;
   added_at: number;
+  /** whose wish it is; named in an admin's everyone view (#2640) */
+  profile_id?: number;
+  profile_name?: string;
 }
 
 export interface AudiobookWishlistCounts {

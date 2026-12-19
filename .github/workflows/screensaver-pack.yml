@@ -1,0 +1,157 @@
+# Bakes Soul City's pack for the TV apps (the Roku app, the Shield's native
+# screensaver) and publishes it as a release a source install downloads the
+# first time an app asks (core/screensaver/roku_pack.py). The release is
+# tagged by the pack version, a hash of everything the pack is made from (the
+# renderer, its art, the bake), so the city is only baked again when it
+# changes, and a server only ever downloads the pack built from its own
+# source. Docker images build the same pack in (Dockerfile roku-city-*), in
+# the same images as the bake and pack jobs here, so both packs match.
+#
+# On a feature branch it bakes and uploads the pack as a workflow artifact
+# only; dev and main publish the release. Only the publish job can write.
+name: Soul City pack (TV apps)
+
+on:
+  push:
+    paths:
+      - "webui/src/routes/player/-ui/screensaver/**"
+      - "webui/static/screensaver/**"
+      - "scripts/screensaver_pack/**"
+      - "core/screensaver/**"
+      - ".github/workflows/screensaver-pack.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screensaver-pack-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.repository == 'Nezreka/SoulSync'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      done: ${{ steps.have.outputs.done }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Pack version
+        id: v
+        run: |
+          v=$(python3 -c "import importlib.util as u; s=u.spec_from_file_location('rp','core/screensaver/roku_pack.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.source_fingerprint())")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=roku-city-$v" >> "$GITHUB_OUTPUT"
+          echo "pack version: $v"
+
+      # done = a published (not draft) release that holds both files. a draft
+      # or a release missing a file is finished by the publish job
+      - name: Already published?
+        id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          n=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+                --jq 'if .isDraft then 0 else ([.assets[].name] | map(select(. == "soulsync-roku-city.zip" or . == "soulsync-roku-city.json")) | length) end' 2>/dev/null || echo 0)
+          if [ "$n" = "2" ]; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
+          echo "published with both files: $n of 2"
+
+  bake:
+    needs: version
+    if: needs.version.outputs.done != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # the Dockerfile's roku-city-bake image: its chromium draws the city, so
+    # CI and Docker draw the same one. keep the tag in step with
+    # @playwright/test in webui/package.json (tests/test_playwright_versions_agree.py)
+    container:
+      image: mcr.microsoft.com/playwright:v1.59.1-jammy
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install the renderer's tools
+        working-directory: webui
+        run: npm ci
+
+      - name: Bake the street
+        run: node scripts/screensaver_pack/bake_world.mjs "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_bake"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roku-city-bake
+          path: _bake/raw
+          retention-days: 1
+
+  pack:
+    needs: [version, bake]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # the Dockerfile's roku-city-pack image and pins
+    container:
+      image: python:3.11-slim
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install the packer's tools
+        run: pip install --no-cache-dir Pillow==12.2.0 numpy==2.2.6
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: roku-city-bake
+          path: _bake/raw
+
+      - name: Pack it
+        env:
+          WANT: ${{ needs.version.outputs.version }}
+        run: |
+          python scripts/screensaver_pack/pack.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_bake" "$GITHUB_WORKSPACE/_pack" --release "$GITHUB_WORKSPACE/_release"
+          python -c "import json,sys; v=json.load(open('_release/soulsync-roku-city.json'))['version']; sys.exit(0 if v == '$WANT' else 'pack version ' + v + ' != $WANT')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.version.outputs.tag }}
+          path: _release
+          retention-days: 30
+
+  publish:
+    needs: [version, pack]
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    # one publisher per pack version, whichever branch pushed it
+    concurrency:
+      group: screensaver-pack-publish-${{ needs.version.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.version.outputs.tag }}
+          path: _release
+
+      # safe to repeat, and a rate limit fails the job instead of drafting the
+      # same tag twice (scripts/screensaver_pack/publish_release.sh says how;
+      # tests/test_screensaver_publish_release.py drives it with a fake gh)
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          V: ${{ needs.version.outputs.version }}
+        run: bash scripts/screensaver_pack/publish_release.sh "$TAG" "$V" _release

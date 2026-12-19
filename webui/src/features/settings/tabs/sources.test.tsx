@@ -196,10 +196,12 @@ describe('the order, read back', () => {
     expect(row('torrent').textContent).toContain('Asked after Usenet');
     // the kind switch is a tablist over the order
     const tabs = within(document.getElementById('dlchain-tabs')!).getAllByRole('tab');
+    // music, video, audiobooks, games: audiobooks is open
     expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual([
       'false',
       'false',
       'true',
+      'false',
     ]);
     expect(tabs[0].getAttribute('aria-controls')).toBe('dlchain-panel');
   });

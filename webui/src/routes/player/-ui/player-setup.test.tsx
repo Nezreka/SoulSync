@@ -20,16 +20,38 @@ vi.mock('@/app/api-client', () => ({
   apiClient: {
     get: (url: string) => ({
       json: async () =>
-        url.includes('background-work/settings')
+        url.includes('games/player/catalog')
           ? {
-              success: true,
-              mode: 'smart',
-              thumbs: { location: 'beside', folder: '', fallback_path: '/data', cap_gb: 10 },
-              libraries: [],
+              ready: true,
+              missing: [],
+              profile_id: 1,
+              games: [],
+              systems: [],
+              continue_playing: [],
+              live_sessions: [],
+              readiness: {
+                ready: true,
+                missing: [],
+                library_folder_set: true,
+                bios_folder_set: true,
+                owned_games: 12,
+                systems_count: 3,
+                cores_installed: 4,
+                cores_total: 16,
+                bios_ready_systems: 2,
+                bios_missing_systems: 0,
+              },
             }
-          : url.includes('home/sources')
-            ? state.sources
-            : state.payload,
+          : url.includes('background-work/settings')
+            ? {
+                success: true,
+                mode: 'smart',
+                thumbs: { location: 'beside', folder: '', fallback_path: '/data', cap_gb: 10 },
+                libraries: [],
+              }
+            : url.includes('home/sources')
+              ? state.sources
+              : state.payload,
     }),
     put: (url: string, opts: { json: unknown }) => {
       if (url.includes('home/sources')) {
@@ -83,6 +105,7 @@ async function mount() {
 const next = () => fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
 
 afterEach(() => {
+  delete window.SOULSYNC_SIDES_OFF;
   state.payload = null;
   state.saved = null;
   state.sources = NO_SOURCES;
@@ -123,6 +146,7 @@ describe('player setup', () => {
     fireEvent.change(pick, { target: { value: kids.value } });
     next(); // tv
     next(); // home videos
+    next(); // games
     next(); // extras
     next(); // people
     fireEvent.click(screen.getByLabelText('Kid can see Movies'));
@@ -156,6 +180,7 @@ describe('player setup', () => {
     fireEvent.change(names[0], { target: { value: 'Cam Movies' } });
     next(); // tv
     next(); // home videos
+    next(); // games
     next(); // extras
     next(); // people
     next(); // sidebar
@@ -199,6 +224,7 @@ describe('the setup screen itself', () => {
     next(); // movies
     next(); // tv
     next(); // home videos
+    next(); // games
     next(); // extras
     next(); // people
     fireEvent.click(screen.getByLabelText('Kid can see TV Shows'));
@@ -383,6 +409,7 @@ describe('home videos in setup', () => {
     // the folder goes to its own library
     const pick = screen.getByLabelText('Library for /media/family') as HTMLSelectElement;
     fireEvent.change(pick, { target: { value: '+' } });
+    next(); // games
     next(); // extras
     next(); // people
     expect(screen.getByLabelText('Kid can see Our family')).toBeTruthy();
@@ -497,5 +524,74 @@ describe('the folder hint knows the step it is on', () => {
     expect(screen.getByText(/looks like home/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Set up in Home videos' }));
     expect(await screen.findByText(/Your home videos/)).toBeInTheDocument();
+  });
+
+  it('includes a Games step showing readiness and toggling Games in the sidebar', async () => {
+    state.payload = admin(false);
+    await mount();
+    await waitFor(() => expect(screen.getByText('Let’s set up your player')).toBeTruthy());
+    next(); // movies
+    next(); // tv
+    next(); // home videos
+    next(); // games
+    expect(await screen.findByText('Your games library')).toBeInTheDocument();
+    expect(await screen.findByText('4/16')).toBeInTheDocument();
+    const preview = screen.getByRole('complementary', { name: 'Live preview' });
+    const hasGames = () =>
+      [...preview.querySelectorAll('div')].some((d) => d.textContent === 'Games');
+    expect(hasGames()).toBe(true);
+    fireEvent.click(screen.getByLabelText('Show Games in the player sidebar'));
+    expect(hasGames()).toBe(false);
+  });
+});
+
+describe('#2783 a side off for the whole server skips its steps', () => {
+  const rail = () =>
+    [...screen.getByRole('navigation', { name: 'Setup steps' }).querySelectorAll('button')].map(
+      (b) => b.textContent?.replace(/^[0-9✓]+/, ''),
+    );
+
+  it('all sides on: every step, as before', async () => {
+    const { shownSteps } = await import('./player-setup');
+    expect(shownSteps([])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('video and games off: no movies, tv, home videos or games steps', async () => {
+    window.SOULSYNC_SIDES_OFF = ['video', 'games'];
+    state.payload = admin(false);
+    await mount();
+    await waitFor(() => expect(screen.getByText('Let’s set up your player')).toBeTruthy());
+    expect(rail()).toEqual(['Welcome', 'Extras', 'Who sees what', 'Sidebar', 'Done']);
+    expect(screen.getByText('Step 1 of 5')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Next/ }).textContent).toBe('Next: Extras');
+    next();
+    expect(screen.getByText('Step 2 of 5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('Step 1 of 5')).toBeTruthy();
+  });
+
+  it('only games off: the video steps stay, games goes', async () => {
+    window.SOULSYNC_SIDES_OFF = ['games'];
+    state.payload = admin(false);
+    await mount();
+    await waitFor(() => expect(screen.getByText('Let’s set up your player')).toBeTruthy());
+    expect(rail()).toEqual([
+      'Welcome',
+      'Movies',
+      'TV',
+      'Home videos',
+      'Extras',
+      'Who sees what',
+      'Sidebar',
+      'Done',
+    ]);
+  });
+
+  it('a step asked for that is skipped lands on the next one that shows', async () => {
+    const { landStep, shownSteps } = await import('./player-setup');
+    const shown = shownSteps(['video']);
+    expect(landStep(shown, 1)).toBe(4);
+    expect(landStep(shown, 0)).toBe(0);
+    expect(landStep(shownSteps(['video', 'games']), 2)).toBe(5);
   });
 });

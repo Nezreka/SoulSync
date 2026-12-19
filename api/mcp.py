@@ -108,21 +108,35 @@ class ToolError(Exception):
 TOOLS = API_TOOLS + custom_tools(_find_album, _request_album)
 
 
+def _side_tools_off():
+    """the tools of a side that's off for the server (#2783): its routes only
+    answer "turned off", so the ai isn't offered them"""
+    from core import sides
+    off = tuple(sides.off_sides())
+
+    def gone(tool):
+        return any(tool.path == "/" + s or tool.path.startswith("/" + s + "/") for s in off)
+    return gone
+
+
 def visible_tools(scope):
     from api.auth import SCOPE_ADMIN, read_key_may_access
 
+    gone = _side_tools_off()
     if scope == SCOPE_ADMIN:
-        return list(TOOLS)
-    return [t for t in TOOLS
-            if (t.read_ok if t.handler else read_key_may_access(t.method, t.sample_path()))]
+        return [t for t in TOOLS if not gone(t)]
+    return [t for t in TOOLS if not gone(t)
+            and (t.read_ok if t.handler else read_key_may_access(t.method, t.sample_path()))]
 
 
 def _call_api(tool, args, raw_key):
     method, path, query, body = build_request(tool, args)
-    resp = current_app.test_client().open(
+    from core.request_watchdog import in_process_client
+    resp = in_process_client(current_app).open(
         path, method=method, query_string=query, json=body,
         headers={"Authorization": f"Bearer {raw_key}"},
-        environ_base={"REMOTE_ADDR": request.remote_addr or "127.0.0.1"})
+        environ_base={"REMOTE_ADDR": request.remote_addr or "127.0.0.1"}, buffered=True)
+    resp.close()
     data = resp.get_json(silent=True)
     if not isinstance(data, dict):
         return protocol.tool_result(f"soulsync answered {resp.status_code} with no json", is_error=True)

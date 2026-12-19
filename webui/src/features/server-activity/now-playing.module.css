@@ -291,7 +291,8 @@
   background: var(--elev-a50);
 }
 
-.state[data-state='buffering'] i {
+.state[data-state='buffering'] i,
+.state[data-state='waiting'] i {
   background: var(--gold);
   animation: breathe 1.2s var(--ease-standard) infinite;
 }
@@ -346,9 +347,45 @@
   font-weight: 600;
 }
 
-.whoBit {
-  display: inline-flex;
-  gap: 7px;
+/* the name keeps its room; where they are gives way, with an ellipsis */
+.whoName {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.whoWhere {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.whoWhere .sep {
+  margin-right: 7px;
+}
+
+/* the screen it plays on, on its own line: it was the part cut mid-word */
+.device {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--fg-a45);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.serverMark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-xs);
+  object-fit: contain;
+}
+
+.deviceName {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -774,7 +811,8 @@
   .view,
   .card,
   .sheet,
-  .state[data-state='buffering'] i {
+  .state[data-state='buffering'] i,
+  .state[data-state='waiting'] i {
     animation: none;
   }
 

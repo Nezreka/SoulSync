@@ -343,6 +343,19 @@ class DirectoryPoller:
                 walked.setdefault(folder, value)
         else:
             changed.extend((folder, "gone") for folder in gone)
+        # a folder that came or went changed its parent's listing, whatever the
+        # parent's mtime says: a share keeps mtimes in coarse ticks, and a new
+        # artist folder made in the same tick as the root's last change left
+        # the root looking untouched
+        listed = {folder for folder, _what in changed}
+        for folder, what in list(changed):
+            if what not in ("new", "gone"):
+                continue
+            parent = norm(os.path.dirname(folder))
+            if parent != folder and parent in walked and parent not in listed \
+                    and old.get(parent) is not None:
+                changed.append((parent, "changed"))
+                listed.add(parent)
         self.state = walked
         return changed
 

@@ -52,7 +52,8 @@ _GRADIENTS = [
 def posters_root() -> Path:
     """The generated-poster directory beside the video DB (same persisted
     volume the overlay asset store uses)."""
-    db = os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
+    from core.data_dir import video_db_path
+    db = video_db_path()
     return Path(db).resolve().parent / "video_poster_assets" / "collections"
 
 
@@ -70,8 +71,11 @@ def read_poster(definition_id, root: Optional[Path] = None) -> Optional[bytes]:
 
 def is_generated_ref(poster_url) -> bool:
     """True when a definition's poster_url points at our own serve route (the
-    sync engine then pushes file bytes instead of the unreachable relative URL)."""
-    return bool(poster_url) and str(poster_url).startswith(_ROUTE_PREFIX)
+    sync engine then pushes file bytes instead of the unreachable relative URL).
+    The same route serves a cached SERVER poster with ?art=server: that one is
+    the server's own art, never ours (server_art.py)."""
+    s = str(poster_url or "")
+    return s.startswith(_ROUTE_PREFIX) and "art=server" not in s
 
 
 def poster_route(definition_id, data: bytes) -> str:
@@ -512,14 +516,26 @@ def artwork_status() -> dict:
 
 
 def regenerate_candidates(db) -> list:
-    """Definitions whose art WE own: a generated poster ref or no poster at
-    all. A hand-set external URL is the user's choice — never clobbered.
+    """Definitions whose art WE own: the art source says Generated, or a
+    follow/auto collection whose server was checked and had no poster to show
+    (the collage is its fallback). A hand-set URL (custom) is the user's choice
+    and an adopted collection's server poster is the server's: neither is ever
+    clobbered (#2790: this used to collage every poster-less adopted one).
     Returns light rows (id + name for progress display)."""
+    from core.video.collections.server_art import effective_source, get_default
+    default = get_default(db)
     out = []
-    for c in db.list_collection_definitions() or []:
-        pu = c.get("poster_url")
-        if not pu or is_generated_ref(pu):
-            out.append({"id": c["id"], "name": c.get("name")})
+    for c in db.list_collection_definitions(with_definition=True) or []:
+        src = effective_source(c, default)
+        if src == "generated":
+            pass
+        elif src == "custom" or not c.get("server_art_at"):
+            continue
+        elif src == "auto" and c.get("server_art_url") and not c.get("server_art_composite"):
+            continue
+        elif src == "follow" and c.get("server_art_url"):
+            continue
+        out.append({"id": c["id"], "name": c.get("name")})
     return out
 
 

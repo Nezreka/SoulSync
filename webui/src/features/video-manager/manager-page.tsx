@@ -37,6 +37,7 @@ import { BulkBar } from './manager-bulk';
 import { HistoryDialog, UndoStrip, ViewsMenu } from './manager-extras';
 import { ActiveFilters, FilterPanel } from './manager-filters';
 import { ChannelsGrid, LegacyPosters } from './manager-legacy';
+import { ScanDialog } from './manager-scan';
 import {
   FilesTable,
   PosterBadgeMenu,
@@ -161,6 +162,7 @@ export function ManagerPage() {
   const [reloadKey, setReloadKey] = useState(0);
   /** the last run that moved files, offered back as Undo */
   const [undoable, setUndoable] = useState<Undoable | null>(null);
+  const [scanAsk, setScanAsk] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [posterSize, setPosterSize] = useCardSize('vmgr:posterSize', POSTER_SIZES);
   const [posterBadge, setPosterBadge] = useState<PosterBadge>(rememberedPosterBadge);
@@ -169,6 +171,8 @@ export function ManagerPage() {
     rememberPosterBadge(next);
   };
   const side: Side = tab === 'shows' ? 'shows' : 'movies';
+  const libraryName =
+    facets?.libraries.find((l) => String(l.id) === filters.video_library)?.name ?? '';
   const requestRef = useRef(0);
 
   /** nothing from the list being left stays on screen while the next one
@@ -198,6 +202,26 @@ export function ManagerPage() {
     setSelected(new Set());
     setSort(rememberedSort(next === 'shows' ? 'shows' : 'movies', view));
     setFacets(null);
+    clearRows();
+  };
+  // #2655: each library is a view of its own. switching saves where this
+  // one was (filters, sort, layout) and opens the other as it was left
+  const libKey = (lib: string) => `vmgr:lib:${side}:${lib || 'all'}`;
+  const changeLibrary = (lib: string) => {
+    if (lib === filters.video_library) return;
+    remember(libKey(filters.video_library), { filters, sort, view });
+    const saved = remembered<{ filters?: Filters; sort?: Sort; view?: ViewMode } | null>(
+      libKey(lib),
+      null,
+    );
+    setFilters({ ...EMPTY_FILTERS, ...(saved?.filters ?? {}), video_library: lib });
+    if (saved?.sort) setSort(saved.sort);
+    if (saved?.view && saved.view !== view) {
+      setViewState(saved.view);
+      remember('vmgr:view', saved.view);
+    }
+    setPage(1);
+    setSelected(new Set());
     clearRows();
   };
   const changeFilters = useCallback((next: Filters) => {
@@ -460,12 +484,8 @@ export function ManagerPage() {
               type="button"
               className="pgf-btn"
               disabled={scan.running}
-              title="Read the media server again"
-              onClick={() =>
-                document.dispatchEvent(
-                  new CustomEvent('soulsync:video-scan-start', { detail: { mode: 'full' } }),
-                )
-              }
+              title="Read the media server again: every library or one"
+              onClick={() => setScanAsk(true)}
             >
               <svg
                 viewBox="0 0 24 24"
@@ -485,6 +505,14 @@ export function ManagerPage() {
           </>
         }
       />
+
+      {scanAsk ? (
+        <ScanDialog
+          kind={side === 'shows' ? 'show' : 'movie'}
+          prefer={libraryName || undefined}
+          onClose={() => setScanAsk(false)}
+        />
+      ) : null}
 
       <PageBar
         end={
@@ -529,6 +557,30 @@ export function ManagerPage() {
           ]}
         />
       </PageBar>
+
+      {tab !== 'channels' && !restricted && (facets?.libraries.length ?? 0) > 1 ? (
+        <div className={s.libraryRow}>
+          <PagePills<string>
+            ariaLabel="Which library"
+            value={filters.video_library}
+            onChange={changeLibrary}
+            pills={[
+              { id: '', label: side === 'shows' ? 'All shows' : 'All movies' },
+              ...(facets?.libraries ?? []).map((l) => ({
+                id: String(l.id),
+                label: l.name,
+                count: l.count ?? null,
+              })),
+            ]}
+          />
+          {libraryName && !loading ? (
+            <span className={s.libraryFacts}>
+              {libraryName}: {plural(totals.count, noun(side, 1), noun(side, 2))}
+              {totals.size ? ` · ${formatSize(totals.size)}` : ''}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {tab === 'channels' ? (
         <ChannelsGrid />
@@ -725,6 +777,8 @@ export function ManagerPage() {
               view={view}
               ids={[...selected]}
               facets={facets}
+              videoLibrary={filters.video_library}
+              libraryName={libraryName}
               onClear={() => setSelected(new Set())}
               onDone={(done) => {
                 setSelected(new Set());

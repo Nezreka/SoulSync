@@ -229,8 +229,22 @@ Findings opens with one health score and sorts every kind of finding by what fix
 | Section | What's in it |
 |---------|--------------|
 | **Safe to fix** | Fixes that only write tags and data. **Fix all safe** runs them in the background. |
-| **Needs your call** | Fixes that move, delete or replace files, or start downloads. Each asks first. |
+| **Needs your call** | Fixes that move, delete or replace files, start downloads, or decide something only you should (merging artists, picking an edition). Each asks first. |
 | **Review only** | Things worth a look that have no automatic fix. |
+
+**Fix automatically.** Open a kind of finding and its row has a **Fix automatically** switch. It decides what **Fix all safe** and the **Run Maintenance Job** automation's *apply fixes when the scan ends* take:
+
+| Kind of fix | Fix automatically |
+|-------------|-------------------|
+| Writes library data or tags (cover art, lyrics, ReplayGain, genres, IDs, re-tag) | On, you can switch it off |
+| Moves or rewrites files (Path Mismatch, Track Number Mismatch, Unknown Artist, Shows 0:00, Missing Lossy Copy) | Off, you can switch it on. A lossy copy made this way never deletes the original, even with delete original on |
+| Starts downloads (Incomplete Albums, missing releases, quality upgrades) | Off, you can switch it on. Turn on Quality Below Cutoff and Quality Upgrade Review to upgrade everything below cutoff after each scan |
+| Your call (artist merges, editions, file tags against the library, compilation songs) | Always waits for you |
+| Removes files | Always waits for you |
+
+Path Mismatch checks each file against your settings right before it moves, and never moves a file from one library folder into another unless you allow it for that run. Every move is recorded: Tools > Path Mismatch Moves shows each run with Undo, and Find Past Moves finds files an older run moved out of a library folder so you can move them back.
+
+A row says **fixes itself** when you switched on a download or file type, and **waits for you** when you switched off a safe one. With any download or file type switched on, the button reads **Fix all chosen** and its question names them. A Combined Artists split that fixes itself updates the tags but never queues Reorganize. Some jobs also act on their own when their dry run is off (Library Reorganize, Track Number Repair and others); that is the job's own setting.
 
 The section holding the worst finding comes first. Each row is one kind of finding, with its own fix-all (and dismiss-all when you point at the row) and a few covers from the albums it is about. Click a row to open that kind alone; **All findings** takes you back.
 
@@ -240,6 +254,7 @@ The view switch offers two more ways in: **Albums** is a lens on the findings th
 
 - **Dismiss** means "don't raise this again". Every dismiss shows an **Undo** for a few seconds, and dismissed findings can be reopened from the Dismissed view.
 - **A tag finding shows both sides.** Open a Library Re-tag row and each tag is listed with the value in the file now beside the value Apply Tags would write. Nothing outside that list is touched.
+- **When the file is the one that's right.** An open Library Re-tag row also has **Use file tags instead**: the Library takes that file's title, track and disc number, album, year and genre, as your own edits, and the file is not changed. Artist names are left alone; when the artist is the only difference, dismiss the finding and the file is left as it is.
 - **Blank tags fill themselves.** With **Fill empty tags automatically** on (the default while post-processing writes tags), SoulSync fills a tag finding's blanks on its own within a few minutes and closes it. What it filled is on the **Filled Tags** card, with **Undo**. Findings for files it leaves alone (hand-tagged, locked, read-only, still downloading) stay here.
 - **Fix All on tag findings only fills.** It writes the tags that are blank in a file and never replaces a tag the file already has. A finding where the file and the library disagree stays open: open it, read both values, then **Apply Tags** or **Dismiss**. If a finding had both, the blanks are filled, the rest waits, and the row shows what was filled with **Undo the fill**. The prompt has a second answer, **Also replace tags that differ**, which asks again before it runs.
 - **A different genre or year is not a fault.** The file is as often right as the catalogue (a remaster's year, "Electro" against "Electronic"), so those two are shown on the finding as "differs from the library. Left as it is" and are not filed on their own. To have them filed, turn on **Flag genre differences** or **Flag year differences** in the Library Re-tag job's settings. A blank genre or year is always filed.
@@ -255,18 +270,19 @@ The background repair worker runs automated jobs on configurable schedules, incl
 | Job | What it does |
 |-----|--------------|
 | Track Number Repair | Fixes missing/incorrect track numbers against official tracklists |
-| Orphan File Detector | Finds audio files in your music library folder not tracked in the database |
-| Dead File Cleaner | Finds library entries whose file no longer exists. Each one has **Re-download** and **Remove**: Remove takes the track out of your library and downloads nothing, for files you moved away on purpose (select several and use Fix Selected to remove them together). When most of the library is missing at once it stops and marks nothing, because that is usually a disconnected drive; the log then shows one path it can't reach and where those paths point (a folder that is there means deleted files, an old folder outside your library points at Tools > Update File Locations). A smaller group of missing files is marked even when they sit together (one artist, one import), as long as their library folder is there. If you deleted the files yourself, answer the **Unreachable Library** finding with **They are gone** and each file is listed under Dead Files |
+| Orphan File Detector | Finds audio files in your music library folder not tracked in the database. Each can be moved to staging to be imported, deleted, or (for a file in a music library folder) **added where it is**: the file's own tags (Picard's too) say what it is, and nothing is matched, moved or written |
+| Dead File Cleaner | Finds library entries whose file no longer exists. Each finding says where SoulSync looked for the file, and when the same song is on disk under another name or another record (renamed outside SoulSync, or a media server's new id made a second record of it), where it is. Each one has **Use the file that's there**, **Re-download** and **Remove**. Use the file that's there points the record at the file a fallback finds, or makes the two records one song on the file that's there: plays, ratings, playlists, likes and ids stay with it, and nothing on disk is touched. A song with no other copy is left as it is, so it is safe as a Fix all. The scan does this by itself when the answer is clear (the same album, track number and title, colons, dashes and spaces aside). Remove takes the track out of your library and downloads nothing, for files you moved away on purpose (select several and use Fix Selected to remove them together). When most of the library is missing at once it stops and marks nothing, because that is usually a disconnected drive; the log then shows one path it can't reach and where those paths point (a folder that is there means deleted files, an old folder outside your library points at Tools > Update File Locations). A smaller group of missing files is marked even when they sit together (one artist, one import), as long as their library folder is there. If you deleted the files yourself, answer the **Unreachable Library** finding with **They are gone** and each file is listed under Dead Files |
 | AcoustID Scanner | Batch audio fingerprint verification across your library. Needs an AcoustID key. With **Enable Download Verification** off in Settings, new downloads are not checked and the scheduled scan is skipped, but **Run Now** still scans, so you can check your library when you choose |
 | Cover Art Filler | Checks the three places an album's cover lives: saved in the library, inside the audio files (when embedding art is on) and as cover.jpg in the album folder (when cover.jpg downloads are on). A cover file counts by any of its usual names in any case (cover, folder, front, album, albumart as jpg, jpeg, png or webp), and a Disc 1 / CD2 folder counts the one in the release folder above it. A saved library cover that no longer loads counts as missing. Each finding shows all three plus the cover a source found and which source, an empty box where there is none. Every box with a picture can be picked: the best one there is starts picked (the library's, then the folder's, then the one inside the files, then the found one), and the finding lists what **Apply Art** writes in each place with that pick. Apply Art puts the picked cover where one is missing; a cover you have is kept, except that picking the found cover over the library's replaces the library one. A finding for an album that has every cover closes on the next scan. **Change cover** on a finding opens the album page's picker to choose any cover instead. An artist photo is only suggested for an artist with none, and only applied with **Use for artist** |
-| Metadata Gap Filler | Completes missing fields (genre, year, …) from connected services |
+| Metadata Gap Filler | Looks up missing ISRCs and MusicBrainz recording IDs (from the IDs a track already has, then MusicBrainz by title and artist) and saves them in the library. Files are not changed; a file only gets them when you apply its Library Re-tag finding or Fill empty tags writes a blank |
 | Fake Lossless Detector | Flags suspected lossy transcodes for review; findings have no automatic repair or re-download action |
 | Library Reorganize | Restructures folders to match your path templates |
 | MBID Mismatch Detector | Verifies MusicBrainz IDs are still accurate |
-| Album Tag Consistency | Standardizes tags across all tracks in an album, and reports a compilation split into one album per track artist |
+| Album Tag Consistency | Standardizes tags across all tracks in an album, reports a compilation split into one album per track artist, and fills a MusicBrainz release id some tracks of an album are missing from the tracks that have it |
 | Artist Merge Review | Shows every artist merge SoulSync made by itself, with the reason and how many albums moved: approve one to undo it. Asks about pairs that share one catalogue id and nothing else (approve to merge, dismiss to keep two). Finds artists merged by mistake, where albums under one artist are filed and tagged under another name, and splits them. An undone merge or a split is never merged again; nothing on disk is changed |
+| Provider ID Check | Compares every artist's provider ids with the provider's own name for them and files a finding when an artist holds an id the provider gives another artist's name (one wrong id renames every later download credited to it). Approve to take the id off, the same as Unmatch; it goes to the library artist of that name when there is one. Dismiss when the id is right. A Deezer id with no stored name is looked up, a few a run; nothing on disk is changed |
 | Compilation Songs to Original Albums | For players that filter by an album's year: finds where each song on an artist's greatest hits or best-of first came out (the studio album when the same recording is on one, otherwise the single) and, once approved, retags it and files it under that album. Off by default; it breaks compilations up, needs a MusicBrainz release id on the compilation, and leaves various-artists compilations alone |
-| Use File Tags | For tags you fixed outside SoulSync: finds every album whose files say something the Library does not (titles, track numbers, year, genre, which album a track is on) and, once approved, makes the Library follow the files. Off by default; nothing on disk is changed |
+| Use File Tags | Takes your files' tags into SoulSync. For tags you fixed outside SoulSync: finds every album whose files say something the Library does not (titles, track numbers, year, genre, which album a track is on) and, once approved, makes the Library follow the files. Off by default; nothing on disk is changed. It goes the opposite way to Library Re-tag, so only one of the two can fix itself: switching one on to fix automatically switches the other off, and applying one settles the other's open findings for the same files (the next run files them again if they still differ) |
 | Cache Maintenance | Cleans expired metadata cache entries, prunes old cache and log rows, merges the search indexes and folds the write-ahead log back in |
 | Corrupt File Detector | Decode-tests every library FLAC (\`flac -t\`, falling back to ffmpeg) and flags physically damaged files — the only cure is a fresh download |
 | Comma Artist Splitter | Finds dummy artists that are really several artists joined by separators ("Camellia, Toby Fox") and splits their tags — verifies against metadata APIs first so real separator-named acts like "Tyler, The Creator" are never split. A name the library or a provider knows as one artist ("K/DA") stays whole inside a longer credit. A wrong split is fixed on the finding: Edit split or One artist, and the name goes on the job's Keep Whole Names list so no scan or import splits it again |
@@ -275,7 +291,7 @@ The background repair worker runs automated jobs on configurable schedules, incl
 | Expired Download Cleaner | Proposes deleting watchlist/playlist-sourced downloads past their per-origin retention window; always keeps actively-mirrored playlists, watched artists, and tracks you've played more than once (optional auto-delete). Also cleans up after **Rotating** playlists: a song the playlist downloaded goes once it has left the playlist, with no retention window |
 | Genre Tag Cleanup | Re-applies the strict genre whitelist to genres stored before it was enabled — one finding per artist/album with off-whitelist genres. Each finding says what rolled up to a parent (Pop Punk → Punk Rock), what was dropped and what was over **Max genres**; approve it, then run **Write Tags** to rewrite the files |
 | Genre Enrichment | Adds conservatively translated genres from stored metadata and caches |
-| Library Re-tag | Rewrites tags + cover art from a fresh metadata-source pull, in place (no moves, renames, or re-matching) — dry-run findings show old → new for every track. An import fills the tags it left blank from what the library knows (genre, disc total) before it checks the file, so a fresh import doesn't file blanks as findings. Blanks the library learns about later are filled the same way while **Fill empty tags automatically** allows it (see Filled Tags), and only what differs is filed. Two spellings of one artist ("The" and case aside) are one credit |
+| Library Re-tag | Writes SoulSync's info into your files (the opposite of Use File Tags; only one of the two can fix itself). Rewrites tags + cover art from a fresh metadata-source pull, in place (no moves, renames, or re-matching) — dry-run findings show old → new for every track. An import fills the tags it left blank from what the library knows (genre, disc total) before it checks the file, so a fresh import doesn't file blanks as findings. Blanks the library learns about later are filled the same way while **Fill empty tags automatically** allows it (see Filled Tags), and only what differs is filed. Two spellings of one artist ("The" and case aside) are one credit |
 | Live/Commentary Cleaner | Finds live performances, commentary, interviews, and spoken-word content in the library |
 | Lossy Converter | Finds lossless files with no lossy copy alongside and converts them with ffmpeg using your configured codec/bitrate |
 | Lyrics Filler | Finds tracks with no \`.lrc\` sidecar, checks LRClib so instrumentals are never flagged, then fetches synced lyrics — writes the \`.lrc\` and embeds them |
@@ -325,13 +341,15 @@ Stats and bands update in real time over WebSocket — no page refresh needed. F
             body: `
 ## The bell
 
-The bell sits bottom right on every page. The red count is notes you have not seen; the small count under it is downloads in flight; a ring turns round it while a long job runs.
+The bell sits bottom right on every page. The red count is notes you have not seen; the small count under it is downloads in flight; a ring turns round it while a long job runs, and pointing at it says how many are running.
 
 ## The panel
 
 - **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels. The **storage checks** really write, flush, read back, rename and delete a small hidden file in each music folder, and time it, so a network share that accepts writes but can't rename, or a slow or sleeping mount, shows up. They also say whether finished downloads move into the library instantly (one drive) or get copied (two drives: slower, and room for both while it runs).
 - **Filters** — **All**, **Problems**, **Warnings**, **Done** and **Info**, each with how many it holds. A kind with nothing in it is not offered.
-- **Running now** — a row for every long job (scans, automations, sync, imports, overlays) with its progress and a link to its page. Three show; the rest fold under "and N more running".
+- **Running now** — a row for every long job (scans, automations, sync, imports, overlays, games indexing and catalog syncs, the backup download) with its progress and a link to its page. Three show; the rest fold under "and N more running". **See all** opens Activity.
+- **Needs you** — a job that is paused, or was stopped by a restart, with how long it ran. It waits for you to resume or cancel it in Activity; the bell does not ring for it.
+- **Activity** — the list button in the header opens Activity (below). Its label says how many jobs are running.
 - **New** — notes that arrived since you last closed the panel, marked with a dot. They stay new until you close it, then move under **Earlier today**, **Yesterday** or **Older**.
 - **A note** — a file path is cut to the file's name in the sentence, with the whole path on its own line and **Copy path**. Three or more notes in a row that say the same thing about different things fold into one with "and N more like this". Point at a note to dismiss it.
 - **Footer** — downloads in flight (click for the download manager), uptime and memory.
@@ -343,6 +361,18 @@ The bell sits bottom right on every page. The red count is notes you have not se
 The panel is everyone's, but what the server is doing is the admin's. A member's panel holds their own notes, their own downloads, their own automations and their listening imports. Health, the footer (downloads across the server, uptime, memory), library scans, repair jobs, the wishlist run and the video jobs are not there, and the server refuses those feeds to a member too.
 
 The dashboards follow the same line. A member's hero shows the size of their own library, and under it a **Browse library** button when they may open the Library page (and **Repair** when an admin gave them Tools). The media server's name and state, when it was last scanned, the database's size, the disk the video library takes, the scans, **Review downloads**, **Poster manager** and the alerts band (a server down, a Spotify ban) are the admin's. So is the **Spotify Rate Limited** window and the toasts around it: a member's searches fall back on their own, there is nothing for them to do about it.
+
+## Activity
+
+One place for every long job SoulSync runs, whichever page started it: indexing a games collection, syncing game catalogs, automations, library maintenance, downloads, library scans, the library upgrade, the video jobs (collection sync, artwork, cleanup, bulk edits, poster overlays) and the backup download. Open it from the bell: the list button in the header, or **See all** under Running now.
+
+- **Running** — each job with what it is (its type), its collection or library, its state (running, queued, stopping), what it is doing now, when it started, how long it has run and how far along it is when it can say. **Open** goes to its page. Paused jobs and jobs stopped by a restart sit under **Needs you**, with how long they ran.
+- **Recent** — what finished, failed or was cancelled in the last 7 days, with its summary (what it found, what went wrong). An automation shows its last run. Pick a kind of job to see only those. The server's own scheduled automations (like Clean Completed Downloads, every few minutes) are left out until an admin turns on **Show system**.
+- **Pause, Resume, Cancel** — only on a job that can take them right now (a games index pauses at the next file and resumes from where it stopped; library maintenance, overlays and the backup download cancel), and only for whoever may change it. Cancel asks first.
+
+Leaving a page, refreshing or opening another tab never loses a job or starts it again: Activity reads each job from the part of SoulSync that runs it. A refresh with Activity open opens it again. A games index cut off by a restart waits there, stopped by a restart, until you resume or cancel it.
+
+A member sees their own jobs (their automations, their downloads); the server's jobs and their controls are the admin's.
 
 ## Toasts
 
@@ -720,6 +750,24 @@ A record moves only when its file is not where it says, the file is found in exa
 
 > [!NOTE]
 > A library scan (Refresh & Scan, Full Refresh, Deep Scan) does the same on its own, with one more rule: the old folder has to be gone or empty. If it still has files in it, the scan leaves the records for you to check here. Those runs show up on the card too and can be undone the same way.
+`
+        },
+        {
+            id: 'dash-tool-removed-folders',
+            title: 'Removed Library Folders',
+            lede: 'Took a music folder out on purpose? Mark the songs that were only there as missing.',
+            body: `
+When a music folder goes away, SoulSync can't tell a folder you removed from a drive that's unplugged, so it keeps every song under it as owned and never marks them missing by itself. The **Removed Library Folders** card (Tools → Database & Scanning, admins only) is how you tell it the folder is gone on purpose.
+
+Removing a folder from **Additional music libraries** in Settings → Library asks the same thing right away: **Keep as is** changes nothing, **Check folder** saves Settings and runs the check below. The card is for folders removed before that, or when you said keep and changed your mind.
+
+::: steps
+1. Click **Find Removed Folders**. It lists folders your library's records still point into that aren't in Settings any more and aren't on disk, with how many files and songs are under each.
+2. Click **Check** on one. It counts the files that are still there (left alone), the ones that can't be found, the songs that have a copy in your other libraries, and the wanted songs that would be looked for again.
+3. Confirm with **Mark N files missing**. Each file is checked again first: a file that's there stays, one that moved into another library folder is followed, a song with one clear copy elsewhere is joined to that copy (plays, ratings and playlists stay), and only the rest is marked missing. Wanted songs with no copy go back on the Wishlist the normal way.
+:::
+
+Nothing on disk is touched, and playlists, history and monitoring stay as they are. A folder still in Settings is never checked, and nothing under another library folder is ever counted, so a share that's only unplugged stays safe. If **Download again when deleted outside SoulSync** is off, the songs marked missing stop being wanted instead, and the check says how many.
 `
         },
         {

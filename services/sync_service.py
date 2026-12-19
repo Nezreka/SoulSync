@@ -59,6 +59,50 @@ def _artist_name(artist) -> str:
     return str(artist) if artist is not None else ''
 
 
+def _prefer_better_copies(tracks: list, server_type: str, media_client) -> list:
+    """the same recording on another release in better quality, when it is
+    already on the server, goes on the playlist in its place (#2679). a
+    track with no such copy, or one the server can't hand back, stays"""
+    try:
+        from core.library2.best_copy import enabled, twin_server_id
+        from database.music_database import get_database
+        db = get_database()
+        if not enabled(db):
+            return tracks
+    except Exception:  # noqa: BLE001 - the playlist goes as it was matched
+        return tracks
+    out = []
+    for track in tracks:
+        swap = None
+        try:
+            twin = twin_server_id(db, server_type, getattr(track, 'ratingKey', None))
+            if twin:
+                if _db_backed(server_type):
+                    swap = _ServerTrackRef(twin, track)
+                else:
+                    found = media_client.server.fetchItem(int(twin))
+                    swap = found if (found and hasattr(found, 'ratingKey')) else None
+        except Exception as e:  # noqa: BLE001
+            logger.debug("better copy for %s skipped: %s", getattr(track, 'ratingKey', None), e)
+        if swap is not None:
+            logger.info("Playlist uses a better copy of '%s' (%s instead of %s)",
+                        getattr(track, 'title', ''), getattr(swap, 'ratingKey', ''),
+                        getattr(track, 'ratingKey', ''))
+        out.append(swap if swap is not None else track)
+    return out
+
+
+class _ServerTrackRef:
+    """a db-backed server's playlist entry: its own id, the song's names"""
+
+    def __init__(self, server_id, like):
+        self.ratingKey = server_id
+        self.id = server_id
+        self.title = getattr(like, 'title', '')
+        self.artist = getattr(like, 'artist', '')
+        self.album = getattr(like, 'album', '')
+
+
 def _plex_track_file(plex_track) -> str:
     """Best-effort file path of a live Plex track object (media[0].parts[0].file)."""
     try:
@@ -895,6 +939,7 @@ class PlaylistSyncService:
                 # Deduplicate by ratingKey — media servers silently drop duplicates,
                 # and pushing dupes made every sync re-add the same track (#905). The
                 # dispatch below sends THIS deduped list, never the raw `valid_tracks`.
+                valid_tracks = _prefer_better_copies(valid_tracks, server_type, media_client)
                 plex_tracks = _dedupe_by_rating_key(valid_tracks)
                 _kept, folds = _fold_matches_by_rating_key(
                     [r for r in matched_tracks if r.plex_track is not None and hasattr(r.plex_track, 'ratingKey')])
@@ -1386,6 +1431,47 @@ class PlaylistSyncService:
             return []  # Clear so the wishlist loop below doesn't run
         return unmatched_tracks
 
+    def _big_wishlist_add_held(self, playlist, unmatched_tracks, db) -> bool:
+        """an automatic sync that would put more than wishlist.auto_sync_add_limit
+        (200) NEW songs on the wishlist stops and asks: a Favorite Tracks of
+        5000 went to someone's wishlist overnight. songs already on it don't
+        count, so a big playlist that's been wishlisted before keeps syncing.
+        a sync you start yourself is never held. 0 turns it off"""
+        from core.settings import config_manager
+        try:
+            limit = int(config_manager.get('wishlist.auto_sync_add_limit', 200) or 0)
+        except (TypeError, ValueError):
+            limit = 200
+        if limit <= 0 or len(unmatched_tracks) <= limit or db is None:
+            return False
+        ids = [str(m.spotify_track.id) for m in unmatched_tracks if getattr(m.spotify_track, 'id', None)]
+        known = 0
+        try:
+            with db._get_connection() as conn:
+                for i in range(0, len(ids), 500):
+                    chunk = ids[i:i + 500]
+                    known += conn.execute(
+                        f"SELECT COUNT(*) FROM wishlist_tracks WHERE spotify_track_id IN ({','.join('?' * len(chunk))})",
+                        chunk).fetchone()[0]
+        except Exception as exc:  # noqa: BLE001 - can't tell: don't hold it
+            logger.debug("wishlist add limit: couldn't count what's on it: %s", exc)
+            return False
+        new = len(unmatched_tracks) - known
+        if new <= limit:
+            return False
+        logger.warning(
+            "Sync of '%s' would add %d songs to the wishlist (limit %d): held. "
+            "sync it yourself to add them", playlist.name, new, limit)
+        try:
+            from core.runtime_state import add_activity_item
+            add_activity_item(
+                "", "Big wishlist add held",
+                f"Syncing '{playlist.name}' would add up to {new} songs to your wishlist. "
+                "Sync it yourself from Playlists to add them.", "Now")
+        except Exception:  # noqa: BLE001 - the log line above already says it
+            logger.debug("wishlist add limit: bell not rung", exc_info=True)
+        return True
+
     def _wishlist_unmatched(self, playlist, unmatched_tracks, *, add_to_wishlist=True) -> int:
         """put the tracks the library doesn't have on the wishlist, returns
         how many went on. a db write per track, so the sync runs this off the
@@ -1398,6 +1484,12 @@ class PlaylistSyncService:
             wishlist_service = get_wishlist_service()
 
             logger.info(f"Auto-adding {len(unmatched_tracks)} unmatched tracks to wishlist")
+
+            if add_to_wishlist and not _sync_user_initiated.get():
+                held = self._big_wishlist_add_held(
+                    playlist, unmatched_tracks, getattr(wishlist_service, 'database', None))
+                if held:
+                    return 0
 
             for match_result in unmatched_tracks:
                 spotify_track = match_result.spotify_track

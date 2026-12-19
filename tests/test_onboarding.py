@@ -515,7 +515,7 @@ def test_checklist_asks_slskd_and_remembers_a_yes(monkeypatch):
     monkeypatch.setattr(onboarding_api, "_prober", lambda: _P())
     monkeypatch.setattr(onboarding_api, "_shares_checked_at", 0.0)
     clock = iter([1000.0, 1010.0, 1200.0, 1300.0])
-    monkeypatch.setattr(onboarding_api.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(onboarding_api, "_monotonic", lambda: next(clock))
 
     def item():
         data = client.get("/api/onboarding/checklist").get_json()
@@ -646,3 +646,18 @@ def test_stuck_files_reads_the_write_bits(tmp_path, monkeypatch):
     owners.update({n: (0, 0, 0o644) for n in ("one.flac", "two.flac", "three.flac")})
     capped = paths.stuck_files(str(tmp_path), (1000, 1000), limit=2)
     assert capped["partial"] is True and capped["looked"] == 2
+
+
+def test_a_read_only_mount_is_named_not_blamed_on_ownership(tmp_path):
+    """#2743: a docker :ro or read-only nfs mount can't be fixed with chown or
+    PUID; it's said to be read-only instead"""
+    ro = paths.check_path(str(tmp_path), docker=True, writable=lambda p: False,
+                          read_only=lambda p: True, owner_of=lambda p: (1000, 1000),
+                          runs_as=lambda: (99, 100))
+    assert ro["state"] == "problem" and ro["read_only"] is True
+    assert "read-only mount" in ro["message"] and "chown" not in ro["message"]
+    # a writable mount with a real permission problem still gets the owner fix
+    perm = paths.check_path(str(tmp_path), docker=True, writable=lambda p: False,
+                            read_only=lambda p: False, owner_of=lambda p: (1000, 1000),
+                            runs_as=lambda: (99, 100))
+    assert "read_only" not in perm and "PUID=1000" in perm["message"]

@@ -1,0 +1,79 @@
+# Builds the game host (services/emu_host) for Windows servers and publishes it
+# as a release a server installs in one click (Games settings > Emulation, or
+# POST /api/games/host/install). The release is tagged by the host source's
+# fingerprint (core/games/host_install.py), so a server only ever installs a
+# host built from its own source; a source that was already built is skipped.
+name: Game host (Windows)
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "services/emu_host/**"
+      - "core/games/host_install.py"
+      - ".github/workflows/emu-host-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: emu-host-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fingerprint the host source
+        id: fp
+        shell: pwsh
+        run: |
+          $fp = python -c "from core.games.host_install import source_fingerprint, release_tag; print(release_tag(source_fingerprint()))"
+          "tag=$fp" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "release tag: $fp"
+
+      - name: Already built?
+        id: have
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ steps.fp.outputs.tag }}" --repo "${{ github.repository }}" *> $null
+          $exists = if ($LASTEXITCODE -eq 0) { "true" } else { "false" }
+          "exists=$exists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "release exists: $exists"
+          exit 0
+
+      - uses: msys2/setup-msys2@v2
+        if: steps.have.outputs.exists != 'true'
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+
+      - name: Build
+        if: steps.have.outputs.exists != 'true'
+        shell: pwsh
+        run: .\services\emu_host\build-windows.ps1 -Msys "${{ steps.msys2.outputs.msys2-location }}"
+
+      - name: Package and publish
+        if: steps.have.outputs.exists != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $out = "services\emu_host\bin\windows-x86_64"
+          $zip = "soulsync-emu-host-windows-x86_64.zip"
+          Compress-Archive -Path "$out\*" -DestinationPath $zip -Force
+          $sum = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$sum  $zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
+          $notes = "The SoulSync game host for a Windows server, built from source fingerprint ${{ steps.fp.outputs.tag }} (commit ${{ github.sha }}). Install it from Games settings > Emulation; SoulSync picks the build that matches its own source. sha256 $sum"
+          gh release create "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --title "Game host ${{ steps.fp.outputs.tag }}" --notes $notes --prerelease --target "${{ github.sha }}"

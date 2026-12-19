@@ -413,7 +413,8 @@ def sync_default_edition(cursor: Any, album_id: int) -> bool:
     params: list = [wanted.get("spotify"), wanted.get("musicbrainz"), _edition_ids_json(wanted)]
     if replaced:
         track_count = _edition_track_count(album)
-        sets += ["release_date=NULL", "track_count=?", "disc_count=NULL", "barcode=NULL"]
+        sets += ["release_date=NULL", "track_count=?", "disc_count=NULL", "barcode=NULL",
+                 "media='[]'"]
         params.append(track_count)
     sets.append("signature=?")
     params.append(edition_signature(wanted.get("spotify"), wanted.get("musicbrainz"),
@@ -440,7 +441,9 @@ def sync_default_edition(cursor: Any, album_id: int) -> bool:
     return True
 
 
-def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None) -> int:
+def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
+                       commit: Any = None, should_stop: Any = None,
+                       batch: int = 200) -> int:
     """Give each default edition what its album already knows. Idempotent.
 
     The edition took its track count once, at creation, and its positions from
@@ -453,6 +456,11 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None) -> int:
     position is kept), keeps the count equal to the album's, and sets the disc
     count once every slot of the edition is there. Without ``album_ids`` it
     sweeps albums with a file. Returns the editions changed; does not commit.
+
+    ``commit`` (a callable) commits every ``batch`` editions once one of them
+    changed, and ``should_stop`` is asked as often: a whole-library sweep is
+    one transaction otherwise, holding the write lock from its first change
+    to its end (minutes on 250k albums), and it could not be stopped.
     """
     if hasattr(cursor, "cursor") and not hasattr(cursor, "lastrowid"):
         cursor = cursor.cursor()
@@ -463,9 +471,16 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None) -> int:
              "EXISTS (SELECT 1 FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id=t.id"
              " WHERE t.album_id=e.release_group_id)")
     changed = 0
-    for edition in cursor.execute(
+    pending = False
+    for index, edition in enumerate(cursor.execute(
             "SELECT e.id, e.release_group_id, e.track_count, e.disc_count, e.spotify_id, e.musicbrainz_id"
-            f" FROM lib2_release_editions e WHERE e.is_default=1 AND {scope}").fetchall():
+            f" FROM lib2_release_editions e WHERE e.is_default=1 AND {scope}").fetchall()):
+        if index and index % batch == 0:
+            if pending and commit is not None:
+                commit()
+                pending = False
+            if should_stop is not None and should_stop():
+                break
         album = cursor.execute(f"SELECT {_EDITION_ALBUM_COLUMNS} FROM lib2_albums WHERE id=?",
                                (edition["release_group_id"],)).fetchone()
         # read first: an UPDATE that changes nothing still takes the write
@@ -498,7 +513,9 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None) -> int:
                 " updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (count, disc_count, edition_signature(edition["spotify_id"], edition["musicbrainz_id"],
                                                       album["title"], count), edition["id"]))
-        changed += bool(filled or (count, disc_count) != (edition["track_count"], edition["disc_count"]))
+        edition_changed = bool(filled or (count, disc_count) != (edition["track_count"], edition["disc_count"]))
+        changed += edition_changed
+        pending = pending or edition_changed
     return changed
 
 

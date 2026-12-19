@@ -14,14 +14,14 @@
 
 import type { ShellBridge } from '../../platform/shell/bridge';
 
-import { permOn } from '../../platform/shell/my-permissions';
+/** #2545 / #2752: a clean (kids) profile plays what's in the library and a
+ *  song's 30s clip when deezer doesn't mark it explicit. the server decides
+ *  (it can check the clip); this says its refusal in words */
+export const CLEAN_PROFILE_NOTE = 'Only songs in your library and clean clips play on this profile';
 
-/** #2545: a clean (kids) profile plays only what is in the library. the
- *  server refuses every other stream for it; this says so in words instead
- *  of a failed request */
-export function cleanProfileRefusesStream(): boolean {
-  if (!permOn('music.hide_explicit')) return false;
-  window.showToast?.('Only songs in your library play on this profile', 'info');
+export function showCleanProfileRefusal(answer: unknown): boolean {
+  if (!(answer as { restricted?: boolean } | null)?.restricted) return false;
+  window.showToast?.(CLEAN_PROFILE_NOTE, 'info');
   return true;
 }
 
@@ -100,8 +100,6 @@ export async function playTrackByMetadata(
     bridge?.playLibraryTrack(track, albumTitle, artistName);
     return;
   }
-  if (cleanProfileRefusesStream()) return;
-
   bridge?.showLoadingOverlay(`Searching for ${title}...`);
   try {
     const response = await fetch('/api/enhanced-search/stream-track', {
@@ -122,6 +120,7 @@ export async function playTrackByMetadata(
       else window.showToast?.('Streaming not available', 'error');
       return;
     }
+    if (showCleanProfileRefusal(data)) return;
     window.showToast?.(data?.error || 'Track not found in library or any source', 'error');
   } catch {
     bridge?.hideLoadingOverlay();

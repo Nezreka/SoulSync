@@ -14,6 +14,7 @@ import { AdlRow, waitingLine } from './adl-row';
 
 vi.mock('@/routes/library/-ui/interactive-search-host', () => ({
   openDownloadTaskSearch: vi.fn(),
+  canSearchDownloadTask: vi.fn(() => true),
 }));
 
 afterEach(cleanup);

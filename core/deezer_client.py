@@ -1,6 +1,8 @@
 import re
 import requests
+import threading
 import time
+from contextlib import contextmanager
 from typing import Dict, List, Optional, Any
 from functools import wraps
 from dataclasses import dataclass
@@ -15,6 +17,32 @@ from core.matching.artist_aliases import split_artist_credit
 from core.worker_utils import artist_name_matches
 
 logger = get_logger("deezer_client")
+
+# a failed request answers None, and the methods above it turn that into []
+# or None: a caller can't tell "deezer said nothing" from "deezer didn't
+# answer". one that needs to (a cache that mustn't remember an outage as
+# "nothing found", #2754) listens with failures_noted()
+_failures = threading.local()
+
+
+@contextmanager
+def failures_noted():
+    """the requests on this thread that failed while inside: a status that
+    isn't 200, an error answer (a quota, a bad token), no connection, a
+    timeout. "not found" (DataException) is an answer, not a failure"""
+    outer = getattr(_failures, "seen", None)
+    seen: List[str] = []
+    _failures.seen = seen
+    try:
+        yield seen
+    finally:
+        _failures.seen = outer
+
+
+def _note_failure(endpoint: str, why: str) -> None:
+    seen = getattr(_failures, "seen", None)
+    if seen is not None:
+        seen.append(f"{endpoint}: {why}")
 
 def rate_limited(func):
     """Enforce the shared Deezer budget on an API call.
@@ -314,6 +342,8 @@ class Artist:
     followers: int
     image_url: Optional[str] = None
     external_urls: Optional[Dict[str, str]] = None
+    # how many releases deezer lists for them (nb_album), when it says
+    album_count: Optional[int] = None
 
     @classmethod
     def from_deezer_artist(cls, artist_data: Dict[str, Any]) -> 'Artist':
@@ -330,7 +360,9 @@ class Artist:
             genres=[],
             followers=artist_data.get('nb_fan', 0),
             image_url=image_url,
-            external_urls=external_urls if external_urls else None
+            external_urls=external_urls if external_urls else None,
+            album_count=(artist_data['nb_album'] if isinstance(artist_data.get('nb_album'), int)
+                         else None),
         )
 
 
@@ -347,6 +379,9 @@ class Album:
     explicit: Optional[bool] = None
     upc: Optional[str] = None
     barcode: Optional[str] = None
+    # the album artist's deezer id, when the answer names one (a search does,
+    # an artist's own album list doesn't): music apps link the album to them
+    artist_id: Optional[str] = None
 
     @classmethod
     def from_deezer_album(cls, album_data: Dict[str, Any]) -> 'Album':
@@ -385,6 +420,8 @@ class Album:
             explicit=bool(album_data.get('explicit_lyrics', False)),
             upc=upc_str,
             barcode=upc_str,
+            artist_id=(str(artist_data['id']) if isinstance(artist_data, dict) and artist_data.get('id')
+                       else None),
         )
 
 
@@ -561,6 +598,7 @@ class DeezerClient:
 
                 if response.status_code != 200:
                     logger.error(f"Deezer API returned status {response.status_code} for {endpoint}")
+                    _note_failure(endpoint, f"status {response.status_code}")
                     return None
 
                 data = response.json()
@@ -573,12 +611,14 @@ class DeezerClient:
                         logger.debug(f"Deezer data not found: {endpoint}")
                     else:
                         logger.error(f"Deezer API error ({error_type}): {error_msg}")
+                        _note_failure(endpoint, f"{error_type}: {error_msg}")
                     return None
 
                 return data
 
             except ServicePausedError as e:
                 logger.debug("Deezer request skipped (%s): %s", endpoint, e)
+                _note_failure(endpoint, "paused")
                 return None
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
                 if attempt < max_retries:
@@ -588,11 +628,14 @@ class DeezerClient:
                     time.sleep(0.25 * (attempt + 1))
                     continue
                 logger.error(f"Error in Deezer API request ({endpoint}): {e}")
+                _note_failure(endpoint, str(e))
                 return None
             except Exception as e:
                 logger.error(f"Error in Deezer API request ({endpoint}): {e}")
+                _note_failure(endpoint, str(e))
                 return None
 
+        _note_failure(endpoint, "no answer")
         return None
 
     # ==================== Metadata Source Methods (iTunesClient parity) ====================
@@ -951,12 +994,18 @@ class DeezerClient:
             return self._build_enhanced_track(cached)
         # Otherwise fall through to fetch full data from API
 
-        data = self._api_get(f'track/{track_id}')
+        data = self._fetch_track_raw(str(track_id))
         if not data:
             return None
 
         cache.store_entity('deezer', 'track', str(track_id), data)
         return self._build_enhanced_track(data)
+
+    @rate_limited
+    def _fetch_track_raw(self, track_id: str) -> Optional[Dict[str, Any]]:
+        """/track/<id>, inside the shared deezer budget: a cache miss here ran
+        straight past core/deezer_throttle, once per imported song (#2785)"""
+        return self._api_get(f'track/{track_id}')
 
     def _build_enhanced_track(self, track_data: Dict[str, Any]) -> Dict[str, Any]:
         """Build Spotify-compatible enhanced track dict from raw Deezer data"""
@@ -1221,13 +1270,27 @@ class DeezerClient:
                 'artists': [{'name': artist_data.get('name', '')}] if isinstance(artist_data, dict) else [],
             }
 
+            # every artist of the song, the main one first: deezer's
+            # contributors when it sends them, each once (#2754: a collab
+            # showed its main artist alone)
+            main = {
+                'id': str(artist_data.get('id', '')) if isinstance(artist_data, dict) else '',
+                'name': artist_data.get('name', '') if isinstance(artist_data, dict) else '',
+            }
+            song_artists = [main]
+            for c in track_data.get('contributors') or []:
+                if not isinstance(c, dict) or not c.get('name'):
+                    continue
+                cid = str(c.get('id') or '')
+                if any((cid and cid == a['id']) or str(c['name']).casefold() == str(a['name']).casefold()
+                       for a in song_artists):
+                    continue
+                song_artists.append({'id': cid, 'name': str(c['name'])})
+
             tracks.append({
                 'id': str(track_data.get('id', '')),
                 'name': track_data.get('title', ''),
-                'artists': [{
-                    'id': str(artist_data.get('id', '')) if isinstance(artist_data, dict) else '',
-                    'name': artist_data.get('name', '') if isinstance(artist_data, dict) else '',
-                }],
+                'artists': song_artists,
                 'album': album_payload,
                 'duration_ms': (track_data.get('duration') or 0) * 1000,  # Deezer is seconds
                 'popularity': track_data.get('rank', 0),
@@ -1749,6 +1812,7 @@ class DeezerClient:
             items = self._fetch_album_tracks(aid)
         except Exception as e:
             logger.debug("album tracklist %s failed: %s", aid, e)
+            _note_failure(f"album/{aid}/tracks", str(e))
             return []
         if items and cache is not None:
             try:
@@ -1873,6 +1937,8 @@ class DeezerClient:
             data = response.json()
             if 'error' in data:
                 logger.error(f"Deezer API error getting album {album_id}: {data['error']}")
+                if (data['error'] or {}).get('type') != 'DataException':
+                    _note_failure(f"album/{album_id}", str(data['error']))
                 return None
 
             # Cache the full album (includes genres, label, explicit)
@@ -1886,6 +1952,7 @@ class DeezerClient:
 
         except Exception as e:
             logger.error(f"Error getting album {album_id}: {e}")
+            _note_failure(f"album/{album_id}", str(e))
             return None
 
     @rate_limited
@@ -1938,12 +2005,19 @@ class DeezerClient:
             logger.error(f"Error getting track {track_id}: {e}")
             return None
 
-    @rate_limited
     def get_track_preview_url(self, track_id) -> Optional[str]:
         """the track's 30s preview url, fresh from /track/{id}.
 
         never from the metadata cache: preview urls are signed and expire,
         so a cached one plays nothing. None when deezer has no preview."""
+        info = self.get_track_preview(track_id)
+        return info['url'] if info else None
+
+    @rate_limited
+    def get_track_preview(self, track_id) -> Optional[Dict[str, Any]]:
+        """the track's fresh preview url and whether deezer marks the song
+        explicit ({'url', 'explicit'}), from one /track/{id}; None when deezer
+        has no preview"""
         if not _deezer_id_is_usable(f'track/{track_id}'):   # #2066: only Deezer's own ids
             return None
         try:
@@ -1953,7 +2027,10 @@ class DeezerClient:
             if 'error' in data:
                 logger.warning(f"Deezer API error getting preview for track {track_id}: {data['error']}")
                 return None
-            return data.get('preview') or None
+            if not data.get('preview'):
+                return None
+            from core.streaming.deezer_preview import deezer_says_explicit
+            return {'url': data['preview'], 'explicit': deezer_says_explicit(data)}
         except Exception as e:
             logger.error(f"Error getting preview for track {track_id}: {e}")
             return None

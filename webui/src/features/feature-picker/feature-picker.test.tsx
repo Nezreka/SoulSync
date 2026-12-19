@@ -289,24 +289,183 @@ describe('pausing what nobody uses (admins)', () => {
   it('offers the pause once every profile hid the part', async () => {
     const posts = adminServer(true);
     await openPicker();
-    const pause = await screen.findByRole('switch', { name: /Also pause its background jobs/ });
+    const pause = await screen.findByRole('switch', { name: /Turn it off for the whole server/ });
     expect(pause).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(pause);
     await waitFor(() => expect(posts).toEqual([{ feature: 'podcasts', paused: true }]));
     await waitFor(() => expect(pause).toHaveAttribute('aria-checked', 'true'));
   });
 
+  it('offers free up space only once the side is off, and asks first (#2783)', async () => {
+    const frees: unknown[] = [];
+    server.use(
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({
+          ...payload(['video']),
+          background: { video: { paused: true, everyone_hid: true, off: true } },
+        }),
+      ),
+      http.get('*/api/sides/video/space', () =>
+        HttpResponse.json({
+          success: true,
+          note: '',
+          total_bytes: 3 * 1024 * 1024,
+          items: [
+            {
+              id: 'chapter_pictures',
+              label: 'Chapter pictures',
+              detail: 'd',
+              bytes: 1048576,
+              kind: 'cache',
+              default: true,
+            },
+            {
+              id: 'database',
+              label: 'Video library database',
+              detail: 'd',
+              bytes: 2097152,
+              kind: 'database',
+              default: false,
+            },
+          ],
+        }),
+      ),
+      http.post('*/api/sides/video/space', async ({ request }) => {
+        frees.push(await request.json());
+        return HttpResponse.json({
+          success: true,
+          freed_bytes: 3145728,
+          backups: ['video_library.db.backup_1'],
+          errors: [],
+        });
+      }),
+    );
+    const asked: { message: string }[] = [];
+    let answer = false;
+    (window as { showConfirmDialog?: unknown }).showConfirmDialog = async (o: {
+      message: string;
+    }) => {
+      asked.push(o);
+      return answer;
+    };
+    try {
+      await openPicker();
+      fireEvent.click(await screen.findByRole('button', { name: 'Free up space' }));
+      const db = await screen.findByRole('checkbox', { name: /Video library database/ });
+      // the database is never ticked for you
+      expect(db).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /Chapter pictures/ })).toBeChecked();
+      fireEvent.click(db);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+      await waitFor(() => expect(asked).toHaveLength(1));
+      expect(asked[0].message).toMatch(/backup of the database is made first/);
+      // said no: nothing sent
+      expect(frees).toEqual([]);
+      answer = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+      await waitFor(() => expect(frees).toEqual([{ items: ['chapter_pictures', 'database'] }]));
+      await screen.findByText(/Freed 3.0 MB. Backup kept: video_library.db.backup_1./);
+    } finally {
+      delete (window as { showConfirmDialog?: unknown }).showConfirmDialog;
+    }
+  });
+
+  it('puts back a kept games backup from the card (#2783)', async () => {
+    const restores: unknown[] = [];
+    server.use(
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({
+          ...payload(['podcasts']),
+          background: { podcasts: { paused: true, everyone_hid: true, off: true } },
+        }),
+      ),
+      http.get('*/api/sides/podcasts/backups', () =>
+        HttpResponse.json({ success: true, backups: [] }),
+      ),
+    );
+    await openPicker();
+    await screen.findByRole('button', { name: 'Free up space' });
+    // podcasts restore nothing here: no list, no button
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+    server.use(
+      http.get('*/api/sides/games/backups', () =>
+        HttpResponse.json({
+          success: true,
+          backups: [
+            {
+              name: 'games_library.db.backup_20261215_120000',
+              label: 'before Free up space, Dec 15 2026',
+              size_bytes: 2048,
+              created_at: '2026-12-15T12:00:00',
+            },
+          ],
+        }),
+      ),
+      http.post('*/api/sides/games/backups/restore', async ({ request }) => {
+        restores.push(await request.json());
+        return HttpResponse.json({ success: true, restored: 'x' });
+      }),
+    );
+    (window as { showConfirmDialog?: unknown }).showConfirmDialog = async () => true;
+    try {
+      const { KeptBackups } = await import('./free-up-space');
+      render(<KeptBackups side="games" label="Games" />);
+      await screen.findByText(/Before Free up space, Dec 15 2026/);
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+      await waitFor(() =>
+        expect(restores).toEqual([{ name: 'games_library.db.backup_20261215_120000' }]),
+      );
+      await screen.findByText(/Restored. Turn Games back on/);
+    } finally {
+      delete (window as { showConfirmDialog?: unknown }).showConfirmDialog;
+    }
+  });
+
+  it('no free up space while the side still runs', async () => {
+    adminServer(true);
+    await openPicker();
+    await screen.findByRole('switch', { name: /Turn it off for the whole server/ });
+    expect(screen.queryByRole('button', { name: 'Free up space' })).toBeNull();
+  });
+
+  it('#2783 review M1: off for the server, the switch stays even with the part shown again', async () => {
+    const posts: unknown[] = [];
+    server.use(
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({
+          ...payload([]),
+          background: { podcasts: { paused: true, everyone_hid: false, off: true } },
+        }),
+      ),
+      http.post('*/api/profiles/me/features/background', async ({ request }) => {
+        posts.push(await request.json());
+        return HttpResponse.json({
+          success: true,
+          background: { podcasts: { paused: false, everyone_hid: false, off: false } },
+        });
+      }),
+    );
+    await openPicker();
+    const back = await screen.findByRole('switch', { name: /Turn it off for the whole server/ });
+    expect(back).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByText(/Only this switch turns it back on/)).toBeTruthy();
+    expect(screen.queryByText(/Other profiles still use podcasts/)).toBeNull();
+    fireEvent.click(back);
+    await waitFor(() => expect(posts).toEqual([{ feature: 'podcasts', paused: false }]));
+  });
+
   it('says why not when someone else still uses it', async () => {
     adminServer(false);
     await openPicker();
     await screen.findByText(/Other profiles still use podcasts/);
-    expect(screen.queryByRole('switch', { name: /Also pause/ })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /Turn it off/ })).toBeNull();
   });
 
   it('a profile without the admin view sees neither', async () => {
     await openPicker();
     fireEvent.click(switchFor('Podcasts'));
     await waitFor(() => expect(posts).toEqual([{ off: ['podcasts'] }]));
-    expect(screen.queryByText(/background jobs/)).toBeNull();
+    expect(screen.queryByText(/whole server/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Free up space' })).toBeNull();
   });
 });

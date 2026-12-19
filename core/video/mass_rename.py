@@ -58,7 +58,8 @@ def _movie_fields(row: Dict[str, Any]) -> Dict[str, Any]:
             "source": row.get("release_source"), "codec": row.get("video_codec"),
             "audio_languages": row.get("audio_languages"),
             "subtitle_languages": row.get("subtitle_languages"),
-            "tmdbid": row.get("tmdb_id"), "imdbid": row.get("imdb_id")}
+            "tmdbid": row.get("tmdb_id"), "imdbid": row.get("imdb_id"),
+            "edition": row.get("edition")}
 
 
 def _episode_fields(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -123,6 +124,7 @@ def preview(progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, 
     caller can report a live count. Pure read — never mutates."""
     from api.video import get_video_db
     from core.video import organization
+    from core.video.file_ops import other_name_path, other_titles, same_path
     from core.video.library_paths import file_quality
     from core.video.path_resolver import resolve_video_file_path, video_base_dirs
     db = get_video_db()
@@ -163,12 +165,14 @@ def preview(progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, 
         return local
 
     movies = db.repair_owned_movie_files()
+    from core.video import display_titles
+    display_titles.backfill_for_naming(movies)
     episodes = db.rename_owned_episode_files()
     total = len(movies) + len(episodes)
     done = 0
 
     def _consider(kind: str, key: str, title: str, stored: str, size, fields: Dict[str, Any],
-                  series_type: Any = None):
+                  series_type: Any = None, other_names=()):
         nonlocal unresolved, held
         named = organization.for_series_type(settings, series_type)
         if organization.languages_unknown(kind, fields, named):
@@ -184,8 +188,16 @@ def preview(progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, 
             base = os.path.dirname(local)
         ext = os.path.splitext(local)[1]
         fields = dict(fields, quality=file_quality(fields.get("quality"), local))
+        stored_edition = fields.get("edition")
+        if kind == "movie" and not fields.get("edition"):
+            from core.video.disk_source import edition_of
+            fields = dict(fields, edition=edition_of(os.path.basename(local), fields.get("title") or ""))
         proposed = organization.render_path(kind, base, fields, named, ext)["path"]
-        if os.path.normpath(proposed) != os.path.normpath(local):
+        if not same_path(proposed, local):
+            # named by the film's full tmdb title: it already conforms (#2826)
+            proposed = other_name_path(kind, base, fields, named, ext, local, list(other_names),
+                                       stored_edition=stored_edition) or proposed
+        if not same_path(proposed, local):
             if organization.missing_ids(kind, fields, named):
                 held += 1
                 return   # no stored id: renaming now would strip the '{imdb-...}' it may carry
@@ -197,7 +209,8 @@ def preview(progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, 
 
     for r in movies:
         _consider("movie", "m:%s" % r["file_id"], "%s (%s)" % (r.get("title"), r.get("year") or "?"),
-                  r["relative_path"], r.get("size_bytes"), _movie_fields(r))
+                  r["relative_path"], r.get("size_bytes"), _movie_fields(r),
+                  other_names=other_titles(dict(r, scope="movie")))
         done += 1
         if progress and done % 25 == 0:
             progress(done, total)

@@ -32,7 +32,11 @@ export function readAutomationsList(payload: AutomationsListResponse | undefined
  */
 export function forMusicSide(automations: Automation[]): Automation[] {
   return automations.filter(
-    (a) => a.owned_by !== 'video' && (!a.action_type || !a.action_type.startsWith('video_')),
+    (a) =>
+      a.owned_by !== 'video' &&
+      a.owned_by !== 'games' &&
+      (!a.action_type ||
+        (!a.action_type.startsWith('video_') && !a.action_type.startsWith('games_'))),
   );
 }
 
@@ -41,9 +45,21 @@ export function forVideoSide(automations: Automation[]): Automation[] {
   return automations.filter((a) => a.owned_by === 'video');
 }
 
+/** The games side's rows: the ones the engine tags `owned_by: 'games'` or `games_*`. */
+export function forGamesSide(automations: Automation[]): Automation[] {
+  return automations.filter(
+    (a) =>
+      a.owned_by === 'games' ||
+      Boolean(a.action_type && a.action_type.startsWith('games_')) ||
+      Boolean(a.trigger_type && a.trigger_type.startsWith('games_')),
+  );
+}
+
 /** One side's automations out of the shared list. */
 export function forSide(automations: Automation[], side: AutomationsSide): Automation[] {
-  return side === 'video' ? forVideoSide(automations) : forMusicSide(automations);
+  if (side === 'video') return forVideoSide(automations);
+  if (side === 'games') return forGamesSide(automations);
+  return forMusicSide(automations);
 }
 
 /**
@@ -76,6 +92,12 @@ export const MAINTENANCE_ACTIONS = new Set([
   'video_clean_plex_images',
   'video_purge_recycle_bin',
   'video_reenrich_stale',
+  'games_clean_wishlist',
+  'games_seeding_sweep',
+  'games_clean_downloads',
+  'games_backup_saves',
+  'games_audit_health',
+  'games_sync_dats',
 ]);
 
 export function isMaintenanceAutomation(a: Automation): boolean {

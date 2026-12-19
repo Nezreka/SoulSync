@@ -307,8 +307,10 @@ MODE_LABELS = {"download": "Auto-approve", "ask": "Require approval", "none": "R
 ROW_VALUE_LABELS = {"podcasts.get": {"download": "Auto-approve", "ask": "Require approval",
                                      "none": "Follow only"}}
 RATINGS = ("G", "PG", "PG-13", "R", "any")          # low to high
-FOLLOW = "follow"                                   # tv.max_rating: same as movies
+FOLLOW = "follow"                                   # tv/games max_rating: same as movies
 TV_RATING_LABELS = {"G": "TV-Y7", "PG": "TV-PG", "PG-13": "TV-14", "R": "TV-MA", "any": "Any"}
+GAMES_RATING_LABELS = {"G": "E", "PG": "E10+", "PG-13": "T", "R": "M", "any": "Any"}
+_FOLLOW_RATING_IDS = frozenset({"tv.max_rating", "games.max_rating"})
 ALL = "*"                                           # a SET that allows every id, later ones too
 QUALITY_TOKENS = ("4k",)                            # SET_FLAG tokens: "every 4K profile"
 COUNT_MAX = 1000
@@ -322,6 +324,8 @@ CATEGORIES: List[Dict[str, str]] = [
     {"id": "tv", "label": "TV shows", "help": "Shows and seasons."},
     {"id": "music", "label": "Music", "help": "Library, discover, playlists and downloads."},
     {"id": "books", "label": "Audiobooks & podcasts", "help": "Books and shows to listen to."},
+    {"id": "games", "label": "Games",
+     "help": "Retro games library, downloads, watching and server-hosted play."},
     {"id": "requests", "label": "Requests & moderation",
      "help": "Whose requests they see, and who may answer them. Each kind's request limit sits with it."},
     {"id": "admin", "label": "Administration",
@@ -565,6 +569,58 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
        default="download", values=MODES, needs=("podcasts.access",), legacy="can_download",
        enforced_at=("api/podcasts.py (asks file an episode request)", "core/podcast_automation.py")),
 
+    # ── games ────────────────────────────────────────────────────────────
+    _p("games.access", BOOL, "games", "Games",
+       "Browse the retro games library, watch sessions and play.",
+       default=True,
+       enforced_at=("api/games.py read/play gate", "webui/static/profile-nav.js")),
+    _p("games.play", BOOL, "games", "Start & play sessions",
+       "Launch games and play on the server.",
+       default=True, needs=("games.access",),
+       enforced_at=("core/games/sessions.py get_permissions",)),
+    # watching stands on its own: anyone can spectate a live game from
+    # Watching now, on any device, even a profile without Games
+    _p("games.watch", BOOL, "games", "Watch live sessions",
+       "Spectate live game sessions from Watching now, on any device. Doesn't need Games access.",
+       default=True,
+       enforced_at=("core/games/sessions.py get_permissions",)),
+    _p("games.handoff", BOOL, "games", "Controller handoff",
+       "Request or accept controller handoff during a live session.",
+       default=True, needs=("games.access",),
+       enforced_at=("core/games/sessions.py get_permissions",)),
+    _p("games.coop", BOOL, "games", "Join co-op",
+       "Bind a P2–P4 controller slot in multiplayer games.",
+       default=True, needs=("games.access",),
+       enforced_at=("core/games/sessions.py get_permissions",)),
+    # ask first files a game request (core/requests/media.py): the game
+    # reaches the games wishlist when an admin or moderator approves it
+    _p("games.get", MODE, "games", "Game requests",
+       "Auto-approve, Require approval or Requests off.",
+       default="download", values=MODES, needs=("games.access",), legacy="can_download",
+       enforced_at=("api/games/library.py title wishlist (asks file a request)",)),
+    _p("games.max_rating", RATING, "games", "Maximum game rating",
+       "Game ratings follow movies unless you set their own: PG allows up to E10+, PG-13 allows up to T.",
+       default=FOLLOW, needs=("games.access",), legacy="max_rating",
+       enforced_at=("api/games.py catalog/detail/play rating filter",)),
+    _p("games.dashboard", BOOL, "games", "Dashboard", "The Games home page.",
+       default=True, pages=("games-dashboard",), group="Games pages", needs=("games.access",),
+       legacy="allowed_pages"),
+    _p("games.search", BOOL, "games", "Search", "Search DAT game catalogs across all systems.",
+       default=True, pages=("games-search",), group="Games pages", needs=("games.access",),
+       legacy="allowed_pages"),
+    _p("games.library", BOOL, "games", "Library", "Browse and launch owned games.",
+       default=True, pages=("games-library",), group="Games pages", needs=("games.access",),
+       legacy="allowed_pages"),
+    _p("games.wishlist", BOOL, "games", "Wishlist", "Track missing games to acquire.",
+       default=True, pages=("games-wishlist",), group="Games pages", needs=("games.access",),
+       legacy="allowed_pages"),
+    _p("games.watchlist", BOOL, "games", "Watchlist", "Follow franchises and systems.",
+       default=True, pages=("games-watchlist",), group="Games pages", needs=("games.access",),
+       legacy="allowed_pages"),
+    _p("games.downloads", BOOL, "games", "Downloads", "The Games download queue.",
+       default=True, pages=("games-downloads",), group="Games pages", needs=("games.access",),
+       legacy="allowed_pages"),
+
     # ── requests & moderation ────────────────────────────────────────────
     _p("requests.see_all", BOOL, "requests", "See everyone's requests",
        "Members see only their own unless this is on.", default=False,
@@ -588,6 +644,9 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
     _p("admin.video_tools", BOOL, "admin", "Movies & TV tools page",
        "Shows the video Tools page. Jobs that change the library still need an admin.",
        default=True, pages=("video-tools",), needs=_VIDEO_NEEDS, legacy="allowed_pages"),
+    _p("admin.games_tools", BOOL, "admin", "Games tools page",
+       "Shows the Games Tools page. Core downloads and library jobs still need an admin.",
+       default=True, pages=("games-tools",), needs=("games.access",), legacy="allowed_pages"),
     _p("admin.everything", FIXED, "admin", "Settings, people, tools jobs, automations for everyone, "
        "server activity", "Admins only, always.", default=False, scope=""),
 
@@ -668,7 +727,8 @@ PAGE_OWNER: Dict[str, str] = {pg: r.id for r in PAGE_ROWS for pg in r.pages}
 # pages a page list never decides: always there, admin only, or derived
 UNGATED_PAGES = frozenset({"help", "issues", "settings", "artist-detail", "label-detail", "requests",
                            "video-help", "video-issues", "video-requests", "video-settings",
-                           "video-import", "video-automations"})
+                           "video-import", "video-automations", "games-import", "games-settings",
+                           "games-automations"})
 # old rows still carry retired page ids (webui/static/profile-nav.js ALIASES)
 PAGE_ALIASES = {"downloads": "search", "artists": "search", "library-v2": "library"}
 
@@ -700,7 +760,7 @@ def _open_value(row: Perm):
     if row.kind == MODE:
         return row.values[-1]
     if row.kind == RATING:
-        return FOLLOW if row.id == "tv.max_rating" else "any"
+        return FOLLOW if row.id in _FOLLOW_RATING_IDS else "any"
     if row.kind == COUNT:
         return {"n": 0, "days": 7}
     if row.kind == SET:
@@ -749,6 +809,7 @@ def admin_map() -> Dict[str, Any]:
     """what an admin has: every row at its most, no restriction."""
     out = {pid: _copy(_open_value(CATALOGUE[pid])) for pid in STORED_IDS}
     out["tv.max_rating"] = "any"
+    out["games.max_rating"] = "any"
     out["requests.see_all"] = True
     out["requests.moderate"] = True
     return out
@@ -800,7 +861,7 @@ def coerce(perm_id: str, value: Any) -> Any:
             return value
         raise PermissionDataError("%s takes one of %s" % (perm_id, ", ".join(row.values)))
     if k == RATING:
-        if value in RATINGS or (perm_id == "tv.max_rating" and value == FOLLOW):
+        if value in RATINGS or (perm_id in _FOLLOW_RATING_IDS and value == FOLLOW):
             return value
         raise PermissionDataError("%s takes one of %s" % (perm_id, ", ".join(RATINGS)))
     if k == COUNT:
@@ -924,17 +985,18 @@ def _resolve(policy: Dict[str, Any], base: Dict[str, Any], overrides: Dict[str, 
     eff: Dict[str, Any] = {}
     for pid in STORED_IDS:
         row = CATALOGUE[pid]
-        if row.kind == CHOICE or pid == "tv.max_rating":
+        if row.kind == CHOICE or pid in _FOLLOW_RATING_IDS:
             continue
         eff[pid] = clamp(pid, raw[pid], policy[pid])
-    # tv follows the movie rating (decision 5); the ceiling may follow too
-    tv_raw = raw["tv.max_rating"]
-    tv_ceiling = policy["tv.max_rating"]
-    if tv_ceiling == FOLLOW:
-        tv_ceiling = policy["movies.max_rating"]
-    if tv_raw == FOLLOW:
-        tv_raw = eff["movies.max_rating"]
-    eff["tv.max_rating"] = clamp("tv.max_rating", tv_raw, tv_ceiling)
+    # tv and games follow the movie rating (decision 5); the ceiling may follow too
+    for follow_id in ("tv.max_rating", "games.max_rating"):
+        f_raw = raw[follow_id]
+        f_ceiling = policy[follow_id]
+        if f_ceiling == FOLLOW:
+            f_ceiling = policy["movies.max_rating"]
+        if f_raw == FOLLOW:
+            f_raw = eff["movies.max_rating"]
+        eff[follow_id] = clamp(follow_id, f_raw, f_ceiling)
     # a default only counts inside what's allowed; else the policy's, else none
     for pid in STORED_IDS:
         row = CATALOGUE[pid]
@@ -993,7 +1055,7 @@ def explain(policy: Optional[Mapping[str, Any]], template: Optional[Mapping[str,
     out = []
     for pid in STORED_IDS:
         want = raw[pid]
-        if pid == "tv.max_rating" and want == FOLLOW:
+        if pid in _FOLLOW_RATING_IDS and want == FOLLOW:
             want = eff["movies.max_rating"]
         capped = CATALOGUE[pid].kind != CHOICE and _canon(eff[pid]) != _canon(want)
         out.append({"id": pid, "value": eff[pid], "source": "override" if pid in ov else base_source,
@@ -1033,9 +1095,9 @@ _PRESET_FIELDS = ("allowed_sides", "can_download", "hide_explicit", "max_rating"
 LEGACY_GROUPS: Dict[str, Tuple[str, ...]] = {
     "allowed_sides": ("music.access", "movies.access", "tv.access"),
     "allowed_pages": tuple(r.id for r in PAGE_ROWS),
-    "can_download": ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get"),
+    "can_download": ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get", "games.get"),
     "hide_explicit": ("music.hide_explicit",),
-    "max_rating": ("movies.max_rating", "tv.max_rating"),
+    "max_rating": ("movies.max_rating", "tv.max_rating", "games.max_rating"),
     "request_limit": tuple(LIMIT_ROWS.values()),
 }
 # the request_limit group covers both columns
@@ -1079,7 +1141,7 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
     perms["music.access"] = sides in ("music", "both")
     perms["movies.access"] = perms["tv.access"] = sides in ("video", "both")
     dl = bool(profile.get("can_download", True))
-    for pid in ("music.get", "movies.get", "tv.get"):
+    for pid in ("music.get", "movies.get", "tv.get", "games.get"):
         perms[pid] = "download" if dl else "ask"
     perms["books.get"] = perms["podcasts.get"] = "download" if dl else "none"
     perms["music.hide_explicit"] = bool(profile.get("hide_explicit"))
@@ -1092,6 +1154,7 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
         rating = "G"
     perms["movies.max_rating"] = rating
     perms["tv.max_rating"] = FOLLOW
+    perms["games.max_rating"] = FOLLOW
     try:
         n = int(profile.get("request_limit") or 0)
         days = int(profile.get("request_limit_days") or 7)
@@ -1198,7 +1261,7 @@ def cache_matches(profile: Mapping[str, Any], eff: Mapping[str, Any], *, strict:
     if not strict:
         return out
     dl = old["can_download"]
-    for pid in ("music.get", "movies.get", "tv.get"):
+    for pid in ("music.get", "movies.get", "tv.get", "games.get"):
         if (eff.get(pid) == "download") != dl:
             out.append(pid)
     for pid in ("books.get", "podcasts.get"):
@@ -1433,7 +1496,7 @@ NOT_ALLOWED = "not_allowed"
 # a get row's label names the setting ("Movie requests"); a refusal says
 # what the member can't do (#2192)
 REFUSAL_LABELS = {"music.get": "Getting music", "movies.get": "Getting movies", "tv.get": "Getting shows",
-                  "books.get": "Getting books", "podcasts.get": "Getting episodes"}
+                  "books.get": "Getting books", "podcasts.get": "Getting episodes", "games.get": "Getting games"}
 
 
 def refusal_body(permission: str) -> Dict[str, Any]:
@@ -1886,6 +1949,8 @@ def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "Th
         lines.append({"category": "music", "text": ", ".join(bits) + "."})
     if eff.get("books.access"):
         lines.append({"category": "books", "text": "Audiobooks: %s." % mode_words(eff["books.get"])})
+    if eff.get("games.access") and "games.get" in eff:
+        lines.append({"category": "games", "text": "Games: %s." % mode_words(eff["games.get"])})
     if eff.get("podcasts.access"):
         pod = eff.get("podcasts.get")
         lines.append({"category": "books", "text": "Podcasts: %s." % (
@@ -1893,6 +1958,15 @@ def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "Th
             else ("%s ask for episodes, new ones don't download on their own" % ("you" if you else "they"))
             if pod == "ask"
             else "%s follow shows, episodes don't download" % ("you" if you else "they"))})
+    if eff.get("games.access"):
+        bits = ["Games: %s" % ("play and watch" if eff.get("games.play") and eff.get("games.watch")
+                               else "play" if eff.get("games.play")
+                               else "watch only" if eff.get("games.watch")
+                               else "browse only")]
+        gm = eff.get("games.max_rating")
+        if gm not in (None, "any"):
+            bits.append("up to %s" % GAMES_RATING_LABELS.get(gm, gm))
+        lines.append({"category": "games", "text": ", ".join(bits) + "."})
     never = [second_person(CATALOGUE[pid].label) for pid in STORED_IDS
              if CATALOGUE[pid].kind == BOOL and not eff.get(pid) and not CATALOGUE[pid].group
              and pid not in ("requests.see_all", "requests.moderate")]
@@ -1919,7 +1993,8 @@ def catalogue_payload() -> Dict[str, Any]:
             "set_row": r.set_row or None, "media": r.media or None, "presentation": r.presentation,
             "stored": r.stored, "legacy": r.legacy or None,
             "value_labels": (ROW_VALUE_LABELS.get(r.id) or MODE_LABELS if r.kind == MODE else
-                             (TV_RATING_LABELS if r.id == "tv.max_rating" else {})),
+                             (TV_RATING_LABELS if r.id == "tv.max_rating" else
+                              GAMES_RATING_LABELS if r.id == "games.max_rating" else {})),
         })
     return {"categories": CATEGORIES, "rows": rows, "kinds": list(KINDS), "modes": list(MODES),
             "ratings": list(RATINGS), "follow": FOLLOW, "all": ALL, "quality_tokens": list(QUALITY_TOKENS),

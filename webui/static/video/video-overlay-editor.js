@@ -378,6 +378,8 @@
                     '<h1 class="voe-gallery-title">Overlay Templates</h1>' +
                     '<p class="voe-gallery-sub">Design badge &amp; artwork overlays on a canvas — resolution, ratings, logos, text — then reuse them across your library. Positions are relative, so one template fits every poster.</p>' +
                 '</div>' +
+                // the running job, or the last one's outcome (#2718)
+                '<div class="voe-run" data-voe-run hidden></div>' +
                 '<div class="voe-studio-settings">' +
                     '<div class="voe-studio-panel voe-studio-panel--assign">' +
                         '<div class="voe-studio-panel-h">Overlay settings' +
@@ -402,6 +404,129 @@
         overlay.querySelector('[data-voe-cleanup]').addEventListener('click', startStudioCleanup);
         loadGallery();
         renderStudioSettings();
+        watchRun();
+    }
+
+    // ── the run, on the page itself (#2718) ────────────────────────────────────
+    // a run goes on after its dialog closes: the page shows it while it runs
+    // (what it's on, how far, the counts, about how long is left), lets it be
+    // stopped, and keeps the last run's outcome with its failures to retry.
+    var runPoll = null, runWasGoing = false, runFailuresOpen = false;
+    function runGoing(s) { return !!(s && (s.running || s.phase === 'starting' || s.phase === 'cancelling')); }
+    function watchRun() {
+        if (runPoll) { clearInterval(runPoll); runPoll = null; }
+        runWasGoing = false;
+        tickRun();
+    }
+    function tickRun() {
+        var host = overlay && overlay.querySelector('[data-voe-run]');
+        if (!host) { if (runPoll) { clearInterval(runPoll); runPoll = null; } return; }
+        api('GET', '/api/video/overlays/apply/status').then(function (s) {
+            if (!document.body.contains(host)) return;
+            var going = runGoing(s);
+            renderRun(host, s);
+            if (runWasGoing && !going) {
+                // the end of a run, told even with its dialog closed (the dialog says it itself)
+                if (!document.querySelector('.voe-apply-modal')) {
+                    if (s.phase === 'error') toast('Overlay run failed: ' + (s.error || ''), 'error');
+                    else if (s.phase === 'cancelled') toast('Overlay run stopped · ' + (s.done || 0) + ' of ' + (s.total || 0) + ' done', 'info');
+                    else toast(_modeVerb(s.mode, false) + ' · ' + (s.applied || 0) + ' done' +
+                        (s.failed ? ', ' + s.failed + ' failed' : ''), s.failed ? 'warning' : 'success');
+                    document.dispatchEvent(new CustomEvent('soulsync:video-overlays-applied'));
+                }
+            }
+            runWasGoing = going;
+            if (going && !runPoll) runPoll = setInterval(tickRun, 1000);
+            if (!going && runPoll) { clearInterval(runPoll); runPoll = null; }
+        }).catch(function () {});
+    }
+    function _num(n) { return (n || 0).toLocaleString(); }
+    function _when(ts) {
+        if (!ts) return '';
+        var d = new Date(ts * 1000), today = new Date();
+        var t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        return d.toDateString() === today.toDateString() ? t : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + t;
+    }
+    function _left(s) {
+        // about how long is left, once there's enough to go on
+        if (!s.started_at || !s.total || (s.done || 0) < 10) return '';
+        var spent = Date.now() / 1000 - s.started_at;
+        if (spent < 10) return '';
+        var secs = Math.round(spent / s.done * (s.total - s.done));
+        if (secs < 60) return 'less than a minute left';
+        var mins = Math.round(secs / 60);
+        return mins < 60 ? 'about ' + mins + ' min left' : 'about ' + Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min left';
+    }
+    function _counts(s) {
+        var parts = [_num(s.applied) + ' applied'];
+        if (s.mode === 'apply' || !s.mode) parts.push(_num(s.skipped) + ' unchanged');
+        parts.push('<span class="' + (s.failed ? 'voe-run-bad' : '') + '">' + _num(s.failed) + ' failed</span>');
+        return parts.join(' · ');
+    }
+    function renderRun(host, s) {
+        var going = runGoing(s);
+        var finished = s && (s.phase === 'done' || s.phase === 'cancelled' || s.phase === 'error');
+        if (!going && !finished) { host.hidden = true; host.innerHTML = ''; return; }
+        host.hidden = false;
+        if (going) {
+            var pct = s.total ? Math.min(100, Math.round((s.done || 0) / s.total * 100)) : 0;
+            var head = s.phase === 'cancelling' ? 'Stopping after this one…'
+                : !s.total ? 'Preparing — finding what to ' + (s.mode === 'apply' ? 'overlay' : s.mode) + '…'
+                : _num(s.done) + ' of ' + _num(s.total) + ' · ' + pct + '%';
+            host.innerHTML =
+                '<div class="voe-run-top"><span class="voe-run-live" aria-hidden="true"></span>' +
+                    '<span class="voe-run-t">' + _modeVerb(s.mode, true) + ' overlays</span>' +
+                    '<span class="voe-run-head" role="status">' + head + '</span>' +
+                    '<span class="voe-spacer"></span>' +
+                    '<button class="voe-btn voe-btn--ghost" data-run-details>View details</button>' +
+                    (s.phase === 'cancelling' ? '' : '<button class="voe-btn" data-run-cancel>Cancel run</button>') +
+                '</div>' +
+                '<div class="voe-apply-bar"><div class="voe-apply-bar-fill" style="width:' + (s.total ? pct : 4) + '%"></div></div>' +
+                '<div class="voe-run-sub">' + (s.title ? '<span class="voe-run-now">' + esc(s.title) + '</span> · ' : '') +
+                    _counts(s) + (_left(s) ? ' · ' + _left(s) : '') + '</div>';
+            host.querySelector('[data-run-details]').addEventListener('click', openApplyDialog);
+            var cancel = host.querySelector('[data-run-cancel]');
+            if (cancel) cancel.addEventListener('click', function () {
+                confirmDialog('Cancel this overlay run?', 'It stops after the title it\'s on. Posters already done keep their overlays; run it again to finish the rest.', 'Cancel run', function () {
+                    api('POST', '/api/video/overlays/apply/cancel').then(tickRun).catch(function () { toast('Could not cancel', 'error'); });
+                });
+            });
+            return;
+        }
+        var failures = s.failures || [];
+        var outcome = s.phase === 'error' ? 'Last run failed' + (s.error ? ': ' + esc(s.error) : '')
+            : s.phase === 'cancelled' ? 'Last run stopped at ' + _num(s.done) + ' of ' + _num(s.total)
+            : 'Last run · ' + _modeVerb(s.mode, false);
+        host.innerHTML =
+            '<div class="voe-run-top">' +
+                '<span class="voe-run-t">' + outcome + '</span>' +
+                '<span class="voe-run-head">' + (s.finished_at ? 'finished ' + _when(s.finished_at) : '') + '</span>' +
+                '<span class="voe-spacer"></span>' +
+                (failures.length ? '<button class="voe-btn voe-btn--ghost" data-run-fails>' + (runFailuresOpen ? 'Hide failures' : 'Show failures') + '</button>' +
+                    '<button class="voe-btn" data-run-retry-all>Retry failed</button>' : '') +
+            '</div>' +
+            '<div class="voe-run-sub">' + _counts(s) + '</div>' +
+            (failures.length && runFailuresOpen ?
+                '<ul class="voe-run-fails">' + failures.map(function (f, i) {
+                    return '<li><span class="voe-run-fail-t">' + esc(f.title || (f.kind + ' ' + f.item_id)) + '</span>' +
+                        '<span class="voe-run-fail-r">' + esc(f.reason || '') + '</span>' +
+                        '<button class="voe-btn voe-btn--ghost" data-run-retry="' + i + '">Retry</button></li>';
+                }).join('') + (s.failed > failures.length ? '<li class="voe-run-more">and ' + _num(s.failed - failures.length) + ' more (only the first ' + failures.length + ' are kept)</li>' : '') + '</ul>' : '');
+        var retry = function (list) {
+            api('POST', '/api/video/overlays/apply', { items: list.map(function (f) { return { kind: f.kind, item_id: f.item_id }; }) })
+                .then(function (r) {
+                    if (!r || !r.ok) { toast((r && r.error) || 'Could not start', 'error'); return; }
+                    tickRun();
+                })
+                .catch(function () { toast('A run is already going', 'error'); });
+        };
+        var fails = host.querySelector('[data-run-fails]');
+        if (fails) fails.addEventListener('click', function () { runFailuresOpen = !runFailuresOpen; renderRun(host, s); });
+        var all = host.querySelector('[data-run-retry-all]');
+        if (all) all.addEventListener('click', function () { retry(failures); });
+        host.querySelectorAll('[data-run-retry]').forEach(function (b) {
+            b.addEventListener('click', function () { retry([failures[+b.getAttribute('data-run-retry')]]); });
+        });
     }
 
     // Fill the studio's quick overlay-settings panel (same scope cards + wiring as
@@ -469,7 +594,9 @@
         return '<div class="voe-apply-card' + (on ? ' voe-apply-card--on' : '') + '" data-apply-card="' + scope + '">' +
             '<div class="voe-apply-card-h">' +
                 '<span class="voe-apply-card-name">' + esc(label) + '</span>' +
-                '<button class="voe-toggle' + (on ? ' voe-toggle--on' : '') + '" data-apply-en="' + scope + '" aria-label="Enable overlays for ' + esc(label) + '"></button>' +
+                // the state in words too, not only the switch's colour (#2717)
+                '<span class="voe-apply-state" data-apply-state>' + (on ? 'On' : 'Off') + '</span>' +
+                '<button class="voe-toggle' + (on ? ' voe-toggle--on' : '') + '" data-apply-en="' + scope + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="Overlays for ' + esc(label) + '"></button>' +
             '</div>' +
             '<select class="voe-input" data-apply-tpl="' + scope + '"' + (pool.length ? '' : ' disabled') + '>' + opts + '</select>' +
             (pool.length ? '' : '<div class="voe-apply-card-empty">No ' + esc(want) + ' templates yet — design one first.</div>') +
@@ -501,8 +628,13 @@
         root.querySelectorAll('[data-apply-en]').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 var on = btn.classList.toggle('voe-toggle--on');
+                btn.setAttribute('aria-checked', on ? 'true' : 'false');
                 var card = btn.closest('[data-apply-card]');
-                if (card) card.classList.toggle('voe-apply-card--on', on);
+                if (card) {
+                    card.classList.toggle('voe-apply-card--on', on);
+                    var state = card.querySelector('[data-apply-state]');
+                    if (state) state.textContent = on ? 'On' : 'Off';
+                }
                 saveAssign(root, btn.getAttribute('data-apply-en'));
             });
         });
@@ -738,6 +870,7 @@
             .then(function (r) {
                 if (!r || !r.ok) { toast((r && r.error) || 'Could not start', 'error'); _applyBtns(back).forEach(function (b) { b.disabled = false; }); return; }
                 applyPollTimer = setInterval(function () { pollApply(back); }, 700);
+                tickRun();   // and on the page behind it
             })
             .catch(function () { toast('Could not start', 'error'); _applyBtns(back).forEach(function (b) { b.disabled = false; }); });
     }

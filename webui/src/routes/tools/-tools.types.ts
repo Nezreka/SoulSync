@@ -8,6 +8,8 @@
  * can't pretend to a guarantee the server doesn't make.
  */
 
+import type { ScanHistory } from '@/routes/dashboard/-dash.library';
+
 /**
  * A known set of values that the server is nonetheless free to extend.
  *
@@ -189,8 +191,10 @@ export interface BulkFixStatus {
 }
 
 /** The action a fix prompt resolves to. `null` = the user cancelled. */
-export type OrphanFixAction = 'staging' | 'delete';
-export type DeadFileFixAction = 'redownload' | 'remove';
+export type OrphanFixAction = 'staging' | 'delete' | 'index';
+/** use_live_file: the record follows the file a fallback finds, or folds into
+ *  the live copy of the same song (core/library2/dead_file_twins). */
+export type DeadFileFixAction = 'redownload' | 'remove' | 'use_live_file';
 export type AcoustidFixAction = 'retag' | 'relocate' | 'redownload' | 'delete';
 export type QualityFixAction = 'redownload' | 'delete' | 'ignore';
 export type BackfillFixAction = 'add_to_wishlist' | 'dismiss';
@@ -234,6 +238,8 @@ export interface DatabaseStats {
   last_deep_scan?: string | null;
   /** Drives the "<Plex|Jellyfin|Navidrome> Database Updater" card title. */
   server_source?: string | null;
+  /** when each scan kind last finished for this server (#2721) */
+  scan_history?: ScanHistory | null;
 }
 
 export type DbRefreshType = 'incremental' | 'full' | 'deep';

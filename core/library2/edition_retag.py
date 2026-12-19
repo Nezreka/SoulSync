@@ -109,9 +109,16 @@ def _mb_release(release_id: str) -> Optional[Dict[str, Any]]:
         "release-groups", "labels", "media", "artist-credits", "recordings", "isrcs"])
 
 
+def edition_media(formats: Optional[Iterable[Any]]) -> List[Dict[str, Any]]:
+    """per-disc formats as an edition stores them, ``[{"format": "CD", "disc": 1}, ...]``;
+    a None entry (a skipped disc) is left out."""
+    return [{"format": str(value or "").strip(), "disc": disc}
+            for disc, value in enumerate(formats or [], 1) if value is not None]
+
+
 def release_from_musicbrainz(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """A MusicBrainz release, shaped for the matcher and the writer."""
-    from core.metadata.musicbrainz_tags import RELEASE_TAGS, release_tags
+    from core.metadata.musicbrainz_tags import RELEASE_TAGS, media_by_disc, release_tags
     if not isinstance(payload, dict) or not payload.get("id"):
         return None
     tracks = []
@@ -136,7 +143,8 @@ def release_from_musicbrainz(payload: Dict[str, Any]) -> Optional[Dict[str, Any]
             "facts": {"barcode": payload.get("barcode") or None,
                       "country": payload.get("country") or None,
                       "status": (payload.get("status") or "").lower() or None,
-                      "label": ", ".join((tags.get("LABEL") or [])) or None}}
+                      "label": ", ".join((tags.get("LABEL") or [])) or None,
+                      "media": edition_media(media_by_disc(payload))}}
 
 
 def release_from_tracklist(source: str, release_id: str, tracks: List[Dict[str, Any]],
@@ -744,7 +752,7 @@ def bind_edition(database, album_id: int, result: Dict[str, Any]) -> int:
             sets["release_date"] = release["date"]
         for column, value in (release.get("facts") or {}).items():
             if value:
-                sets[column] = value
+                sets[column] = json.dumps(value) if isinstance(value, (list, dict)) else value
         changed = {k: v for k, v in sets.items() if edition[k] != v}
         if changed:
             cursor.execute(f"UPDATE lib2_release_editions SET {', '.join(f'{k}=?' for k in changed)},"

@@ -66,6 +66,30 @@ def _is_gain_key(name: Any) -> bool:
     return upper.startswith("REPLAYGAIN_") or upper.startswith("R128_")
 
 
+def _gain_value_ok(name: Any, values: Any) -> bool:
+    """False for a ReplayGain gain or peak SoulSync itself reads as broken
+    ('NaN dB', 'inf', junk; core/loudness.py): kept, it would sit in the file
+    for every other player while SoulSync ignores it (#2759). reference
+    loudness and R128_* values are kept as they are."""
+    from core.loudness import parse_gain, parse_peak
+    upper = str(name or "").upper()
+    if not upper.startswith("REPLAYGAIN_"):
+        return True
+    parse = parse_gain if upper.endswith("_GAIN") else parse_peak if upper.endswith("_PEAK") else None
+    if parse is None:
+        return True
+    items = values if isinstance(values, (list, tuple)) else [values]
+    texts = [bytes(v).decode("utf-8", "replace") if isinstance(v, (bytes, bytearray)) else v for v in items]
+    return bool(texts) and all(parse(t) is not None for t in texts)
+
+
+def _broken_gain(name: Any, values: Any) -> bool:
+    if _is_gain_key(name) and not _gain_value_ok(name, values):
+        logger.info("Not keeping the file's broken %s: %r", name, values)
+        return True
+    return False
+
+
 def snapshot_kept_tags(audio_file: Any, symbols: Any) -> KeptSnapshot:
     """the recording's own facts in this file, to put back after the clear.
     call BEFORE ``tags.clear()``. [] when it has none."""
@@ -81,6 +105,8 @@ def snapshot_kept_tags(audio_file: Any, symbols: Any) -> KeptSnapshot:
             wanted_txxx = {f.id3[5:] for f in fields if f.id3.startswith("TXXX:")}
             for frame in tags.getall("TXXX"):
                 desc = getattr(frame, "desc", "")
+                if _broken_gain(desc, list(getattr(frame, "text", []))):
+                    continue
                 if _is_gain_key(desc) or desc in wanted_txxx:
                     snap.append(("id3", desc, frame))
             for frame_id in [f.id3 for f in fields if ":" not in f.id3] + list(_KEPT_RAW["id3"]):
@@ -104,7 +130,8 @@ def snapshot_kept_tags(audio_file: Any, symbols: Any) -> KeptSnapshot:
                     (key if kind == "vorbis" else "")
                 if _is_gain_key(name) and key not in seen:
                     seen.add(key)
-                    snap.append((kind, key, list(tags[key])))
+                    if not _broken_gain(name, list(tags[key])):
+                        snap.append((kind, key, list(tags[key])))
     except Exception as exc:  # noqa: BLE001 - keeping tags never fails a tag write
         logger.debug("snapshot_kept_tags failed: %s", exc)
     return snap

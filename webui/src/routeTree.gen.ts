@@ -29,8 +29,10 @@ import { Route as NewsRouteRouteImport } from './routes/news/route'
 import { Route as LibraryRouteRouteImport } from './routes/library/route'
 import { Route as IssuesRouteRouteImport } from './routes/issues/route'
 import { Route as ImportRouteRouteImport } from './routes/import/route'
+import { Route as GamesRouteRouteImport } from './routes/games/route'
 import { Route as DiscoverRouteRouteImport } from './routes/discover/route'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
+import { Route as ChatRouteRouteImport } from './routes/chat/route'
 import { Route as ChartsRouteRouteImport } from './routes/charts/route'
 import { Route as CalendarRouteRouteImport } from './routes/calendar/route'
 import { Route as AutomationsRouteRouteImport } from './routes/automations/route'
@@ -40,6 +42,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as PodcastsIndexRouteImport } from './routes/podcasts/index'
 import { Route as PlayerIndexRouteImport } from './routes/player/index'
 import { Route as ImportIndexRouteImport } from './routes/import/index'
+import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as AudiobooksIndexRouteImport } from './routes/audiobooks/index'
 import { Route as PodcastsPodcastIdRouteImport } from './routes/podcasts/$podcastId'
 import { Route as PlayerWatchlistRouteImport } from './routes/player/watchlist'
@@ -56,6 +59,15 @@ import { Route as LabelDetailIdRouteImport } from './routes/label-detail/$id'
 import { Route as ImportSinglesRouteImport } from './routes/import/singles'
 import { Route as ImportAutoRouteImport } from './routes/import/auto'
 import { Route as ImportAlbumRouteImport } from './routes/import/album'
+import { Route as GamesWishlistRouteImport } from './routes/games/wishlist'
+import { Route as GamesWatchlistRouteImport } from './routes/games/watchlist'
+import { Route as GamesToolsRouteImport } from './routes/games/tools'
+import { Route as GamesSettingsRouteImport } from './routes/games/settings'
+import { Route as GamesSearchRouteImport } from './routes/games/search'
+import { Route as GamesRequestsRouteImport } from './routes/games/requests'
+import { Route as GamesMetadataRouteImport } from './routes/games/metadata'
+import { Route as GamesIssuesRouteImport } from './routes/games/issues'
+import { Route as GamesImportRouteImport } from './routes/games/import'
 import { Route as AudiobooksWishlistRouteImport } from './routes/audiobooks/wishlist'
 import { Route as AudiobooksLibraryRouteImport } from './routes/audiobooks/library'
 import { Route as AudiobooksAsinRouteImport } from './routes/audiobooks/$asin'
@@ -64,8 +76,11 @@ import { Route as PlayerTvIndexRouteImport } from './routes/player/tv/index'
 import { Route as PlayerPodcastsIndexRouteImport } from './routes/player/podcasts/index'
 import { Route as PlayerMusicIndexRouteImport } from './routes/player/music/index'
 import { Route as PlayerMoviesIndexRouteImport } from './routes/player/movies/index'
+import { Route as PlayerGamesIndexRouteImport } from './routes/player/games/index'
 import { Route as PlayerCollectionsIndexRouteImport } from './routes/player/collections.index'
 import { Route as PlayerAudiobooksIndexRouteImport } from './routes/player/audiobooks/index'
+import { Route as GamesLibraryIndexRouteImport } from './routes/games/library/index'
+import { Route as GamesSystemIndexRouteImport } from './routes/games/$system.index'
 import { Route as PlayerYoutubeChannelIdRouteImport } from './routes/player/youtube/$channelId'
 import { Route as PlayerTvShowIdRouteImport } from './routes/player/tv/$showId'
 import { Route as PlayerSharesShareIdRouteImport } from './routes/player/shares.$shareId'
@@ -77,6 +92,11 @@ import { Route as PlayerKeywordNameRouteImport } from './routes/player/keyword.$
 import { Route as PlayerCollectionsCollectionIdRouteImport } from './routes/player/collections.$collectionId'
 import { Route as PlayerAudiobooksAsinRouteImport } from './routes/player/audiobooks/$asin'
 import { Route as ImportMatchKeyRouteImport } from './routes/import/match.$key'
+import { Route as GamesWatchSessionIdRouteImport } from './routes/games/watch/$sessionId'
+import { Route as GamesPlaySessionIdRouteImport } from './routes/games/play/$sessionId'
+import { Route as GamesLibraryGameIdRouteImport } from './routes/games/library/$gameId'
+import { Route as GamesCompanyNameRouteImport } from './routes/games/company.$name'
+import { Route as GamesSystemTitleIdRouteImport } from './routes/games/$system.$titleId'
 import { Route as AudiobooksNarratorNameRouteImport } from './routes/audiobooks/narrator/$name'
 import { Route as AudiobooksAuthorNameRouteImport } from './routes/audiobooks/author/$name'
 import { Route as ArtistDetailSourceIdRouteImport } from './routes/artist-detail/$source/$id'
@@ -90,6 +110,9 @@ import { Route as PlayerMusicArtistArtistIdRouteImport } from './routes/player/m
 import { Route as PlayerMusicAlbumAlbumIdRouteImport } from './routes/player/music/album.$albumId'
 import { Route as PlayerMoviesStudioNameRouteImport } from './routes/player/movies/studio.$name'
 import { Route as PlayerMoviesCollectionCollectionIdRouteImport } from './routes/player/movies/collection.$collectionId'
+import { Route as PlayerGamesWatchSessionIdRouteImport } from './routes/player/games/watch.$sessionId'
+import { Route as PlayerGamesPlayGameIdRouteImport } from './routes/player/games/play.$gameId'
+import { Route as PlayerGamesSystemTitleIdRouteImport } from './routes/player/games/$system.$titleId'
 import { Route as PlayerTvShowIdEpisodeEpisodeIdRouteImport } from './routes/player/tv/$showId_.episode.$episodeId'
 
 const LibraryV2Route = LibraryV2RouteImport.update({
@@ -192,6 +215,11 @@ const ImportRouteRoute = ImportRouteRouteImport.update({
   path: '/import',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GamesRouteRoute = GamesRouteRouteImport.update({
+  id: '/games',
+  path: '/games',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DiscoverRouteRoute = DiscoverRouteRouteImport.update({
   id: '/discover',
   path: '/discover',
@@ -200,6 +228,11 @@ const DiscoverRouteRoute = DiscoverRouteRouteImport.update({
 const DashboardRouteRoute = DashboardRouteRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatRouteRoute = ChatRouteRouteImport.update({
+  id: '/chat',
+  path: '/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChartsRouteRoute = ChartsRouteRouteImport.update({
@@ -246,6 +279,11 @@ const ImportIndexRoute = ImportIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => ImportRouteRoute,
+} as any)
+const GamesIndexRoute = GamesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => GamesRouteRoute,
 } as any)
 const AudiobooksIndexRoute = AudiobooksIndexRouteImport.update({
   id: '/',
@@ -327,6 +365,51 @@ const ImportAlbumRoute = ImportAlbumRouteImport.update({
   path: '/album',
   getParentRoute: () => ImportRouteRoute,
 } as any)
+const GamesWishlistRoute = GamesWishlistRouteImport.update({
+  id: '/wishlist',
+  path: '/wishlist',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesWatchlistRoute = GamesWatchlistRouteImport.update({
+  id: '/watchlist',
+  path: '/watchlist',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesToolsRoute = GamesToolsRouteImport.update({
+  id: '/tools',
+  path: '/tools',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesSettingsRoute = GamesSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesSearchRoute = GamesSearchRouteImport.update({
+  id: '/search',
+  path: '/search',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesRequestsRoute = GamesRequestsRouteImport.update({
+  id: '/requests',
+  path: '/requests',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesMetadataRoute = GamesMetadataRouteImport.update({
+  id: '/metadata',
+  path: '/metadata',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesIssuesRoute = GamesIssuesRouteImport.update({
+  id: '/issues',
+  path: '/issues',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesImportRoute = GamesImportRouteImport.update({
+  id: '/import',
+  path: '/import',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
 const AudiobooksWishlistRoute = AudiobooksWishlistRouteImport.update({
   id: '/wishlist',
   path: '/wishlist',
@@ -367,6 +450,11 @@ const PlayerMoviesIndexRoute = PlayerMoviesIndexRouteImport.update({
   path: '/movies/',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerGamesIndexRoute = PlayerGamesIndexRouteImport.update({
+  id: '/games/',
+  path: '/games/',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
 const PlayerCollectionsIndexRoute = PlayerCollectionsIndexRouteImport.update({
   id: '/collections/',
   path: '/collections/',
@@ -376,6 +464,16 @@ const PlayerAudiobooksIndexRoute = PlayerAudiobooksIndexRouteImport.update({
   id: '/audiobooks/',
   path: '/audiobooks/',
   getParentRoute: () => PlayerRouteRoute,
+} as any)
+const GamesLibraryIndexRoute = GamesLibraryIndexRouteImport.update({
+  id: '/library/',
+  path: '/library/',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesSystemIndexRoute = GamesSystemIndexRouteImport.update({
+  id: '/$system/',
+  path: '/$system/',
+  getParentRoute: () => GamesRouteRoute,
 } as any)
 const PlayerYoutubeChannelIdRoute = PlayerYoutubeChannelIdRouteImport.update({
   id: '/youtube/$channelId',
@@ -432,6 +530,31 @@ const ImportMatchKeyRoute = ImportMatchKeyRouteImport.update({
   id: '/match/$key',
   path: '/match/$key',
   getParentRoute: () => ImportRouteRoute,
+} as any)
+const GamesWatchSessionIdRoute = GamesWatchSessionIdRouteImport.update({
+  id: '/watch/$sessionId',
+  path: '/watch/$sessionId',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesPlaySessionIdRoute = GamesPlaySessionIdRouteImport.update({
+  id: '/play/$sessionId',
+  path: '/play/$sessionId',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesLibraryGameIdRoute = GamesLibraryGameIdRouteImport.update({
+  id: '/library/$gameId',
+  path: '/library/$gameId',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesCompanyNameRoute = GamesCompanyNameRouteImport.update({
+  id: '/company/$name',
+  path: '/company/$name',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesSystemTitleIdRoute = GamesSystemTitleIdRouteImport.update({
+  id: '/$system/$titleId',
+  path: '/$system/$titleId',
+  getParentRoute: () => GamesRouteRoute,
 } as any)
 const AudiobooksNarratorNameRoute = AudiobooksNarratorNameRouteImport.update({
   id: '/narrator/$name',
@@ -501,6 +624,23 @@ const PlayerMoviesCollectionCollectionIdRoute =
     path: '/movies/collection/$collectionId',
     getParentRoute: () => PlayerRouteRoute,
   } as any)
+const PlayerGamesWatchSessionIdRoute =
+  PlayerGamesWatchSessionIdRouteImport.update({
+    id: '/games/watch/$sessionId',
+    path: '/games/watch/$sessionId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
+const PlayerGamesPlayGameIdRoute = PlayerGamesPlayGameIdRouteImport.update({
+  id: '/games/play/$gameId',
+  path: '/games/play/$gameId',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
+const PlayerGamesSystemTitleIdRoute =
+  PlayerGamesSystemTitleIdRouteImport.update({
+    id: '/games/$system/$titleId',
+    path: '/games/$system/$titleId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
 const PlayerTvShowIdEpisodeEpisodeIdRoute =
   PlayerTvShowIdEpisodeEpisodeIdRouteImport.update({
     id: '/tv/$showId_/episode/$episodeId',
@@ -515,8 +655,10 @@ export interface FileRoutesByFullPath {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
+  '/games': typeof GamesRouteRouteWithChildren
   '/import': typeof ImportRouteRouteWithChildren
   '/issues': typeof IssuesRouteRoute
   '/library': typeof LibraryRouteRoute
@@ -540,6 +682,15 @@ export interface FileRoutesByFullPath {
   '/audiobooks/$asin': typeof AudiobooksAsinRoute
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
+  '/games/import': typeof GamesImportRoute
+  '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
+  '/games/requests': typeof GamesRequestsRoute
+  '/games/search': typeof GamesSearchRoute
+  '/games/settings': typeof GamesSettingsRoute
+  '/games/tools': typeof GamesToolsRoute
+  '/games/watchlist': typeof GamesWatchlistRoute
+  '/games/wishlist': typeof GamesWishlistRoute
   '/import/album': typeof ImportAlbumRoute
   '/import/auto': typeof ImportAutoRoute
   '/import/singles': typeof ImportSinglesRoute
@@ -556,12 +707,18 @@ export interface FileRoutesByFullPath {
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
   '/audiobooks/': typeof AudiobooksIndexRoute
+  '/games/': typeof GamesIndexRoute
   '/import/': typeof ImportIndexRoute
   '/player/': typeof PlayerIndexRoute
   '/podcasts/': typeof PodcastsIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
+  '/games/$system/$titleId': typeof GamesSystemTitleIdRoute
+  '/games/company/$name': typeof GamesCompanyNameRoute
+  '/games/library/$gameId': typeof GamesLibraryGameIdRoute
+  '/games/play/$sessionId': typeof GamesPlaySessionIdRoute
+  '/games/watch/$sessionId': typeof GamesWatchSessionIdRoute
   '/import/match/$key': typeof ImportMatchKeyRoute
   '/player/audiobooks/$asin': typeof PlayerAudiobooksAsinRoute
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
@@ -573,13 +730,19 @@ export interface FileRoutesByFullPath {
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/games/$system/': typeof GamesSystemIndexRoute
+  '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
   '/player/collections/': typeof PlayerCollectionsIndexRoute
+  '/player/games/': typeof PlayerGamesIndexRoute
   '/player/movies/': typeof PlayerMoviesIndexRoute
   '/player/music/': typeof PlayerMusicIndexRoute
   '/player/podcasts/': typeof PlayerPodcastsIndexRoute
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
+  '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
+  '/player/games/play/$gameId': typeof PlayerGamesPlayGameIdRoute
+  '/player/games/watch/$sessionId': typeof PlayerGamesWatchSessionIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -598,6 +761,7 @@ export interface FileRoutesByTo {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/issues': typeof IssuesRouteRoute
@@ -620,6 +784,15 @@ export interface FileRoutesByTo {
   '/audiobooks/$asin': typeof AudiobooksAsinRoute
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
+  '/games/import': typeof GamesImportRoute
+  '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
+  '/games/requests': typeof GamesRequestsRoute
+  '/games/search': typeof GamesSearchRoute
+  '/games/settings': typeof GamesSettingsRoute
+  '/games/tools': typeof GamesToolsRoute
+  '/games/watchlist': typeof GamesWatchlistRoute
+  '/games/wishlist': typeof GamesWishlistRoute
   '/import/album': typeof ImportAlbumRoute
   '/import/auto': typeof ImportAutoRoute
   '/import/singles': typeof ImportSinglesRoute
@@ -636,12 +809,18 @@ export interface FileRoutesByTo {
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
   '/audiobooks': typeof AudiobooksIndexRoute
+  '/games': typeof GamesIndexRoute
   '/import': typeof ImportIndexRoute
   '/player': typeof PlayerIndexRoute
   '/podcasts': typeof PodcastsIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
+  '/games/$system/$titleId': typeof GamesSystemTitleIdRoute
+  '/games/company/$name': typeof GamesCompanyNameRoute
+  '/games/library/$gameId': typeof GamesLibraryGameIdRoute
+  '/games/play/$sessionId': typeof GamesPlaySessionIdRoute
+  '/games/watch/$sessionId': typeof GamesWatchSessionIdRoute
   '/import/match/$key': typeof ImportMatchKeyRoute
   '/player/audiobooks/$asin': typeof PlayerAudiobooksAsinRoute
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
@@ -653,13 +832,19 @@ export interface FileRoutesByTo {
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/games/$system': typeof GamesSystemIndexRoute
+  '/games/library': typeof GamesLibraryIndexRoute
   '/player/audiobooks': typeof PlayerAudiobooksIndexRoute
   '/player/collections': typeof PlayerCollectionsIndexRoute
+  '/player/games': typeof PlayerGamesIndexRoute
   '/player/movies': typeof PlayerMoviesIndexRoute
   '/player/music': typeof PlayerMusicIndexRoute
   '/player/podcasts': typeof PlayerPodcastsIndexRoute
   '/player/tv': typeof PlayerTvIndexRoute
   '/player/youtube': typeof PlayerYoutubeIndexRoute
+  '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
+  '/player/games/play/$gameId': typeof PlayerGamesPlayGameIdRoute
+  '/player/games/watch/$sessionId': typeof PlayerGamesWatchSessionIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -680,8 +865,10 @@ export interface FileRoutesById {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
+  '/games': typeof GamesRouteRouteWithChildren
   '/import': typeof ImportRouteRouteWithChildren
   '/issues': typeof IssuesRouteRoute
   '/library': typeof LibraryRouteRoute
@@ -705,6 +892,15 @@ export interface FileRoutesById {
   '/audiobooks/$asin': typeof AudiobooksAsinRoute
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
+  '/games/import': typeof GamesImportRoute
+  '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
+  '/games/requests': typeof GamesRequestsRoute
+  '/games/search': typeof GamesSearchRoute
+  '/games/settings': typeof GamesSettingsRoute
+  '/games/tools': typeof GamesToolsRoute
+  '/games/watchlist': typeof GamesWatchlistRoute
+  '/games/wishlist': typeof GamesWishlistRoute
   '/import/album': typeof ImportAlbumRoute
   '/import/auto': typeof ImportAutoRoute
   '/import/singles': typeof ImportSinglesRoute
@@ -721,12 +917,18 @@ export interface FileRoutesById {
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
   '/audiobooks/': typeof AudiobooksIndexRoute
+  '/games/': typeof GamesIndexRoute
   '/import/': typeof ImportIndexRoute
   '/player/': typeof PlayerIndexRoute
   '/podcasts/': typeof PodcastsIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
+  '/games/$system/$titleId': typeof GamesSystemTitleIdRoute
+  '/games/company/$name': typeof GamesCompanyNameRoute
+  '/games/library/$gameId': typeof GamesLibraryGameIdRoute
+  '/games/play/$sessionId': typeof GamesPlaySessionIdRoute
+  '/games/watch/$sessionId': typeof GamesWatchSessionIdRoute
   '/import/match/$key': typeof ImportMatchKeyRoute
   '/player/audiobooks/$asin': typeof PlayerAudiobooksAsinRoute
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
@@ -738,13 +940,19 @@ export interface FileRoutesById {
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/games/$system/': typeof GamesSystemIndexRoute
+  '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
   '/player/collections/': typeof PlayerCollectionsIndexRoute
+  '/player/games/': typeof PlayerGamesIndexRoute
   '/player/movies/': typeof PlayerMoviesIndexRoute
   '/player/music/': typeof PlayerMusicIndexRoute
   '/player/podcasts/': typeof PlayerPodcastsIndexRoute
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
+  '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
+  '/player/games/play/$gameId': typeof PlayerGamesPlayGameIdRoute
+  '/player/games/watch/$sessionId': typeof PlayerGamesWatchSessionIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -766,8 +974,10 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
+    | '/games'
     | '/import'
     | '/issues'
     | '/library'
@@ -791,6 +1001,15 @@ export interface FileRouteTypes {
     | '/audiobooks/$asin'
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
+    | '/games/import'
+    | '/games/issues'
+    | '/games/metadata'
+    | '/games/requests'
+    | '/games/search'
+    | '/games/settings'
+    | '/games/tools'
+    | '/games/watchlist'
+    | '/games/wishlist'
     | '/import/album'
     | '/import/auto'
     | '/import/singles'
@@ -807,12 +1026,18 @@ export interface FileRouteTypes {
     | '/player/watchlist'
     | '/podcasts/$podcastId'
     | '/audiobooks/'
+    | '/games/'
     | '/import/'
     | '/player/'
     | '/podcasts/'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
+    | '/games/$system/$titleId'
+    | '/games/company/$name'
+    | '/games/library/$gameId'
+    | '/games/play/$sessionId'
+    | '/games/watch/$sessionId'
     | '/import/match/$key'
     | '/player/audiobooks/$asin'
     | '/player/collections/$collectionId'
@@ -824,13 +1049,19 @@ export interface FileRouteTypes {
     | '/player/shares/$shareId'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/games/$system/'
+    | '/games/library/'
     | '/player/audiobooks/'
     | '/player/collections/'
+    | '/player/games/'
     | '/player/movies/'
     | '/player/music/'
     | '/player/podcasts/'
     | '/player/tv/'
     | '/player/youtube/'
+    | '/player/games/$system/$titleId'
+    | '/player/games/play/$gameId'
+    | '/player/games/watch/$sessionId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -849,6 +1080,7 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
     | '/issues'
@@ -871,6 +1103,15 @@ export interface FileRouteTypes {
     | '/audiobooks/$asin'
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
+    | '/games/import'
+    | '/games/issues'
+    | '/games/metadata'
+    | '/games/requests'
+    | '/games/search'
+    | '/games/settings'
+    | '/games/tools'
+    | '/games/watchlist'
+    | '/games/wishlist'
     | '/import/album'
     | '/import/auto'
     | '/import/singles'
@@ -887,12 +1128,18 @@ export interface FileRouteTypes {
     | '/player/watchlist'
     | '/podcasts/$podcastId'
     | '/audiobooks'
+    | '/games'
     | '/import'
     | '/player'
     | '/podcasts'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
+    | '/games/$system/$titleId'
+    | '/games/company/$name'
+    | '/games/library/$gameId'
+    | '/games/play/$sessionId'
+    | '/games/watch/$sessionId'
     | '/import/match/$key'
     | '/player/audiobooks/$asin'
     | '/player/collections/$collectionId'
@@ -904,13 +1151,19 @@ export interface FileRouteTypes {
     | '/player/shares/$shareId'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/games/$system'
+    | '/games/library'
     | '/player/audiobooks'
     | '/player/collections'
+    | '/player/games'
     | '/player/movies'
     | '/player/music'
     | '/player/podcasts'
     | '/player/tv'
     | '/player/youtube'
+    | '/player/games/$system/$titleId'
+    | '/player/games/play/$gameId'
+    | '/player/games/watch/$sessionId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -930,8 +1183,10 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
+    | '/games'
     | '/import'
     | '/issues'
     | '/library'
@@ -955,6 +1210,15 @@ export interface FileRouteTypes {
     | '/audiobooks/$asin'
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
+    | '/games/import'
+    | '/games/issues'
+    | '/games/metadata'
+    | '/games/requests'
+    | '/games/search'
+    | '/games/settings'
+    | '/games/tools'
+    | '/games/watchlist'
+    | '/games/wishlist'
     | '/import/album'
     | '/import/auto'
     | '/import/singles'
@@ -971,12 +1235,18 @@ export interface FileRouteTypes {
     | '/player/watchlist'
     | '/podcasts/$podcastId'
     | '/audiobooks/'
+    | '/games/'
     | '/import/'
     | '/player/'
     | '/podcasts/'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
+    | '/games/$system/$titleId'
+    | '/games/company/$name'
+    | '/games/library/$gameId'
+    | '/games/play/$sessionId'
+    | '/games/watch/$sessionId'
     | '/import/match/$key'
     | '/player/audiobooks/$asin'
     | '/player/collections/$collectionId'
@@ -988,13 +1258,19 @@ export interface FileRouteTypes {
     | '/player/shares/$shareId'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/games/$system/'
+    | '/games/library/'
     | '/player/audiobooks/'
     | '/player/collections/'
+    | '/player/games/'
     | '/player/movies/'
     | '/player/music/'
     | '/player/podcasts/'
     | '/player/tv/'
     | '/player/youtube/'
+    | '/player/games/$system/$titleId'
+    | '/player/games/play/$gameId'
+    | '/player/games/watch/$sessionId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -1015,8 +1291,10 @@ export interface RootRouteChildren {
   AutomationsRouteRoute: typeof AutomationsRouteRoute
   CalendarRouteRoute: typeof CalendarRouteRoute
   ChartsRouteRoute: typeof ChartsRouteRoute
+  ChatRouteRoute: typeof ChatRouteRoute
   DashboardRouteRoute: typeof DashboardRouteRoute
   DiscoverRouteRoute: typeof DiscoverRouteRoute
+  GamesRouteRoute: typeof GamesRouteRouteWithChildren
   ImportRouteRoute: typeof ImportRouteRouteWithChildren
   IssuesRouteRoute: typeof IssuesRouteRoute
   LibraryRouteRoute: typeof LibraryRouteRoute
@@ -1183,6 +1461,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ImportRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/games': {
+      id: '/games'
+      path: '/games'
+      fullPath: '/games'
+      preLoaderRoute: typeof GamesRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/discover': {
       id: '/discover'
       path: '/discover'
@@ -1195,6 +1480,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chat': {
+      id: '/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof ChatRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/charts': {
@@ -1259,6 +1551,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/import/'
       preLoaderRoute: typeof ImportIndexRouteImport
       parentRoute: typeof ImportRouteRoute
+    }
+    '/games/': {
+      id: '/games/'
+      path: '/'
+      fullPath: '/games/'
+      preLoaderRoute: typeof GamesIndexRouteImport
+      parentRoute: typeof GamesRouteRoute
     }
     '/audiobooks/': {
       id: '/audiobooks/'
@@ -1372,6 +1671,69 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ImportAlbumRouteImport
       parentRoute: typeof ImportRouteRoute
     }
+    '/games/wishlist': {
+      id: '/games/wishlist'
+      path: '/wishlist'
+      fullPath: '/games/wishlist'
+      preLoaderRoute: typeof GamesWishlistRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/watchlist': {
+      id: '/games/watchlist'
+      path: '/watchlist'
+      fullPath: '/games/watchlist'
+      preLoaderRoute: typeof GamesWatchlistRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/tools': {
+      id: '/games/tools'
+      path: '/tools'
+      fullPath: '/games/tools'
+      preLoaderRoute: typeof GamesToolsRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/settings': {
+      id: '/games/settings'
+      path: '/settings'
+      fullPath: '/games/settings'
+      preLoaderRoute: typeof GamesSettingsRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/search': {
+      id: '/games/search'
+      path: '/search'
+      fullPath: '/games/search'
+      preLoaderRoute: typeof GamesSearchRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/requests': {
+      id: '/games/requests'
+      path: '/requests'
+      fullPath: '/games/requests'
+      preLoaderRoute: typeof GamesRequestsRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/metadata': {
+      id: '/games/metadata'
+      path: '/metadata'
+      fullPath: '/games/metadata'
+      preLoaderRoute: typeof GamesMetadataRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/issues': {
+      id: '/games/issues'
+      path: '/issues'
+      fullPath: '/games/issues'
+      preLoaderRoute: typeof GamesIssuesRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/import': {
+      id: '/games/import'
+      path: '/import'
+      fullPath: '/games/import'
+      preLoaderRoute: typeof GamesImportRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
     '/audiobooks/wishlist': {
       id: '/audiobooks/wishlist'
       path: '/wishlist'
@@ -1428,6 +1790,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerMoviesIndexRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/games/': {
+      id: '/player/games/'
+      path: '/games'
+      fullPath: '/player/games/'
+      preLoaderRoute: typeof PlayerGamesIndexRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/collections/': {
       id: '/player/collections/'
       path: '/collections'
@@ -1441,6 +1810,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/player/audiobooks/'
       preLoaderRoute: typeof PlayerAudiobooksIndexRouteImport
       parentRoute: typeof PlayerRouteRoute
+    }
+    '/games/library/': {
+      id: '/games/library/'
+      path: '/library'
+      fullPath: '/games/library/'
+      preLoaderRoute: typeof GamesLibraryIndexRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/$system/': {
+      id: '/games/$system/'
+      path: '/$system'
+      fullPath: '/games/$system/'
+      preLoaderRoute: typeof GamesSystemIndexRouteImport
+      parentRoute: typeof GamesRouteRoute
     }
     '/player/youtube/$channelId': {
       id: '/player/youtube/$channelId'
@@ -1518,6 +1901,41 @@ declare module '@tanstack/react-router' {
       fullPath: '/import/match/$key'
       preLoaderRoute: typeof ImportMatchKeyRouteImport
       parentRoute: typeof ImportRouteRoute
+    }
+    '/games/watch/$sessionId': {
+      id: '/games/watch/$sessionId'
+      path: '/watch/$sessionId'
+      fullPath: '/games/watch/$sessionId'
+      preLoaderRoute: typeof GamesWatchSessionIdRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/play/$sessionId': {
+      id: '/games/play/$sessionId'
+      path: '/play/$sessionId'
+      fullPath: '/games/play/$sessionId'
+      preLoaderRoute: typeof GamesPlaySessionIdRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/library/$gameId': {
+      id: '/games/library/$gameId'
+      path: '/library/$gameId'
+      fullPath: '/games/library/$gameId'
+      preLoaderRoute: typeof GamesLibraryGameIdRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/company/$name': {
+      id: '/games/company/$name'
+      path: '/company/$name'
+      fullPath: '/games/company/$name'
+      preLoaderRoute: typeof GamesCompanyNameRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/$system/$titleId': {
+      id: '/games/$system/$titleId'
+      path: '/$system/$titleId'
+      fullPath: '/games/$system/$titleId'
+      preLoaderRoute: typeof GamesSystemTitleIdRouteImport
+      parentRoute: typeof GamesRouteRoute
     }
     '/audiobooks/narrator/$name': {
       id: '/audiobooks/narrator/$name'
@@ -1610,6 +2028,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerMoviesCollectionCollectionIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/games/watch/$sessionId': {
+      id: '/player/games/watch/$sessionId'
+      path: '/games/watch/$sessionId'
+      fullPath: '/player/games/watch/$sessionId'
+      preLoaderRoute: typeof PlayerGamesWatchSessionIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/games/play/$gameId': {
+      id: '/player/games/play/$gameId'
+      path: '/games/play/$gameId'
+      fullPath: '/player/games/play/$gameId'
+      preLoaderRoute: typeof PlayerGamesPlayGameIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/games/$system/$titleId': {
+      id: '/player/games/$system/$titleId'
+      path: '/games/$system/$titleId'
+      fullPath: '/player/games/$system/$titleId'
+      preLoaderRoute: typeof PlayerGamesSystemTitleIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/tv/$showId_/episode/$episodeId': {
       id: '/player/tv/$showId_/episode/$episodeId'
       path: '/tv/$showId/episode/$episodeId'
@@ -1640,6 +2079,50 @@ const AudiobooksRouteRouteChildren: AudiobooksRouteRouteChildren = {
 
 const AudiobooksRouteRouteWithChildren = AudiobooksRouteRoute._addFileChildren(
   AudiobooksRouteRouteChildren,
+)
+
+interface GamesRouteRouteChildren {
+  GamesImportRoute: typeof GamesImportRoute
+  GamesIssuesRoute: typeof GamesIssuesRoute
+  GamesMetadataRoute: typeof GamesMetadataRoute
+  GamesRequestsRoute: typeof GamesRequestsRoute
+  GamesSearchRoute: typeof GamesSearchRoute
+  GamesSettingsRoute: typeof GamesSettingsRoute
+  GamesToolsRoute: typeof GamesToolsRoute
+  GamesWatchlistRoute: typeof GamesWatchlistRoute
+  GamesWishlistRoute: typeof GamesWishlistRoute
+  GamesIndexRoute: typeof GamesIndexRoute
+  GamesSystemTitleIdRoute: typeof GamesSystemTitleIdRoute
+  GamesCompanyNameRoute: typeof GamesCompanyNameRoute
+  GamesLibraryGameIdRoute: typeof GamesLibraryGameIdRoute
+  GamesPlaySessionIdRoute: typeof GamesPlaySessionIdRoute
+  GamesWatchSessionIdRoute: typeof GamesWatchSessionIdRoute
+  GamesSystemIndexRoute: typeof GamesSystemIndexRoute
+  GamesLibraryIndexRoute: typeof GamesLibraryIndexRoute
+}
+
+const GamesRouteRouteChildren: GamesRouteRouteChildren = {
+  GamesImportRoute: GamesImportRoute,
+  GamesIssuesRoute: GamesIssuesRoute,
+  GamesMetadataRoute: GamesMetadataRoute,
+  GamesRequestsRoute: GamesRequestsRoute,
+  GamesSearchRoute: GamesSearchRoute,
+  GamesSettingsRoute: GamesSettingsRoute,
+  GamesToolsRoute: GamesToolsRoute,
+  GamesWatchlistRoute: GamesWatchlistRoute,
+  GamesWishlistRoute: GamesWishlistRoute,
+  GamesIndexRoute: GamesIndexRoute,
+  GamesSystemTitleIdRoute: GamesSystemTitleIdRoute,
+  GamesCompanyNameRoute: GamesCompanyNameRoute,
+  GamesLibraryGameIdRoute: GamesLibraryGameIdRoute,
+  GamesPlaySessionIdRoute: GamesPlaySessionIdRoute,
+  GamesWatchSessionIdRoute: GamesWatchSessionIdRoute,
+  GamesSystemIndexRoute: GamesSystemIndexRoute,
+  GamesLibraryIndexRoute: GamesLibraryIndexRoute,
+}
+
+const GamesRouteRouteWithChildren = GamesRouteRoute._addFileChildren(
+  GamesRouteRouteChildren,
 )
 
 interface ImportRouteRouteChildren {
@@ -1686,11 +2169,15 @@ interface PlayerRouteRouteChildren {
   PlayerYoutubeChannelIdRoute: typeof PlayerYoutubeChannelIdRoute
   PlayerAudiobooksIndexRoute: typeof PlayerAudiobooksIndexRoute
   PlayerCollectionsIndexRoute: typeof PlayerCollectionsIndexRoute
+  PlayerGamesIndexRoute: typeof PlayerGamesIndexRoute
   PlayerMoviesIndexRoute: typeof PlayerMoviesIndexRoute
   PlayerMusicIndexRoute: typeof PlayerMusicIndexRoute
   PlayerPodcastsIndexRoute: typeof PlayerPodcastsIndexRoute
   PlayerTvIndexRoute: typeof PlayerTvIndexRoute
   PlayerYoutubeIndexRoute: typeof PlayerYoutubeIndexRoute
+  PlayerGamesSystemTitleIdRoute: typeof PlayerGamesSystemTitleIdRoute
+  PlayerGamesPlayGameIdRoute: typeof PlayerGamesPlayGameIdRoute
+  PlayerGamesWatchSessionIdRoute: typeof PlayerGamesWatchSessionIdRoute
   PlayerMoviesCollectionCollectionIdRoute: typeof PlayerMoviesCollectionCollectionIdRoute
   PlayerMoviesStudioNameRoute: typeof PlayerMoviesStudioNameRoute
   PlayerMusicAlbumAlbumIdRoute: typeof PlayerMusicAlbumAlbumIdRoute
@@ -1728,11 +2215,15 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerYoutubeChannelIdRoute: PlayerYoutubeChannelIdRoute,
   PlayerAudiobooksIndexRoute: PlayerAudiobooksIndexRoute,
   PlayerCollectionsIndexRoute: PlayerCollectionsIndexRoute,
+  PlayerGamesIndexRoute: PlayerGamesIndexRoute,
   PlayerMoviesIndexRoute: PlayerMoviesIndexRoute,
   PlayerMusicIndexRoute: PlayerMusicIndexRoute,
   PlayerPodcastsIndexRoute: PlayerPodcastsIndexRoute,
   PlayerTvIndexRoute: PlayerTvIndexRoute,
   PlayerYoutubeIndexRoute: PlayerYoutubeIndexRoute,
+  PlayerGamesSystemTitleIdRoute: PlayerGamesSystemTitleIdRoute,
+  PlayerGamesPlayGameIdRoute: PlayerGamesPlayGameIdRoute,
+  PlayerGamesWatchSessionIdRoute: PlayerGamesWatchSessionIdRoute,
   PlayerMoviesCollectionCollectionIdRoute:
     PlayerMoviesCollectionCollectionIdRoute,
   PlayerMoviesStudioNameRoute: PlayerMoviesStudioNameRoute,
@@ -1772,8 +2263,10 @@ const rootRouteChildren: RootRouteChildren = {
   AutomationsRouteRoute: AutomationsRouteRoute,
   CalendarRouteRoute: CalendarRouteRoute,
   ChartsRouteRoute: ChartsRouteRoute,
+  ChatRouteRoute: ChatRouteRoute,
   DashboardRouteRoute: DashboardRouteRoute,
   DiscoverRouteRoute: DiscoverRouteRoute,
+  GamesRouteRoute: GamesRouteRouteWithChildren,
   ImportRouteRoute: ImportRouteRouteWithChildren,
   IssuesRouteRoute: IssuesRouteRoute,
   LibraryRouteRoute: LibraryRouteRoute,

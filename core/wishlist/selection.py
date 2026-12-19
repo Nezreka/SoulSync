@@ -88,13 +88,122 @@ def filter_wishlist_tracks_by_category(
     return filtered_tracks, total_in_category
 
 
+# a track is "failing" after this many cycles (the page's WL_FAILING_ATTEMPTS)
+FAILING_ATTEMPTS = 3
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            import json
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _first_name(value: Any) -> str:
+    if isinstance(value, list) and value:
+        first = value[0]
+        if isinstance(first, dict):
+            return str(first.get('name') or '')
+        return str(first or '')
+    return ''
+
+
+def wishlist_track_names(track: dict[str, Any]) -> tuple[str, str, str, str]:
+    """(track, artist, album, album artist) as the page shows them"""
+    sd = _as_dict(track.get('spotify_data'))
+    album = sd.get('album')
+    album_name = album if isinstance(album, str) else (album or {}).get('name') if isinstance(album, dict) else ''
+    album_artist = _first_name(album.get('artists')) if isinstance(album, dict) else ''
+    artist = _first_name(sd.get('artists')) or str(track.get('artist_name') or '')
+    return (str(sd.get('name') or track.get('name') or ''), artist, str(album_name or ''), album_artist)
+
+
+def filter_wishlist_tracks(
+    tracks: list[dict[str, Any]],
+    *,
+    q: str | None = None,
+    failing: bool = False,
+    artist: str | None = None,
+) -> list[dict[str, Any]]:
+    """search (track, artist or album name, any case), failing only, and one
+    artist (the track's lead or its album's artist), in the stored order"""
+    needle = (q or '').strip().casefold()
+    who = (artist or '').strip().casefold()
+    out = []
+    for track in tracks:
+        if failing:
+            try:
+                retries = int(track.get('retry_count') or 0)
+            except (TypeError, ValueError):
+                retries = 0
+            if retries < FAILING_ATTEMPTS:
+                continue
+        if needle or who:
+            name, lead, album, album_artist = wishlist_track_names(track)
+            if who and who not in (lead.casefold(), album_artist.casefold()):
+                continue
+            if needle and not any(needle in v.casefold() for v in (name, lead, album, album_artist)):
+                continue
+        out.append(track)
+    return out
+
+
+def compact_wishlist_track(track: dict[str, Any]) -> dict[str, Any]:
+    """a track with only what the page draws (#2690): its ids, retry state,
+    the upgrade marks, and from the provider object the name, the artists'
+    names, the album's name, artist and first two different covers. the
+    stored provider objects (a whole album with its tracklist and markets
+    on some rows) made 50 tracks 15 MB"""
+    sd = _as_dict(track.get('spotify_data'))
+    album = sd.get('album')
+    slim_album: Any = album if isinstance(album, str) else None
+    if isinstance(album, dict):
+        covers: list[dict[str, str]] = []
+        for img in album.get('images') or []:
+            url = img.get('url') if isinstance(img, dict) else None
+            if url and all(c['url'] != url for c in covers):
+                covers.append({'url': url})
+            if len(covers) == 2:
+                break
+        slim_album = {'name': album.get('name') or '', 'images': covers}
+        lead = _first_name(album.get('artists'))
+        if lead:
+            slim_album['artists'] = [{'name': lead}]
+    artists = sd.get('artists')
+    names = ([{'name': a.get('name') if isinstance(a, dict) else str(a)} for a in artists[:3]]
+             if isinstance(artists, list) else [])
+    source = _as_dict(track.get('source_info'))
+    slim_source = {k: source[k] for k in ('upgrade_check', 'original_quality', 'lib2_track_id') if k in source}
+    out: dict[str, Any] = {
+        'id': track.get('id'),
+        'spotify_track_id': track.get('spotify_track_id'),
+        'spotify_data': {'name': sd.get('name') or track.get('name') or '', 'artists': names,
+                         **({'album': slim_album} if slim_album is not None else {})},
+        'retry_count': track.get('retry_count'),
+        'last_attempted': track.get('last_attempted'),
+        'failure_reason': track.get('failure_reason'),
+    }
+    if slim_source:
+        out['source_info'] = slim_source
+    return out
+
+
 def prepare_wishlist_tracks_for_display(
     raw_tracks: Iterable[dict[str, Any]],
     *,
     category: str | None = None,
     limit: int | None = None,
+    offset: int = 0,
+    q: str | None = None,
+    failing: bool = False,
+    artist: str | None = None,
 ) -> dict[str, Any]:
-    """Sanitize, dedupe, and optionally filter wishlist tracks for API output."""
+    """Sanitize, dedupe, and optionally filter wishlist tracks for API output.
+    ``total`` counts every match of the category and filters; ``offset`` /
+    ``limit`` page through them in the stored order (#2690)"""
     sanitized_tracks, duplicates_found = sanitize_and_dedupe_wishlist_tracks(raw_tracks)
 
     result_tracks = sanitized_tracks
@@ -103,6 +212,12 @@ def prepare_wishlist_tracks_for_display(
     if category:
         result_tracks, total = filter_wishlist_tracks_by_category(sanitized_tracks, category)
 
+    if q or failing or artist:
+        result_tracks = filter_wishlist_tracks(result_tracks, q=q, failing=failing, artist=artist)
+        total = len(result_tracks)
+
+    if offset:
+        result_tracks = result_tracks[max(0, int(offset)):]
     if limit is not None:
         result_tracks = result_tracks[:limit]
 
@@ -115,6 +230,10 @@ def prepare_wishlist_tracks_for_display(
 
 
 __all__ = [
+    "FAILING_ATTEMPTS",
+    "compact_wishlist_track",
+    "filter_wishlist_tracks",
+    "wishlist_track_names",
     "sanitize_and_dedupe_wishlist_tracks",
     "filter_wishlist_tracks_by_category",
     "prepare_wishlist_tracks_for_display",

@@ -7,12 +7,14 @@
  * body flips to data-side="video".
  */
 
-/* ── The Music ↔ Video header toggle (animated sliding pill) ────────────── */
+/* ── The Audio ↔ Video ↔ Games header toggle (animated 60 / 20 / 20 pill) ─ */
 .side-toggle {
     position: relative;
     display: flex;
+    align-items: stretch;
     margin-top: 12px;
     padding: 4px;
+    overflow: hidden;
     background: var(--well-a28);
     border: 1px solid var(--line-a07);
     border-radius: 11px;
@@ -20,36 +22,53 @@
     isolation: isolate;
 }
 
-/* The thumb that slides under the active side. Positioned over the left half by
-   default; slides to the right half when body[data-side="video"]. */
+/* The active side claims 60% of the inner track (flex: 3) and shows icon + text;
+   each inactive side claims 20% (flex: 1) and shows its icon only. The thumb is
+   60% wide, so sliding 20% or 40% of the track is 1/3 or 2/3 of the thumb's own
+   width (33.3333% / 66.6667%). */
 .side-toggle-thumb {
     position: absolute;
     z-index: 0;
     top: 4px;
     bottom: 4px;
     left: 4px;
-    width: calc(50% - 4px);
+    width: calc((100% - 8px) * 0.6);
     border-radius: var(--radius-md);
     background: linear-gradient(135deg,
         rgb(var(--accent-rgb)),
         rgba(var(--accent-rgb), 0.82));
     box-shadow: 0 3px 10px rgba(var(--accent-rgb), 0.35);
-    transition: transform 0.28s cubic-bezier(0.34, 1.3, 0.5, 1);
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 body[data-side="video"] .side-toggle-thumb {
-    transform: translateX(100%);
+    transform: translateX(33.3333%);
+}
+body[data-side="games"] .side-toggle-thumb {
+    transform: translateX(66.6667%);
+}
+
+/* When Customize SoulSync or profile access hides one of the three sides,
+   two buttons remain (75% active / 25% inactive): thumb widens to 75% and
+   slides 25/75 = 33.3333% for whichever second tab is visible. */
+.side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    width: calc((100% - 8px) * 0.75);
+}
+body[data-side="video"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb,
+body[data-side="games"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    transform: translateX(33.3333%);
 }
 
 .side-toggle-btn {
     position: relative;
     z-index: 1;
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 7px 6px;
-    font-size: 11.5px;
+    gap: 0;
+    padding: 7px 0;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.02em;
     color: var(--text-secondary);
@@ -57,33 +76,50 @@ body[data-side="video"] .side-toggle-thumb {
     border: none;
     border-radius: var(--radius-md);
     cursor: pointer;
-    transition: color var(--dur-base) ease;
+    transition:
+        flex-grow 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+        gap 0.22s ease,
+        padding 0.22s ease,
+        color var(--dur-base) ease;
 }
 .side-toggle-btn .side-toggle-icon {
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     flex: none;
-    opacity: 0.85;
+    opacity: 0.82;
     transition: opacity var(--dur-base) ease;
+}
+.side-toggle-btn:not(.active) span {
+    max-width: 0;
+    opacity: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    pointer-events: none;
 }
 .side-toggle-btn:not(.active):hover {
     color: var(--text-1);
 }
+.side-toggle-btn:not(.active):hover .side-toggle-icon {
+    opacity: 1;
+}
 .side-toggle-btn.active {
+    flex: 3 1 0;
+    gap: 6px;
+    padding: 7px 10px;
     color: var(--text-1);
+}
+.side-toggle-btn.active span {
+    max-width: 96px;
+    opacity: 1;
+    white-space: nowrap;
 }
 .side-toggle-btn.active .side-toggle-icon {
     opacity: 1;
 }
 
 /* ── Collapsed sidebar (#1155): the same pill, stacked ──────────────────── */
-/* At icon width the two halves cannot sit side by side, so the pill turns
-   vertical — and the thumb has to turn with it. Everything above sizes it as a
-   horizontal half (width: calc(50% - 4px), translateX), which once stacked
-   reads as a stray bar floating over the top button. Hiding it instead just
-   loses the active indicator, so it slides DOWN here rather than across.
-   Kept next to the base rules on purpose: the thumb's geometry only makes
-   sense read together with the track it slides in. */
+/* At icon width the tabs cannot sit side by side, so the pill turns vertical
+   with three equal-height icon slots — and the thumb turns vertical with it. */
 html[data-sidebar="collapsed"] .side-toggle {
     flex-direction: column;
     width: 46px;
@@ -97,14 +133,27 @@ html[data-sidebar="collapsed"] .side-toggle-thumb {
     top: 3px;
     left: 3px;
     right: 3px;
+    bottom: auto;
     width: auto;
-    height: calc(50% - 3px);
+    height: calc((100% - 6px) / 3);
     border-radius: var(--radius-control);
 }
 html[data-sidebar="collapsed"] body[data-side="video"] .side-toggle-thumb {
     transform: translateY(100%);
 }
-html[data-sidebar="collapsed"] .side-toggle-btn {
+html[data-sidebar="collapsed"] body[data-side="games"] .side-toggle-thumb {
+    transform: translateY(200%);
+}
+html[data-sidebar="collapsed"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    height: calc((100% - 6px) / 2);
+}
+html[data-sidebar="collapsed"] body[data-side="video"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb,
+html[data-sidebar="collapsed"] body[data-side="games"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    transform: translateY(100%);
+}
+html[data-sidebar="collapsed"] .side-toggle-btn,
+html[data-sidebar="collapsed"] .side-toggle-btn.active {
+    flex: 1 1 0;
     padding: 7px 0;
     gap: 0;
     border-radius: var(--radius-control);
@@ -205,9 +254,11 @@ html[data-sidebar="collapsed"] .open-player-chevron {
 }
 
 /* ── Nav swap: music nav vs video nav ──────────────────────────────────── */
-/* The video nav reuses .sidebar-nav layout (same class) — only visibility
-   differs. Hidden by default (music side); shown when data-side="video". */
-.video-nav {
+/* The video and games navs reuse .sidebar-nav layout (same class) — only
+   visibility differs. Hidden by default (music side); shown when their
+   matching body[data-side] is active. */
+.video-nav,
+.games-nav {
     display: none;
 }
 /* Overlay Studio (poster builder) is admin-only — hide its launcher for non-admins. */
@@ -225,6 +276,29 @@ body[data-side="video"] nav.sidebar-nav:not(.video-nav) {
 }
 body[data-side="video"] .video-nav {
     display: flex;
+}
+body[data-side="games"] nav.sidebar-nav:not(.games-nav) {
+    display: none;
+}
+body[data-side="games"] .games-nav {
+    display: flex;
+}
+body[data-side="games"] .page.video-page,
+body[data-side="games"] #video-page-host {
+    display: none !important;
+}
+body[data-side="games"]:not(.gauto-building) #webui-react-root {
+    display: block !important;
+}
+body[data-side="games"].gauto-building #webui-react-root {
+    display: none !important;
+}
+body[data-side="games"].gauto-building #automations-page {
+    display: block !important;
+}
+body[data-side="games"] [data-video-only],
+body[data-side="games"] [data-music-only] {
+    display: none !important;
 }
 
 /* ── Page visibility per side ──────────────────────────────────────────── */
@@ -259,14 +333,6 @@ body[data-side="video"][data-video-page="video-help"] #help-page {
 body[data-side="video"][data-video-page="video-help"] #video-page-host {
     display: none !important;
 }
-/* Chat is one page for the whole app (Soulseek rooms/PMs are side-neutral) —
-   the video nav reveals the music-side #chat-page, same as Settings/Help. */
-body[data-side="video"][data-video-page="video-chat"] #chat-page {
-    display: block !important;
-}
-body[data-side="video"][data-video-page="video-chat"] #video-page-host {
-    display: none !important;
-}
 /* Downloads is a shared page too, but it is a React route, not a legacy
    page: its host is #webui-react-root (a plain .page, so the blanket rule
    above hides it). Reveal it the same way and hide the video host.
@@ -286,8 +352,11 @@ body[data-side="video"][data-video-page="video-dashboard"] #webui-react-root,
    is open the React page puts vauto-building on the body, and the screen
    goes back to the video host until it closes. */
 body[data-side="video"][data-video-page="video-automations"]:not(.vauto-building) #webui-react-root,
-/* Settings too (/settings?media=video, SETTINGS_PORT.md step V4c) */
-body[data-side="video"][data-video-page="video-settings"] #webui-react-root {
+/* Settings too (/settings?media=video, SETTINGS_PORT.md step V4c), and Chat:
+   one page for the whole app (Soulseek rooms and PMs are side-neutral), the
+   React /chat page on ?media=video since its handover */
+body[data-side="video"][data-video-page="video-settings"] #webui-react-root,
+body[data-side="video"][data-video-page="video-chat"] #webui-react-root {
     display: block !important;
 }
 body[data-side="video"][data-video-page="video-downloads"] #video-page-host,
@@ -296,7 +365,8 @@ body[data-side="video"][data-video-page="video-tools"] #video-page-host,
 body[data-side="video"][data-video-page="video-calendar"] #video-page-host,
 body[data-side="video"][data-video-page="video-dashboard"] #video-page-host,
 body[data-side="video"][data-video-page="video-automations"]:not(.vauto-building) #video-page-host,
-body[data-side="video"][data-video-page="video-settings"] #video-page-host {
+body[data-side="video"][data-video-page="video-settings"] #video-page-host,
+body[data-side="video"][data-video-page="video-chat"] #video-page-host {
     display: none !important;
 }
 /* Video-only additions inside the shared settings page (e.g. the Movies/TV
@@ -2490,6 +2560,14 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vreq-main { flex: 1; min-width: 0; padding-top: 1px; }
 .vreq-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .vreq-title-t { font-size: 16px; font-weight: 700; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the title, poster and seasons open the title's page (#2715 #2716) */
+.vreq-title-link { text-decoration: none; text-underline-offset: 3px; }
+.vreq-title-link:hover { text-decoration: underline; }
+.vreq-title-link:focus-visible, .vreq-season-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb)); outline-offset: 2px; border-radius: 4px; }
+.vreq-poster-link { display: block; flex: 0 0 auto; border-radius: 8px; transition: transform var(--dur-fast), box-shadow var(--dur-fast); }
+.vreq-poster-link:hover { transform: translateY(-1px); box-shadow: 0 6px 18px var(--shadow-a40); }
+.vreq-season-link { text-decoration: none; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
+.vreq-season-link:hover { background: rgba(var(--accent-rgb), .22); color: var(--text-1); }
 .vreq-kind { flex: 0 0 auto; font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
     padding: 2px 7px; border-radius: var(--radius-pill); background: var(--elev-a07); color: var(--fg-a55); }
 .vreq-sub { font-size: 13px; color: var(--fg-a60); margin-top: 3px; }
@@ -3063,6 +3141,19 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vgm-plan-want .vgm-plan-num, .vgm-plan-missing .vgm-plan-num { color: var(--accent-light-ink); }
 .vgm-plan-ok .vgm-plan-num { color: #6cd391; }
 .vgm-plan-soon .vgm-plan-num { color: #f6c56f; }
+/* #2720: the panel's actions are buttons, the rest is information */
+.vgm-plan-action { font: inherit; cursor: pointer; color: inherit;
+    border-color: rgba(var(--accent-rgb), 0.45); background: rgba(var(--accent-rgb), 0.16);
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease; }
+.vgm-plan-action:hover:not(:disabled) { background: rgba(var(--accent-rgb), 0.28); border-color: rgba(var(--accent-rgb), 0.7); transform: translateY(-1px); }
+.vgm-plan-action:focus-visible { outline: 2px solid var(--accent-light-ink); outline-offset: 2px; }
+.vgm-plan-action:disabled { opacity: 0.55; cursor: default; }
+.vgm-plan-action .vgm-plan-label { color: var(--fg-a72); }
+.vgm-plan-bad .vgm-plan-num { color: var(--danger-light); }
+.vgm-plan-action.vgm-plan-bad { border-color: rgba(var(--danger-soft-rgb), 0.5); background: rgba(var(--danger-soft-rgb), 0.14); }
+.vgm-plan-action.vgm-plan-bad:hover:not(:disabled) { background: rgba(var(--danger-soft-rgb), 0.26); border-color: rgba(var(--danger-soft-rgb), 0.75); }
+.vgm-plan-bar { display: block; height: 4px; margin-top: 7px; border-radius: 999px; background: var(--line-a08); overflow: hidden; }
+.vgm-plan-bar-fill { display: block; height: 100%; background: var(--accent-light-ink); transition: width 0.4s ease; }
 @media (max-width: 560px) {
     .vgm-plan { align-items: stretch; flex-direction: column; }
     .vgm-plan-metrics { justify-content: stretch; }

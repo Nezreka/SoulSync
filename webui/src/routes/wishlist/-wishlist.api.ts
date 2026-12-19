@@ -1,4 +1,5 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
+import { HTTPError, TimeoutError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
 
@@ -14,6 +15,23 @@ import type {
 
 export const WISHLIST_QUERY_KEY = ['wishlist'] as const;
 
+/**
+ * the music wishlist's heavy reads (#2689). a 20,000 track wishlist takes the
+ * server tens of seconds under load. the shared 10 s deadline gave up and
+ * react query asked again, so one page load ran each read two or three times
+ * at once, every copy slower for the others, and the page, with no answer,
+ * said the wishlist was empty. a real deadline, and no second ask after one
+ * timed out (only after a quick network blip)
+ */
+export const WISHLIST_READ_TIMEOUT_MS = 180_000;
+
+export function retryWishlistRead(failures: number, error: unknown): boolean {
+  if (failures >= 1) return false;
+  if (error instanceof TimeoutError) return false;
+  if (error instanceof HTTPError) return false;
+  return true;
+}
+
 // Like the watchlist endpoints, these resolve the profile from the Flask
 // SESSION rather than an X-Profile-Id header, so no profile header is sent.
 // The profile still keys every query — switching profiles must not serve the
@@ -22,7 +40,11 @@ export const WISHLIST_QUERY_KEY = ['wishlist'] as const;
 export function wishlistStatsQueryOptions(profileId: number) {
   return queryOptions({
     queryKey: [...WISHLIST_QUERY_KEY, 'stats', profileId] as const,
-    queryFn: () => readJson<WishlistStatsResponse>(apiClient.get('wishlist/stats')),
+    queryFn: () =>
+      readJson<WishlistStatsResponse>(
+        apiClient.get('wishlist/stats', { timeout: WISHLIST_READ_TIMEOUT_MS }),
+      ),
+    retry: retryWishlistRead,
   });
 }
 
@@ -54,13 +76,100 @@ export async function setWishlistRetryProfile(name: string): Promise<WishlistRet
   return payload;
 }
 
+/**
+ * one category's tracks, compact (#2690): only what the page draws (names,
+ * the album and its first two covers, retry state, the upgrade marks), not
+ * the stored provider objects, which on a big wishlist were 140 MB of json
+ * for 17,901 album tracks. artist photos come separately, never holding the
+ * list up (wishlistArtistImagesQueryOptions)
+ */
 export function wishlistTracksQueryOptions(profileId: number, category: 'albums' | 'singles') {
   return queryOptions({
     queryKey: [...WISHLIST_QUERY_KEY, 'tracks', profileId, category] as const,
     queryFn: () =>
       readJson<WishlistTracksResponse>(
-        apiClient.get('wishlist/tracks', { searchParams: { category } }),
+        apiClient.get('wishlist/tracks', {
+          searchParams: { category, view: 'compact', images: '0' },
+          timeout: WISHLIST_READ_TIMEOUT_MS,
+        }),
       ),
+    retry: retryWishlistRead,
+  });
+}
+
+/** rows per page of the music list (#2649): ~1 MB compact, the first page
+ *  draws while the rest come in behind it */
+export const WISHLIST_TRACKS_PAGE = 2000;
+
+/** the offset of the page after this one, or undefined when it was the last */
+export function nextWishlistTracksOffset(
+  page: WishlistTracksResponse,
+  offset: number,
+  pageSize: number = WISHLIST_TRACKS_PAGE,
+): number | undefined {
+  const got = page.tracks?.length ?? 0;
+  const loaded = offset + got;
+  if (got < pageSize) return undefined;
+  if (typeof page.total === 'number' && loaded >= page.total) return undefined;
+  return loaded;
+}
+
+/**
+ * one category's tracks a page at a time (#2649). the whole category in one
+ * read was 18k rows the page waited on before drawing anything; now the
+ * first page draws and the page asks for the next once the last answered,
+ * one read per category at a time
+ */
+export function wishlistTrackPagesQueryOptions(profileId: number, category: 'albums' | 'singles') {
+  return infiniteQueryOptions({
+    queryKey: [...WISHLIST_QUERY_KEY, 'tracks', profileId, category, 'pages'] as const,
+    queryFn: ({ pageParam }) =>
+      readJson<WishlistTracksResponse>(
+        apiClient.get('wishlist/tracks', {
+          searchParams: {
+            category,
+            view: 'compact',
+            images: '0',
+            offset: pageParam,
+            limit: WISHLIST_TRACKS_PAGE,
+          },
+          timeout: WISHLIST_READ_TIMEOUT_MS,
+        }),
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) =>
+      nextWishlistTracksOffset(lastPage, lastOffset),
+    retry: retryWishlistRead,
+  });
+}
+
+/** names asked for artist photos at a time: the page asks for the biggest
+ *  orbs first, a chunk at a time, while the list is already up */
+export const WISHLIST_ARTIST_IMAGE_CHUNK = 200;
+
+/**
+ * Library-v2 photos (and their CDN stand-ins) for some artists (#2690): the
+ * same map /api/wishlist/tracks used to build over every artist on every
+ * read, which was 15-20 s of the page load on a big wishlist. optional
+ * decoration: a failure is no photos, never an error
+ */
+export function wishlistArtistImagesQueryOptions(profileId: number, names: readonly string[]) {
+  return queryOptions({
+    queryKey: [...WISHLIST_QUERY_KEY, 'artist-images', profileId, names] as const,
+    queryFn: async (): Promise<WishlistTracksResponse> => {
+      try {
+        return await readJson<WishlistTracksResponse>(
+          apiClient.post('wishlist/artist-images', {
+            json: { names },
+            timeout: WISHLIST_READ_TIMEOUT_MS,
+          }),
+        );
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 10 * 60_000,
+    enabled: names.length > 0,
   });
 }
 
@@ -78,7 +187,7 @@ export function wishlistArtistPhotosQueryOptions(profileId: number) {
         const payload = await readJson<{
           success?: boolean;
           artists?: { artist_name?: string | null; image_url?: string | null }[];
-        }>(apiClient.get('watchlist/artists'));
+        }>(apiClient.get('watchlist/artists', { timeout: WISHLIST_READ_TIMEOUT_MS }));
         return payload.success ? (payload.artists ?? []) : [];
       } catch {
         return [];

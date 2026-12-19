@@ -102,6 +102,15 @@ EXPECTED_ACTION_NAMES = frozenset({
     'video_clean_plex_images',
     'video_sync_collections',
     'video_run_repair_job',
+    # games side: each has a duplicate-run guard
+    'games_process_wishlist',
+    'games_clean_wishlist',
+    'games_seeding_sweep',
+    'games_clean_downloads',
+    'games_scan_watchlist',
+    'games_backup_saves',
+    'games_audit_health',
+    'games_sync_dats',
 })
 
 # Action names that MUST register a guard (duplicate-run prevention).
@@ -132,6 +141,15 @@ EXPECTED_GUARDED_ACTIONS = frozenset({
     'video_reenrich_stale',
     'video_refresh_airing_schedules',
     'video_add_airing_episodes',
+    # games side: each has a duplicate-run guard
+    'games_process_wishlist',
+    'games_clean_wishlist',
+    'games_seeding_sweep',
+    'games_clean_downloads',
+    'games_scan_watchlist',
+    'games_backup_saves',
+    'games_audit_health',
+    'games_sync_dats',
 })
 
 

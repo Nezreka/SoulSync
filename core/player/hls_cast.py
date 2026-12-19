@@ -20,6 +20,9 @@ Implementation:
   close enough for 6 second segments; otherwise, or when a long gap shows up
   later, the picture is converted.
 - A GPU that fails before the first segment: that cast runs on the CPU.
+- A 4K conversion (HEVC, for a device that plays it) is timed as it starts
+  (core/player/pace): one slower than it plays starts again at 1080p from
+  the segment asked for, and the server remembers that kind of source.
 - Idle sessions are automatically stopped and their temp folders pruned.
 """
 
@@ -43,8 +46,13 @@ logger = get_logger("player.hls_cast")
 
 SEGMENT_SECONDS = 6
 IDLE_TIMEOUT_SEC = 120.0
+# a hero preview's session (the tv home's muted clip, core/player/hero_preview)
+# nobody asked a segment of this long has been scrolled past
+PREVIEW_IDLE_SEC = 20.0
 WAIT_SEGMENT_TIMEOUT_SEC = 25.0
 MAX_SESSIONS = 3
+# a timed 4K session's -progress file, in its folder
+PROGRESS_FILE = "progress.txt"
 # segments one ffmpeg makes before the next session takes over (10 minutes):
 # keeps the cut list short and a runaway session bounded
 WINDOW_SEGMENTS = 100
@@ -160,13 +168,20 @@ def hls_command(
     copied file with a long gap between keyframes is caught.
 
     files are numbered from 0 in each session (seg_0.ts is ``start_seg``)."""
+    from core.player import hwaccel
     from core.player import transcode as T
 
+    if plan.out_codec == "hevc" and (enc is None or hwaccel.enc_for(enc).key not in hwaccel.HEVC):
+        plan = plan.for_h264()  # the CPU makes H.264, as always
     end_seg = end_seg if end_seg is not None else start_seg + WINDOW_SEGMENTS
     start_sec = max(0.0, float(start_seg * seg_sec))
     tonemap = plan.tonemap and can_tonemap
     pre, on_gpu, _dec = T.gpu_input(enc, plan, tonemap) if enc is not None else ([], False, None)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *pre]
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if plan.pace and not plan.copy_video:
+        # how much it has made, for the 4K pace (core/player/pace)
+        cmd += ["-progress", os.path.join(out_dir, PROGRESS_FILE)]
+    cmd += pre
     if plan.copy_video and seek is not None:
         ss, first = seek
     else:
@@ -182,7 +197,7 @@ def hls_command(
     ]
     times = window_times(start_seg, end_seg, first, t0, seg_sec)
     if plan.copy_video:
-        cmd += ["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"]
+        cmd += ["-c:v", "copy", "-bsf:v", _ANNEXB.get(_codec(plan), "h264_mp4toannexb")]
     else:
         cmd += T._video_args(enc or ("libx264", "CPU", [], ""), plan, tonemap, on_gpu,
                              keyframes=["-force_key_frames", times, "-g", "48", "-sc_threshold", "0"])
@@ -223,6 +238,11 @@ class _HlsSession:
     enc: object = None
     hw_decode: object = None
     end_seg: int = 1 << 30
+    # a 4K conversion's pace (core/player/pace.Meter), or None
+    meter: object = None
+    # the tv home's hero preview: bounded to its clip, the first to give its
+    # slot up, and gone soon after nobody asks for it
+    preview: bool = False
 
     def seg_path(self, idx: int) -> Path:
         # files are numbered from 0 in each session
@@ -265,6 +285,21 @@ class _HlsSession:
         lo = self.t0 + idx * seg_sec
         return lo - 0.5 <= real < lo + seg_sec
 
+    def too_slow(self) -> bool:
+        """a timed 4K session that has run long enough and was slower than it plays"""
+        meter = self.meter
+        if meter is None or meter.done:
+            return False
+        from core.player import pace
+        try:
+            with open(Path(self.out_dir) / PROGRESS_FILE, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 4096))
+                text = f.read().decode("utf-8", "replace")
+        except OSError:
+            return False
+        return bool(meter.feed(pace.out_seconds(text)))
+
     def read_stderr_tail(self, max_chars: int = 300) -> str:
         try:
             if self.err_path.exists():
@@ -303,18 +338,48 @@ REAP_EVERY_SEC = 30.0
 _reaper: Optional[threading.Thread] = None
 
 
+class Busy(Exception):
+    """a hero preview found every slot taken by someone watching"""
+
+
+def _idle_limit(sess: "_HlsSession") -> float:
+    return PREVIEW_IDLE_SEC if sess.preview else IDLE_TIMEOUT_SEC
+
+
 def _prune_locked(now: float) -> None:
     """idle sessions stop: ffmpeg killed, temp folder gone"""
-    stale = [k for k, s in _sessions.items() if now - s.last_access > IDLE_TIMEOUT_SEC]
+    stale = [k for k, s in _sessions.items() if now - s.last_access > _idle_limit(s)]
     for k in stale:
         _sessions.pop(k).close()
 
 
-def _make_room_locked() -> None:
-    """a new session needs a slot: the longest idle one gives it up"""
+def _room_for_preview_locked(keep: str) -> bool:
+    """a preview may start: a free slot, or one another preview holds. it
+    never takes a slot from someone watching"""
+    others = [s for k, s in _sessions.items() if k != keep]
+    return len(others) < _max_sessions() or any(s.preview for s in others)
+
+
+def _make_room_locked(preview: bool = False) -> None:
+    """a new session needs a slot: a hero preview gives its slot up first,
+    then the longest idle one. a new preview takes only a preview's slot
+    (Busy when every slot is someone watching)"""
     while _sessions and len(_sessions) >= _max_sessions():
-        oldest_key = min(_sessions, key=lambda k: _sessions[k].last_access)
+        previews = [k for k, s in _sessions.items() if s.preview]
+        if previews:
+            pool = previews
+        elif preview:
+            raise Busy()
+        else:
+            pool = list(_sessions)
+        oldest_key = min(pool, key=lambda k: _sessions[k].last_access)
         _sessions.pop(oldest_key).close()
+
+
+def watching_sessions() -> int:
+    """sessions converting for someone watching (hero previews left out)"""
+    with _lock:
+        return sum(1 for s in _sessions.values() if not s.preview)
 
 
 def _trim_locked() -> None:
@@ -382,9 +447,13 @@ atexit.register(close_all)
 
 
 # casts that can't copy their picture after all (keyframes too far apart),
-# and casts whose GPU failed: their next session converts / runs on the CPU
+# casts whose GPU decode failed, casts whose GPU failed, and 4K casts that
+# couldn't keep up: their next session converts / decodes on the CPU and
+# still encodes on the GPU / runs on the CPU / runs at 1080p
 _no_copy: set = set()
+_cpu_decode: set = set()
 _cpu_only: set = set()
+_slow: set = set()
 _start_locks: Dict[str, threading.Lock] = {}
 # how far ahead a copied picture's keyframes are checked before copying
 COPY_LOOKAHEAD_SEGMENTS = 10
@@ -421,8 +490,20 @@ def copy_ok(ffprobe: str, source: str, start_seg: int, t0: float = 0.0,
     return seek
 
 
+# a copied picture in a .ts segment: h264 and hevc only. av1 and vp9 have no
+# place in mpeg-ts a player reads (a roku that decodes av1 got a segment
+# ffmpeg couldn't write), so they're converted. each keeps its own annex b
+# filter: the h264 one fails on hevc
+_ANNEXB = {"h264": "h264_mp4toannexb", "hevc": "hevc_mp4toannexb"}
+
+
+def _codec(plan) -> str:
+    from core.video.direct_play import _norm
+    return _norm(getattr(plan, "src_codec", None) or "")
+
+
 def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
-           can_tonemap: bool, t0: float) -> _HlsSession:
+           can_tonemap: bool, t0: float, preview_end_seg: Optional[int] = None) -> _HlsSession:
     """a new ffmpeg from ``seg_idx`` (keyframes probed outside the main lock)"""
     from dataclasses import replace
 
@@ -430,6 +511,9 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     from core.player import transcode as T
     p = plan
     seek = None
+    if p.copy_video and _codec(p) not in _ANNEXB:
+        p = replace(p, copy_video=False,
+                    reasons=list(p.reasons) + [f"{(_codec(p) or 'this').upper()} video can't go in HLS segments"])
     if p.copy_video:
         if session_key not in _no_copy:
             seek = copy_ok(T.ffprobe_for(ffmpeg), source, seg_idx, t0)
@@ -438,8 +522,15 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
                         reasons=list(plan.reasons) + ["keyframes too far apart to copy"])
     if session_key in _cpu_only:
         enc = hwaccel.CPU
+    elif session_key in _cpu_decode:
+        p = p.cpu_decoded()  # same size and codec, the GPU still encodes
+    if p.out_codec == "hevc" and hwaccel.enc_for(enc).key not in hwaccel.HEVC:
+        p = p.for_h264()
     out_dir = tempfile.mkdtemp(prefix="ss_cast_hls_")
     end_seg = seg_idx + WINDOW_SEGMENTS
+    if preview_end_seg is not None:
+        # a hero preview converts its clip and stops
+        end_seg = max(seg_idx + 1, min(end_seg, preview_end_seg))
     cmd = hls_command(ffmpeg, source, p, seg_idx, out_dir, enc=enc, can_tonemap=can_tonemap,
                       seek=seek, t0=t0, end_seg=end_seg)
     _pre, _gpu, hw_decode = T.gpu_input(enc, p, p.tonemap and can_tonemap) if enc is not None else (None, None, None)
@@ -457,13 +548,28 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
         key=session_key, start_seg=seg_idx, out_dir=out_dir, proc=proc, err_path=err_path,
         err_file=err_file, last_access=time.monotonic(), highest_written=seg_idx - 1,
         first=(seek[1] if seek else t0 + seg_idx * SEGMENT_SECONDS), t0=t0,
-        copy=p.copy_video, enc=None if p.copy_video else hwaccel.enc_for(enc) if enc is not None else hwaccel.CPU,
-        hw_decode=hw_decode, end_seg=end_seg)
+        copy=p.copy_video, enc=None if p.copy_video else _job_enc(enc, p),
+        hw_decode=hw_decode, end_seg=end_seg, meter=_meter(p), preview=preview_end_seg is not None)
+
+
+def _job_enc(enc, p):
+    """the encoder the session really runs (its HEVC one for an HEVC plan)"""
+    from core.player import hwaccel
+    e = hwaccel.enc_for(enc) if enc is not None else hwaccel.CPU
+    return hwaccel.as_hevc(e) if p.out_codec == "hevc" else e
+
+
+def _meter(p):
+    if not p.pace or p.copy_video:
+        return None
+    from core.player import pace
+    return pace.Meter(p.pace)
 
 
 def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
-                 can_tonemap: bool, t0: float) -> _HlsSession:
+                 can_tonemap: bool, t0: float, preview_end_seg: Optional[int] = None) -> _HlsSession:
     now = time.monotonic()
+    preview = preview_end_seg is not None
     with _lock:
         _prune_locked(now)
         start_lock = _start_locks.setdefault(session_key, threading.Lock())
@@ -473,12 +579,18 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
             if sess is not None and _reusable(sess, seg_idx):
                 sess.last_access = now
                 return sess
-        new = _start(session_key, seg_idx, ffmpeg, source, plan, enc, can_tonemap, t0)
+            if preview and not _room_for_preview_locked(session_key):
+                raise Busy()
+        new = _start(session_key, seg_idx, ffmpeg, source, plan, enc, can_tonemap, t0, preview_end_seg)
         with _lock:
             old = _sessions.pop(session_key, None)
             if old is not None:
                 old.close()
-            _make_room_locked()
+            try:
+                _make_room_locked(preview)
+            except Busy:
+                new.close()
+                raise
             _sessions[session_key] = new
             _ensure_reaper_locked()
         return new
@@ -507,6 +619,20 @@ def _remember(bucket: set, key: str) -> None:
     bucket.add(key)
 
 
+def _gpu_decode_stuck(sess: "_HlsSession", began: float) -> bool:
+    """a session decoding on the GPU that has written nothing and either
+    said the GPU can't decode the stream or has been at it too long"""
+    if sess.hw_decode is None or sess.proc.poll() is not None:
+        return False
+    now = time.monotonic()
+    if any(Path(sess.out_dir).glob("seg_*.ts")):
+        return False
+    from core.player import hwaccel
+    if now - began >= hwaccel.DECODE_STALL_SECONDS:
+        return True
+    return hwaccel.decode_refused(sess.read_stderr_tail(4000))
+
+
 def get_segment_bytes(
     session_key: str,
     seg_idx: int,
@@ -516,21 +642,30 @@ def get_segment_bytes(
     enc: Optional[tuple] = None,
     can_tonemap: bool = False,
     t0: float = 0.0,
+    preview_end_seg: Optional[int] = None,
 ) -> Optional[bytes]:
     """Return the MPEG-TS bytes for ``seg_idx``, starting or reusing a session.
 
     two things restart it: a copied picture whose segment starts outside its
     6 seconds (a long gap between keyframes: the rest is converted), and a
-    GPU that fails before its first segment (the rest runs on the CPU, and
-    the GPU is checked and marked)."""
+    GPU that fails before its first segment (a GPU decode that failed runs
+    again decoded on the CPU, still encoded on the GPU; an encoder that
+    failed, or that retry failing too, runs on the CPU; the GPU is checked
+    and marked once a retry works)."""
     from core.player import hwaccel
     # a GPU failure is only blamed on the GPU once the CPU session works
     pending_mark = None
-    for _attempt in range(3):
-        sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0)
+    if session_key in _slow:
+        plan = plan.stepped_down()
+    stuck = False
+    for _attempt in range(4):
+        sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0,
+                            preview_end_seg)
         target = sess.seg_path(seg_idx)
-        deadline = time.monotonic() + WAIT_SEGMENT_TIMEOUT_SEC
+        began = time.monotonic()
+        deadline = began + WAIT_SEGMENT_TIMEOUT_SEC
         outcome = "timeout"
+        checked_at = 0.0
         while time.monotonic() < deadline:
             if sess.ready(seg_idx):
                 if not sess.in_step(seg_idx):
@@ -548,6 +683,16 @@ def get_segment_bytes(
                     if pending_mark is not None:
                         hwaccel.mark_failed(ffmpeg, *pending_mark)
                     return data
+            if time.monotonic() - checked_at >= 1.0:
+                # the GPU can't decode this stream and ffmpeg keeps saying
+                # so instead of stopping: off to the CPU now, not a 504
+                checked_at = time.monotonic()
+                if _gpu_decode_stuck(sess, began):
+                    outcome, stuck = "gpu_failed", True
+                    break
+                if sess.too_slow():
+                    outcome = "too_slow"
+                    break
             if sess.proc.poll() is not None and not target.exists():
                 gpu = sess.enc is not None and getattr(sess.enc, "key", "cpu") != "cpu"
                 outcome = "gpu_failed" if gpu and not any(Path(sess.out_dir).glob("seg_*.ts")) \
@@ -560,10 +705,26 @@ def get_segment_bytes(
             _remember(_no_copy, session_key)
             _drop(sess)
             continue
+        if outcome == "too_slow":
+            # 4K slower than it plays: from this segment on at 1080p (and
+            # pace remembered it, so the next play starts there)
+            logger.info("cast %s: 4K couldn't keep up, 1080p from segment %d", session_key, seg_idx)
+            _remember(_slow, session_key)
+            _drop(sess)
+            plan = plan.stepped_down()
+            continue
         if outcome == "gpu_failed":
-            reason = hwaccel._words(sess.read_stderr_tail(2000).encode())
-            pending_mark = (sess.enc, sess.hw_decode, reason)
-            _remember(_cpu_only, session_key)
+            err = sess.read_stderr_tail(2000)
+            reason = hwaccel._words(err.encode())
+            by_encoder = not hwaccel.decode_refused(err) and hwaccel.encoder_failed(err, sess.enc)
+            if sess.hw_decode is not None and (stuck or not by_encoder):
+                # the GPU couldn't decode it: the CPU decodes, the GPU still encodes
+                pending_mark = (sess.enc, sess.hw_decode, reason)
+                _remember(_cpu_decode, session_key)
+            else:
+                pending_mark = (sess.enc, None, reason)
+                _remember(_cpu_only, session_key)
+            stuck = False
             _drop(sess)
             continue
         if outcome == "ended":

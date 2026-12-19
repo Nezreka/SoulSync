@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional
 
 from core.video.library_paths import file_quality
@@ -38,11 +39,99 @@ def naming_fields(row: dict) -> dict:
             "imdbid": row.get("imdb_id"), "tvdbid": row.get("tvdb_id"),
             "audio_languages": row.get("audio_languages"),
             "subtitle_languages": row.get("subtitle_languages"),
-            "absolute": row.get("absolute_number")}
+            "absolute": row.get("absolute_number"),
+            "edition": row.get("edition")}
+
+
+def _norm(p: str) -> str:
+    return unicodedata.normalize("NFC", os.path.normcase(os.path.normpath(str(p or ""))))
+
+
+def other_titles(row: dict) -> List[str]:
+    """the other names tmdb knows a film by: its original title and each
+    country's (display_titles keeps them). the server can show a short title
+    ('13 Hours') where tmdb, and radarr with it, name the file by the full
+    one ('13 Hours: The Secret Soldiers of Benghazi', #2826). [] for an
+    episode or a film with none kept yet"""
+    if row.get("scope") not in (None, "movie"):
+        return []
+    import json
+    out: List[str] = []
+    seen = {str(row.get("title") or "").strip().lower()}
+
+    def add(name):
+        t = str(name or "").strip()
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+
+    add(row.get("title_original"))
+    regional = row.get("title_regional")
+    if isinstance(regional, str):
+        try:
+            regional = json.loads(regional)
+        except (TypeError, ValueError):
+            regional = None
+    if isinstance(regional, dict):
+        for names in regional.values():
+            for n in (names if isinstance(names, list) else []):
+                add(n)
+    return out[:24]
+
+
+def other_name_path(scope: Any, root: str, fields: dict, settings: dict, ext: str, real: str,
+                    names: List[str], stored_edition: Any = None) -> Optional[str]:
+    """``real`` when the template, rendered with one of the film's other
+    names as $title, names this file exactly (it conforms), else None"""
+    if scope != "movie" or not names:
+        return None
+    from core.video import organization
+    for name in names:
+        alt = dict(fields, title=name)
+        if not stored_edition:
+            from core.video.disk_source import edition_of
+            alt["edition"] = edition_of(os.path.basename(real), name)
+        try:
+            path = organization.render_path("movie", root, alt, settings, ext)["path"]
+        except Exception:   # noqa: BLE001 - a name that won't render just isn't this one
+            continue
+        if same_path(real, path):
+            return path
+    return None
 
 
 def same_path(a: str, b: str) -> bool:
-    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+    """one path, however it is spelled: a name in decomposed unicode (a mac
+    or a share wrote it) is the name the template renders, not a rename."""
+    return _norm(a) == _norm(b)
+
+
+def naming_change(real: str, want: str, roots: List[str]) -> Dict[str, Any]:
+    """what a rename to the template would change, under the library folder
+    both sit in (#2658): {current_rel, expected_rel, change}. change is
+    'none', 'folder' (the file name stays), 'name', 'both', or 'case' (only
+    the letter case or the spelling of a character differs)."""
+    from core.video.library_roots import containing_root
+    root = containing_root(real, roots or []) or os.path.dirname(os.path.dirname(real))
+    cur = os.path.relpath(real, root)
+    exp = os.path.relpath(want, root)
+    if same_path(real, want):
+        change = "none"
+    else:
+        folder_same = same_path(os.path.dirname(cur) or ".", os.path.dirname(exp) or ".")
+        name_same = same_path(os.path.basename(cur), os.path.basename(exp))
+        if folder_same and name_same:
+            change = "case"
+        elif name_same:
+            change = "folder"
+        elif folder_same:
+            change = "name"
+        else:
+            change = "both"
+        if change != "case" and _norm(cur).casefold() == _norm(exp).casefold():
+            change = "case"
+    return {"current_rel": cur.replace(os.sep, "/"), "expected_rel": exp.replace(os.sep, "/"),
+            "change": change}
 
 
 def name_check(row: dict, real: str, roots: List[str], settings: dict) -> Dict[str, Any]:
@@ -64,8 +153,14 @@ def name_check(row: dict, real: str, roots: List[str], settings: dict) -> Dict[s
     if organization.languages_unknown(row.get("scope"), fields, settings):
         return {"path": None, "why": "languages", "missing": []}
     fields["quality"] = file_quality(fields.get("quality"), real)
+    if row.get("scope") == "movie" and not fields.get("edition"):
+        from core.video.disk_source import edition_of
+        fields["edition"] = edition_of(os.path.basename(real), fields.get("title") or "")
     ext = os.path.splitext(real)[1]
     want = organization.render_path(row.get("scope"), root, fields, settings, ext)["path"]
+    if not same_path(real, want):
+        want = other_name_path(row.get("scope"), root, fields, settings, ext, real,
+                               other_titles(row), stored_edition=row.get("edition")) or want
     missing = organization.missing_ids(row.get("scope"), fields, settings)
     if missing and not same_path(real, want):
         # renaming now would strip the '{imdb-tt...}' its name may carry
@@ -349,7 +444,74 @@ def rename_plan(db, file_id, *, resolve: Optional[Callable] = None,
     want = check["path"]
     if not want:
         return {"error": NAME_UNKNOWN.get(check["why"], NAME_UNKNOWN["outside"])}
-    return {"current": real, "expected": want, "conforms": same_path(real, want)}
+    return {"current": real, "expected": want, "conforms": same_path(real, want),
+            **naming_change(real, want, roots)}
+
+
+def _collides(current: str, expected: str) -> bool:
+    """another file already sits where a rename would put this one"""
+    if not os.path.exists(expected):
+        return False
+    try:
+        return not os.path.samefile(current, expected)   # a case-only rename finds itself
+    except OSError:
+        return True
+
+
+def library_naming(db, library_id) -> Optional[Dict[str, Any]]:
+    """{id, name, inherited, template}: the library a rename is scoped to and
+    the template its files get (its own, else the one in Settings > Naming)"""
+    from core.video import organization
+    from core.video.libraries import get_library
+    lib = get_library(db, library_id)
+    if not lib:
+        return None
+    key = "movie_template" if lib.get("kind") == "movie" else "episode_template"
+    own = str(((lib.get("options") or {}).get("naming") or {}).get(key) or "").strip()
+    return {"id": lib["id"], "name": lib.get("name") or "Library", "inherited": not own,
+            "template": own or str(organization.load(db).get(key) or "")}
+
+
+def rename_preview(db, file_ids, *, library_id=None, limit: int = 200) -> Dict[str, Any]:
+    """what Rename would do to these files, before anything moves: each file
+    not named by its template, both paths under its library folder, which
+    part changes, and whether another file is already in the way. with
+    ``library_id`` only the files in that library are read and the others
+    are counted as left alone (#2660)."""
+    from core.video.bulk_ops import in_library
+    ids = [int(i) for i in file_ids or []]
+    rows = db.library_file_rows(ids)          # each title read once
+    picked = in_library(db, [{"file_id": i, "relative_path": (rows.get(i) or {}).get("relative_path")}
+                             for i in ids if i in rows], library_id)
+    keep = {r["file_id"] for r in picked}
+    other = len([i for i in ids if i in rows]) - len(keep) if library_id else 0
+    finder = Locator(db)                      # and each folder
+    changes, total, conforming, unreachable = [], 0, 0, 0
+    for file_id in ids:
+        if library_id and file_id not in keep:
+            continue
+        total += 1
+        try:
+            plan = (rename_plan(db, file_id, row=rows[file_id], finder=finder)
+                    if file_id in rows else {"error": "gone"}) or {}
+        except Exception:   # noqa: BLE001 - one unreadable file never ends the preview
+            plan = {"error": "could not be read"}
+        if plan.get("error"):
+            unreachable += 1
+        elif plan.get("conforms"):
+            conforming += 1
+        elif len(changes) < limit:
+            changes.append({"file_id": file_id, "current": plan.get("current"),
+                            "expected": plan.get("expected"),
+                            "current_rel": plan.get("current_rel"),
+                            "expected_rel": plan.get("expected_rel"),
+                            "change": plan.get("change"),
+                            "collision": _collides(plan["current"], plan["expected"])})
+    to_rename = total - conforming - unreachable
+    return {"files": total, "to_rename": to_rename, "already_named": conforming,
+            "unreachable": unreachable, "changes": changes,
+            "more": max(0, to_rename - len(changes)), "other_library": other,
+            "library": library_naming(db, library_id) if library_id else None}
 
 
 def rename_to_template(db, file_id, *, resolve: Optional[Callable] = None) -> Dict[str, Any]:

@@ -18,6 +18,8 @@ import {
   contributionSegments,
   findingsTrend,
   healthBandLabel,
+  isAutoFixType,
+  isSafeType,
   libraryHealth,
   sparklinePoints,
 } from '../-tools.groups';
@@ -66,6 +68,12 @@ export function HealthHero({
 }: HealthHeroProps) {
   const video = useToolsMedia() === 'video';
   const health = libraryHealth(groups, trackCount);
+  // #2789: a download or file type someone set to fix automatically is in
+  // the run too, so the button stops calling it all safe
+  const chosen = groups.some((group) => {
+    const info = typeInfo(group.finding_type);
+    return (group.pending || 0) > 0 && isAutoFixType(info) && !isSafeType(info);
+  });
   const labelOf = (findingType: string) =>
     typeInfo(findingType)?.label || findingType.replace(/_/g, ' ');
   const segments = contributionSegments(groups, labelOf);
@@ -139,17 +147,23 @@ export function HealthHero({
                 ? 'Nothing safe to fix right now'
                 : video
                   ? "Fixes every finding that only changes SoulSync's data: no file is touched, nothing downloads"
-                  : 'Fixes every finding that only writes metadata — never deletes or moves a file'
+                  : chosen
+                    ? 'Fixes every finding set to Fix automatically, the downloads and file moves you switched on included. Never deletes a file'
+                    : 'Fixes every finding that only writes tags or library data. Never moves or deletes a file, never downloads'
             }
           >
             {fixAllBusy
               ? 'Fixing…'
-              : `Fix all safe${safeCount > 0 ? ` (${safeCount.toLocaleString()})` : ''}`}
+              : `${chosen ? 'Fix all chosen' : 'Fix all safe'}${
+                  safeCount > 0 ? ` (${safeCount.toLocaleString()})` : ''
+                }`}
           </button>
           <span className="repair-health-actions-note">
             {video
               ? 'Safe fixes never touch a file or start a download.'
-              : 'Safe fixes never delete or move a file.'}
+              : chosen
+                ? 'Includes the downloads and moves you set to fix automatically.'
+                : 'Safe fixes never move, delete or download anything.'}
           </span>
         </div>
       </div>

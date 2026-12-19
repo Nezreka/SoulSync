@@ -73,6 +73,17 @@ from core.automation.handlers.video_apply_overlays import auto_video_apply_overl
 from core.automation.handlers.video_clean_plex_images import auto_video_clean_plex_images
 from core.automation.handlers.video_sync_collections import auto_video_sync_collections
 from core.automation.handlers.video_run_repair import auto_video_run_repair_job
+from core.automation.handlers.games_automation import (
+    auto_games_audit_health,
+    auto_games_sync_dats,
+    auto_games_backup_saves,
+    auto_games_clean_downloads,
+    auto_games_clean_wishlist,
+    auto_games_process_wishlist,
+    auto_games_scan_watchlist,
+    auto_games_seeding_sweep,
+    is_running as is_games_automation_running,
+)
 from core.automation.handlers.video_scan_library import (
     auto_video_scan_library, auto_video_scan_server, auto_video_update_database,
 )
@@ -496,6 +507,49 @@ def register_all(deps: AutomationDeps) -> None:
     engine.register_action_handler(
         'video_run_repair_job',
         lambda config: auto_video_run_repair_job(config, deps),
+    )
+
+    # Games pillar automations (§4): wishlist drain, seeding sweep, watchlist
+    # matching, scheduled save backups, and ROM hash-drift / BIOS health audit.
+    engine.register_action_handler(
+        'games_process_wishlist',
+        lambda config: auto_games_process_wishlist(config, deps),
+        lambda: is_games_automation_running('wishlist'),
+    )
+    engine.register_action_handler(
+        'games_clean_wishlist',
+        lambda config: auto_games_clean_wishlist(config, deps),
+        lambda: is_games_automation_running('wishlist_cleanup'),
+    )
+    engine.register_action_handler(
+        'games_seeding_sweep',
+        lambda config: auto_games_seeding_sweep(config, deps),
+        lambda: is_games_automation_running('seeding'),
+    )
+    engine.register_action_handler(
+        'games_clean_downloads',
+        lambda config: auto_games_clean_downloads(config, deps),
+        lambda: is_games_automation_running('downloads_cleanup'),
+    )
+    engine.register_action_handler(
+        'games_scan_watchlist',
+        lambda config: auto_games_scan_watchlist(config, deps),
+        lambda: is_games_automation_running('watchlist'),
+    )
+    engine.register_action_handler(
+        'games_backup_saves',
+        lambda config: auto_games_backup_saves(config, deps),
+        lambda: is_games_automation_running('saves'),
+    )
+    engine.register_action_handler(
+        'games_sync_dats',
+        lambda config: auto_games_sync_dats(config, deps),
+        lambda: is_games_automation_running('dats'),
+    )
+    engine.register_action_handler(
+        'games_audit_health',
+        lambda config: auto_games_audit_health(config, deps),
+        lambda: is_games_automation_running('health'),
     )
 
     # Progress + history callbacks: the engine invokes these around

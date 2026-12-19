@@ -1032,6 +1032,42 @@ def _settle_wishlist_for_completed_track(context, completed_path):
     return True
 
 
+def _album_template_uses_media(album_info) -> bool:
+    """does the album or compilation template name $media?"""
+    if not (isinstance(album_info, dict) and album_info.get('is_album')):
+        return False
+    if not config_manager.get('file_organization.enabled', True):
+        return False
+    templates = config_manager.get('file_organization.templates', {}) or {}
+    return any(token in str(templates.get(key) or '')
+               for key in ('album_path', 'compilation_path')
+               for token in ('$media', '${media}'))
+
+
+def _put_release_media_on_album(context, album_info, file_path=None) -> bool:
+    """for a $media album template, put the release's per-disc formats from tagging and the
+    file's MEDIA tag on the album context. True when they can move the file (multi-disc)."""
+    if not _album_template_uses_media(album_info):
+        return False
+    album = get_import_context_album(context)
+    if not album:
+        return False
+    media = list(context.get('_release_media') or [])
+    from core.metadata.musicbrainz_tags import tagged_media
+    media_tag = tagged_media(file_path) if file_path else ""
+    if not media and not media_tag:
+        return False
+    if media:
+        album['media'] = media
+    if media_tag:
+        album['media_tag'] = media_tag
+    from core.imports.paths import is_multi_disc
+    from core.imports.track_number import normalize_disc_number
+    return (normalize_disc_number(album.get('total_discs')) > 1
+            or normalize_disc_number(album_info.get('disc_number')) > 1
+            or is_multi_disc(media, album.get('total_discs'), album_info.get('disc_number')))
+
+
 def _maybe_stage_album_track(context, final_path):
     """#999 atomic album publishing (opt-in, default off). When this track belongs
     to a FRESH whole-album batch and ``album_downloads.atomic_publish`` is on,
@@ -2536,7 +2572,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             logger.debug(
                 "[Import] batch-album distrust pre-check traceback", exc_info=True)
 
-        final_path, _final_is_replace = build_final_path_for_track(context, artist_context, album_info, file_ext)
+        # with $media the folder waits for the rebuild after tagging (no stray "Unknown")
+        _media_in_template = _album_template_uses_media(album_info)
+        final_path, _final_is_replace = build_final_path_for_track(
+            context, artist_context, album_info, file_ext,
+            create_dirs=not _media_in_template)
         if _group_upgraded_from and not _final_is_replace:
             # M5: this track upgraded the group — relocate tracks already
             # filed under the standard folder so the album isn't split
@@ -2549,7 +2589,9 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         # for fresh whole-album batches; returns final_path unchanged otherwise.
         # Upgrades publish at the live destination before retiring an old copy;
         # a private album staging path is not a completed replacement.
-        if not is_quality_upgrade and _upgrade_snapshot is None:
+        # With $media the album folder it judges is only known after tagging.
+        _stage_after_tagging = _media_in_template and not is_quality_upgrade and _upgrade_snapshot is None
+        if not is_quality_upgrade and _upgrade_snapshot is None and not _media_in_template:
             final_path = _maybe_stage_album_track(context, final_path)
         logger.info(f"Resolved path: '{final_path}'")
         context['_final_processed_path'] = final_path
@@ -2568,6 +2610,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             else:
                 logger.info("[Metadata Input] album_info: None (single track)")
             _enhance_started = time.time()
+            # a reused context must not carry an earlier attempt's release
+            context.pop('_release_media', None)
             context['_metadata_enhanced'] = bool(enhance_file_metadata(file_path, context, artist_context, album_info, runtime=metadata_runtime))
             # The enhancement block is the pipeline's biggest variable cost
             # (external source lookups) and used to be a silent multi-minute
@@ -2590,6 +2634,25 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 # release id. Strip only the album-identity ids; everything
                 # else stays exactly as the #804 protection requires.
                 strip_musicbrainz_identity_tags(file_path)
+
+        # the release's disc formats arrive with tagging: rebuild the destination with them
+        _rebuilt, _rebuilt_is_replace = final_path, _final_is_replace
+        if _put_release_media_on_album(context, album_info, file_path) and _upgrade_snapshot is None:
+            _rebuilt, _rebuilt_is_replace = build_final_path_for_track(
+                context, artist_context, album_info, file_ext)
+            if not is_quality_upgrade:
+                _rebuilt = _maybe_stage_album_track(context, _rebuilt)
+        elif _stage_after_tagging:
+            # no rebuild: the first build's destination decides
+            _rebuilt = _maybe_stage_album_track(context, final_path)
+        if _rebuilt != final_path:
+            logger.info(f"Resolved path after metadata enhancement: '{_rebuilt}'")
+            final_path, _final_is_replace = _rebuilt, _rebuilt_is_replace
+            context['_final_processed_path'] = final_path
+            _in_flight.hold(final_path)
+            if _held_final:
+                _in_flight.release(_held_final)
+            _held_final = final_path
 
         _ext_changed_from = None
         if _upgrade_snapshot is None:

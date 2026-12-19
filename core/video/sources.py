@@ -13,12 +13,13 @@ these adapters.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 import threading
 import hashlib
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from utils.logging_config import get_logger
 
@@ -607,6 +608,19 @@ def _format_from_name(path: str) -> dict:
     return out
 
 
+def _file_edition(path: Any, title: Any = "", server_edition: Any = None) -> Optional[str]:
+    """Extract edition from filename ({edition-...} / release tokens),
+    falling back to server-reported editionTitle when present."""
+    from core.video.disk_source import edition_of
+    name = os.path.basename(str(path or "").replace("\\", "/"))
+    edition = edition_of(name, title if isinstance(title, str) else "")
+    if edition:
+        return edition
+    if isinstance(server_edition, str) and server_edition.strip():
+        return server_edition.strip()
+    return None
+
+
 def _union_episode_delta_shows(section, since, shows):
     """Union into ``shows`` the parent shows of any EPISODE ADDED since ``since``.
 
@@ -1024,10 +1038,27 @@ class PlexVideoSource:
                 (getattr(item, "markPlayed", None) or item.markWatched)()
             else:
                 (getattr(item, "markUnplayed", None) or item.markUnwatched)()
+                self._forget_resume(item)
             return {"ok": True}
         except Exception as e:   # noqa: BLE001
             logger.exception("Plex: set_watched failed for %s", server_id)
             return {"ok": False, "error": str(e)}
+
+    @staticmethod
+    def _forget_resume(item) -> None:
+        """unplayed starts over: a played-through title loses its resume point
+        on plex, an unplayed one can keep it, and the next scan brought the
+        old place back. a show or season does each episode part way in"""
+        try:
+            if hasattr(item, "episodes") and not hasattr(item, "removeFromContinueWatching"):
+                parts = [e for e in item.episodes() if int(getattr(e, "viewOffset", 0) or 0) > 0]
+            else:
+                parts = [item] if int(getattr(item, "viewOffset", 0) or 0) > 0 else []
+            for part in parts:
+                if hasattr(part, "removeFromContinueWatching"):
+                    part.removeFromContinueWatching()
+        except Exception:   # noqa: BLE001 - the unplayed mark itself went through
+            logger.debug("Plex: resume point not cleared for %s", getattr(item, "ratingKey", "?"), exc_info=True)
 
     def set_progress(self, server_id, position_ms: int, duration_ms: int | None = None, kind: str = "movie") -> dict:
         """Push a resume position (viewOffset) to Plex so Continue Watching stays in sync."""
@@ -1260,6 +1291,53 @@ class PlexVideoSource:
                     })
         return out
 
+    def collection_art_index(self) -> dict:
+        """{server_id: {key, composite}} for every collection, from one listing
+        per section (#2791). key is the collection's thumb path, which carries
+        the poster's timestamp, so a changed poster is a changed key with no
+        image download. A collection with no chosen poster shows Plex's member
+        composite (/composite/ in the path). Raises when Plex can't be read at
+        all, so the caller keeps every cached poster."""
+        out, sections, failed = {}, 0, 0
+        for kind in ("movie", "show"):
+            for sec in self._sections(kind):
+                sections += 1
+                try:
+                    cols = sec.collections()
+                except Exception:   # noqa: BLE001 - one section failing shouldn't hide the rest
+                    failed += 1
+                    logger.debug("Plex: collections() failed for %s", getattr(sec, "title", "?"),
+                                 exc_info=True)
+                    continue
+                for c in cols:
+                    thumb = getattr(c, "thumb", None) or None
+                    out[str(c.ratingKey)] = {"key": str(thumb) if thumb else None,
+                                             "composite": bool(thumb and "/composite/" in str(thumb))}
+        if sections and failed == sections:
+            raise RuntimeError("Plex didn't list its collections")
+        return out
+
+    def fetch_collection_art(self, collection_id, key):
+        """The image at a collection's thumb key (read only, never a write)."""
+        if not key:
+            return None
+        # the token rides in a header, never the url: a failed request's
+        # message carries the url, and that message is stored and shown
+        r = self._server._session.get(self._server.url(str(key)),
+                                      headers=self._server._headers(),
+                                      timeout=(PLEX_CONNECT_TIMEOUT, 30))
+        return r.content if r.status_code == 200 and r.content else None
+
+    _PLEX_SORT = {"0": "release", "1": "alpha", "2": "custom"}
+
+    def collection_meta(self, collection_id) -> dict:
+        """The collection's sort and summary as Plex has them now (read only),
+        so an adopted collection starts from the server's values."""
+        col = self._server.fetchItem(int(collection_id))
+        sort = getattr(col, "collectionSort", None)
+        return {"sort_order": self._PLEX_SORT.get(str(sort)) if sort is not None else None,
+                "summary": getattr(col, "summary", None) or None}
+
     def is_scanning(self, media_type="all") -> bool:
         """True if any SELECTED video section (scoped by media_type) is currently
         being scanned by Plex. Checks the per-section refreshing flag, then the
@@ -1348,6 +1426,12 @@ class PlexVideoSource:
                     "runtime_seconds": runtime,
                 }
                 entry.update(_format_from_name(parts[0].file))
+                # read the loaded attrs, not getattr: plexapi reloads a partial item
+                # for any None attr, so every movie with no edition cost a request
+                edition = _file_edition(parts[0].file, getattr(obj, "title", ""),
+                                        (getattr(obj, "__dict__", None) or {}).get("editionTitle"))
+                if edition:
+                    entry["edition"] = edition
                 out.append(entry)
             except Exception:   # noqa: BLE001 - one unreadable version never hides the rest
                 continue
@@ -1951,6 +2035,40 @@ class JellyfinVideoSource:
             })
         return out
 
+    def collection_art_index(self) -> dict:
+        """{server_id: {key, composite}} for every BoxSet from one listing
+        (#2791). key is the Primary image tag (Jellyfin's ETag for the image),
+        None when the BoxSet has no poster. Raises when Jellyfin can't be read."""
+        resp = self._req(f"/Users/{self.uid}/Items", params={
+            "IncludeItemTypes": "BoxSet", "Recursive": "true", "Fields": "ChildCount"})
+        if resp is None:
+            raise RuntimeError("Jellyfin didn't list its collections")
+        out = {}
+        for it in resp.get("Items", []):
+            if not it.get("Id"):
+                continue
+            tag = (it.get("ImageTags") or {}).get("Primary")
+            out[str(it["Id"])] = {"key": f"primary:{tag}" if tag else None, "composite": False}
+        return out
+
+    def fetch_collection_art(self, collection_id, key):
+        """The BoxSet's Primary image at that tag (read only, never a write)."""
+        import requests
+        base, headers = self._jf()
+        if not base or not key:
+            return None
+        tag = str(key).split(":", 1)[1] if ":" in str(key) else None
+        # auth rides in the headers (_jf), never an api_key query param
+        r = requests.get(base + f"/Items/{collection_id}/Images/Primary", headers=headers,
+                         params={"tag": tag} if tag else None, timeout=30)
+        return r.content if r.status_code == 200 and r.content else None
+
+    def collection_meta(self, collection_id) -> dict:
+        """The BoxSet's display order and overview now (read only)."""
+        item = self._req(f"/Users/{self.uid}/Items/{collection_id}") or {}
+        order = {"PremiereDate": "release", "SortName": "alpha"}.get(item.get("DisplayOrder") or "")
+        return {"sort_order": order, "summary": item.get("Overview") or None}
+
     def is_scanning(self, media_type="all") -> bool:
         """True if Jellyfin's library-scan scheduled task is running. Jellyfin's
         scan isn't per-library, so media_type is ignored (any scan counts)."""
@@ -2060,7 +2178,10 @@ class JellyfinVideoSource:
         sources = item.get("MediaSources") or []
         if not sources:
             path = item.get("Path")
-            return [{"relative_path": path}] if path else []
+            if not path:
+                return []
+            edition = _file_edition(path, item.get("Name"))
+            return [{"relative_path": path, **({"edition": edition} if edition else {})}]
         out = []
         for src in sources:
             streams = src.get("MediaStreams") or []
@@ -2091,6 +2212,9 @@ class JellyfinVideoSource:
                 entry["dynamic_range"] = "HDR"
             if "atmos" in ((aud.get("DisplayTitle") or "") + " " + (aud.get("Profile") or "")).lower():
                 entry["atmos"] = True
+            edition = _file_edition(fpath, item.get("Name"))
+            if edition:
+                entry["edition"] = edition
             out.append(entry)
         return out
 

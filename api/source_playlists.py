@@ -1604,6 +1604,10 @@ def _ensure_tidal_mirror(playlist_id, playlist, profile_id):
         owner=meta.owner,
         image_url=getattr(playlist, 'image_url', None),
         source_skipped=skipped,
+        # made on the way to identifying it, not asked for: it stays out of
+        # "sync all playlists" until its owner turns sync on (a Favorite
+        # Tracks of 5000 songs went to someone's wishlist overnight)
+        auto_sync=False,
     )
     logger.info("mirrored tidal playlist '%s' at discovery start (%s tracks)", meta.name, len(tracks))
 

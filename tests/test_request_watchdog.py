@@ -66,3 +66,155 @@ def test_it_reports_only_after_a_full_minute_and_then_waits(monkeypatch):
     held[0].close()
     assert not rw.check(1500, state, said.append)          # a thread is free again
     assert len(said) == 1
+
+
+# ── #2630: the api is turned away before the last threads are taken ──────────
+
+def _busy(monkeypatch, threads="8", hold=6):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", threads)
+    held_app = rw.track_requests(lambda env, start: _Closable([b""]))
+    return [_call(held_app, "/api/slow") for _ in range(hold)]
+
+
+def _status(app, path):
+    seen = {}
+    body = app({"PATH_INFO": path, "QUERY_STRING": "", "REQUEST_METHOD": "GET"},
+               lambda status, headers: seen.update(status=status, headers=dict(headers)))
+    return seen.get("status"), seen.get("headers") or {}, body
+
+
+def test_an_api_call_is_turned_away_once_only_the_reserve_is_left(monkeypatch):
+    held = _busy(monkeypatch)                       # 6 of 8 taken, reserve is 2
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    status, headers, body = _status(app, "/api/library/artists")
+    assert status.startswith("503") and headers["Retry-After"] == "5"
+    assert b'"busy"' in b"".join(body)
+    assert len(rw.snapshot()) == 6                  # it never took a thread
+    for h in held:
+        h.close()
+
+
+def test_pages_and_the_healthcheck_still_get_the_reserve(monkeypatch):
+    held = _busy(monkeypatch)
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    for path in ("/", "/static/app.js", "/api/startup-status"):
+        assert _status(app, path)[0] == "200 OK", path
+    for h in held:
+        h.close()
+
+
+def test_below_the_line_nothing_is_turned_away(monkeypatch):
+    held = _busy(monkeypatch, hold=5)
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    assert _status(app, "/api/library/artists")[0] == "200 OK"
+    for h in held:
+        h.close()
+
+
+def test_the_reserve_grows_with_the_pool(monkeypatch):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "32")
+    assert rw.reserve() == 4
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "4")
+    assert rw.reserve() == 1
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "2")
+    assert rw.reserve() == 0 and not rw.should_shed("/api/x", 1)
+
+
+# ── #2816: the heavy reads get half the api's threads, the cheap calls the rest ──
+
+def test_heavy_reads_stop_at_their_budget_and_cheap_calls_get_through(monkeypatch):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "32")
+    assert rw.heavy_budget() == 14                  # (32 - 4 reserve) / 2
+    held_app = rw.track_requests(lambda env, start: _Closable([b""]))
+    held = [_call(held_app, "/api/player/video-catalog") for _ in range(14)]
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    for heavy in ("/api/player/video-catalog", "/api/player/music-channels",
+                  "/api/discover/personalized/hidden-gems", "/api/games/player/catalog",
+                  "/api/video/dashboard/continue-watching"):
+        assert _status(app, heavy)[0].startswith("503"), heavy
+    # the player's startup path and the settings' cheap reads still get in
+    for cheap in ("/api/security/oidc-only", "/api/status", "/api/profiles", "/api/auth/session",
+                  "/api/player/setup", "/api/player/libraries"):
+        assert _status(app, cheap)[0] == "200 OK", cheap
+    held[0].close()
+    assert _status(app, "/api/player/video-catalog")[0] == "200 OK"   # a slot came free
+    for h in held[1:]:
+        h.close()
+
+
+def test_a_small_pool_still_fits_one_player_page(monkeypatch):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "8")
+    assert rw.heavy_budget() == 4
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "4")
+    assert rw.heavy_budget() == 3                   # never more than the api may take
+
+
+def test_only_the_heavy_reads_are_heavy():
+    for cheap in ("/api/security/oidc-only", "/api/status", "/api/profiles", "/api/player/setup",
+                  "/api/startup-status", "/", "/api/library/artists", "/api/discover/layout"):
+        assert not rw.is_heavy(cheap), cheap
+
+
+# ── requests the server sends itself ────────────────────────────────────
+
+def _flask_app():
+    from flask import Flask, jsonify
+    app = Flask(__name__)
+
+    @app.route("/api/thing")
+    def thing():
+        return jsonify({"ok": True})
+
+    app.wsgi_app = rw.track_requests(app.wsgi_app)
+    return app
+
+
+def test_an_unclosed_test_client_response_stays_counted():
+    """the trap: a test client's response is closed only when the caller
+    closes it, so a counted in-process read never left the list (the
+    guide's inputs took the count to the shed line, Dec 13)"""
+    app = _flask_app()
+    for _ in range(5):
+        app.test_client().get("/api/thing")
+    assert len(rw.snapshot()) == 5
+
+
+def test_in_process_reads_are_not_counted():
+    app = _flask_app()
+    for _ in range(50):
+        assert rw.in_process_client(app).get("/api/thing").status_code == 200
+    assert rw.snapshot() == []
+
+
+def test_in_process_reads_are_not_turned_away_when_busy(monkeypatch):
+    """a busy server still answers its own reads: they hold no thread"""
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "8")
+    app = _flask_app()
+    for i in range(rw.capacity()):
+        rw._active[10_000 + i] = {"path": "/x", "method": "GET", "since": 0, "thread": "t"}
+    assert app.test_client().get("/api/thing").status_code == 503
+    assert rw.in_process_client(app).get("/api/thing").status_code == 200
+
+
+def test_server_code_sends_itself_requests_only_through_the_in_process_client():
+    """every app.test_client() outside the tests goes through
+    in_process_client: a plain one is counted and, unclosed, never let go"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    files = list(root.glob("*.py"))
+    for folder in ("api", "core", "database", "services", "utils"):
+        files += (root / folder).rglob("*.py")
+    offenders = []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        if rel == "core/request_watchdog.py":
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if ".test_client(" in code:
+                offenders.append(f"{rel}:{n}")
+    assert offenders == [], offenders

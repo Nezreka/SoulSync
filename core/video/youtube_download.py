@@ -204,7 +204,8 @@ def download_one(video_id: Any, dest_dir: str, dest_stem: str, profile: Any, con
     up = str(info.get("upload_date") or "")          # yt-dlp: YYYYMMDD
     published = f"{up[0:4]}-{up[4:6]}-{up[6:8]}" if len(up) == 8 and up.isdigit() else None
     return {"ok": True, "dest_path": dest_path, "error": None,
-            "title": info.get("title"), "published_at": published}
+            "title": info.get("title"), "published_at": published,
+            "duration": info.get("duration")}
 
 
 def authoritative_download_fields(dl: Dict[str, Any], res: Dict[str, Any]) -> Dict[str, Any]:
@@ -253,6 +254,28 @@ def authoritative_download_fields(dl: Dict[str, Any], res: Dict[str, Any]) -> Di
 
 _MOVE_CHUNK = 8 * 1024 * 1024   # 8 MiB — smooth progress without syscall spam
 
+# A media server or scanner reading the library share can hold a fresh file for
+# a moment (Windows WinError 32 on SMB). That clears in seconds, so the final
+# rename waits it out instead of failing a finished download.
+_IN_USE_RETRIES = 5
+_IN_USE_WAIT_S = 1.0
+
+
+def _file_in_use(e: BaseException) -> bool:
+    return getattr(e, "winerror", None) in (32, 33) or getattr(e, "errno", None) == errno.EBUSY
+
+
+def _replace(src: str, dest: str, *, sleep: Callable[[float], None] = time.sleep) -> None:
+    """``os.replace`` that waits out a file briefly held by another program."""
+    for i in range(_IN_USE_RETRIES):
+        try:
+            os.replace(src, dest)
+            return
+        except OSError as e:
+            if not _file_in_use(e) or i == _IN_USE_RETRIES - 1:
+                raise
+            sleep(_IN_USE_WAIT_S * (i + 1))
+
 
 def _default_move(src: str, dest: str, on_progress: Optional[Callable[[int], None]] = None) -> None:
     """Move a finished staged file into the library, creating the target folders.
@@ -264,7 +287,7 @@ def _default_move(src: str, dest: str, on_progress: Optional[Callable[[int], Non
     place, so Plex/Jellyfin never ingest a half-written file, then the staged source is removed."""
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     try:
-        os.replace(src, dest)                       # atomic + instant when src/dest share a filesystem
+        _replace(src, dest)                         # atomic + instant when src/dest share a filesystem
         if on_progress:
             on_progress(100)
         return
@@ -305,7 +328,7 @@ def _default_move(src: str, dest: str, on_progress: Optional[Callable[[int], Non
             if tmp_size != total:
                 raise OSError("short copy: %d of %d bytes for %s"
                               % (tmp_size, total, os.path.basename(dest)))
-        os.replace(tmp, dest)                       # atomic rename into the library (same fs now)
+        _replace(tmp, dest)                         # atomic rename into the library (same fs now)
     except BaseException:
         try:
             if os.path.exists(tmp):
@@ -591,6 +614,28 @@ def _publish_event(event_type: str, dl: Dict[str, Any], error: Any = None,
         logger.exception("youtube download %s: event publish failed", dl.get("id"))
 
 
+def _drop_replaced_broken_file(dl: Dict[str, Any], dest_path: Any) -> None:
+    """A "download again" from the broken-files repair job names the broken
+    library file in ``search_ctx.replace_path``. The new file was verified before
+    it was filed; usually it lands on the same path and already replaced the
+    broken one. When the name changed, the old file goes now, and only if it is
+    still broken (it is re-checked; a file someone fixed by hand stays)."""
+    ctx = dl.get("search_ctx")
+    try:
+        ctx = json.loads(ctx) if isinstance(ctx, str) else (ctx or {})
+    except (ValueError, TypeError):
+        ctx = {}
+    old = (ctx or {}).get("replace_path") if isinstance(ctx, dict) else None
+    if not old or not dest_path or os.path.normcase(os.path.abspath(old)) == \
+            os.path.normcase(os.path.abspath(str(dest_path))) or not os.path.isfile(old):
+        return
+    from core.video.media_integrity import check_structure
+    if check_structure(old):
+        _silent_remove(old)
+        logger.info("youtube download %s: removed the broken file it replaced: %s",
+                    dl.get("id"), old)
+
+
 def process_youtube_download(
     dl: Dict[str, Any],
     *,
@@ -609,6 +654,8 @@ def process_youtube_download(
     cookie_opts: Optional[dict] = None,
     now: Optional[Callable[[], str]] = None,
     owners: Any = None,
+    ffmpeg_ok: Optional[Callable[[], Optional[bool]]] = None,
+    verify: Optional[Callable[..., Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Fulfil one queued YouTube download. PURE — all I/O injected.
     ``owners``: whose download it is, for the events (read by the caller).
@@ -634,9 +681,43 @@ def process_youtube_download(
     dl_dir = stage_dir if stage_dir else dest.get("dir")
     update_row(dl.get("id"), status="downloading", progress=0, filename=dest.get("filename"))
 
-    res = download(dl.get("media_id"), dl_dir, stem, profile, cont,
-                   progress_hook=progress_hook, postprocess_hook=postprocess_hook,
-                   cookie_opts=cookie_opts, extra_opts=media_embed_opts(settings))
+    def _fetch():
+        return download(dl.get("media_id"), dl_dir, stem, profile, cont,
+                        progress_hook=progress_hook, postprocess_hook=postprocess_hook,
+                        cookie_opts=cookie_opts, extra_opts=media_embed_opts(settings))
+
+    res = _fetch()
+
+    # A "successful" download can still be a broken file (Dec 17: a collision
+    # left an mp4 whose mdat size was garbage, filed into the library, and the
+    # Shield refused it). Check it before it is filed: a broken result is
+    # downloaded again once, and if it is still broken it fails here and is
+    # never filed.
+    if res.get("ok"):
+        if verify is None:
+            from core.video.media_integrity import verify_download as verify
+        cut = str(settings.get("youtube_sponsorblock") or "").lower() == "remove"
+        for attempt in (1, 2):
+            built = res.get("dest_path") or os.path.join(dl_dir or "", stem + "." + cont)
+            if not os.path.isfile(built):
+                break                       # nothing to judge; the move reports it
+            try:
+                problem = verify(built, res.get("duration"), cut=cut)
+            except Exception:   # noqa: BLE001 - a checker bug must not fail good downloads
+                logger.exception("youtube download %s: integrity check failed to run", dl.get("id"))
+                problem = None
+            if not problem:
+                break
+            logger.warning("youtube download %s: %s came out broken (%s)%s", dl.get("id"),
+                           os.path.basename(built), problem,
+                           ", downloading it again" if attempt == 1 else "")
+            _silent_remove(built)           # ours, just written, broken: never filed
+            if attempt == 1:
+                res = _fetch()
+                if not res.get("ok"):
+                    break
+            else:
+                res = {"ok": False, "error": "broken download: %s" % problem}
 
     if not res.get("ok"):
         raw = res.get("error") or "Download failed"
@@ -646,8 +727,22 @@ def process_youtube_download(
         # names the fix, because that one is almost always a stale yt-dlp. The RAW text
         # is kept in the archived row: the strike weighting reads it, so replacing it
         # here would break the "not released yet doesn't count" rule.
-        from core.youtube_errors import human_reason, plain_error
-        err = human_reason(raw) or plain_error(raw)
+        from core.youtube_errors import (BROKEN_FILE, POSTPROCESS, classify, human_reason,
+                                         plain_error)
+        # Only an ffmpeg step failing asks whether ffmpeg works, and only then
+        # may the message blame it (probed once, cached).
+        ff = None
+        if classify(raw) == POSTPROCESS:
+            probe = ffmpeg_ok
+            if probe is None:
+                from core.ffmpeg_probe import ffmpeg_works as probe
+            try:
+                ff = probe()
+            except Exception:   # noqa: BLE001 - a probe never changes the outcome
+                ff = None
+        err = human_reason(raw, ffmpeg_ok=ff) or plain_error(raw)
+        if classify(raw) == BROKEN_FILE:
+            err = "%s (%s)" % (err, plain_error(raw)[len("broken download: "):])
         completed = now()
         update_row(dl.get("id"), status="failed", error=err, completed_at=completed)
         archive(dl, {"status": "failed", "error": raw, "completed_at": completed})
@@ -704,6 +799,8 @@ def process_youtube_download(
     else:
         dest_path = staged_path or final_path
 
+    _drop_replaced_broken_file(dl, dest_path)
+
     # episode sidecars (-thumb.jpg + .nfo) next to the imported video — gated by the
     # save_artwork / write_nfo post-processing toggles (shared with the movie/TV side).
     sidecars(staged_path, dest_path, youtube_fields_from_download(dl), settings)
@@ -743,9 +840,62 @@ def _pace(delay: float) -> None:
         time.sleep(wait)
 
 
-# Download ids with a live worker thread right now. After a restart this is empty, so any
-# row still marked 'downloading' is an orphan (its thread died) → the reaper re-queues it.
+# Download ids with a live worker thread in THIS process. It can't see another process:
+# Boulder's server ran two SoulSync processes on one database (Dec 17), each one's reaper
+# took the other's running rows back to 'queued' and claimed them again, and two yt-dlp
+# runs wrote the same file (WinError 32, "Conversion failed!"). So a row is only an
+# orphan when its HEARTBEAT has gone quiet too: every running worker bumps updated_at
+# every _HEARTBEAT_S, and the reaper takes back only rows untouched for _LEASE_S.
 _active_worker_ids: set = set()
+_HEARTBEAT_S = 20.0
+_LEASE_S = 300
+
+# Video ids being downloaded by this process. The claim already skips a video with a
+# running row in any process; this is the in-process backstop for the same rule.
+_media_lock = threading.Lock()
+_running_media: set = set()
+
+
+def _take_media(media_id: Any) -> bool:
+    key = str(media_id or "").strip()
+    if not key:
+        return True
+    with _media_lock:
+        if key in _running_media:
+            return False
+        _running_media.add(key)
+        return True
+
+
+def _drop_media(media_id: Any) -> None:
+    key = str(media_id or "").strip()
+    with _media_lock:
+        _running_media.discard(key)
+
+
+class _Heartbeat:
+    """Bumps the row's updated_at while the worker runs (see _LEASE_S)."""
+
+    def __init__(self, touch: Callable[[], Any], every: float = _HEARTBEAT_S):
+        self._touch, self._every = touch, every
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="yt-dl-heartbeat")
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._every):
+            try:
+                self._touch()
+            except Exception:   # noqa: BLE001 - a missed beat is fine; the lease is long
+                logger.debug("youtube heartbeat failed", exc_info=True)
+
+    def start(self) -> "_Heartbeat":
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.ident is not None:     # never started (setup failed first): nothing to join
+            self._thread.join(timeout=5)
 
 
 def _spawn_worker(dl_id: Any, db_provider: Callable) -> None:
@@ -758,16 +908,19 @@ def requeue_orphaned_youtube(db_provider: Callable) -> int:
     threads) by putting them back to 'queued' so the pump re-runs them. Covers BOTH 'downloading'
     AND 'importing' — a restart mid-merge/move leaves the row at status='importing' (phase
     'merging'/'moving'), which would otherwise sit stuck forever since the worker that owned it
-    is gone. A download whose worker is alive is in ``_active_worker_ids`` and is left untouched.
+    is gone. A download whose worker is alive is in ``_active_worker_ids`` and is left untouched,
+    and so is a row whose heartbeat is fresh: its worker may live in another process, or may be
+    starting up in this one. Only a row untouched for ``_LEASE_S`` goes back (one conditional
+    UPDATE, so a heartbeat that lands first wins).
     Returns the count recovered."""
     n = 0
-    for d in (db_provider().get_active_video_downloads() or []):
+    db = db_provider()
+    for d in (db.get_active_video_downloads() or []):
         if (d.get("source") == "youtube" and d.get("status") in ("downloading", "importing")
                 and d.get("id") not in _active_worker_ids):
             # Re-queue + clear the import phase so the card doesn't keep showing 'Merging…'.
-            db_provider().update_video_download(d["id"], status="queued", progress=0,
-                                                import_phase=None, import_progress=0)
-            n += 1
+            if db.requeue_stale_youtube_download(d["id"], _LEASE_S):
+                n += 1
     return n
 
 
@@ -784,6 +937,42 @@ def start_next_queued(db_provider: Callable) -> Any:
 
 _MAX_CONCURRENT = 3   # same cap the wishlist pump + add endpoint use
 
+_maintenance_done = threading.Event()
+
+
+def collapse_and_retry(db) -> tuple:
+    """One-off cleanup after the collision fix, run once per process start:
+
+    1. fold the duplicate rows the old enqueue added per retry (one video had 10
+       failed rows) down to one per video — running and completed rows untouched;
+    2. give the failures the collision caused (file in use, a failed ffmpeg step,
+       or the old blanket "broken ffmpeg" message they were stored under) ONE
+       automatic retry. Bounded: the newest row per video, failed in the last
+       week, video never landed, and stamped so it never repeats.
+
+    Idempotent and safe with two processes (every write is conditional).
+    Returns ``(collapsed, retried)``."""
+    from core.youtube_errors import retry_after_fix
+    collapsed = int(db.collapse_duplicate_youtube_rows() or 0)
+    retried = 0
+    for d in (db.youtube_rows_to_retry_after_fix() or []):
+        if retry_after_fix(d.get("error")) and db.requeue_youtube_after_fix(d["id"]):
+            retried += 1
+    if collapsed or retried:
+        logger.info("youtube downloads: folded %d duplicate row(s), retrying %d download(s) "
+                    "that failed on a file collision", collapsed, retried)
+    return collapsed, retried
+
+
+def _startup_maintenance_once(db_provider: Callable) -> None:
+    if _maintenance_done.is_set():
+        return
+    _maintenance_done.set()
+    try:
+        collapse_and_retry(db_provider())
+    except Exception:   # noqa: BLE001 - cleanup must never stop the pump
+        logger.exception("youtube download cleanup failed")
+
 
 def recover_and_pump(db_provider: Callable, cap: int = _MAX_CONCURRENT) -> tuple:
     """Re-adopt orphaned YouTube downloads AND keep the queue pumped — the reliable
@@ -799,6 +988,7 @@ def recover_and_pump(db_provider: Callable, cap: int = _MAX_CONCURRENT) -> tuple
     Without this, orphaned rows only recovered when the YouTube-wishlist automation
     happened to run — so a restart mid-merge left "Merging video + audio…" stuck forever.
     Returns ``(recovered, started)``."""
+    _startup_maintenance_once(db_provider)
     recovered = requeue_orphaned_youtube(db_provider)
     started = 0
     slots = cap - db_provider().count_active_youtube_downloads()
@@ -807,6 +997,50 @@ def recover_and_pump(db_provider: Callable, cap: int = _MAX_CONCURRENT) -> tuple
             break                     # queue drained
         started += 1
     return recovered, started
+
+
+# ── local work folder ─────────────────────────────────────────────────────────
+_WORK_SUBDIR = "soulsync-youtube"
+# a 4K video can run past 10 GB and the temp drive is often the system drive:
+# below this, build on the share instead of filling it (Dec 17 it ran C: down
+# to under 1 GB with the disk guard's 5 GB scratch floor)
+WORK_MIN_GB = 20.0
+
+
+def local_work_dir(dl_id: Any, fallback: Optional[str], *, scratch: Optional[str] = None,
+                   free_gb: Optional[Callable[[str], Optional[float]]] = None) -> tuple:
+    """Where yt-dlp builds this download: ``<server temp>/soulsync-youtube/<id>``.
+
+    yt-dlp renames its ``.part`` and ``.temp.mp4`` files several times while it
+    works. On a network share a media server or scanner reading the folder
+    holds those files and the rename fails (WinError 32), so the build happens
+    on the server's own temp drive and only the finished file and its sidecars
+    are moved to the library. The temp drive is the scratch volume the disk
+    guard already checks; when it is short of ``SCRATCH_MIN_GB`` (or the folder
+    can't be made) the old folder ``fallback`` is used. YouTube asks for
+    ``WORK_MIN_GB`` at least: a video can be far bigger than the scratch floor. Returns ``(dir, is_local)``."""
+    from core.video import disk_guard
+    root = scratch or disk_guard.scratch_dir()
+    free = (free_gb or disk_guard.free_gb)(root)
+    if free is not None and free < max(disk_guard.SCRATCH_MIN_GB, WORK_MIN_GB):
+        logger.warning("youtube download %s: only %.1f GB free on %s, building it in %s instead",
+                       dl_id, free, root, fallback or "the library")
+        return fallback, False
+    path = os.path.join(root, _WORK_SUBDIR, str(dl_id))
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        logger.warning("youtube download %s: can't make %s, building it in %s instead",
+                       dl_id, path, fallback or "the library", exc_info=True)
+        return fallback, False
+    return path, True
+
+
+def _clear_work_dir(path: Optional[str]) -> None:
+    """Remove one download's work folder. Only ever a folder this module made."""
+    if not path or os.path.basename(os.path.dirname(os.path.normpath(path))) != _WORK_SUBDIR:
+        return
+    shutil.rmtree(path, ignore_errors=True)
 
 
 # ── production wiring ─────────────────────────────────────────────────────────
@@ -820,58 +1054,76 @@ def run_youtube_download(dl_id: Any, db_provider: Callable) -> None:
         _active_worker_ids.discard(dl_id)
         start_next_queued(db_provider)        # keep the queue moving even on a stale id
         return
-    # Per-channel quality override (stashed in search_ctx at enqueue) wins over the global.
-    override = quality_override_from_download(dl)
-    profile = youtube_quality.normalize(override) if override else youtube_quality.load(db)
-    settings = organization.load(db)
-    from datetime import datetime, timezone
-
-    def _now():
-        return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-    def _progress(d):
-        # yt-dlp progress hook → row progress %. Best-effort; never raises into yt-dlp.
+    if not _take_media(dl.get("media_id")):
+        # another row for the same video is running here: never two yt-dlp runs on
+        # one video (they write the same names). Back in the queue; the claim skips
+        # it until the running one finishes.
+        logger.info("youtube download %s: %s is already downloading, left queued",
+                    dl_id, dl.get("media_id"))
         try:
-            if d.get("status") == "downloading":
-                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-                got = d.get("downloaded_bytes") or 0
-                if total:
-                    db.update_video_download(dl_id, progress=int(got * 100 / total))
-        except Exception:   # noqa: BLE001, S110 - a progress glitch must not abort the download
-            pass
-
-    def _postprocess(d):
-        # yt-dlp finished the bytes and is now merging audio+video / converting (ffmpeg) — flip
-        # to 'importing' + phase 'merging' so the card shows "Merging video + audio…" instead of a
-        # stuck-looking 100% 'Downloading' until it (and the library move that follows) are done.
-        try:
-            if d.get("status") in ("started", "processing"):
-                db.update_video_download(dl_id, status="importing", import_phase="merging",
-                                         import_progress=0, progress=100)
-        except Exception:   # noqa: BLE001, S110 - a hook glitch must not abort the download
-            pass
-
-    def _archive(row, upd):
-        try:
-            db.record_download_history({**row, **upd})
-        except Exception:
-            logger.exception("youtube download %s: history snapshot failed", dl_id)
-
-    cookie_opts = None
+            db.update_video_download(dl_id, status="queued")
+        finally:
+            _active_worker_ids.discard(dl_id)
+        return
+    work_dir = None
+    beat = _Heartbeat(lambda: db.touch_youtube_download(dl_id))
     try:
-        from core.video.youtube import _cookie_opts
-        cookie_opts = _cookie_opts()
-    except Exception:   # noqa: BLE001 - cookies are optional
+        beat.start()               # from here on the row is visibly alive (see _LEASE_S)
+        # Per-channel quality override (stashed in search_ctx at enqueue) wins over the global.
+        override = quality_override_from_download(dl)
+        profile = youtube_quality.normalize(override) if override else youtube_quality.load(db)
+        settings = organization.load(db)
+        from datetime import datetime, timezone
+
+        def _now():
+            return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+        def _progress(d):
+            # yt-dlp progress hook → row progress %. Best-effort; never raises into yt-dlp.
+            try:
+                if d.get("status") == "downloading":
+                    total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                    got = d.get("downloaded_bytes") or 0
+                    if total:
+                        db.update_video_download(dl_id, progress=int(got * 100 / total))
+            except Exception:   # noqa: BLE001, S110 - a progress glitch must not abort the download
+                pass
+
+        def _postprocess(d):
+            # yt-dlp finished the bytes and is now merging audio+video / converting (ffmpeg) — flip
+            # to 'importing' + phase 'merging' so the card shows "Merging video + audio…" instead of a
+            # stuck-looking 100% 'Downloading' until it (and the library move that follows) are done.
+            try:
+                if d.get("status") in ("started", "processing"):
+                    db.update_video_download(dl_id, status="importing", import_phase="merging",
+                                             import_progress=0, progress=100)
+            except Exception:   # noqa: BLE001, S110 - a hook glitch must not abort the download
+                pass
+
+        def _archive(row, upd):
+            try:
+                db.record_download_history({**row, **upd})
+            except Exception:
+                logger.exception("youtube download %s: history snapshot failed", dl_id)
+
         cookie_opts = None
+        try:
+            from core.video.youtube import _cookie_opts
+            cookie_opts = _cookie_opts()
+        except Exception:   # noqa: BLE001 - cookies are optional
+            cookie_opts = None
 
-    try:
         _pace(_DELAY_SECONDS)                  # space fetch starts to avoid yt-dlp 429s
-        # Stage into the shared download folder (a 'youtube' subfolder), then transfer to the
-        # library — same pipeline as movies/TV. Falls back to straight-to-library if no
-        # download folder is configured.
+        # Build it in a local work folder on the server's temp drive, then move the finished
+        # file + sidecars into the library (see local_work_dir). Without room there: the old
+        # staging folder (the shared download folder's 'youtube' subfolder), else straight
+        # to the library.
         from core.settings import config_manager
         dl_root = str(config_manager.get("soulseek.download_path", "") or "").strip()
-        stage_dir = os.path.join(dl_root, "youtube") if dl_root else None
+        fallback_stage = os.path.join(dl_root, "youtube") if dl_root else None
+        stage_dir, is_local = local_work_dir(dl_id, fallback_stage)
+        if is_local:
+            work_dir = stage_dir
 
         from core.video.download_events import download_owners
         process_youtube_download(
@@ -889,6 +1141,9 @@ def run_youtube_download(dl_id: Any, db_provider: Callable) -> None:
                 fin, flds, stg, db.get_channel_meta, db.get_channel_videos),
             progress_hook=_progress, postprocess_hook=_postprocess, cookie_opts=cookie_opts, now=_now)
     finally:
+        beat.stop()
+        _clear_work_dir(work_dir)              # leftovers (.part, thumbs) of this one download
+        _drop_media(dl.get("media_id"))
         _active_worker_ids.discard(dl_id)      # worker done — no longer protects this row
         start_next_queued(db_provider)         # one out, one in — drain the queue
 
@@ -897,5 +1152,6 @@ __all__ = [
     "youtube_fields_from_download", "plan_destination", "ydl_download_opts",
     "download_one", "process_youtube_download", "run_youtube_download",
     "start_next_queued", "requeue_orphaned_youtube", "recover_and_pump",
+    "collapse_and_retry", "local_work_dir",
     "quality_override_from_download",
 ]

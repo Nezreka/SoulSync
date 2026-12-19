@@ -24,6 +24,7 @@ import type {
   VideoBackupList,
   VideoLibraryStats,
   VideoMediaTarget,
+  VideoScanLibrary,
   VideoScanMode,
   VideoScanStatus,
 } from '../-video-tools.api';
@@ -40,10 +41,12 @@ import {
   fetchServerScanStatus,
   fetchVideoBackups,
   fetchVideoLibraryStats,
+  fetchVideoScanLibraries,
   fetchVideoScanStatus,
   formatLibrarySize,
   keepHeldRemoval,
   mediaTargetLabel,
+  requestLibraryScan,
   requestServerScan,
   scanCountsLabel,
   serverLabel,
@@ -90,8 +93,12 @@ export function videoScanProgressText(status: VideoScanStatus | null): {
   percent: number;
 } {
   if (!status || status.state === 'idle') return { phase: 'Idle', details: '', percent: 0 };
+  // a scan of one library names it, and its kind of scan (#2655)
+  const named = status.library
+    ? `${status.mode === 'deep' ? 'Deep scan' : status.mode === 'incremental' ? 'Incremental update' : 'Full refresh'} of ${status.library}: `
+    : '';
   if (status.state === 'scanning') {
-    const phase = status.phase || 'scanning';
+    const phase = named + (status.phase || 'scanning');
     const pct = status.percent;
     return {
       phase: phase.charAt(0).toUpperCase() + phase.slice(1),
@@ -107,7 +114,7 @@ export function videoScanProgressText(status: VideoScanStatus | null): {
     return { phase: 'Cancelled', details: `${scanCountsLabel(status)} (cancelled)`, percent: 0 };
   }
   return {
-    phase: 'Complete',
+    phase: named ? `${named}complete` : 'Complete',
     details:
       scanCountsLabel(status) +
       (status.removed ? `, ${status.removed} removed` : '') +
@@ -209,10 +216,19 @@ export function VideoLibraryScanCard() {
   const stats = useLibraryStats(statsToken);
   const [status, setStatus] = useState<VideoScanStatus | null>(null);
   const [mode, setMode] = useState<VideoScanMode>('incremental');
-  const [target, setTarget] = useState<VideoMediaTarget>('all');
+  const [target, setTarget] = useState<string>('all');
+  const [libraries, setLibraries] = useState<VideoScanLibrary[]>([]);
   const [cancelling, setCancelling] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wasScanning = useRef(false);
+
+  useEffect(() => {
+    void fetchVideoScanLibraries().then(setLibraries);
+  }, []);
+  // 'lib:movie:Stand-Up Comedy' is one server library (#2655)
+  const picked = target.startsWith('lib:')
+    ? libraries.find((l) => `lib:${l.kind}:${l.title}` === target)
+    : undefined;
 
   const poll = useCallback(async () => {
     const next = await fetchVideoScanStatus();
@@ -260,16 +276,30 @@ export function VideoLibraryScanCard() {
       return;
     }
     // optimistic, so the button flips at once; the poll confirms
-    setStatus({ state: 'scanning', phase: 'starting', media_type: target, percent: 0 });
-    document.dispatchEvent(
-      new CustomEvent('soulsync:video-scan-start', { detail: { mode, media_type: target } }),
-    );
+    if (picked) {
+      setStatus({
+        state: 'scanning',
+        phase: 'starting',
+        media_type: picked.kind,
+        library: picked.title,
+        mode,
+        percent: 0,
+      });
+      void requestLibraryScan(picked, mode).catch((e: Error) =>
+        toast(e.message || 'The scan did not start', 'error'),
+      );
+    } else {
+      setStatus({ state: 'scanning', phase: 'starting', media_type: target, percent: 0 });
+      document.dispatchEvent(
+        new CustomEvent('soulsync:video-scan-start', { detail: { mode, media_type: target } }),
+      );
+    }
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = null;
       void poll();
     }, 800);
-  }, [mode, poll, scanning, target]);
+  }, [mode, picked, poll, scanning, target]);
 
   const progress = videoScanProgressText(status);
   const server = serverLabel(stats?.server);
@@ -296,11 +326,20 @@ export function VideoLibraryScanCard() {
             title="Movies and TV are separate libraries, scan one or both"
             value={target}
             disabled={scanning}
-            onChange={(event) => setTarget(event.target.value as VideoMediaTarget)}
+            onChange={(event) => setTarget(event.target.value)}
           >
             <option value="all">All Libraries</option>
             <option value="movie">Movies Only</option>
             <option value="show">TV Shows Only</option>
+            {libraries.length > 1 ? (
+              <optgroup label="One library">
+                {libraries.map((l) => (
+                  <option key={`${l.kind}:${l.title}`} value={`lib:${l.kind}:${l.title}`}>
+                    {l.title}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
           </select>
           <select
             aria-label="Scan type"
@@ -533,7 +572,11 @@ export function VideoBackupsCard() {
           list.backups.map((backup) => (
             <div className="vbk-row" key={backup.name}>
               <span className="vbk-name">
-                {(backup.created_at || '').replace('T', ' ')} · {backupSizeLabel(backup.size_bytes)}
+                {backup.pinned && backup.label
+                  ? `${backup.label[0].toUpperCase()}${backup.label.slice(1)}`
+                  : (backup.created_at || '').replace('T', ' ')}{' '}
+                · {backupSizeLabel(backup.size_bytes)}
+                {backup.pinned ? ' · kept' : ''}
               </span>
               <a
                 className="vbk-btn"

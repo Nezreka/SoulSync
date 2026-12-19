@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { useSideOff } from '@/platform/features';
 import {
   type PermMedia,
   hasAccessTo,
@@ -9,41 +10,9 @@ import {
   useMyPermissions,
 } from '@/platform/shell/my-permissions';
 
+import { ICONS } from './icons';
 import styles from './not-part-of-profile.module.css';
-
-const ICONS: Record<PermMedia, ReactNode> = {
-  music: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M9 18V5l12-2v13" />
-      <circle cx="6" cy="18" r="3" />
-      <circle cx="18" cy="16" r="3" />
-    </svg>
-  ),
-  movies: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="2" y="3" width="20" height="18" rx="2" />
-      <path d="M7 3v18M17 3v18M2 9h5M17 9h5M2 15h5M17 15h5" />
-    </svg>
-  ),
-  tv: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="2" y="7" width="20" height="14" rx="2" />
-      <path d="M17 2l-5 5-5-5" />
-    </svg>
-  ),
-  books: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z" />
-      <path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" />
-    </svg>
-  ),
-  podcasts: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="9" y="2" width="6" height="12" rx="3" />
-      <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
-    </svg>
-  ),
-};
+import { SideTurnedOff, sideOfMedia } from './side-turned-off';
 
 /**
  * The calm card for something that isn't part of this profile (#2166):
@@ -63,6 +32,10 @@ export function NotPartOfProfile({
 }) {
   const perms = useMyPermissions();
   const admin = useAdminName();
+  // a side off for the whole server says so, not "ask for it" (#2783)
+  const side = sideOfMedia(media);
+  const sideOff = useSideOff(side);
+  if (sideOff && side && !message) return <SideTurnedOff side={side} />;
   const title = message || offTitle(perms, media);
   const rest = stillYours(perms, media);
   // "Audiobooks aren't ... if you'd like them"; "Getting books isn't ... it"
