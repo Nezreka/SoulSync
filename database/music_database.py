@@ -29244,12 +29244,42 @@ class MusicDatabase:
                     out.setdefault(value, row)
         return out
 
+    def _api_owned_track_by_folded_name(self, conn, title: str, artist: str, *,
+                                        exact_first: bool, profile_id: Optional[int] = None):
+        """A non-ASCII title or artist. SQLite LOWER() folds only A-Z, and the
+        fuzzy probe binds Python's lower, so Сибирь misses the stored
+        spelling. The artist name_key is indexed; the title is compared here."""
+        from core.text.normalize import artist_name_key
+        key = artist_name_key(artist)
+        if not key:
+            return None
+        rows = self._api_owned_tracks(
+            conn, "a.name_key = ?", [key], profile_id=profile_id)
+        folded = title.casefold()
+        if exact_first:
+            for row in rows:
+                if str(row.get("title") or "").casefold() == folded:
+                    return row
+        for row in rows:
+            if folded in str(row.get("title") or "").casefold():
+                return row
+        return None
+
     def _api_owned_track_by_name(self, conn, title: str, artist: str = "", *,
                                  exact_first: bool, profile_id: Optional[int] = None):
         """Exact title + artist, fuzzy title + artist, then title alone."""
         title = str(title or '')
         if not title:
             return None
+        artist_text = str(artist or '')
+        if artist_text and (not title.isascii() or not artist_text.isascii()):
+            folded = self._api_owned_track_by_folded_name(
+                conn, title, artist_text, exact_first=exact_first, profile_id=profile_id)
+            # A non-ASCII title has no indexed fold. An ASCII title can still
+            # fall through to the LOWER() probe when this artist is not in
+            # the catalogue.
+            if folded is not None or not title.isascii():
+                return folded
         attempts = []
         if artist:
             if exact_first:
