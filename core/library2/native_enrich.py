@@ -1715,15 +1715,18 @@ def clear_placeholder_artist_images(conn) -> Dict[str, Any]:
     this. An artwork lock means the user chose the picture; that is never
     touched.
     """
-    from core.metadata.artist_image import is_placeholder_artist_image
+    from core.metadata.artist_image import checked_photo_urls, is_placeholder_artist_image
 
     rows = conn.execute(
         "SELECT id, image_url FROM lib2_artists "
         " WHERE image_url IS NOT NULL AND image_url <> '' "
         "   AND COALESCE(art_locked, 0) = 0"
     ).fetchall()
+    # and deezer's stand-in behind a redirect, as the photo scan found it (#2888)
+    checked = checked_photo_urls(conn)
     artist_ids = [int(row["id"]) for row in rows
-                  if is_placeholder_artist_image(row["image_url"])]
+                  if is_placeholder_artist_image(row["image_url"])
+                  or checked.get(str(row["image_url"])) is True]
     for artist_id in artist_ids:
         conn.execute(
             "UPDATE lib2_artists SET image_url=NULL, updated_at=CURRENT_TIMESTAMP "

@@ -127,6 +127,12 @@ def _retag_difference_flags(settings) -> tuple:
 # a tag-scan finding a bulk run has something to do with: at least one tag
 # blank in the file. (a re-tag job's own finding carries a reviewed diff or
 # its options and is not judged here.) see RepairWorker._fix_library_retag
+# a photo found by name alone can be a namesake's: never applied by a run
+# nobody looks at (#2888)
+_NOT_A_NAME_ONLY_PHOTO = (
+    "NOT (finding_type = 'missing_artist_art'"
+    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)")
+
 _RETAG_HAS_A_BLANK = (
     "NOT (finding_type = 'library_retag' AND json_valid(COALESCE(details_json, '')) "
     "AND json_extract(details_json, '$.retag_options') IS NULL "
@@ -8977,6 +8983,8 @@ class RepairWorker:
                 where_parts.append(library)
             if not replace_tags:
                 where_parts.append(_RETAG_HAS_A_BLANK)
+            if safe_only:
+                where_parts.append(_NOT_A_NAME_ONLY_PHOTO)
 
             where = f"WHERE {' AND '.join(where_parts)}"
             cursor.execute(f"SELECT id FROM repair_findings {where}", params)
@@ -9190,6 +9198,7 @@ class RepairWorker:
                 auto = sorted(self.auto_fix_types())
                 where.append(f"finding_type IN ({','.join('?' for _ in auto) or 'NULL'})")
                 params.extend(auto)
+                where.append(_NOT_A_NAME_ONLY_PHOTO)
             library = _findings_library_clause()
             if library:
                 where.append(library)
