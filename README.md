@@ -342,7 +342,7 @@ To report abuse involving a `connect.ssync.net` address, email admin@ssync.net (
 ## How pairing works
 
 1. **Your server checks in.** SoulSync keeps one outgoing connection to the pairing service at `connect.ssync.net`, and gets itself a free Let's Encrypt certificate for its own name there. No port is opened for this.
-2. **Add a device.** In **Settings > Devices > Add a device**, SoulSync shows a one-time code (`XXXX-XXXX-XXXX-XXXX`, 10 minutes, used once) and a QR. A phone's camera opens the app with the code filled in.
+2. **Add a device.** In **Settings > Devices > Add a device**, SoulSync shows a one-time code (`XXXX-XXXX-XXXX-XXXX`, 10 minutes, used once) and a QR. A phone's camera opens the app with the code filled in. On a TV, or anywhere typing a long code is a chore, choose **Sign in with a code** in the app instead: it shows a short code (`ABC-123`) and you type that into **Settings > Link a device** in the player on your phone or computer. Admins can let everyone link their own devices there; the device then joins as whoever approved it.
 3. **The app finds your server.** The pairing service only ever sees a hash of the code. Your server answers with its addresses and certificate fingerprint sealed for that one app (HPKE, RFC 9180) and signed with the server's own key, so the service can't read or change them.
 4. **Check the fingerprint.** The app shows the server's 12-character fingerprint, the same one shown under **This server** in Settings > Devices. Pick a profile (with its PIN or password), and the app pins the server's certificate.
 5. **Then it's direct.** Browsing, artwork and every stream go straight between the app and your server over HTTPS, home addresses first, your public address when you're out. If the pairing service is down, playback carries on.
@@ -1233,7 +1233,7 @@ To let people sign in with Pocket ID, Authentik, Authelia, Keycloak or another O
 
 1. Press **Open the player** at the top of the sidebar and run the short player setup: name the server, sort folders into libraries, choose who sees what.
 2. Install the [SoulSync Player app](https://github.com/Nezreka/soulsync-mobile-app/releases/latest) on a phone, tablet or Android TV (sideload it on a TV with a file manager or `adb install`).
-3. **Settings > Devices > Add a device**, then scan the QR with the phone's camera or type the code. Check the fingerprint and pick a profile.
+3. **Settings > Devices > Add a device**, then scan the QR with the phone's camera or type the code. Check the fingerprint and pick a profile. On a TV, pick **Sign in with a code** and type the short code it shows into the player's **Settings > Link a device**.
 4. For away from home, turn on **Automatic remote access** or forward TCP 8443 (and publish it in Docker). See [Remote streaming](#remote-streaming).
 
 ### More guides

@@ -16,6 +16,8 @@ a background thread (websocket-client). It:
   and the service turns that into the same generic error as every
   other failure;
 * reports redemptions so the service drops the registration at once;
+* claims, approves and denies device-started short codes (section 11)
+  when the service advertises ``device_codes`` in its welcome;
 * reconnects with backoff (1s doubling to 60s, with jitter) — except
   when displaced: if another connection for the same lookup_id takes
   over, this copy stands down for good and logs why (a restored backup
@@ -31,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import secrets
 import threading
 import time
 
@@ -44,6 +47,10 @@ log = logging.getLogger("soulsync.connect.presence")
 
 PROTOCOL_VERSIONS = [1]
 DISPLACED_CLOSE_CODE = 4000
+# section 11: the feature flag the service puts in its welcome
+FEATURE_DEVICE_CODES = "device_codes"
+# how long a claim waits for claim_ok / claim_failed
+CLAIM_TIMEOUT = 10.0
 
 
 class PresenceClient:
@@ -78,6 +85,11 @@ class PresenceClient:
         # not, the last reason in words (#2328)
         self.connected = False
         self.last_error: str | None = None
+        # what the service said it can do, from its welcome (section 11.8)
+        self.features: list[str] = []
+        # claims waiting on their reply: request_id -> [Event, reply]
+        self._claims: dict[str, list] = {}
+        self._claims_lock = threading.Lock()
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -134,6 +146,7 @@ class PresenceClient:
 
     def _on_close(self, ws, code, reason) -> None:
         self.connected = False
+        self.features = []
         if code == DISPLACED_CLOSE_CODE:
             self._displaced = True
 
@@ -155,11 +168,15 @@ class PresenceClient:
         mtype = data.get("type")
         if mtype == "welcome":
             self.observed_public_ip = data.get("observed_ip")
+            feats = data.get("features")
+            self.features = [str(f) for f in feats] if isinstance(feats, list) else []
             self.connected = True
             self.last_error = None
             self._register_all()
         elif mtype == "lookup":
             self._send(self.handle_lookup(data))
+        elif mtype in ("claim_ok", "claim_failed"):
+            self._claim_reply(data)
         elif mtype == "error":
             log.warning("connect presence: service error: %s", data.get("error", {}).get("code"))
 
@@ -208,6 +225,61 @@ class PresenceClient:
 
     def report_redeemed(self, code_hash_hex: str) -> None:
         self._send({"type": "redeemed", "code_hash": code_hash_hex})
+
+    # -- section 11: device-started short codes ------------------------------
+
+    def device_codes_available(self) -> bool:
+        return bool(self.connected and FEATURE_DEVICE_CODES in self.features)
+
+    def claim(self, short_code: str, *, timeout: float = CLAIM_TIMEOUT) -> dict | None:
+        """claim a waiting device's short code. the claim_ok reply (with its
+        request_id) when the service bound it to this server; None for
+        claim_failed, no answer in time, or no connection. every failure is
+        the same None, like the service's own generic claim_failed."""
+        if not self.device_codes_available():
+            return None
+        request_id = secrets.token_hex(16)
+        waiter = [threading.Event(), None]
+        with self._claims_lock:
+            self._claims[request_id] = waiter
+        try:
+            self._send({"type": "claim", "request_id": request_id, "short_code": short_code})
+            waiter[0].wait(timeout)
+        finally:
+            with self._claims_lock:
+                self._claims.pop(request_id, None)
+        reply = waiter[1]
+        if not isinstance(reply, dict) or reply.get("type") != "claim_ok":
+            return None
+        return reply
+
+    def _claim_reply(self, data: dict) -> None:
+        with self._claims_lock:
+            waiter = self._claims.get(str(data.get("request_id") or ""))
+        if waiter is not None:
+            waiter[1] = data
+            waiter[0].set()
+
+    def seal_for_device(self, session_hash_hex: str, device_public_raw: bytes, grant: str) -> bytes:
+        """the sealed answer for a linked device (11.3, 11.4): the normal
+        answer, bound to the session hash in place of a code hash, carrying
+        the grant inside the seal"""
+        return connect_answer.build_sealed_answer(
+            self._identity,
+            session_hash_hex,
+            self._address_provider(self.observed_public_ip),
+            self._cert_fingerprint_provider(),
+            device_public_raw,
+            grant=grant,
+        )
+
+    def approve(self, request_id: str, short_code: str, sealed: bytes) -> None:
+        """hand the service the sealed answer for the device's next poll"""
+        self._send({"type": "approve", "request_id": request_id, "short_code": short_code,
+                    "sealed_answer": b64url_encode(sealed)})
+
+    def deny(self, short_code: str) -> None:
+        self._send({"type": "deny", "short_code": short_code})
 
     def _send(self, payload: dict) -> None:
         ws = self._ws

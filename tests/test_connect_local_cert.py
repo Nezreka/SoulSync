@@ -218,9 +218,10 @@ class NoRouter:
     """never the real ssdp"""
     made: list = []
 
-    def __init__(self, port, cert_fingerprint_provider=None):
+    def __init__(self, port, cert_fingerprint_provider=None, udp_range_provider=None):
         self.mapping = None
         self.external_port = None
+        self.udp_ports = []  # no router, no game udp mapped
         self.fp = cert_fingerprint_provider
         NoRouter.made.append(self)
 
