@@ -58,7 +58,9 @@ def test_cyrillic_title_matches_through_the_artist_name_key(tmp_path):
     assert folded is not None and folded["id"] == remix_id
     other = db.api_find_track_by_title_artist("Сибирь", "Земфира")
     assert other is not None and other["id"] != sibir_id
-    assert db.api_find_track_by_title_artist("Сибирь", "") is None
+    # without an artist the stored spelling is found by title alone
+    bare = db.api_find_track_by_title_artist("Сибирь", "")
+    assert bare is not None and bare["id"] == remix_id
 
     ascii_title = db.api_find_track_by_title_artist("alpha", "ПилОт")
     assert ascii_title is not None and ascii_title["id"] == alpha_id
@@ -69,3 +71,10 @@ def test_cyrillic_title_matches_through_the_artist_name_key(tmp_path):
         exact = db._api_owned_track_by_name(
             conn, "Сибирь", "пилот", exact_first=True)
     assert exact is not None and exact["id"] == sibir_id
+
+    # playlists keep the title-only step: an artist credited differently
+    # than the catalogue (a feature, a compilation) still finds the track
+    with db._get_connection() as conn:
+        credited = db._api_owned_track_by_name(
+            conn, "Сибирь", "ПилОт feat. Кто-то", exact_first=True)
+    assert credited is not None and credited["id"] == sibir_id

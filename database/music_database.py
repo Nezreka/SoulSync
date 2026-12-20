@@ -29246,9 +29246,9 @@ class MusicDatabase:
 
     def _api_owned_track_by_folded_name(self, conn, title: str, artist: str, *,
                                         exact_first: bool, profile_id: Optional[int] = None):
-        """A non-ASCII title or artist. SQLite LOWER() folds only A-Z, and the
-        fuzzy probe binds Python's lower, so Сибирь misses the stored
-        spelling. The artist name_key is indexed; the title is compared here."""
+        """A non-ASCII title or artist in another case than stored. SQLite
+        LOWER() folds only A-Z, so СИБИРЬ never equals Сибирь in SQL. The
+        artist name_key is indexed; the title is compared here."""
         from core.text.normalize import artist_name_key
         key = artist_name_key(artist)
         if not key:
@@ -29271,30 +29271,34 @@ class MusicDatabase:
         title = str(title or '')
         if not title:
             return None
-        artist_text = str(artist or '')
-        if artist_text and (not title.isascii() or not artist_text.isascii()):
-            folded = self._api_owned_track_by_folded_name(
-                conn, title, artist_text, exact_first=exact_first, profile_id=profile_id)
-            # A non-ASCII title has no indexed fold. An ASCII title can still
-            # fall through to the LOWER() probe when this artist is not in
-            # the catalogue.
-            if folded is not None or not title.isascii():
-                return folded
+        # LIKE already ignores ASCII case. The pattern is not lowered:
+        # LOWER(t.title) keeps Сибирь as stored, so '%сибирь%' missed it.
+        like = f"%{title}%"
         attempts = []
         if artist:
             if exact_first:
                 attempts.append((f"LOWER(t.title) = LOWER(?) AND LOWER({self._API_TRACK_ARTIST}) = LOWER(?)",
                                  [title, artist]))
             attempts.append((f"LOWER(t.title) LIKE ? AND LOWER({self._API_TRACK_ARTIST}) = LOWER(?)",
-                             [f"%{title.lower()}%", artist]))
+                             [like, artist]))
+            if not (title.isascii() and str(artist).isascii()):
+                # in another case than stored, a non-ASCII title or artist
+                # only matches folded in Python, through the artist name_key.
+                # Before title alone, which would take any artist's track.
+                attempts.append((None, None))
         if exact_first or not artist:
             if exact_first:
                 attempts.append(("LOWER(t.title) = LOWER(?)", [title]))
-            attempts.append(("LOWER(t.title) LIKE ?", [f"%{title.lower()}%"]))
+            attempts.append(("LOWER(t.title) LIKE ?", [like]))
         for where, params in attempts:
-            rows = self._api_owned_tracks(conn, where, params, limit=1, profile_id=profile_id)
-            if rows:
-                return rows[0]
+            if where is None:
+                row = self._api_owned_track_by_folded_name(
+                    conn, title, str(artist), exact_first=exact_first, profile_id=profile_id)
+            else:
+                rows = self._api_owned_tracks(conn, where, params, limit=1, profile_id=profile_id)
+                row = rows[0] if rows else None
+            if row:
+                return row
         return None
 
     def update_mirrored_playlist_source_ref(
