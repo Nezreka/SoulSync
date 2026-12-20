@@ -233,6 +233,42 @@ def build_regist_request(pin: str, psn_account_id: str, *, is_ps5: bool = True,
     return head + payload, bright, iv
 
 
+REGIST_SEARCH_TIMEOUT = 3.0
+SEARCH_REQUEST_SLEEP = 0.1
+
+
+def regist_search(host: str, *, is_ps5: bool = True, port: int = REGIST_PORT,
+                  timeout: float = REGIST_SEARCH_TIMEOUT) -> str:
+    """chiaki-ng regist_search: ``SRC3`` (PS4: ``SRC2``) over udp to the
+    registration port, wait for ``RES3`` / ``RES2``. the console only takes a
+    registration it was searched for first; without it a PS5 answers 403
+    with reason 80108bff. returns the address that answered."""
+    src, res = (b"SRC3", b"RES3") if is_ps5 else (b"SRC2", b"RES2")
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(0.25)
+        deadline = time.monotonic() + max(0.2, float(timeout))
+        sock.sendto(src + b"\x00", (host, int(port)))
+        while time.monotonic() < deadline:
+            try:
+                data, addr = sock.recvfrom(0x100)
+            except socket.timeout:
+                continue
+            except OSError as exc:  # windows: connection reset when the port is closed
+                raise ChiakiError(
+                    f"PlayStation at {host} refused the registration search: is Remote Play turned on?"
+                ) from exc
+            if data.startswith(res):
+                return addr[0]
+    finally:
+        sock.close()
+    raise ChiakiError(
+        f"PlayStation at {host} did not answer the registration search. Is it on (not in rest mode), "
+        "on this network, with Remote Play turned on?"
+    )
+
+
 def _http_headers(text: str) -> dict[str, str]:
     """``Key: value`` lines, keys lowercased (chiaki_http_header_parse)."""
     found: dict[str, str] = {}
@@ -298,8 +334,10 @@ def pair_playstation_host(
     """Pair with a PS5 or PS4 (firmware 10+) using its 8-digit Remote Play PIN and PSN Account ID."""
     request, bright, iv = build_regist_request(pin, psn_account_id, is_ps5=is_ps5)
     account_b64 = normalize_psn_account_id(psn_account_id)
+    answered = regist_search(host, is_ps5=is_ps5, port=port, timeout=min(float(timeout), REGIST_SEARCH_TIMEOUT))
+    time.sleep(SEARCH_REQUEST_SLEEP)  # chiaki-ng: the console doesn't take the request at once
     try:
-        with socket.create_connection((host, int(port)), timeout=timeout) as sock:
+        with socket.create_connection((answered, int(port)), timeout=timeout) as sock:
             sock.settimeout(timeout)
             sock.sendall(request)
             status_line, headers, body = _read_regist_response(sock)

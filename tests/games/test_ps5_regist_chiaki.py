@@ -63,14 +63,31 @@ def _decode_request(data: bytes, pin: int, is_ps5: bool = True):
     return head.decode(), inner, bright, iv
 
 
-def serve_fake_console(pin: str, *, status: str = "200 OK", reason: str = "", seen=None):
+def serve_fake_console(pin: str, *, status: str = "200 OK", reason: str = "", seen=None, search=True):
     """a one-shot PS5 on localhost; returns its port"""
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
+    port = srv.getsockname()[1]
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("127.0.0.1", port))
+    udp.settimeout(5)
+    searched = []
 
     def serve():
-        conn, _ = srv.accept()
+        if search:
+            data, addr = udp.recvfrom(64)
+            searched.append(data)
+            udp.sendto(b"RES3\x00", addr)
+        udp.close()
+        srv.settimeout(5)
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            srv.close()
+            return
+        if seen is not None:
+            seen.append(("searched", list(searched)))
         with conn:
             data = b""
             while b"\r\n\r\n" not in data:
@@ -99,14 +116,15 @@ def serve_fake_console(pin: str, *, status: str = "200 OK", reason: str = "", se
         srv.close()
 
     threading.Thread(target=serve, daemon=True).start()
-    return srv.getsockname()[1]
+    return port
 
 
 def test_a_ps5_reads_the_request_and_pairs():
     seen = []
     port = serve_fake_console("12345678", seen=seen)
     paired = CH.pair_playstation_host("127.0.0.1", "12345678", ACCOUNT, port=port, timeout=5.0)
-    head, inner = seen[0]
+    assert seen[0] == ("searched", [b"SRC3\x00"])   # searched before the request
+    head, inner = seen[1]
     assert head.startswith("POST /sie/ps5/rp/sess/rgst HTTP/1.1\r\n")
     assert "RP-Version: 1.0" in head and "User-Agent: remoteplay Windows" in head
     assert inner == f"Client-Type: {CH._REGIST_CLIENT_TYPE}\r\nNp-AccountId: {ACCOUNT}\r\n"
@@ -132,3 +150,11 @@ def test_a_refusal_says_why_the_console_gave():
 def test_a_pin_must_be_eight_digits(pin):
     with pytest.raises(CH.ChiakiError, match="8 digits"):
         CH.build_regist_request(pin, ACCOUNT)
+
+
+def test_a_console_that_does_not_answer_the_search_is_not_sent_a_request(monkeypatch):
+    monkeypatch.setattr(CH, "REGIST_SEARCH_TIMEOUT", 0.5)
+    seen = []
+    port = serve_fake_console("12345678", seen=seen, search=False)
+    with pytest.raises(CH.ChiakiError, match="did not answer the registration search|refused the registration search"):
+        CH.pair_playstation_host("127.0.0.1", "12345678", ACCOUNT, port=port, timeout=0.5)
