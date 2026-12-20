@@ -279,3 +279,20 @@ def test_a_long_tracklist_is_cut_at_25_and_a_lone_candidate_says_so():
     assert 'Currently pinned: deezer release 7.' in text
     assert '25. t24 (+5 more)' in text and 't25' not in text
     assert 'Currently linked' not in text
+
+
+def test_one_run_shares_the_artists_album_lists(imported_conn, legacy_db, monkeypatch):
+    from core.library2 import edition_review
+    from core.repair_jobs.album_edition_review import AlbumEditionReviewJob
+
+    album_and_files(imported_conn)
+    used = []
+
+    def alternates(source, release_id, *, list_artist_albums=None, **context):
+        used.append(list_artist_albums)
+        return []
+    monkeypatch.setattr(edition_review, 'default_fetch_alternates', alternates)
+    monkeypatch.setattr(edition_review, 'fetch_release_tracklist', lambda source, release_id: None)
+    context = JobContext(db=legacy_db, config_manager=Config(), transfer_folder='')
+    AlbumEditionReviewJob().scan(context)
+    assert len(used) > 1 and used[0] is not None and len({id(u) for u in used}) == 1
