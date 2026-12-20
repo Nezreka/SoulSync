@@ -3,7 +3,7 @@
 Pure-Python control plane matching libchiaki / chiaki-ng wire formats:
 - UDP broadcast discovery on port 9302 (PS5, protocol 00030010) and port 987 (PS4, 00020020)
 - PSN Account ID normalization (accepts either 8-byte base64 or decimal PSN user ID)
-- RP-Regist 8-digit PIN console pairing over TCP port 9295 (AES-128-CBC ambassador key schedule)
+- RP-Regist 8-digit PIN console pairing over TCP port 9295 (ported from chiaki-ng regist.c / rpcrypt.c)
 - Standby wakeup via UDP ``WAKEUP * HTTP/1.1`` packet with ``regist_key``
 """
 
@@ -32,10 +32,6 @@ REGIST_PORT = 9295
 PS5_DISCOVERY_VERSION = "00030010"
 PS4_DISCOVERY_VERSION = "00020020"
 
-# Chiaki / PlayStation RP-Regist ambassador constants (matches libchiaki regist.c)
-_PS5_BRIGHT = bytes.fromhex("3f1cc4b6dcbb3ee6a2d05477c88d7c0b")
-_PS4_BRIGHT = bytes.fromhex("0149879b65398b394b3a8d48c30aefa4")
-_PS5_AMBASSADOR = bytes.fromhex("00000000000000000000000000000000")
 
 
 class ChiakiError(RuntimeError):
@@ -134,49 +130,160 @@ def discover_playstation_hosts(timeout: float = 1.5, *, target: str = "255.255.2
     return sorted(found.values(), key=lambda h: (h["host_type"], h["name"]))
 
 
-def derive_regist_key_iv(pin: str, *, is_ps5: bool = True, nonce: bytes | None = None) -> tuple[bytes, bytes, bytes]:
-    """Derive the 16-byte AES-128-CBC key, IV, and 16-byte ambassador nonce for RP-Regist."""
+# ---------------------------------------------------------------------------
+# RP-Regist: a port of chiaki-ng's lib/src/regist.c and lib/src/rpcrypt.c for
+# the PS4 (firmware 10+) and PS5 registration. The console decrypts what we
+# send with the same derivation, so every constant and offset here mirrors
+# chiaki-ng exactly; tests hold it to chiaki-ng's own unit-test vectors.
+# ---------------------------------------------------------------------------
+
+_KEY_SIZE = 0x10
+# chiaki-ng regist.c: the Client-Type of every PS4 10+ / PS5 registration
+_REGIST_CLIENT_TYPE = "dabfa2ec873de5839bee8d3f4c0239c4282c07c25c6077a2931afcf0adc0d34f"
+# chiaki-ng uses 10.0.2.15 as the local address in the HOST header
+_REGIST_LOCAL_ADDR = "10.0.2.15"
+_INNER_HEADER_OFF = 0x1E0
+_REGIST_RESPONSE_MAX = 0x10000
+
+
+def _pin_number(pin: str) -> int:
     pin_str = str(pin or "").strip()
     if not re.fullmatch(r"\d{8}", pin_str):
         raise ChiakiError("PlayStation Remote Play PIN must be exactly 8 digits.")
-    pin_int = int(pin_str)
-    amb = bytes(nonce) if nonce is not None else os.urandom(16)
-    if len(amb) != 16:
+    return int(pin_str)
+
+
+def regist_bright(is_ps5: bool, key_0_off: int, pin: int) -> bytes:
+    """chiaki_rpcrypt_init_regist: the AES key of a registration."""
+    from core.games import chiaki_regist_keys as K
+
+    if not 0 <= key_0_off < 0x20:
+        raise ChiakiError("Registration key offset out of range.")
+    keys_0 = K.PS5_KEYS_0 if is_ps5 else K.PS4_KEYS_0
+    bright = bytearray(keys_0[i * 0x20 + key_0_off] for i in range(_KEY_SIZE))
+    bright[0xC] ^= (pin >> 0x18) & 0xFF
+    bright[0xD] ^= (pin >> 0x10) & 0xFF
+    bright[0xE] ^= (pin >> 0x08) & 0xFF
+    bright[0xF] ^= pin & 0xFF
+    return bytes(bright)
+
+
+def regist_aeropause(is_ps5: bool, key_1_off: int, ambassador: bytes) -> bytes:
+    """chiaki_rpcrypt_aeropause: how the ambassador travels in the payload."""
+    from core.games import chiaki_regist_keys as K
+
+    keys_1 = K.PS5_KEYS_1 if is_ps5 else K.PS4_KEYS_1
+    wurzelbert = (-0x2D if is_ps5 else 0x29) & 0xFF
+    return bytes(((ambassador[i] ^ keys_1[i * 0x20 + key_1_off]) + wurzelbert + i) & 0xFF
+                 for i in range(_KEY_SIZE))
+
+
+def regist_iv(is_ps5: bool, ambassador: bytes, counter: int = 0) -> bytes:
+    """chiaki_rpcrypt_generate_iv: HMAC-SHA256(ambassador + counter), first 16 bytes."""
+    import hmac
+
+    from core.games import chiaki_regist_keys as K
+
+    key = K.HMAC_KEY_PS5 if is_ps5 else K.HMAC_KEY_PS4
+    return hmac.new(key, bytes(ambassador) + struct.pack(">Q", counter), hashlib.sha256).digest()[:_KEY_SIZE]
+
+
+def regist_crypt(bright: bytes, iv: bytes, data: bytes, *, encrypt: bool) -> bytes:
+    """chiaki_rpcrypt_crypt: AES-128-CFB128, no padding."""
+    cipher = Cipher(algorithms.AES(bright), modes.CFB(iv))
+    ctx = cipher.encryptor() if encrypt else cipher.decryptor()
+    return ctx.update(data) + ctx.finalize()
+
+
+def build_regist_request(pin: str, psn_account_id: str, *, is_ps5: bool = True,
+                         ambassador: bytes | None = None) -> tuple[bytes, bytes, bytes]:
+    """The registration request, and the key + iv its answer is encrypted with.
+
+    chiaki_regist_request_payload_format + the request head of regist_thread_func."""
+    pin_int = _pin_number(pin)
+    account_b64 = normalize_psn_account_id(psn_account_id)
+    amb = bytes(ambassador) if ambassador is not None else os.urandom(_KEY_SIZE)
+    if len(amb) != _KEY_SIZE:
         raise ChiakiError("Ambassador nonce must be 16 bytes.")
-    bright = _PS5_BRIGHT if is_ps5 else _PS4_BRIGHT
-    # Derive symmetric key from bright constant + big-endian PIN + ambassador nonce
-    pin_bytes = struct.pack("!I", pin_int)
-    key_material = bytearray(16)
-    for i in range(16):
-        key_material[i] = bright[i] ^ amb[i]
-    for i in range(4):
-        key_material[i] ^= pin_bytes[i]
-    digest = hashlib.sha256(bytes(key_material)).digest()
-    return digest[:16], amb, amb
+
+    buf = bytearray(b"A" * _INNER_HEADER_OFF)  # "can be random" in chiaki-ng
+    key_0_off = buf[0x18D] & 0x1F
+    key_1_off = buf[0] >> 3
+    bright = regist_bright(is_ps5, key_0_off, pin_int)
+    aeropause = regist_aeropause(is_ps5, key_1_off, amb)
+    buf[0xC7:0xC7 + 8] = aeropause[8:16]
+    buf[0x191:0x191 + 8] = aeropause[0:8]
+
+    inner = f"Client-Type: {_REGIST_CLIENT_TYPE}\r\nNp-AccountId: {account_b64}\r\n".encode("ascii")
+    iv = regist_iv(is_ps5, amb, 0)
+    payload = bytes(buf) + regist_crypt(bright, iv, inner, encrypt=True)
+
+    path = "/sie/ps5/rp/sess/rgst" if is_ps5 else "/sie/ps4/rp/sess/rgst"
+    rp_version = "1.0" if is_ps5 else "10.0"
+    # the doubled " HTTP/1.1" line is in chiaki-ng's request_head_fmt as well
+    head = (
+        f"POST {path} HTTP/1.1\r\n HTTP/1.1\r\n"
+        f"HOST: {_REGIST_LOCAL_ADDR}\r\n"
+        f"User-Agent: remoteplay Windows\r\n"
+        f"Connection: close\r\n"
+        f"Content-Length: {len(payload)}\r\n"
+        f"RP-Version: {rp_version}\r\n"
+        f"\r\n"
+    ).encode("ascii")
+    return head + payload, bright, iv
 
 
-def _pkcs7_pad(data: bytes, block: int = 16) -> bytes:
-    n = block - (len(data) % block)
-    return data + bytes([n] * n)
+def _http_headers(text: str) -> dict[str, str]:
+    """``Key: value`` lines, keys lowercased (chiaki_http_header_parse)."""
+    found: dict[str, str] = {}
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if ":" in line:
+            key, value = line.split(":", 1)
+            found[key.strip().lower()] = value.strip()
+    return found
 
 
-def _pkcs7_unpad(data: bytes) -> bytes:
-    if not data:
-        return b""
-    pad = data[-1]
-    if 1 <= pad <= 16 and data.endswith(bytes([pad] * pad)):
-        return data[:-pad]
-    return data
+def _read_regist_response(sock: socket.socket) -> tuple[str, dict[str, str], bytes]:
+    raw = b""
+    while b"\r\n\r\n" not in raw:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        raw += chunk
+        if len(raw) > _REGIST_RESPONSE_MAX:
+            raise ChiakiError("PlayStation registration response is too large.")
+    sep = raw.find(b"\r\n\r\n")
+    if sep < 0:
+        raise ChiakiError("Invalid registration response from PlayStation console.")
+    head_text = raw[:sep].decode("utf-8", errors="replace")
+    status_line = head_text.split("\r\n", 1)[0]
+    headers = _http_headers(head_text.split("\r\n", 1)[1] if "\r\n" in head_text else "")
+    body = raw[sep + 4:]
+    try:
+        size = int(headers.get("content-length") or 0)
+    except ValueError:
+        size = 0
+    while size and len(body) < size:
+        chunk = sock.recv(size - len(body))
+        if not chunk:
+            break
+        body += chunk
+    return status_line, headers, body[:size] if size else body
 
 
-def _aes_cbc_encrypt(key: bytes, iv: bytes, plaintext: bytes) -> bytes:
-    enc = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
-    return enc.update(_pkcs7_pad(plaintext)) + enc.finalize()
-
-
-def _aes_cbc_decrypt(key: bytes, iv: bytes, ciphertext: bytes) -> bytes:
-    dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
-    return _pkcs7_unpad(dec.update(ciphertext) + dec.finalize())
+def _regist_key_text(value: str) -> str:
+    """PS5-RegistKey is hex of the key's own text; chiaki-ng keeps that text
+    (rp_regist_key) and reads it as hex for the wakeup credential."""
+    try:
+        raw = bytes.fromhex(value)
+    except ValueError as exc:
+        raise ChiakiError("PlayStation sent an invalid RegistKey.") from exc
+    text = raw.split(b"\x00", 1)[0].decode("ascii", errors="replace")
+    try:
+        int(text, 16)
+    except ValueError as exc:
+        raise ChiakiError("PlayStation sent a RegistKey that is not a credential.") from exc
+    return text
 
 
 def pair_playstation_host(
@@ -188,80 +295,52 @@ def pair_playstation_host(
     port: int = REGIST_PORT,
     timeout: float = 10.0,
 ) -> dict[str, Any]:
-    """Pair with a PS5 or PS4 console using its 8-digit Remote Play PIN and PSN Account ID."""
+    """Pair with a PS5 or PS4 (firmware 10+) using its 8-digit Remote Play PIN and PSN Account ID."""
+    request, bright, iv = build_regist_request(pin, psn_account_id, is_ps5=is_ps5)
     account_b64 = normalize_psn_account_id(psn_account_id)
-    key, iv, amb = derive_regist_key_iv(pin, is_ps5=is_ps5)
-
-    inner = (
-        f"Client-Type: VR\r\n"
-        f"Np-AccountId: {account_b64}\r\n"
-    ).encode("utf-8")
-    encrypted_body = _aes_cbc_encrypt(key, iv, inner)
-    path = "/sie/ps5/rp/sess/rgst" if is_ps5 else "/sie/ps4/rp/sess/rgst"
-    rp_version = "1.0" if is_ps5 else "0.0"
-
-    # RP-Regist payload carries a 480-byte header block with the ambassador nonce
-    payload = bytearray(480)
-    payload[0:16] = amb
-    payload_bytes = bytes(payload) + encrypted_body
-    request_raw = (
-        f"POST {path} HTTP/1.1\r\n"
-        f"HOST: 10.0.2.15\r\n"
-        f"User-Agent: remoteplay Windows\r\n"
-        f"Connection: close\r\n"
-        f"Content-Length: {len(payload_bytes)}\r\n"
-        f"RP-Version: {rp_version}\r\n"
-        f"\r\n"
-    ).encode("ascii") + payload_bytes
-
     try:
         with socket.create_connection((host, int(port)), timeout=timeout) as sock:
             sock.settimeout(timeout)
-            sock.sendall(request_raw)
-            chunks: list[bytes] = []
-            while True:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                chunks.append(chunk)
+            sock.sendall(request)
+            status_line, headers, body = _read_regist_response(sock)
     except OSError as exc:
         raise ChiakiError(f"Could not connect to PlayStation at {host}:{port}: {exc}") from exc
 
-    raw = b"".join(chunks)
-    sep = raw.find(b"\r\n\r\n")
-    if sep < 0:
-        raise ChiakiError("Invalid registration response from PlayStation console.")
-    head_text = raw[:sep].decode("utf-8", errors="replace")
-    body = raw[sep + 4 :]
-    status_line = head_text.splitlines()[0] if head_text else ""
-    if " 200 " not in status_line:
+    if " 200 " not in f"{status_line} ":
+        reason = headers.get("rp-application-reason")
         raise ChiakiError(
-            f"PlayStation rejected registration ({status_line.strip()}). "
-            "Confirm the 8-digit Remote Play PIN is active on the console and your PSN Account ID is correct."
+            f"PlayStation rejected registration ({status_line.strip()}"
+            f"{', reason ' + reason if reason else ''}). "
+            "Check that the 8-digit PIN is still on the console's screen (it expires) "
+            "and that the PSN Account ID belongs to the account signed in on the console."
         )
+    if not body:
+        raise ChiakiError("PlayStation registration response had no content.")
 
-    decrypted = _aes_cbc_decrypt(key, iv, body).decode("utf-8", errors="replace")
-    parsed: dict[str, str] = {}
-    for ln in decrypted.splitlines():
-        if ":" in ln:
-            k, v = ln.split(":", 1)
-            parsed[k.strip().lower()] = v.strip()
-
+    parsed = _http_headers(regist_crypt(bright, iv, body, encrypt=False).decode("utf-8", errors="replace"))
+    prefix = "ps5" if is_ps5 else "ps4"
+    regist_value = parsed.get(f"{prefix}-registkey") or ""
     rp_key = parsed.get("rp-key") or ""
-    regist_key = parsed.get("rp-registkey") or ""
-    if not rp_key or not regist_key:
-        raise ChiakiError("PlayStation pairing response did not include RP-Key / RP-RegistKey.")
+    mac = parsed.get(f"{prefix}-mac") or ""
+    if not regist_value or not rp_key or not mac:
+        raise ChiakiError("PlayStation pairing response did not include RegistKey / RP-Key / Mac.")
+    try:
+        if len(bytes.fromhex(rp_key)) != _KEY_SIZE:
+            raise ValueError
+    except ValueError as exc:
+        raise ChiakiError("PlayStation sent an invalid RP-Key.") from exc
 
     host_type = "PS5" if is_ps5 else "PS4"
     return {
         "paired": True,
         "host_type": host_type,
-        "rp_key": rp_key,
-        "regist_key": regist_key,
+        "rp_key": rp_key.lower(),
+        "regist_key": _regist_key_text(regist_value),
+        "rp_key_type": parsed.get("rp-keytype") or "",
         "psn_account_id": account_b64,
-        "host_id": parsed.get("host-id") or "",
-        "host_name": parsed.get("host-name") or f"{host_type} ({host})",
-        "mac_address": parsed.get("ps5-mac") or parsed.get("ps4-mac") or "",
+        "host_id": mac.upper(),
+        "host_name": parsed.get(f"{prefix}-nickname") or f"{host_type} ({host})",
+        "mac_address": mac.upper(),
     }
 
 

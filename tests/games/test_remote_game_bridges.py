@@ -278,42 +278,13 @@ def test_chiaki_psn_account_id_discovery_pairing_and_wakeup(monkeypatch):
     assert parsed["status"] == "standby"
     assert parsed["name"] == "Living Room PS5"
 
-    # Real local TCP RP-Regist pairing handshake against a mock PS5 socket!
-    pin = "12345678"
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(1)
-    port = srv.getsockname()[1]
+    # RP-Regist pairing against a fake PS5 that decodes it like the console
+    from tests.games.test_ps5_regist_chiaki import serve_fake_console
 
-    def serve_once():
-        conn, _ = srv.accept()
-        with conn:
-            data = conn.recv(8192)
-            sep = data.find(b"\r\n\r\n")
-            body = data[sep + 4 :]
-            amb = body[0:16]
-            enc_req = body[480:]
-            key, iv, _ = CH.derive_regist_key_iv(pin, is_ps5=True, nonce=amb)
-            plain_req = CH._aes_cbc_decrypt(key, iv, enc_req).decode("utf-8")
-            assert f"Np-AccountId: {b64}" in plain_req
-            resp_plain = (
-                "RP-Key: 00112233445566778899aabbccddeeff\r\n"
-                "RP-RegistKey: 01020304\r\n"
-                "Host-Id: ABCDEF123456\r\n"
-                "Host-Name: Living Room PS5\r\n"
-                "PS5-Mac: 11:22:33:44:55:66\r\n"
-            ).encode("utf-8")
-            enc_resp = CH._aes_cbc_encrypt(key, iv, resp_plain)
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(enc_resp)).encode() + b"\r\n\r\n" + enc_resp)
-        srv.close()
-
-    t = threading.Thread(target=serve_once, daemon=True)
-    t.start()
-    paired = CH.pair_playstation_host("127.0.0.1", pin, b64, is_ps5=True, port=port, timeout=5.0)
-    t.join(timeout=5.0)
+    port = serve_fake_console("12345678")
+    paired = CH.pair_playstation_host("127.0.0.1", "12345678", b64, is_ps5=True, port=port, timeout=5.0)
     assert paired["paired"] is True
-    assert paired["rp_key"] == "00112233445566778899aabbccddeeff"
-    assert paired["regist_key"] == "01020304"
+    assert paired["regist_key"] == "a1b2c3d4"
     assert paired["host_name"] == "Living Room PS5"
 
     # Wakeup packet format verification.
@@ -327,9 +298,9 @@ def test_chiaki_psn_account_id_discovery_pairing_and_wakeup(monkeypatch):
             pass
 
     monkeypatch.setattr(CH.socket, "socket", lambda *a, **kw: _FakeUdp())
-    assert CH.wakeup_playstation_host("192.168.1.77", "01020304", is_ps5=True) is True
+    assert CH.wakeup_playstation_host("192.168.1.77", "a1b2c3d4", is_ps5=True) is True
     assert sent[0][1] == ("192.168.1.77", CH.PS5_DISCOVERY_PORT)
-    assert f"user-credential:{int('01020304', 16)}" in sent[0][0]
+    assert f"user-credential:{int('a1b2c3d4', 16)}" in sent[0][0]
 
 
 # ── 4. Admin-only boundary, watch-only spectators & secret isolation ─────────
