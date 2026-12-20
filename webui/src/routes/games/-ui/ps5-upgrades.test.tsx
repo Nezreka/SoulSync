@@ -34,7 +34,7 @@ import {
   buildTouchpadClickMessage,
   mapPointerToTouchpad,
 } from './ps5-touchpad';
-import { RumbleController } from './rumble-controller';
+import { RumbleController, RumbleHold } from './rumble-controller';
 import { encodeBinaryInputPacket, encodeBinaryInputPacketV2 } from './use-games-webrtc';
 import { useStagePs5Tools } from './use-stage-ps5-tools';
 
@@ -103,6 +103,47 @@ describe('1. RumbleController (coalescing + stop on disconnect/hidden/blur)', ()
     ctrl.dispose();
     expect(reset).toHaveBeenCalledTimes(3);
     unbind();
+  });
+});
+
+describe('1b. a console rumble event holds until the next one', () => {
+  it('plays a held strength again until a new event, a stop, or the cap', () => {
+    vi.useFakeTimers();
+    let t = 0;
+    const play = vi.fn();
+    const stopAll = vi.fn();
+    const hold = new RumbleHold(play, stopAll, 150, 3000, () => t);
+    hold.event(0.6, 0.3);
+    expect(play).toHaveBeenCalledTimes(1);
+    t = 400;
+    vi.advanceTimersByTime(400); // past both outputs' own ~250 ms stop
+    expect(play.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(play).toHaveBeenLastCalledWith(0.6, 0.3);
+    // a stop ends the hold
+    hold.event(0, 0);
+    const n = play.mock.calls.length;
+    vi.advanceTimersByTime(1000);
+    expect(play).toHaveBeenCalledTimes(n);
+    // a lost stop: the hold gives up after the cap
+    t = 0;
+    hold.event(1, 1);
+    t = 3200;
+    vi.advanceTimersByTime(3200);
+    expect(stopAll).toHaveBeenCalled();
+    const m = play.mock.calls.length;
+    vi.advanceTimersByTime(1000);
+    expect(play).toHaveBeenCalledTimes(m);
+    vi.useRealTimers();
+  });
+
+  it('passes haptics-made rumble straight through (it streams on its own)', () => {
+    vi.useFakeTimers();
+    const play = vi.fn();
+    const hold = new RumbleHold(play, vi.fn(), 150, 3000, () => 0);
+    hold.event(0.5, 0.5, 'haptics');
+    vi.advanceTimersByTime(1000);
+    expect(play).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 });
 

@@ -45,7 +45,7 @@ import {
 import { bindKeyRelease } from './key-release';
 import { type TouchpadEventPayload, buildTouchpadClickMessage } from './ps5-touchpad';
 import { rightStick } from './right-stick';
-import { RumbleController } from './rumble-controller';
+import { RumbleController, RumbleHold } from './rumble-controller';
 import { videoStart } from './video-start';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
@@ -76,6 +76,10 @@ export interface LiveTelemetry {
 // channel heals within this), and how often a gamepad is read
 const HEARTBEAT_MS = 50;
 const GAMEPAD_POLL_MS = 4;
+// a held console rumble is played again this often (each output stops on its
+// own after ~200-250 ms), for at most this long without a new event
+const RUMBLE_HOLD_REFRESH_MS = 150;
+const RUMBLE_HOLD_MAX_MS = 3000;
 
 /** Encode a compact 24-byte little-endian binary input packet matching
  *  services/emu_host/src/stream_control.hpp `parse_binary_input_packet`. */
@@ -328,15 +332,23 @@ export function useGamesWebRtc({
       isEnabled: () => rumbleRef.current,
     });
     const unbindRumbleGuards = rumble.bindWindowGuards(window, document);
+    // a console's rumble event holds until the next one (see RumbleHold)
+    // eslint-disable-next-line prefer-const -- set once playRumble exists
+    let rumbleHold: RumbleHold | null = null;
+    const clearRumbleHold = () => rumbleHold?.clear();
     const stopAllRumble = () => {
+      clearRumbleHold();
       rumble.stop();
       void dualSenseRef.current?.setRumble(0, 0);
     };
     const onBlurStopHid = () => {
+      clearRumbleHold();
       void dualSenseRef.current?.setRumble(0, 0);
     };
     const onVisStopHid = () => {
-      if (document.hidden) void dualSenseRef.current?.setRumble(0, 0);
+      if (!document.hidden) return;
+      clearRumbleHold();
+      void dualSenseRef.current?.setRumble(0, 0);
     };
     window.addEventListener('blur', onBlurStopHid);
     document.addEventListener('visibilitychange', onVisStopHid);
@@ -479,7 +491,7 @@ export function useGamesWebRtc({
       return { mask, axes, l2, r2, pad: hasPad };
     };
 
-    const triggerRumble = (strong: number, weak: number) => {
+    const playRumble = (strong: number, weak: number) => {
       if (!rumbleRef.current) return;
       // When Chrome WebHID owns a DualSense, send rumble directly via HID report
       // 0x02/0x31 combined with adaptive triggers so the two never clobber each other.
@@ -489,6 +501,14 @@ export function useGamesWebRtc({
       }
       rumble.set(strong, weak);
     };
+    rumbleHold = new RumbleHold(
+      playRumble,
+      stopAllRumble,
+      RUMBLE_HOLD_REFRESH_MS,
+      RUMBLE_HOLD_MAX_MS,
+    );
+    const triggerRumble = (strong: number, weak: number, source?: string) =>
+      rumbleHold?.event(strong, weak, source);
 
     async function connect() {
       setRetryVideo(undefined);
@@ -599,6 +619,7 @@ export function useGamesWebRtc({
             const parsed = JSON.parse(ev.data) as {
               type?: string;
               strong?: number;
+              source?: string;
               weak?: number;
               slot?: number;
               seq?: number;
@@ -613,7 +634,11 @@ export function useGamesWebRtc({
                 latency.noteAck(parsed.seq, parsed.rtp);
               }
             } else if (parsed.type === 'rumble') {
-              triggerRumble(parsed.strong ?? 0, parsed.weak ?? 0);
+              triggerRumble(
+                parsed.strong ?? 0,
+                parsed.weak ?? 0,
+                typeof parsed.source === 'string' ? parsed.source : undefined,
+              );
             } else if (
               parsed.type === 'trigger_effects' &&
               Array.isArray(parsed.left) &&
@@ -797,6 +822,7 @@ export function useGamesWebRtc({
       unbindRumbleGuards();
       window.removeEventListener('blur', onBlurStopHid);
       document.removeEventListener('visibilitychange', onVisStopHid);
+      clearRumbleHold();
       rumble.dispose();
       if (pollTimer) window.clearInterval(pollTimer);
       if (statsTimer) window.clearInterval(statsTimer);

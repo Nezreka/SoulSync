@@ -152,3 +152,43 @@ export class RumbleController {
       .catch(() => {});
   }
 }
+
+/**
+ * a console's rumble event (ps4 games, and ps5 games without haptics) comes
+ * once per change and means "hold this strength until the next one", but the
+ * outputs stop on their own (playEffect's duration, the dualsense watchdog).
+ * so a held strength is played again every refreshMs until a new event, a
+ * stop, or maxMs (a lost stop never buzzes on). haptics-made rumble streams
+ * every ~30 ms and is passed straight through.
+ */
+export class RumbleHold {
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(
+    private readonly play: (strong: number, weak: number) => void,
+    private readonly stopAll: () => void,
+    private readonly refreshMs = 150,
+    private readonly maxMs = 3000,
+    private readonly now: () => number = () => performance.now(),
+  ) {}
+
+  event(strong: number, weak: number, source?: string): void {
+    this.clear();
+    this.play(strong, weak);
+    if (source === 'haptics' || (strong <= 0 && weak <= 0)) return;
+    const since = this.now();
+    this.timer = setInterval(() => {
+      if (this.now() - since > this.maxMs) {
+        this.clear();
+        this.stopAll();
+        return;
+      }
+      this.play(strong, weak);
+    }, this.refreshMs);
+  }
+
+  clear(): void {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
