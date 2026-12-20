@@ -970,10 +970,10 @@ function GuidePage() {
           </Empty>
         ) : null}
 
-        {hasLive && (filter === 'music' || filter === 'kids') ? (
+        {hasLive && filter === 'music' ? (
           <div className={s.guideNote} role="status">
-            Live TV channels aren&apos;t in Music or Kids. They show under All, Favorites and Movies
-            &amp; TV.
+            Live TV channels aren&apos;t in Music. They show under All, Favorites, Movies &amp; TV
+            and, for kids stations, Kids.
           </div>
         ) : null}
 

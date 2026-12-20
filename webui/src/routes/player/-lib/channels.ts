@@ -532,6 +532,31 @@ export function serverMusicChannel(c: ServerMusicChannel): Channel | null {
 
 export type ChannelFilter = 'all' | 'favorites' | 'video' | 'music' | 'kids';
 
+/** networks made for kids: a live station or a library network channel by
+ *  one of these names is a kids channel. kept the same in the app
+ *  (GuideScreen.kt) and the roku (utilitylogic.brs). Nick at Nite is
+ *  Nickelodeon's grown-up night block, so it isn't one */
+const KIDS_NETWORK =
+  /\b(nick(elodeon)?( jr\.?)?|nicktoons|teennick|disney( channel| junior| jr\.?| xd)|cartoon ?network|cartoonito|boomerang|pbs kids|universal kids|sprout|discovery family|baby ?tv|babyfirst|duck ?tv|cbeebies|cbbc|treehouse|ytv|teletoon|nat ?geo kids|kidz|kids)\b/i;
+const NOT_KIDS = /\bnick at nite\b|\badult ?swim\b/i;
+/** a lineup group that says a station is for kids (not "family": that's
+ *  Hallmark and Freeform as often as cartoons) */
+const KIDS_GROUP = /\b(kids?|children'?s?|cartoons?|preschool|animation)\b/i;
+
+/** a channel for the Kids tab: the kids channels, a kids-only rule, and live
+ *  stations and networks made for kids (#kids-tab: Nickelodeon, Disney
+ *  Channel and the rest were left out) */
+export function isKidsChannel(channel: Channel): boolean {
+  if (channel.kind === 'kids') return true;
+  if (channel.kind === 'rule') return channel.blurb.includes('kids');
+  // TMDB's "Kids" genre (not Animation: that has the grown-up cartoons too)
+  if (channel.kind === 'genre') return /^kids$/i.test(channel.name.trim());
+  if (channel.kind !== 'live' && channel.kind !== 'network') return false;
+  if (NOT_KIDS.test(channel.name)) return false;
+  if (KIDS_NETWORK.test(channel.name)) return true;
+  return channel.kind === 'live' && (channel.groups ?? []).some((g) => KIDS_GROUP.test(g));
+}
+
 export function matchesFilter(
   channel: Channel,
   filter: ChannelFilter,
@@ -545,7 +570,7 @@ export function matchesFilter(
     case 'video':
       return !channel.music;
     case 'kids':
-      return channel.kind === 'kids' || (channel.kind === 'rule' && channel.blurb.includes('kids'));
+      return isKidsChannel(channel);
     default:
       return true;
   }
