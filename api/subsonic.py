@@ -53,16 +53,17 @@ _auth_limiter = AttemptLimiter(max_attempts=10, window_seconds=60)
 
 def configure(*, get_database, config_manager, serve_file=None, resolve_path=None, proxy_url=None,
               media_engine=None, flush_scrobbles=None, otf_downloader=None, otf_search=None,
-              version: str = ""):
+              otf_twin=None, version: str = ""):
     """``serve_file(path)`` answers with Range support, ``resolve_path(path)``
     finds a stored path on this machine (folder overrides and all),
     ``proxy_url(url)`` streams a url through with Range, ``media_engine()``
-    is the media servers, ``flush_scrobbles()`` sends marked plays now."""
+    is the media servers, ``flush_scrobbles()`` sends marked plays now.
+    ``otf_twin(row)`` finds a catalogue song on the primary source (#2868)."""
     globals()["get_database"] = get_database
     globals()["config_manager"] = config_manager
     _hooks.update(serve_file=serve_file, resolve_path=resolve_path, proxy_url=proxy_url,
                   media_engine=media_engine, flush_scrobbles=flush_scrobbles,
-                  otf_downloader=otf_downloader, otf_search=otf_search)
+                  otf_downloader=otf_downloader, otf_search=otf_search, otf_twin=otf_twin)
     R.set_server_version(version)
 
 
@@ -924,6 +925,21 @@ def _otf_on(ctx) -> bool:
         return False
 
 
+def _unowned_skip(ctx, kind: str, offset: int, on_page: int) -> int:
+    """how many unowned hits earlier pages showed: the library's come first,
+    so a page past them starts where its total ends. an app pages in small
+    steps (feishin's quick search asks 4 at a time) and stopped at the first
+    page that had no library hits left (#2867)"""
+    if offset <= 0 or on_page > 0:
+        return 0
+    counts = {"artist": 0, "album": 0, "song": 0}
+    counts[kind] = min(offset, MAX_LIST)
+    found = ctx.lib.search(_one("query", "") or "", artist_count=counts["artist"], artist_offset=0,
+                           album_count=counts["album"], album_offset=0,
+                           song_count=counts["song"], song_offset=0)
+    return max(0, offset - len(found[("artist", "album", "song").index(kind)]))
+
+
 def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     from core.subsonic import on_the_fly as OTF
     owned = ctx.lib.songs(songs)
@@ -932,14 +948,15 @@ def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     q = (_one("query", "") or "").strip()
     song_count = _int("songCount", 20, 0, MAX_LIST)
     song_offset = _int("songOffset", 0)
-    if not q or song_offset > 0 or len(owned) >= song_count:
+    if not q or len(owned) >= song_count:
         return owned
+    skip = _unowned_skip(ctx, "song", song_offset, len(owned))
     owned_pairs = {(str(s.get("artist") or "").lower(), str(s.get("title") or "").lower()) for s in owned}
     extra = OTF.search_unowned(
-        ctx.conn, ctx.db, q, limit=song_count - len(owned),
+        ctx.conn, ctx.db, q, limit=skip + song_count - len(owned),
         owned_pairs=owned_pairs, external_search=_hooks.get("otf_search"),
         profile_id=ctx.profile_id,
-    )
+    )[skip:]
     if _catalogue_on(ctx):
         extra = [_link_catalogue_album(ctx, song) for song in extra]
     return owned + extra
@@ -979,12 +996,13 @@ def _search_catalogue(ctx, artist_list: List[Dict[str, Any]], album_list: List[D
     from core.subsonic import catalogue as C
     if not _catalogue_on(ctx):
         return [], []
-    if _int("artistOffset", 0) > 0 and _int("albumOffset", 0) > 0:
-        return [], []
-    want_artists = 0 if _int("artistOffset", 0) > 0 else _int("artistCount", 20, 0, MAX_LIST) - len(artist_list)
-    want_albums = 0 if _int("albumOffset", 0) > 0 else _int("albumCount", 20, 0, MAX_LIST) - len(album_list)
+    want_artists = _int("artistCount", 20, 0, MAX_LIST) - len(artist_list)
+    want_albums = _int("albumCount", 20, 0, MAX_LIST) - len(album_list)
     if want_artists <= 0 and want_albums <= 0:
         return [], []
+    # a later page carries on where the earlier ones stopped (#2867)
+    skip_artists = _unowned_skip(ctx, "artist", _int("artistOffset", 0), len(artist_list)) if want_artists > 0 else 0
+    skip_albums = _unowned_skip(ctx, "album", _int("albumOffset", 0), len(album_list)) if want_albums > 0 else 0
     snap = ctx.lib.snap()
     owned_artists = {C._norm(m.get("name")) for m in snap.artists.values()}
     owned_albums = {(C._norm(a.artist), C._norm(a.title)) for a in snap.albums}
@@ -1006,9 +1024,27 @@ def _search_catalogue(ctx, artist_list: List[Dict[str, Any]], album_list: List[D
                         "titles": {t for a, t in owned_albums if a == name}}
         return out
 
-    return C.search(ctx.db, _one("query", "") or "", artist_count=max(0, want_artists),
-                    album_count=max(0, want_albums), owned_artists=owned_artists,
-                    owned_albums=owned_albums, library_artists=library_artists)
+    artist_by_name = {C._norm(m.get("name")): aid for aid, m in snap.artists.items()}
+    album_by_key = {(C._norm(a.artist), C._norm(a.title)): a.id for a in snap.albums}
+    listed_albums = {a.get("id") for a in album_list}
+
+    def owned_entry(kind: str, key: Any) -> Optional[Dict[str, Any]]:
+        # what the library has of a hit, unless its own search listed it: a
+        # query in another script found deezer's spelling (#2868)
+        if kind == "artist" and key in artist_by_name:
+            entry = ctx.lib.artist_id3(artist_by_name[key], snap=snap)
+            return None if entry["id"] in listed else entry
+        if kind == "album" and key in album_by_key:
+            entry = (ctx.lib.albums([album_by_key[key]]) or [None])[0]
+            return None if not entry or entry["id"] in listed_albums else entry
+        return None
+
+    artists, albums = C.search(ctx.db, _one("query", "") or "",
+                               artist_count=max(0, want_artists) and skip_artists + want_artists,
+                               album_count=max(0, want_albums) and skip_albums + want_albums,
+                               owned_artists=owned_artists, owned_albums=owned_albums,
+                               library_artists=library_artists, owned_entry=owned_entry)
+    return artists[skip_artists:], albums[skip_albums:]
 
 
 @method("search3")
@@ -1226,6 +1262,18 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str, *, heart: bool = False) 
     # every artist of the song, not the joined display string (#2497): a
     # collab was wished for as one artist 'BABYMETAL, Electric Callboy'
     names = OTF.row_artists(row) or ["Unknown Artist"]
+    album_name = row.get("album") or ""
+    # a catalogue song is deezer's, names and all: the primary source's own
+    # spelling keeps it under the artist the library already has (#2868).
+    # the wish keeps its id, so taking the heart back still finds it
+    twin_hook = _hooks.get("otf_twin")
+    try:
+        twin = twin_hook(row) if twin_hook else None
+    except Exception:  # noqa: BLE001 - a lookup is a nicety, the heart wishes either way
+        twin = None
+    if twin and twin.get("artists"):
+        names = twin["artists"]
+        album_name = twin.get("album") or album_name
     cover = str(row.get("cover_url") or "").strip()
     provider, real_id = _otf_real_id(row)
     track_data = {
@@ -1240,7 +1288,7 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str, *, heart: bool = False) 
         # placeholder 'otf-album:<n>' was saved as the album's spotify id
         # (#2497). the album groups by its name, as for any id-less album
         "album": {
-            "name": row.get("album") or "",
+            "name": album_name,
             "artists": [{"name": names[0]}],
             # the row's cover, so the new album has its picture (#2497)
             "images": [{"url": cover}] if cover else [],
@@ -1894,8 +1942,25 @@ def _playlist_songs(ctx, p) -> List[Dict[str, Any]]:
             continue
         otf = OTF.register_track(ctx.db, **kw)
         lib_ids = OTF.lookup_library_ids(ctx.conn, kw["artist"], kw["album"])
-        out[i] = OTF.to_subsonic_song(otf, library_ids=lib_ids)
+        out[i] = _known_catalogue_album(ctx, otf, OTF.to_subsonic_song(otf, library_ids=lib_ids))
     return [s for s in out if s is not None]
+
+
+def _known_catalogue_album(ctx, otf: Dict[str, Any], song: Dict[str, Any]) -> Dict[str, Any]:
+    """the catalogue album a search or an album page already linked this
+    song to (#2574): a playlist lists the same song, so it links the same
+    way (#2866). read only, no lookup per entry"""
+    if song.get("albumId") or not otf.get("ext_album_id") or not _catalogue_on(ctx):
+        return song
+    try:
+        album = _catalogue_album(ctx, int(otf["ext_album_id"]))[1]
+    except R.SubsonicError:
+        return song
+    keep = song.get("artistId")
+    _in_album(song, album)
+    if keep:
+        song["artistId"] = keep     # the library's artist when it has one
+    return song
 
 
 def _playlist_rows_otf(ctx, p, rows: List[Dict[str, Any]]) -> List[Optional[Dict[str, Any]]]:
@@ -2526,15 +2591,32 @@ def _interleave_radio(owned: List[Dict[str, Any]], unowned: List[Dict[str, Any]]
 
 
 def _similar_songs(ctx) -> List[Dict[str, Any]]:
+    from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
 
-    kind, n = L.parse_id(_required("id"), L.TRACK, L.ALBUM, L.ARTIST, L.OTF)
+    kind, n = L.parse_id(_required("id"), L.TRACK, L.ALBUM, L.ARTIST, L.OTF, C.XARTIST, C.XALBUM)
     count = _int("count", 50, 1, MAX_LIST)
     seed: Optional[int] = None
     seed_artist = ""
     seed_genres: List[str] = []
+    catalogue_artist = ""           # an artist you don't own: their hits fill in
 
-    if kind == L.OTF:
+    if kind in (C.XARTIST, C.XALBUM):
+        # an artist or album you don't own (#2564, #2866): nothing of yours
+        # to seed from, so the radio is the unowned blend for that artist
+        if not _catalogue_on(ctx):
+            raise R.not_found()
+        row = C.get(ctx.db, "artist" if kind == C.XARTIST else "album", n)
+        if not row:
+            raise R.not_found()
+        if kind == C.XARTIST:
+            seed_artist, catalogue_artist = str(row["name"] or ""), "%s-%s" % (C.XARTIST, n)
+        else:
+            seed_artist = str(row.get("artist_name") or "")
+            if row.get("artist_provider_id") and seed_artist:
+                arow = C.artist_for_provider_id(ctx.db, row["artist_provider_id"], seed_artist)
+                catalogue_artist = "%s-%s" % (C.XARTIST, arow["id"])
+    elif kind == L.OTF:
         otf = OTF.get_track(ctx.db, n)
         if not otf:
             raise R.not_found()
@@ -2592,7 +2674,7 @@ def _similar_songs(ctx) -> List[Dict[str, Any]]:
             for s in owned[:5]:
                 if s.get("genre"):
                     seed_genres.append(str(s["genre"]))
-    elif kind != L.OTF:
+    elif kind not in (L.OTF, C.XARTIST, C.XALBUM):
         raise R.not_found()
 
     if not _otf_on(ctx):
@@ -2612,6 +2694,9 @@ def _similar_songs(ctx) -> List[Dict[str, Any]]:
         limit=unowned_limit,
         owned_pairs=owned_pairs,
     )
+    if not unowned and catalogue_artist:
+        # nothing similar stored for them yet: their own popular songs
+        unowned = _catalogue_top_songs(ctx, catalogue_artist, "", count, set())
     return _interleave_radio(owned, unowned, count)
 
 
@@ -2755,6 +2840,9 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set) 
                 ctx.db, title=t["title"], artist=t["artist"], album=t.get("album") or "",
                 duration_ms=t.get("duration_ms") or 0, provider=C.PROVIDER,
                 provider_id=t.get("provider_id") or None, cover_url=t.get("image_url"),
+                # the album's year when the catalogue knows it: deezer's top
+                # songs carry none, and a year was only ever filled in later
+                release_year=(ext or {}).get("release_date"),
                 artists=t.get("artists"),     # every artist, for a promote (#2497)
                 ext_album_id=int(ext["id"]) if ext else None)
             song = OTF.to_subsonic_song(otf)

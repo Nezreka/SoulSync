@@ -398,6 +398,10 @@ def register_track(
                 created_at = MAX(subsonic_otf_tracks.created_at, excluded.created_at),
                 cover_url = COALESCE(NULLIF(subsonic_otf_tracks.cover_url, ''), excluded.cover_url),
                 release_year = COALESCE(subsonic_otf_tracks.release_year, excluded.release_year),
+                -- a song first listed without its place (top songs) takes it
+                -- from the album that lists it later; it never healed (#2866)
+                track_number = COALESCE(subsonic_otf_tracks.track_number, excluded.track_number),
+                disc_number = COALESCE(subsonic_otf_tracks.disc_number, excluded.disc_number),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
                 provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id),
                 artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists),
@@ -1205,6 +1209,62 @@ def maybe_prune(db, cfg_get: Callable[..., Any]) -> None:
         logger.debug("lazy otf prune failed: %s", exc)
 
 
+def primary_twin(row: Dict[str, Any], *, timeout_s: float = _DEFAULT_SEARCH_TIMEOUT_S) -> Optional[Dict[str, Any]]:
+    """the same song on the primary metadata source, for a catalogue
+    (deezer) song when the primary is another source (#2868). deezer
+    romanises names the primary keeps in their own script (彩糸乃七 is
+    "Saishinonana" there), and a wish with deezer's names filed the song
+    under a second artist. the same title, within 2 s, and the same artist or
+    album; None when there's no such song, or more than one, or no answer in
+    time (the deezer names stand then, as before)"""
+    if str(row.get("provider") or "").strip().lower() != "deezer":
+        return None
+    title = str(row.get("title") or "").strip()
+    length = int(row.get("duration_ms") or 0)
+    if not title or length <= 0:
+        return None
+
+    def _run() -> Optional[Dict[str, Any]]:
+        from core.library2.song_search import fold
+        from core.metadata.registry import get_client_for_source, get_primary_source
+        from core.search.sources import search_kind
+        primary = get_primary_source()
+        if not primary or primary == "deezer":
+            return None
+        client = get_client_for_source(primary)
+        if client is None:
+            return None
+        want_artists = {fold(a) for a in (row_artists(row) or [row.get("artist") or ""]) if a}
+        want_album = fold(row.get("album") or "")
+        hits = []
+        for item in search_kind(client, title, "tracks", primary, limit=20) or []:
+            if not isinstance(item, dict) or fold(item.get("name") or item.get("title")) != fold(title):
+                continue
+            if abs(int(item.get("duration_ms") or 0) - length) > 2000:
+                continue
+            album_val = item.get("album")
+            album = str(album_val.get("name") or "") if isinstance(album_val, dict) else str(album_val or "")
+            names = artist_names(item.get("artists")) or [str(item.get("artist") or "")]
+            if not ({fold(n) for n in names} & want_artists or (want_album and fold(album) == want_album)):
+                continue
+            hits.append({"artists": [n for n in names if n], "album": album,
+                         "provider": str(item.get("source") or primary).strip().lower(),
+                         "provider_id": str(item.get("id") or "") or None})
+        # the same recording listed twice (single and album) still names one artist
+        if not hits or len({tuple(h["artists"]) for h in hits}) != 1:
+            return None
+        return hits[0]
+
+    fut = _search_pool.submit(_run)
+    try:
+        return fut.result(timeout=max(0.5, float(timeout_s)))
+    except FuturesTimeoutError:
+        logger.debug("primary twin lookup timed out for %r", title)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("primary twin lookup failed for %r: %s", title, exc)
+    return None
+
+
 def default_otf_search(
     query: str,
     limit: int = 10,
@@ -1236,14 +1296,18 @@ def default_otf_search(
                 client = get_client_for_source(src)
                 if client is None:
                     continue
-                items = search_kind(client, q, "tracks", src) or []
+                # as many as the page needs, with room for the duplicates
+                # search_unowned drops: the search stopped at 10 (#2867)
+                items = search_kind(client, q, "tracks", src, limit=min(50, limit + 10)) or []
             except Exception as exc:  # noqa: BLE001
                 logger.debug("otf catalogue search failed on %s: %s", src, exc)
                 continue
             if not items:
                 continue
             out: List[Dict[str, Any]] = []
-            for item in items[:limit]:
+            # all of them: search_unowned drops duplicates and stops at its
+            # limit. cut here first, a duplicate left the page short
+            for item in items:
                 if not isinstance(item, dict):
                     continue
                 title = str(item.get("name") or item.get("title") or "").strip()
