@@ -1,9 +1,12 @@
 /* SoulSync Remote Game Streaming Bridge (`soulsync-remote-bridge`).
  *
- * Translates PC/Steam (Sunshine/Apollo via moonlight-common-c) streams directly
- * into SoulSync's WebRTC pipeline (libdatachannel H.264/H.265 Annex-B RTP +
- * 48 kHz Opus RTP + unreliable "soulsync-input" DataChannel) with ZERO
- * server-side video re-encoding.
+ * SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+ *
+ * Translates PC/Steam (Sunshine/Apollo via moonlight-common-c) and PlayStation
+ * 5/4 (via chiaki-ng / libchiaki) streams directly into SoulSync's WebRTC
+ * pipeline (libdatachannel H.264/H.265 Annex-B RTP + 48 kHz Opus RTP +
+ * unreliable "soulsync-input" DataChannel) with ZERO server-side video
+ * re-encoding.
  *
  * Speaks the NDJSON-RPC stdin/stdout protocol:
  *   --caps
@@ -13,6 +16,12 @@
  *   {"cmd":"stats"}
  *   {"cmd":"stop"}
  */
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#endif
 
 #include <algorithm>
 #include <array>
@@ -38,6 +47,10 @@
 
 #ifdef SOULSYNC_WITH_MOONLIGHT
 #include <Limelight.h>
+#endif
+
+#ifdef SOULSYNC_WITH_CHIAKI
+#include <chiaki/session.h>
 #endif
 
 using json = nlohmann::json;
@@ -69,7 +82,95 @@ enum RetroBit : uint32_t {
     BIT_R2     = 1u << 13,
     BIT_L3     = 1u << 14,
     BIT_R3     = 1u << 15,
+    BIT_PS     = 1u << 16,
+    BIT_TOUCHPAD = 1u << 17,
 };
+
+// Decode standard Base64 (RFC 4648) into raw bytes; returns false on invalid chars.
+inline bool decode_base64(const std::string &in, std::vector<uint8_t> &out) {
+    out.clear();
+    int val = 0;
+    int valb = -8;
+    for (unsigned char c : in) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        if (c == '=') break;
+        int d = -1;
+        if (c >= 'A' && c <= 'Z') d = c - 'A';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') d = c - '0' + 52;
+        else if (c == '+' || c == '-') d = 62;
+        else if (c == '/' || c == '_') d = 63;
+        else return false;
+        val = (val << 6) | d;
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<uint8_t>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return true;
+}
+
+// Decode fixed-length hex string (e.g. 32 hex chars -> 16 bytes).
+inline bool decode_hex_fixed(const std::string &hex, uint8_t *dst, size_t dst_len) {
+    if (hex.size() != dst_len * 2) return false;
+    auto nib = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < dst_len; ++i) {
+        int hi = nib(hex[i * 2]);
+        int lo = nib(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        dst[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    return true;
+}
+
+// Inspect Annex-B NAL units in a buffer to distinguish parameter-set-only headers
+// (SPS/PPS/VPS from chiaki's profile switch) from VCL frames and IDR/IRAP keyframes.
+struct AnnexBScan {
+    bool has_param_sets = false;
+    bool has_vcl = false;
+    bool is_idr = false;
+};
+
+inline AnnexBScan scan_annexb(const uint8_t *buf, size_t size, bool is_hevc) {
+    AnnexBScan out;
+    size_t i = 0;
+    while (i + 3 < size) {
+        size_t start_len = 0;
+        if (buf[i] == 0x00 && buf[i + 1] == 0x00) {
+            if (buf[i + 2] == 0x01) start_len = 3;
+            else if (i + 4 < size && buf[i + 2] == 0x00 && buf[i + 3] == 0x01) start_len = 4;
+        }
+        if (start_len == 0) {
+            ++i;
+            continue;
+        }
+        const size_t nal_pos = i + start_len;
+        if (nal_pos >= size) break;
+        if (is_hevc) {
+            const uint8_t ntype = (buf[nal_pos] >> 1) & 0x3Fu;
+            if (ntype == 32 || ntype == 33 || ntype == 34) out.has_param_sets = true;
+            else if (ntype <= 31) {
+                out.has_vcl = true;
+                if (ntype >= 16 && ntype <= 21) out.is_idr = true;
+            }
+        } else {
+            const uint8_t ntype = buf[nal_pos] & 0x1Fu;
+            if (ntype == 7 || ntype == 8) out.has_param_sets = true;
+            else if (ntype >= 1 && ntype <= 5) {
+                out.has_vcl = true;
+                if (ntype == 5) out.is_idr = true;
+            }
+        }
+        i = nal_pos + 1;
+    }
+    return out;
+}
 
 // RFC 6716 §3.1: compute exact 48 kHz sample count of an Opus packet from its
 // TOC byte so 5 ms (240), 10 ms (480), 20 ms (960) and multi-frame packets
@@ -574,21 +675,80 @@ struct MoonlightOptions {
     bool prefer_hevc = false;
 };
 
+struct ChiakiOptions {
+    std::string host;
+    std::string rp_key_hex;
+    std::string regist_key;
+    std::string psn_account_id_b64;
+    bool is_ps5 = true;
+    int width = 1920;
+    int height = 1080;
+    int fps = 60;
+    int bitrate_kbps = 15000;
+    bool prefer_hevc = false;
+};
+
+#ifdef SOULSYNC_WITH_CHIAKI
+inline void chiaki_stderr_log_cb(ChiakiLogLevel level, const char *msg, void *) {
+    if (!msg) return;
+    std::cerr << "[chiaki][" << chiaki_log_level_char(level) << "] " << msg << "\n";
+}
+
+inline std::string chiaki_quit_code(ChiakiQuitReason reason) {
+    switch (reason) {
+        case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_IN_USE:
+            return "0x80108b10";
+        case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_CRASH:
+            return "0x80108b15";
+        case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_VERSION_MISMATCH:
+            return "0x80108b11";
+        case CHIAKI_QUIT_REASON_SESSION_REQUEST_CONNECTION_REFUSED:
+            return "connection_refused";
+        case CHIAKI_QUIT_REASON_CTRL_CONNECTION_REFUSED:
+            return "ctrl_connection_refused";
+        case CHIAKI_QUIT_REASON_CTRL_CONNECT_FAILED:
+            return "ctrl_connect_failed";
+        case CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_DISCONNECTED:
+            return "remote_disconnected";
+        case CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_SHUTDOWN:
+            return "remote_shutdown";
+        case CHIAKI_QUIT_REASON_PSN_REGIST_FAILED:
+            return "psn_regist_failed";
+        case CHIAKI_QUIT_REASON_STOPPED:
+            return "stopped";
+        default:
+            return "unknown";
+    }
+}
+#endif
+
 class UpstreamSession {
 public:
     UpstreamSession(BridgePeers &out, BridgeStats &stats) : out_(out), stats_(stats) {}
     ~UpstreamSession() { stop(); }
 
     void request_idr() {
-#ifdef SOULSYNC_WITH_MOONLIGHT
-        if (kind_ != "moonlight" || !stats_.upstream_connected.load()) return;
+        if (!stats_.upstream_connected.load()) return;
         const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         int64_t prev = last_idr_ms_.load();
         if (now_ms - prev < 250) return;
-        if (last_idr_ms_.compare_exchange_strong(prev, now_ms)) {
+        if (!last_idr_ms_.compare_exchange_strong(prev, now_ms)) return;
+#ifdef SOULSYNC_WITH_MOONLIGHT
+        if (kind_ == "moonlight") {
             stats_.idr_requests++;
             LiRequestIdrFrame();
+            return;
+        }
+#endif
+#ifdef SOULSYNC_WITH_CHIAKI
+        if (kind_ == "chiaki") {
+            std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+            if (chiaki_active_.load()) {
+                stats_.idr_requests++;
+                chiaki_session_request_idr(&chiaki_session_);
+            }
+            return;
         }
 #endif
     }
@@ -740,20 +900,229 @@ public:
 #endif
     }
 
-    bool start_chiaki(std::string &err) {
+    bool start_chiaki(const ChiakiOptions &opt, std::string &err) {
+#ifndef SOULSYNC_WITH_CHIAKI
+        (void)opt;
         err = "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
               "(discovery, pairing, and standby wakeup are supported).";
         return false;
+#else
+        if (opt.host.empty()) {
+            err = "Missing --host for PlayStation Remote Play.";
+            return false;
+        }
+        uint8_t morning[16]{};
+        if (!decode_hex_fixed(opt.rp_key_hex, morning, sizeof(morning))) {
+            err = "Invalid --rp-key (expected 32 hex characters).";
+            return false;
+        }
+        if (opt.regist_key.empty() || opt.regist_key.size() > CHIAKI_SESSION_AUTH_SIZE) {
+            err = "Invalid --regist-key (expected 1-16 characters).";
+            return false;
+        }
+        uint8_t psn_id[CHIAKI_PSN_ACCOUNT_ID_SIZE]{};
+        if (!opt.psn_account_id_b64.empty()) {
+            std::vector<uint8_t> decoded;
+            if (!decode_base64(opt.psn_account_id_b64, decoded) || decoded.size() != CHIAKI_PSN_ACCOUNT_ID_SIZE) {
+                err = "Invalid --psn-account-id (expected base64-encoded 8-byte PSN Account ID).";
+                return false;
+            }
+            std::memcpy(psn_id, decoded.data(), CHIAKI_PSN_ACCOUNT_ID_SIZE);
+        }
+
+        static std::once_flag s_chiaki_init_once;
+        static ChiakiErrorCode s_chiaki_init_err = CHIAKI_ERR_SUCCESS;
+        std::call_once(s_chiaki_init_once, []() { s_chiaki_init_err = chiaki_lib_init(); });
+        if (s_chiaki_init_err != CHIAKI_ERR_SUCCESS) {
+            err = std::string("chiaki_lib_init failed: ") + chiaki_error_string(s_chiaki_init_err);
+            return false;
+        }
+
+        host_buf_ = opt.host;
+        audio_pts_.store(0u);
+        audio_samples_per_frame_.store(480u);  // PlayStation Remote Play default 10 ms at 48 kHz
+        last_video_pts_90k_.store(0u);
+        video_clock_started_.store(false);
+        {
+            std::lock_guard<std::mutex> hlk(chiaki_header_mu_);
+            chiaki_video_header_.clear();
+        }
+        {
+            std::lock_guard<std::mutex> slk(chiaki_state_mu_);
+            chiaki_connected_ = false;
+            chiaki_quit_ = false;
+            quit_reason_.clear();
+            quit_reason_detail_.clear();
+            quit_reason_code_.clear();
+        }
+
+        const bool use_hevc = opt.is_ps5 && opt.prefer_hevc;
+        upstream_hevc_.store(use_hevc);
+        out_.set_stream_is_hevc(use_hevc);
+
+        chiaki_log_init(&chiaki_log_,
+                        CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO,
+                        &chiaki_stderr_log_cb, nullptr);
+
+        ChiakiConnectInfo ci{};
+        ci.ps5 = opt.is_ps5;
+        ci.host = host_buf_.c_str();
+        std::memset(ci.regist_key, 0, sizeof(ci.regist_key));
+        std::memcpy(ci.regist_key, opt.regist_key.data(), opt.regist_key.size());
+        std::memcpy(ci.morning, morning, sizeof(ci.morning));
+        std::memcpy(ci.psn_account_id, psn_id, sizeof(ci.psn_account_id));
+
+        ChiakiVideoResolutionPreset res_preset = CHIAKI_VIDEO_RESOLUTION_PRESET_1080p;
+        if (opt.height <= 360) res_preset = CHIAKI_VIDEO_RESOLUTION_PRESET_360p;
+        else if (opt.height <= 540) res_preset = CHIAKI_VIDEO_RESOLUTION_PRESET_540p;
+        else if (opt.height <= 720) res_preset = CHIAKI_VIDEO_RESOLUTION_PRESET_720p;
+        const ChiakiVideoFPSPreset fps_preset =
+            (opt.fps <= 45) ? CHIAKI_VIDEO_FPS_PRESET_30 : CHIAKI_VIDEO_FPS_PRESET_60;
+        chiaki_connect_video_profile_preset(&ci.video_profile, res_preset, fps_preset);
+        if (opt.bitrate_kbps > 0) {
+            ci.video_profile.bitrate = static_cast<unsigned int>(opt.bitrate_kbps);
+        }
+        ci.video_profile.codec = use_hevc ? CHIAKI_CODEC_H265 : CHIAKI_CODEC_H264;
+        ci.video_profile_auto_downgrade = true;
+        ci.enable_keyboard = false;
+        ci.enable_dualsense = opt.is_ps5;
+        ci.audio_video_disabled = CHIAKI_NONE_DISABLED;
+        ci.auto_regist = false;
+        ci.holepunch_session = nullptr;
+        ci.rudp_sock = nullptr;
+        ci.packet_loss_max = 0.0;
+        ci.enable_idr_on_fec_failure = true;
+
+        ChiakiErrorCode rc = chiaki_session_init(&chiaki_session_, &ci, &chiaki_log_);
+        if (rc != CHIAKI_ERR_SUCCESS) {
+            err = std::string("chiaki_session_init failed: ") + chiaki_error_string(rc);
+            return false;
+        }
+
+        chiaki_session_set_event_cb(&chiaki_session_, &UpstreamSession::chiaki_event_trampoline, this);
+        chiaki_session_set_video_sample_cb(&chiaki_session_, &UpstreamSession::chiaki_video_trampoline, this);
+
+        ChiakiAudioSink asink{};
+        asink.user = this;
+        asink.header_cb = &UpstreamSession::chiaki_audio_header_trampoline;
+        asink.frame_cb = &UpstreamSession::chiaki_audio_frame_trampoline;
+        chiaki_session_set_audio_sink(&chiaki_session_, &asink);
+
+        out_.set_keyframe_cb([this]() { this->request_idr(); });
+        out_.set_input_cb([this](uint32_t buttons, const std::array<int16_t, 4> &axes) {
+            std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+            if (!chiaki_active_.load()) return;
+            ChiakiControllerState st{};
+            chiaki_controller_state_set_idle(&st);
+            if (buttons & BIT_B)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_CROSS;
+            if (buttons & BIT_A)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_MOON;
+            if (buttons & BIT_Y)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_BOX;
+            if (buttons & BIT_X)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_PYRAMID;
+            if (buttons & BIT_UP)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_UP;
+            if (buttons & BIT_DOWN)     st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN;
+            if (buttons & BIT_LEFT)     st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT;
+            if (buttons & BIT_RIGHT)    st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT;
+            if (buttons & BIT_L)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_L1;
+            if (buttons & BIT_R)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_R1;
+            if (buttons & BIT_L3)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_L3;
+            if (buttons & BIT_R3)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_R3;
+            if (buttons & BIT_START)    st.buttons |= CHIAKI_CONTROLLER_BUTTON_OPTIONS;
+            if (buttons & BIT_SELECT)   st.buttons |= CHIAKI_CONTROLLER_BUTTON_SHARE;
+            if (buttons & BIT_PS)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_PS;
+            if (buttons & BIT_TOUCHPAD) st.buttons |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+            st.l2_state = (buttons & BIT_L2) ? 255 : 0;
+            st.r2_state = (buttons & BIT_R2) ? 255 : 0;
+            // Chiaki uses SDL/W3C Gamepad Y-down convention (negative = up, positive = down),
+            // matching use-games-webrtc.ts directly (unlike Moonlight which negates Y).
+            st.left_x = axes[0];
+            st.left_y = axes[1];
+            st.right_x = axes[2];
+            st.right_y = axes[3];
+            chiaki_session_set_controller_state(&chiaki_session_, &st);
+        });
+
+        {
+            std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+            kind_ = "chiaki";
+            chiaki_active_.store(true);
+        }
+
+        rc = chiaki_session_start(&chiaki_session_);
+        if (rc != CHIAKI_ERR_SUCCESS) {
+            out_.set_input_cb(nullptr);
+            out_.set_keyframe_cb(nullptr);
+            {
+                std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+                chiaki_active_.store(false);
+                kind_.clear();
+            }
+            chiaki_session_fini(&chiaki_session_);
+            err = std::string("chiaki_session_start failed: ") + chiaki_error_string(rc);
+            return false;
+        }
+
+        // Wait briefly for initial connect or an immediate console rejection
+        // (e.g. 0x80108b10 "Remote Play on Console is already in use" or connection refused).
+        bool early_quit = false;
+        std::string q_reason;
+        std::string q_detail;
+        std::string q_code;
+        {
+            std::unique_lock<std::mutex> slk(chiaki_state_mu_);
+            chiaki_state_cv_.wait_for(slk, std::chrono::milliseconds(3500), [&]() {
+                return chiaki_connected_ || chiaki_quit_;
+            });
+            early_quit = chiaki_quit_ && !chiaki_connected_;
+            q_reason = quit_reason_;
+            q_detail = quit_reason_detail_;
+            q_code = quit_reason_code_;
+        }
+        if (early_quit) {
+            stop();
+            err = q_reason.empty() ? "PlayStation Remote Play session rejected." : q_reason;
+            if (!q_detail.empty() && err.find(q_detail) == std::string::npos) {
+                err += " (" + q_detail + ")";
+            }
+            if (!q_code.empty() && q_code.rfind("0x", 0) == 0 && err.find(q_code) == std::string::npos) {
+                err += " [" + q_code + "]";
+            }
+            return false;
+        }
+        return true;
+#endif
     }
 
     bool upstream_is_hevc() const { return upstream_hevc_.load(); }
     uint32_t audio_samples_per_frame() const { return audio_samples_per_frame_.load(); }
 
+    void get_quit_status(std::string &reason, std::string &detail, std::string &code) const {
+        std::lock_guard<std::mutex> slk(chiaki_state_mu_);
+        reason = quit_reason_;
+        detail = quit_reason_detail_;
+        code = quit_reason_code_;
+    }
+
     void stop() {
+        out_.set_input_cb(nullptr);
+        out_.set_keyframe_cb(nullptr);
 #ifdef SOULSYNC_WITH_MOONLIGHT
         if (kind_ == "moonlight") {
             LiStopConnection();
             s_active_ = nullptr;
+        }
+#endif
+#ifdef SOULSYNC_WITH_CHIAKI
+        if (kind_ == "chiaki") {
+            bool was_active = false;
+            {
+                std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+                was_active = chiaki_active_.exchange(false);
+            }
+            if (was_active) {
+                chiaki_session_stop(&chiaki_session_);
+                chiaki_session_join(&chiaki_session_);
+                chiaki_session_fini(&chiaki_session_);
+            }
         }
 #endif
         kind_.clear();
@@ -761,6 +1130,108 @@ public:
     }
 
 private:
+#ifdef SOULSYNC_WITH_CHIAKI
+    static void chiaki_event_trampoline(ChiakiEvent *event, void *user) {
+        if (!event || !user) return;
+        static_cast<UpstreamSession *>(user)->on_chiaki_event(event);
+    }
+
+    static bool chiaki_video_trampoline(uint8_t *buf, size_t buf_size, int32_t frames_lost,
+                                        bool frame_recovered, void *user) {
+        (void)frames_lost;
+        (void)frame_recovered;
+        if (!buf || buf_size == 0 || !user) return true;
+        return static_cast<UpstreamSession *>(user)->on_chiaki_video(buf, buf_size);
+    }
+
+    static void chiaki_audio_header_trampoline(ChiakiAudioHeader *header, void *user) {
+        if (!header || !user) return;
+        auto *self = static_cast<UpstreamSession *>(user);
+        if (header->frame_size > 0) {
+            self->audio_samples_per_frame_.store(header->frame_size);
+        }
+    }
+
+    static void chiaki_audio_frame_trampoline(uint8_t *buf, size_t buf_size, void *user) {
+        if (!buf || buf_size == 0 || !user) return;
+        auto *self = static_cast<UpstreamSession *>(user);
+        const uint32_t spf = opus_packet_samples_48k(buf, buf_size, self->audio_samples_per_frame_.load());
+        const uint32_t pts = self->audio_pts_.fetch_add(spf);
+        self->out_.send_opus(buf, buf_size, pts);
+    }
+
+    void on_chiaki_event(ChiakiEvent *event) {
+        if (event->type == CHIAKI_EVENT_CONNECTED) {
+            stats_.upstream_connected.store(true);
+            {
+                std::lock_guard<std::mutex> slk(chiaki_state_mu_);
+                chiaki_connected_ = true;
+                quit_reason_.clear();
+                quit_reason_detail_.clear();
+                quit_reason_code_.clear();
+            }
+            chiaki_state_cv_.notify_all();
+        } else if (event->type == CHIAKI_EVENT_QUIT) {
+            stats_.upstream_connected.store(false);
+            {
+                std::lock_guard<std::mutex> slk(chiaki_state_mu_);
+                chiaki_quit_ = true;
+                const char *rs = chiaki_quit_reason_string(event->quit.reason);
+                quit_reason_ = rs ? rs : "Unknown";
+                quit_reason_detail_ = event->quit.reason_str ? event->quit.reason_str : "";
+                quit_reason_code_ = chiaki_quit_code(event->quit.reason);
+            }
+            chiaki_state_cv_.notify_all();
+        }
+    }
+
+    uint32_t next_video_pts_90k() {
+        const auto now = std::chrono::steady_clock::now();
+        if (!video_clock_started_.exchange(true)) {
+            video_clock_origin_ = now;
+            last_video_pts_90k_.store(0u);
+            return 0u;
+        }
+        const uint64_t us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(now - video_clock_origin_).count());
+        uint32_t pts = static_cast<uint32_t>((us * 90ULL) / 1000ULL);
+        uint32_t prev = last_video_pts_90k_.load();
+        if (pts == prev) pts = prev + 1u;
+        last_video_pts_90k_.store(pts);
+        return pts;
+    }
+
+    bool on_chiaki_video(const uint8_t *buf, size_t buf_size) {
+        const bool is_hevc = upstream_hevc_.load();
+        const AnnexBScan scan = scan_annexb(buf, buf_size, is_hevc);
+        if (scan.has_param_sets && !scan.has_vcl) {
+            // chiaki delivers SPS/PPS(/VPS) in profile->header on start and adaptive profile switch.
+            // Cache it so every IDR (including late-joining WebRTC peers & spectators) gets it in-band.
+            std::lock_guard<std::mutex> hlk(chiaki_header_mu_);
+            chiaki_video_header_.assign(buf, buf + buf_size);
+            return true;
+        }
+        const uint32_t pts = next_video_pts_90k();
+        if (scan.is_idr && !scan.has_param_sets) {
+            std::vector<uint8_t> combined;
+            {
+                std::lock_guard<std::mutex> hlk(chiaki_header_mu_);
+                if (!chiaki_video_header_.empty()) {
+                    combined.reserve(chiaki_video_header_.size() + buf_size);
+                    combined.insert(combined.end(), chiaki_video_header_.begin(), chiaki_video_header_.end());
+                    combined.insert(combined.end(), buf, buf + buf_size);
+                }
+            }
+            if (!combined.empty()) {
+                out_.send_video(combined.data(), combined.size(), pts, is_hevc);
+                return true;
+            }
+        }
+        out_.send_video(buf, buf_size, pts, is_hevc);
+        return true;
+    }
+#endif
+
     BridgePeers &out_;
     BridgeStats &stats_;
     std::string kind_;
@@ -772,6 +1243,24 @@ private:
     std::atomic<uint32_t> audio_samples_per_frame_{240u};
     std::atomic<bool> upstream_hevc_{false};
     std::atomic<int64_t> last_idr_ms_{0};
+    mutable std::mutex chiaki_state_mu_;
+    std::condition_variable chiaki_state_cv_;
+    bool chiaki_connected_ = false;
+    bool chiaki_quit_ = false;
+    std::string quit_reason_;
+    std::string quit_reason_detail_;
+    std::string quit_reason_code_;
+#ifdef SOULSYNC_WITH_CHIAKI
+    ChiakiLog chiaki_log_{};
+    ChiakiSession chiaki_session_{};
+    std::mutex chiaki_ctrl_mu_;
+    std::atomic<bool> chiaki_active_{false};
+    std::mutex chiaki_header_mu_;
+    std::vector<uint8_t> chiaki_video_header_;
+    std::atomic<bool> video_clock_started_{false};
+    std::chrono::steady_clock::time_point video_clock_origin_{};
+    std::atomic<uint32_t> last_video_pts_90k_{0};
+#endif
     static inline UpstreamSession *s_active_ = nullptr;
 };
 
@@ -791,11 +1280,15 @@ static json caps_json() {
          false
 #endif
         },
-        // Live PlayStation streaming is not yet wired in this bridge build;
-        // report false honestly so the UI keeps PS5/PS4 as pairing + wake only.
-        {"chiaki", false},
+        {"chiaki",
+#ifdef SOULSYNC_WITH_CHIAKI
+         true
+#else
+         false
+#endif
+        },
         {"hevc",
-#if defined(SOULSYNC_WITH_WEBRTC) && defined(SOULSYNC_WITH_MOONLIGHT)
+#if defined(SOULSYNC_WITH_WEBRTC) && (defined(SOULSYNC_WITH_MOONLIGHT) || defined(SOULSYNC_WITH_CHIAKI))
          true
 #else
          false
@@ -810,6 +1303,7 @@ static json caps_json() {
 int main(int argc, char **argv) {
     std::string kind;
     soulsync_bridge::MoonlightOptions ml;
+    soulsync_bridge::ChiakiOptions ch;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -829,13 +1323,21 @@ int main(int argc, char **argv) {
         else if (a == "--width") ml.width = std::stoi(next());
         else if (a == "--height") ml.height = std::stoi(next());
         else if (a == "--fps") ml.fps = std::stoi(next());
-        else if (a == "--bitrate-kbps") ml.bitrate_kbps = std::stoi(next());
+        else if (a == "--bitrate-kbps" || a == "--bitrate") ml.bitrate_kbps = std::stoi(next());
         else if (a == "--packet-size") ml.packet_size = std::stoi(next());
         else if (a == "--remote") ml.is_remote = true;
         else if (a == "--prefer-hevc") ml.prefer_hevc = true;
-        else if (a == "--rp-key" || a == "--regist-key") (void)next();
-        else if (a == "--ps4") {}
+        else if (a == "--rp-key") ch.rp_key_hex = next();
+        else if (a == "--regist-key") ch.regist_key = next();
+        else if (a == "--psn-account-id") ch.psn_account_id_b64 = next();
+        else if (a == "--ps4") ch.is_ps5 = false;
     }
+    ch.host = ml.host;
+    ch.width = ml.width;
+    ch.height = ml.height;
+    ch.fps = ml.fps;
+    ch.bitrate_kbps = ml.bitrate_kbps;
+    ch.prefer_hevc = ml.prefer_hevc;
 
     soulsync_bridge::BridgeStats stats;
     soulsync_bridge::BridgePeers peers(stats);
@@ -846,16 +1348,21 @@ int main(int argc, char **argv) {
     if (kind == "moonlight") {
         started = upstream.start_moonlight(ml, err);
     } else if (kind == "chiaki") {
-        started = upstream.start_chiaki(err);
+        started = upstream.start_chiaki(ch, err);
     } else {
         err = "Unknown --kind (expected moonlight or chiaki).";
     }
 
+    std::string init_q_reason, init_q_detail, init_q_code;
+    upstream.get_quit_status(init_q_reason, init_q_detail, init_q_code);
     std::cout << json({
         {"ready", started},
         {"kind", kind},
         {"video_codec", upstream.upstream_is_hevc() ? "hevc" : "h264"},
         {"error", err},
+        {"quit_reason", init_q_reason},
+        {"quit_reason_detail", init_q_detail},
+        {"quit_reason_code", init_q_code},
     }).dump() << std::endl;
 
     std::string line;
@@ -892,6 +1399,8 @@ int main(int argc, char **argv) {
             auto ans = peers.watch_rpc(req);
             std::cout << ans.dump() << std::endl;
         } else if (cmd == "stats") {
+            std::string q_reason, q_detail, q_code;
+            upstream.get_quit_status(q_reason, q_detail, q_code);
             std::cout << json({
                 {"ok", true},
                 {"kind", kind},
@@ -903,6 +1412,9 @@ int main(int argc, char **argv) {
                 {"audio_packets", stats.audio_packets.load()},
                 {"input_events", stats.input_events.load()},
                 {"idr_requests", stats.idr_requests.load()},
+                {"quit_reason", q_reason},
+                {"quit_reason_detail", q_detail},
+                {"quit_reason_code", q_code},
             }).dump() << std::endl;
         } else {
             std::cout << json({{"ok", false}, {"error", "unknown cmd"}}).dump() << std::endl;

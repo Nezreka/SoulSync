@@ -136,6 +136,8 @@ const GAMEPAD_TO_RETRO_BIT: ReadonlyArray<readonly [number, number]> = [
   [13, 5], // D-pad Down
   [14, 6], // D-pad Left
   [15, 7], // D-pad Right
+  [16, 16], // PS / Guide button (used by Chiaki PS5/PS4 bridge; ignored by retro cores)
+  [17, 17], // DualSense / DualShock touchpad click
 ];
 
 interface ChromiumReceiver extends RTCRtpReceiver {
