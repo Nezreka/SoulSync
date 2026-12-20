@@ -302,6 +302,7 @@ OPTED_IN = {
     "games_api.games_session_webrtc_ice": A.PLAYBACK,
     "games_api.games_session_hls_manifest": A.PLAYBACK,
     "games_api.games_session_hls_segment": A.PLAYBACK,
+    "games_api.games_session_ping": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
     "audiobooks_api.library_cover": A.PLAYBACK,
     "audiobooks_api.library_about": A.PLAYBACK,
