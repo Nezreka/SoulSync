@@ -45,7 +45,10 @@ def snapshot_key(artist_id: Any) -> str:
 
 
 def _norm(text: Any) -> str:
-    return str(text or "").strip().lower()
+    """The catalogue's name_key. SQLite LOWER() folds A-Z only, so a played
+    "Кирпичи" never equalled LOWER(name) of the stored "Кирпичи"."""
+    from core.text.normalize import artist_name_key
+    return artist_name_key(str(text or ""))
 
 
 def build_stations(database, profile_id: int = 1,
@@ -92,7 +95,7 @@ def build_stations(database, profile_id: int = 1,
                        AND f.path IS NOT NULL AND TRIM(f.path) != ''
                        AND COALESCE(f.file_state, 'active') = 'active') AS playable
             FROM lib2_artists ar
-            WHERE LOWER(ar.name) IN ({placeholders})
+            WHERE ar.name_key IN ({placeholders})
             """,
             seed_names)
         by_name: Dict[str, dict] = {}
@@ -139,9 +142,9 @@ def build_stations(database, profile_id: int = 1,
             placeholders = ",".join("?" * len(every_companion))
             cur.execute(
                 f"""
-                SELECT LOWER(ar.name)
+                SELECT ar.name_key
                 FROM lib2_artists ar
-                WHERE LOWER(ar.name) IN ({placeholders})
+                WHERE ar.name_key IN ({placeholders})
                   AND EXISTS (SELECT 1
                                 FROM lib2_tracks t
                                 JOIN lib2_albums al ON al.id = t.album_id
