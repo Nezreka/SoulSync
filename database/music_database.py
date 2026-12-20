@@ -29106,17 +29106,8 @@ class MusicDatabase:
                     [playlist_id, *owner_params])
                 tracks = [dict(row) for row in cursor.fetchall()]
 
-                # Give each DISCOVERED track the album art its match carries.
-                #
-                # The mirror-track projections never sent an image_url, so the
-                # column is empty for essentially every source and the detail
-                # modal showed rows of blank squares. Discovery does know the
-                # artwork — it is inside the match it wrote to extra_data — so
-                # it is read back out here.
-                #
-                # Read-time decoration, not a write: this is per track and per
-                # open, where the playlist COVER is one value that earns being
-                # stored.
+                # Fall back to artwork from the discovery match for older
+                # mirrors and sources that didn't supply a track image.
                 for track in tracks:
                     if track.get('image_url'):
                         continue
