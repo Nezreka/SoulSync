@@ -30398,10 +30398,14 @@ class MusicDatabase:
 
         The per-track resolver runs LOWER(title) = ? per call — an unindexed
         full scan of the tracks table EACH time, which turned a 50-track
-        playlist into minutes on a 300k-track library. This collects every
-        wanted title into one IN() query (one scan total) and matches the
-        artist in Python. Returns {(title_lower, artist_lower): row}; pairs
+        playlist into minutes on a 300k-track library. ASCII titles stay on
+        one LOWER() index probe. A Cyrillic title is already lowercased by
+        the time it gets here, and SQLite LOWER() does not fold those
+        letters, so those pairs are read through the artist name_key and
+        matched in Python. Returns {(title_lower, artist_lower): row}; pairs
         whose track isn't on disk are simply absent."""
+        from core.text.normalize import artist_name_key
+
         wants = set()
         for t, a in pairs or []:
             t2 = str(t or '').strip().lower()
@@ -30410,16 +30414,13 @@ class MusicDatabase:
                 wants.add((t2, a2))
         if not wants:
             return {}
-        titles = sorted({k[0] for k in wants})
+        ascii_titles = sorted(t for t, _a in wants if t.isascii())
+        cyr_artists = sorted({
+            artist_name_key(a) for t, a in wants
+            if not t.isascii() and artist_name_key(a)
+        })
         out: Dict[tuple, Dict[str, Any]] = {}
-        try:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                _CHUNK = 400   # stay far under SQLite's placeholder limit
-                for i in range(0, len(titles), _CHUNK):
-                    chunk = titles[i:i + _CHUNK]
-                    ph = ','.join('?' * len(chunk))
-                    cursor.execute(f"""
+        select = """
                         SELECT t.id, t.title, f.path AS file_path, f.bitrate, t.duration,
                                ar.name AS artist_name, al.title AS album_title,
                                al.image_url AS thumb_url, ar.id AS artist_id, t.album_id
@@ -30436,16 +30437,32 @@ class MusicDatabase:
                              LIMIT 1),
                             al.primary_artist_id
                         )
-                        WHERE LOWER(t.title) IN ({ph})
+                        WHERE {where}
                           AND f.path IS NOT NULL AND f.path != ''
                         ORDER BY f.id
-                    """, chunk)
-                    for row in cursor.fetchall():
-                        r = dict(row)
-                        key = (str(r['title'] or '').lower(),
-                               str(r['artist_name'] or '').lower())
-                        if key in wants and key not in out:
-                            out[key] = r
+        """
+
+        def _take(rows) -> None:
+            for row in rows:
+                r = dict(row)
+                key = (str(r['title'] or '').lower(),
+                       str(r['artist_name'] or '').lower())
+                if key in wants and key not in out:
+                    out[key] = r
+
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                _CHUNK = 400   # stay far under SQLite's placeholder limit
+                for label, values in (("LOWER(t.title)", ascii_titles),
+                                      ("ar.name_key", cyr_artists)):
+                    for i in range(0, len(values), _CHUNK):
+                        chunk = values[i:i + _CHUNK]
+                        ph = ','.join('?' * len(chunk))
+                        cursor.execute(
+                            select.format(where=f"{label} IN ({ph})"),
+                            chunk)
+                        _take(cursor.fetchall())
             return out
         except Exception as e:
             logger.error("Error batch-resolving library tracks: %s", e)
