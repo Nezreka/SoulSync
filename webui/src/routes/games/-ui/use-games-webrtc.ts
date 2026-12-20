@@ -26,6 +26,7 @@ import {
   type GameHostStats,
   type GameHostUnavailable,
   fetchGameWebRtcConfig,
+  isRemoteGameSession,
   postGameTelemetry,
   sendGameWebRtcIce,
   sendGameWebRtcOffer,
@@ -98,6 +99,35 @@ export function encodeBinaryInputPacket(
   }
   view.setUint32(16, seq >>> 0, true);
   view.setUint32(20, epoch >>> 0, true);
+  return buf;
+}
+
+/** Encode a 26-byte v2 binary input packet carrying full 0..255 analog L2/R2
+ *  triggers for PS5/PS4 (Chiaki) and PC (Moonlight) Remote Play bridges. */
+export function encodeBinaryInputPacketV2(
+  slot: number,
+  buttonsMask: number,
+  axes: readonly number[],
+  seq: number,
+  epoch: number,
+  l2: number,
+  r2: number,
+): ArrayBuffer {
+  const buf = new ArrayBuffer(26);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x53); // 'S'
+  view.setUint8(1, 0x02); // v2 input snapshot with analog triggers
+  view.setUint8(2, Math.max(1, Math.min(4, slot)));
+  view.setUint8(3, 0);
+  view.setUint32(4, buttonsMask >>> 0, true);
+  for (let i = 0; i < 4; i++) {
+    const v = Math.max(-32767, Math.min(32767, Math.round(axes[i] ?? 0)));
+    view.setInt16(8 + i * 2, v, true);
+  }
+  view.setUint32(16, seq >>> 0, true);
+  view.setUint32(20, epoch >>> 0, true);
+  view.setUint8(24, Math.max(0, Math.min(255, Math.round(l2))));
+  view.setUint8(25, Math.max(0, Math.min(255, Math.round(r2))));
   return buf;
 }
 
@@ -270,7 +300,9 @@ export function useGamesWebRtc({
     let seq = 0;
     let lastMask = -1;
     let lastAxesKey = '';
+    let lastTriggersKey = '';
     let lastSentAt = 0;
+    const isRemote = isRemoteGameSession(sessionId);
     let repeatChange = false;
     let lastBytesReceived = 0;
     let lastStatsTs = 0;
@@ -296,18 +328,41 @@ export function useGamesWebRtc({
       isEnabled: () => rumbleRef.current,
     });
     const unbindRumbleGuards = rumble.bindWindowGuards(window, document);
+    const stopAllRumble = () => {
+      rumble.stop();
+      void dualSenseRef.current?.setRumble(0, 0);
+    };
+    const onBlurStopHid = () => {
+      void dualSenseRef.current?.setRumble(0, 0);
+    };
+    const onVisStopHid = () => {
+      if (document.hidden) void dualSenseRef.current?.setRumble(0, 0);
+    };
+    window.addEventListener('blur', onBlurStopHid);
+    document.addEventListener('visibilitychange', onVisStopHid);
 
     // the current input out on the data channel. a change gets a new seq (timed
     // press to screen) and goes again, same seq, on the next tick: one lost
     // datagram doesn't hold a press back until the heartbeat
-    const sendInput = (mask: number, axes: number[], change: boolean, again = false) => {
+    const sendInput = (
+      mask: number,
+      axes: number[],
+      l2: number,
+      r2: number,
+      change: boolean,
+      again = false,
+    ) => {
       if (!dc || dc.readyState !== 'open') return;
       if (!again) seq++;
       const now = performance.now();
       if (change) latency.noteSent(seq, now);
       lastSentAt = now;
       try {
-        dc.send(encodeBinaryInputPacket(slotRef.current, mask, axes, seq, epochRef.current));
+        dc.send(
+          isRemote
+            ? encodeBinaryInputPacketV2(slotRef.current, mask, axes, seq, epochRef.current, l2, r2)
+            : encodeBinaryInputPacket(slotRef.current, mask, axes, seq, epochRef.current),
+        );
       } catch {
         try {
           dc.send(
@@ -315,6 +370,8 @@ export function useGamesWebRtc({
               slot: slotRef.current,
               buttons_mask: mask,
               axes,
+              l2,
+              r2,
               seq,
               epoch: epochRef.current,
             }),
@@ -326,24 +383,26 @@ export function useGamesWebRtc({
     };
     // read everything now; out at once if it changed, else only on the heartbeat
     const pushInput = () => {
-      const { mask, axes, pad } = sampleInput();
+      const { mask, axes, l2, r2, pad } = sampleInput();
       setGamepadConnected(pad);
       const axesKey = axes.join(',');
+      const triggersKey = `${l2},${r2}`;
       const now = performance.now();
-      if (mask !== lastMask || axesKey !== lastAxesKey) {
+      if (mask !== lastMask || axesKey !== lastAxesKey || triggersKey !== lastTriggersKey) {
         const prevMask = lastMask < 0 ? 0 : lastMask;
         if ((mask & ~prevMask) !== 0) {
           onInputPressRef.current?.();
         }
         lastMask = mask;
         lastAxesKey = axesKey;
-        sendInput(mask, axes, true);
+        lastTriggersKey = triggersKey;
+        sendInput(mask, axes, l2, r2, true);
         repeatChange = true;
       } else if (repeatChange) {
         repeatChange = false;
-        sendInput(mask, axes, false, true);
+        sendInput(mask, axes, l2, r2, false, true);
       } else if (now - lastSentAt >= HEARTBEAT_MS) {
-        sendInput(mask, axes, false);
+        sendInput(mask, axes, l2, r2, false);
       }
     };
 
@@ -370,6 +429,8 @@ export function useGamesWebRtc({
     const sampleInput = (): {
       mask: number;
       axes: [number, number, number, number];
+      l2: number;
+      r2: number;
       pad: boolean;
     } => {
       let mask = 0;
@@ -379,6 +440,8 @@ export function useGamesWebRtc({
         if (bit !== undefined) mask |= 1 << bit;
       }
       let axes: [number, number, number, number] = [0, 0, 0, 0];
+      let l2 = (mask & (1 << 12)) !== 0 ? 255 : 0;
+      let r2 = (mask & (1 << 13)) !== 0 ? 255 : 0;
       let hasPad = false;
       const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
       const preferred =
@@ -394,6 +457,16 @@ export function useGamesWebRtc({
         for (const [gpIdx, retroBit] of padMapRef.current) {
           if (chosen.buttons[gpIdx]?.pressed) mask |= 1 << retroBit;
         }
+        const rawL2 = chosen.buttons[6];
+        const rawR2 = chosen.buttons[7];
+        if (rawL2) {
+          const v = Number.isFinite(rawL2.value) ? Math.max(0, Math.min(1, rawL2.value)) : 0;
+          l2 = Math.max(l2, v > 0 ? Math.round(v * 255) : rawL2.pressed ? 255 : 0);
+        }
+        if (rawR2) {
+          const v = Number.isFinite(rawR2.value) ? Math.max(0, Math.min(1, rawR2.value)) : 0;
+          r2 = Math.max(r2, v > 0 ? Math.round(v * 255) : rawR2.pressed ? 255 : 0);
+        }
         const dz = deadzoneRef.current;
         const [rx, ry] = rightStick(chosen);
         axes = [
@@ -403,10 +476,17 @@ export function useGamesWebRtc({
           quantizeAxis(ry, dz),
         ];
       }
-      return { mask, axes, pad: hasPad };
+      return { mask, axes, l2, r2, pad: hasPad };
     };
 
     const triggerRumble = (strong: number, weak: number) => {
+      if (!rumbleRef.current) return;
+      // When Chrome WebHID owns a DualSense, send rumble directly via HID report
+      // 0x02/0x31 combined with adaptive triggers so the two never clobber each other.
+      if (dualSenseRef.current?.connected) {
+        void dualSenseRef.current.setRumble(strong, weak);
+        return;
+      }
       rumble.set(strong, weak);
     };
 
@@ -455,7 +535,7 @@ export function useGamesWebRtc({
         pc.addEventListener('iceconnectionstatechange', () => {
           const st = pc?.iceConnectionState;
           if (st === 'disconnected' || st === 'failed' || st === 'closed') {
-            rumble.stop();
+            stopAllRumble();
           }
           if (cancelled || st !== 'failed') return;
           setStatusMessage(NETWORK_FAILED(networkHint));
@@ -511,7 +591,7 @@ export function useGamesWebRtc({
         });
         dcRef.current = dc;
         dc.onclose = () => {
-          rumble.stop();
+          stopAllRumble();
         };
         dc.onmessage = (ev) => {
           if (typeof ev.data !== 'string') return;
@@ -715,6 +795,8 @@ export function useGamesWebRtc({
       window.removeEventListener('keyup', onKeyUp);
       unbindRelease();
       unbindRumbleGuards();
+      window.removeEventListener('blur', onBlurStopHid);
+      document.removeEventListener('visibilitychange', onVisStopHid);
       rumble.dispose();
       if (pollTimer) window.clearInterval(pollTimer);
       if (statsTimer) window.clearInterval(statsTimer);

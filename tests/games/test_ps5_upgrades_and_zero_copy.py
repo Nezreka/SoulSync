@@ -214,6 +214,31 @@ class TestBridgeSourceAndLinuxBuild:
         body_no_helpers = re.sub(r"run_pin_helper\(\[this\]\(\) \{.*?\}\);", "", body_no_comments, flags=re.S)
         assert "chiaki_session_" not in body_no_helpers
 
+    def test_remote_bridge_analog_triggers_and_ps5_haptics_sink(self):
+        src = (REPO_ROOT / "services" / "remote_bridge" / "src" / "main.cpp").read_text(encoding="utf-8")
+        # v2 binary input packet (26 bytes, version 0x02) carries full 0..255 analog L2/R2.
+        assert "data[1] == 0x02u && size >= 26" in src
+        assert "l2 = data[24];" in src
+        assert "r2 = data[25];" in src
+        assert "chiaki_ctrl_state_.l2_state = l2;" in src
+        assert "chiaki_ctrl_state_.r2_state = r2;" in src
+
+        # Native PS5 DualSense haptics sink registered with non-null header_cb and frame_cb.
+        assert "chiaki_session_set_haptics_sink(&chiaki_session_, &hsink);" in src
+        assert "hsink.header_cb = &UpstreamSession::chiaki_haptics_header_trampoline;" in src
+        assert "hsink.frame_cb = &UpstreamSession::chiaki_haptics_frame_trampoline;" in src
+
+        # Verify on_chiaki_haptics_frame converts PCM to rumble JSON and never calls chiaki_session_*.
+        mh = re.search(
+            r"void on_chiaki_haptics_frame\(const uint8_t \*buf, size_t buf_size\) \{(.*?)\n    \}\n\n    void on_chiaki_event",
+            src,
+            re.S,
+        )
+        assert mh is not None
+        hbody = re.sub(r"//.*", "", mh.group(1))
+        assert '"haptics"' in hbody
+        assert "chiaki_session_" not in hbody
+
 
 class TestEmuHostCudaZeroCopyPlumbing:
     def test_host_install_fingerprint_includes_cuda_gl_interop(self, tmp_path: Path):

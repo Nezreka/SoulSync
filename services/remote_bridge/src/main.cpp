@@ -203,10 +203,12 @@ inline uint32_t opus_packet_samples_48k(const uint8_t *data, size_t len, uint32_
     return frame_samples * frames;
 }
 
-// Matches 24-byte compact binary input packet from use-games-webrtc.ts / stream_control.hpp
+// Matches compact binary input packets from use-games-webrtc.ts:
+//   v1 (24 bytes): [0x53, 0x01, slot, 0, buttons:u32, axes[4]:i16, seq:u32, epoch:u32]
+//   v2 (26 bytes): same + [l2:u8, r2:u8] for full 0..255 analog triggers
 inline bool parse_binary_input(const uint8_t *data, size_t size, uint32_t &buttons,
-                               std::array<int16_t, 4> &axes) {
-    if (!data || size < 24 || data[0] != 0x53u || data[1] != 0x01u) return false;
+                               std::array<int16_t, 4> &axes, uint8_t &l2, uint8_t &r2) {
+    if (!data || size < 24 || data[0] != 0x53u || (data[1] != 0x01u && data[1] != 0x02u)) return false;
     auto u16 = [&](size_t off) -> uint16_t {
         return static_cast<uint16_t>(data[off]) | (static_cast<uint16_t>(data[off + 1]) << 8);
     };
@@ -216,6 +218,13 @@ inline bool parse_binary_input(const uint8_t *data, size_t size, uint32_t &butto
     };
     buttons = u32(4);
     for (size_t i = 0; i < 4; ++i) axes[i] = static_cast<int16_t>(u16(8 + i * 2));
+    if (data[1] == 0x02u && size >= 26) {
+        l2 = data[24];
+        r2 = data[25];
+    } else {
+        l2 = (buttons & BIT_L2) ? 255u : 0u;
+        r2 = (buttons & BIT_R2) ? 255u : 0u;
+    }
     return true;
 }
 
@@ -234,7 +243,8 @@ struct BridgeStats {
 
 class WebRtcOut {
 public:
-    using InputCb = std::function<void(uint32_t buttons, const std::array<int16_t, 4> &axes)>;
+    using InputCb =
+        std::function<void(uint32_t buttons, const std::array<int16_t, 4> &axes, uint8_t l2, uint8_t r2)>;
     using TouchpadCb =
         std::function<void(const std::string &action, int pointer_id, uint16_t x, uint16_t y, bool pressed)>;
     using MotionCb = std::function<void(const std::array<float, 3> &gyro, const std::array<float, 3> &accel,
@@ -346,9 +356,12 @@ public:
             dc->onMessage([this](auto data) {
                 uint32_t buttons = 0;
                 std::array<int16_t, 4> axes{0, 0, 0, 0};
+                uint8_t l2 = 0;
+                uint8_t r2 = 0;
                 if (std::holds_alternative<rtc::binary>(data)) {
                     const auto &bin = std::get<rtc::binary>(data);
-                    if (!parse_binary_input(reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), buttons, axes)) {
+                    if (!parse_binary_input(reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), buttons, axes,
+                                            l2, r2)) {
                         return;
                     }
                 } else if (std::holds_alternative<std::string>(data)) {
@@ -405,6 +418,16 @@ public:
                             for (size_t i = 0; i < 4 && i < msg["axes"].size(); ++i)
                                 axes[i] = static_cast<int16_t>(std::clamp<int>(msg["axes"][i].get<int>(), -32767, 32767));
                         }
+                        if (msg.contains("l2") && msg["l2"].is_number()) {
+                            l2 = static_cast<uint8_t>(std::clamp<int>(msg["l2"].get<int>(), 0, 255));
+                        } else {
+                            l2 = (buttons & BIT_L2) ? 255u : 0u;
+                        }
+                        if (msg.contains("r2") && msg["r2"].is_number()) {
+                            r2 = static_cast<uint8_t>(std::clamp<int>(msg["r2"].get<int>(), 0, 255));
+                        } else {
+                            r2 = (buttons & BIT_R2) ? 255u : 0u;
+                        }
                     } catch (...) {
                         return;
                     }
@@ -418,7 +441,7 @@ public:
                 }
                 if (cb) {
                     stats_.input_events++;
-                    cb(buttons, axes);
+                    cb(buttons, axes, l2, r2);
                 }
             });
         });
@@ -964,7 +987,7 @@ public:
             return false;
         }
         kind_ = "moonlight";
-        out_.set_input_cb([](uint32_t buttons, const std::array<int16_t, 4> &axes) {
+        out_.set_input_cb([](uint32_t buttons, const std::array<int16_t, 4> &axes, uint8_t l2, uint8_t r2) {
             int btn = 0;
             if (buttons & BIT_A) btn |= B_FLAG;
             if (buttons & BIT_B) btn |= A_FLAG;
@@ -980,9 +1003,7 @@ public:
             if (buttons & BIT_R) btn |= RB_FLAG;
             if (buttons & BIT_L3) btn |= LS_CLK_FLAG;
             if (buttons & BIT_R3) btn |= RS_CLK_FLAG;
-            unsigned char lt = (buttons & BIT_L2) ? 255 : 0;
-            unsigned char rt = (buttons & BIT_R2) ? 255 : 0;
-            LiSendMultiControllerEvent(0, 1, btn, lt, rt, axes[0], static_cast<short>(-axes[1]),
+            LiSendMultiControllerEvent(0, 1, btn, l2, r2, axes[0], static_cast<short>(-axes[1]),
                                        axes[2], static_cast<short>(-axes[3]));
         });
         return true;
@@ -1100,6 +1121,20 @@ public:
         asink.frame_cb = &UpstreamSession::chiaki_audio_frame_trampoline;
         chiaki_session_set_audio_sink(&chiaki_session_, &asink);
 
+        if (ci.enable_dualsense) {
+            // Native PS5 games send controller vibrations as 3 kHz stereo 16-bit PCM
+            // haptic audio frames instead of CHIAKI_EVENT_RUMBLE. Convert envelope
+            // amplitude to dual-rumble events (mirroring chiaki-ng's PushHapticsFrame).
+            haptics_rumble_active_.store(false);
+            last_haptics_send_ms_.store(0);
+            last_haptics_nonzero_ms_.store(0);
+            ChiakiAudioSink hsink{};
+            hsink.user = this;
+            hsink.header_cb = &UpstreamSession::chiaki_haptics_header_trampoline;
+            hsink.frame_cb = &UpstreamSession::chiaki_haptics_frame_trampoline;
+            chiaki_session_set_haptics_sink(&chiaki_session_, &hsink);
+        }
+
         {
             std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
             chiaki_controller_state_set_idle(&chiaki_ctrl_state_);
@@ -1109,7 +1144,7 @@ public:
         }
 
         out_.set_keyframe_cb([this]() { this->request_idr(); });
-        out_.set_input_cb([this](uint32_t buttons, const std::array<int16_t, 4> &axes) {
+        out_.set_input_cb([this](uint32_t buttons, const std::array<int16_t, 4> &axes, uint8_t l2, uint8_t r2) {
             std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
             if (!chiaki_active_.load()) return;
             uint32_t mapped = 0u;
@@ -1132,8 +1167,8 @@ public:
             chiaki_pad_buttons_ = mapped;
             chiaki_ctrl_state_.buttons =
                 mapped | (chiaki_touchpad_click_ ? CHIAKI_CONTROLLER_BUTTON_TOUCHPAD : 0u);
-            chiaki_ctrl_state_.l2_state = (buttons & BIT_L2) ? 255 : 0;
-            chiaki_ctrl_state_.r2_state = (buttons & BIT_R2) ? 255 : 0;
+            chiaki_ctrl_state_.l2_state = l2;
+            chiaki_ctrl_state_.r2_state = r2;
             // Chiaki uses SDL/W3C Gamepad Y-down convention (negative = up, positive = down),
             // matching use-games-webrtc.ts directly (unlike Moonlight which negates Y).
             chiaki_ctrl_state_.left_x = axes[0];
@@ -1332,6 +1367,76 @@ private:
         self->out_.send_opus(buf, buf_size, pts);
     }
 
+    static void chiaki_haptics_header_trampoline(ChiakiAudioHeader *, void *) {}
+
+    static void chiaki_haptics_frame_trampoline(uint8_t *buf, size_t buf_size, void *user) {
+        if (!buf || buf_size < 4 || (buf_size % 4) != 0 || !user) return;
+        static_cast<UpstreamSession *>(user)->on_chiaki_haptics_frame(buf, buf_size);
+    }
+
+    // Convert PS5 DualSense 3 kHz 16-bit stereo PCM haptic frames into dual-rumble
+    // events over the WebRTC DataChannel (mirrors chiaki-ng's PushHapticsFrame).
+    void on_chiaki_haptics_frame(const uint8_t *buf, size_t buf_size) {
+        const size_t frames = buf_size / 4;
+        if (frames == 0) return;
+        uint64_t sum_l = 0;
+        uint64_t sum_r = 0;
+        for (size_t i = 0; i < frames; ++i) {
+            int16_t sl = 0, sr = 0;
+            std::memcpy(&sl, buf + i * 4, sizeof(int16_t));
+            std::memcpy(&sr, buf + i * 4 + 2, sizeof(int16_t));
+            sum_l += static_cast<uint64_t>(std::abs(static_cast<int32_t>(sl))) * 2ULL;
+            sum_r += static_cast<uint64_t>(std::abs(static_cast<int32_t>(sr))) * 2ULL;
+        }
+        uint64_t avg_l = sum_l / frames;
+        uint64_t avg_r = sum_r / frames;
+        static constexpr uint64_t kNoiseFloor = 256ULL;
+        if (avg_l <= kNoiseFloor) avg_l = 0;
+        if (avg_r <= kNoiseFloor) avg_r = 0;
+
+        // Boost 1.5x into 0..255 so road texture & impacts translate cleanly onto rumble motors.
+        auto to_u8 = [](uint64_t v) -> uint8_t {
+            if (v == 0) return 0u;
+            const uint64_t scaled = (v * 3ULL) / (2ULL * 256ULL);
+            return static_cast<uint8_t>(std::min<uint64_t>(255ULL, std::max<uint64_t>(12ULL, scaled)));
+        };
+        const uint8_t left = to_u8(avg_l);
+        const uint8_t right = to_u8(avg_r);
+
+        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+
+        if (left > 0 || right > 0) {
+            last_haptics_nonzero_ms_.store(now_ms);
+            const int64_t prev_send = last_haptics_send_ms_.load();
+            if (now_ms - prev_send < 25) return;
+            last_haptics_send_ms_.store(now_ms);
+            haptics_rumble_active_.store(true);
+            stats_.rumble_events++;
+            out_.send_driver_json({
+                {"type", "rumble"},
+                {"strong", static_cast<double>(left) / 255.0},
+                {"weak", static_cast<double>(right) / 255.0},
+                {"left", left},
+                {"right", right},
+                {"source", "haptics"},
+            });
+        } else if (haptics_rumble_active_.load()) {
+            // Brief 50 ms hold prevents stutter during zero-crossings between haptic pulses.
+            if (now_ms - last_haptics_nonzero_ms_.load() < 50) return;
+            if (!haptics_rumble_active_.exchange(false)) return;
+            last_haptics_send_ms_.store(now_ms);
+            out_.send_driver_json({
+                {"type", "rumble"},
+                {"strong", 0.0},
+                {"weak", 0.0},
+                {"left", 0},
+                {"right", 0},
+                {"source", "haptics"},
+            });
+        }
+    }
+
     void on_chiaki_event(ChiakiEvent *event) {
         if (event->type == CHIAKI_EVENT_CONNECTED) {
             stats_.upstream_connected.store(true);
@@ -1505,6 +1610,9 @@ private:
     std::atomic<bool> video_clock_started_{false};
     std::chrono::steady_clock::time_point video_clock_origin_{};
     std::atomic<uint32_t> last_video_pts_90k_{0};
+    std::atomic<bool> haptics_rumble_active_{false};
+    std::atomic<int64_t> last_haptics_send_ms_{0};
+    std::atomic<int64_t> last_haptics_nonzero_ms_{0};
 #endif
     static inline UpstreamSession *s_active_ = nullptr;
 };
