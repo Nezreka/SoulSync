@@ -120,7 +120,7 @@ class _Lib:
             f.write_bytes(b"x")
             self.tracks[f"{i:03d}"] = {"title": f"Song {i}", "artist": "A", "file_path": str(f)}
 
-    def run(self, monkeypatch, kill_on=None):
+    def run(self, monkeypatch, kill_on=None, on_scan=None):
         """one run. a kill freezes the saved state at that moment, like the
         process dying, and returns what was scanned"""
         state = {"dead": False}
@@ -147,6 +147,8 @@ class _Lib:
                 state["dead"] = True
                 raise _Killed()
             scanned.append(track_id)
+            if on_scan:
+                on_scan(track_id)
 
         monkeypatch.setattr(job, "_scan_file", _scan_file)
         try:
@@ -194,3 +196,87 @@ def test_an_ordinary_run_never_passes_a_track_over(tmp_path, monkeypatch):
     assert len(scanned) == 25 and result.skipped == 0
     scanned, result = lib.run(monkeypatch)
     assert len(scanned) == 25 and result.skipped == 0
+
+
+# ── #2891: near the container's limit the scan stops at its checkpoint ───────
+
+def _cgroup(tmp_path, monkeypatch, limit, anon):
+    from core.diagnostics import memory_guard
+    lim, stat = tmp_path / "memory.max", tmp_path / "memory.stat"
+    lim.write_text(f"{limit}\n" if limit else "max\n")
+    stat.write_text(f"anon {anon}\nfile 123\n")
+    monkeypatch.setattr(memory_guard, "LIMIT_FILES", (str(lim),))
+    monkeypatch.setattr(memory_guard, "STAT_FILES", (str(stat),))
+    return stat
+
+
+def test_the_guard_trips_near_the_limit_only_when_the_job_grew_it_2891(tmp_path, monkeypatch):
+    from core.diagnostics import memory_guard
+    gb = 1024 ** 3
+    stat = _cgroup(tmp_path, monkeypatch, 3 * gb, int(0.5 * gb))
+    guard = memory_guard.Guard()
+    assert guard.tripped() is None
+    stat.write_text(f"anon {int(2.9 * gb)}\n")
+    assert "memory limit" in guard.tripped()
+    # a container that sits near its limit anyway isn't the job's doing
+    busy = memory_guard.Guard()
+    assert busy.tripped() is None
+    # no limit, no guard
+    _cgroup(tmp_path, monkeypatch, None, int(2.9 * gb))
+    assert memory_guard.Guard().tripped() is None
+    assert memory_guard.limit_bytes() is None
+
+
+def test_cgroup_v1_numbers_read_too_2891(tmp_path, monkeypatch):
+    from core.diagnostics import memory_guard
+    lim, stat = tmp_path / "limit", tmp_path / "stat"
+    lim.write_text("9223372036854771712\n")   # v1's "no limit"
+    stat.write_text("cache 5\nrss 700\ntotal_rss 900\n")
+    monkeypatch.setattr(memory_guard, "LIMIT_FILES", (str(lim),))
+    monkeypatch.setattr(memory_guard, "STAT_FILES", (str(stat),))
+    assert memory_guard.limit_bytes() is None
+    assert memory_guard.anon_bytes() == 900
+    lim.write_text("2147483648\n")
+    assert memory_guard.limit_bytes() == 2147483648
+
+
+def test_the_scan_stops_cleanly_before_the_kernel_kills_it_2891(tmp_path, monkeypatch):
+    gb = 1024 ** 3
+    stat = _cgroup(tmp_path, monkeypatch, 3 * gb, int(0.5 * gb))
+    lib = _Lib(tmp_path, 60)
+
+    def grow(track_id):
+        if track_id == "020":
+            stat.write_text(f"anon {int(2.95 * gb)}\n")
+
+    scanned, result = lib.run(monkeypatch, on_scan=grow)
+    assert result is not None                      # stopped, not killed
+    assert 20 <= len(scanned) < 20 + scanner.MEMORY_CHECK_EVERY
+    assert lib.cfg[KEY + "checkpoint_id"] == scanned[-1]
+    assert lib.cfg.get(KEY + "inflight") is None   # a clean stop: the next run is an ordinary one
+
+    stat.write_text(f"anon {int(0.5 * gb)}\n")
+    rest, result = lib.run(monkeypatch)
+    assert rest[0] == f"{len(scanned) + 1:03d}" and rest[-1] == "060"
+
+
+def test_with_memory_tracking_on_the_scan_logs_where_memory_grew_2891(tmp_path, monkeypatch):
+    """#2891's debug option: /api/debug/memory/start, then every 25 tracks the
+    log says the process and container memory and the top growth sites"""
+    from core.diagnostics import memory_tracker
+    _cgroup(tmp_path, monkeypatch, None, 0)
+    lines = []
+    monkeypatch.setattr(scanner.logger, "info", lambda msg, *a: lines.append(msg % a))
+    monkeypatch.setattr(memory_tracker, "is_tracking", lambda: False)
+    _Lib(tmp_path, 60).run(monkeypatch)
+    assert not [line for line in lines if "memory at" in line]
+
+    monkeypatch.setattr(memory_tracker, "is_tracking", lambda: True)
+    monkeypatch.setattr(memory_tracker, "report", lambda top=25: {"top_growth": [
+        {"location": "audioread/ffdec.py:120", "size_diff_mb": 812.5}]})
+    lines.clear()
+    (tmp_path / "b").mkdir()
+    _Lib(tmp_path / "b", 60).run(monkeypatch)
+    logged = [line for line in lines if "memory at" in line]
+    assert [line.split(" memory at ")[1].split(":")[0] for line in logged] == ["25/60", "50/60"]
+    assert "audioread/ffdec.py:120 +812.5 MB" in logged[0] and "process" in logged[0]

@@ -87,6 +87,10 @@ def _import_acoustid_result(subject: Dict[str, Any]) -> str:
 # tracks, every day
 CHECKPOINT_EVERY_TRACKS = 10
 CHECKPOINT_EVERY_SECONDS = 30.0
+# how often the scan checks the container's memory, and how often it logs it
+# while memory tracking is on (#2891)
+MEMORY_CHECK_EVERY = 5
+MEMORY_LOG_EVERY = 25
 
 # catalogue rows read at once (#2404). the whole library used to be read up
 # front, every subject with its artist bio, lyrics and tag json, ~20-40 KB a
@@ -457,6 +461,12 @@ class AcoustIDScannerJob(RepairJob):
                     if strict_left == 0 and whole_pass:
                         self._set_cfg(context, 'inflight', {'strict': False})
 
+            # #2891: the worker grew to the container's limit and the kernel
+            # killed it, and the app with it. near the limit the scan stops
+            # at its checkpoint instead, and carries on next run
+            from core.diagnostics import memory_guard
+            guard = memory_guard.Guard()
+
             for i, (track_id, track_info) in enumerate(track_iter):
                 if context.check_stop():
                     save_progress(last_completed_id)
@@ -464,6 +474,18 @@ class AcoustIDScannerJob(RepairJob):
                 if i % 10 == 0 and context.wait_if_paused():
                     save_progress(last_completed_id)
                     return result
+                if i and i % MEMORY_CHECK_EVERY == 0:
+                    if i % MEMORY_LOG_EVERY == 0:
+                        self._log_memory(i, total)
+                    why = guard.tripped()
+                    if why:
+                        msg = (f"AcoustID scan stopped to keep SoulSync running: {why}. "
+                               f"The next run carries on from here")
+                        logger.warning(msg)
+                        if context.report_progress:
+                            context.report_progress(log_line=msg, log_type='warning')
+                        save_progress(last_completed_id)
+                        return result
 
                 # Resolve the DB path to an actual file on disk
                 file_path = track_info.get('file_path', '')
@@ -1193,6 +1215,22 @@ class AcoustIDScannerJob(RepairJob):
     def _set_cfg(self, context: JobContext, name: str, value) -> None:
         if context.config_manager:
             context.config_manager.set(f'repair.jobs.{self.job_id}.{name}', value)
+
+    @staticmethod
+    def _log_memory(done: int, total: int) -> None:
+        """#2891's debug option: while memory tracking is on
+        (/api/debug/memory/start), every MEMORY_LOG_EVERY tracks log the
+        process and container memory and where it grew"""
+        try:
+            from core.diagnostics import memory_guard, memory_tracker
+            if not memory_tracker.is_tracking():
+                return
+            top = memory_tracker.report(top=8).get("top_growth") or []
+            sites = "; ".join(f"{s['location']} +{s['size_diff_mb']} MB" for s in top)
+            logger.info("AcoustID scan memory at %d/%d: %s. grew most at: %s",
+                        done, total, memory_guard.describe(), sites or "nothing traced")
+        except Exception as exc:  # noqa: BLE001 - a debug line never stops the scan
+            logger.debug("AcoustID memory log failed: %s", exc)
 
     def _save_progress(self, context: JobContext, track_id, result, pass_dirty: bool) -> None:
         """Save the checkpoint together with whether the pass has gone dirty,
