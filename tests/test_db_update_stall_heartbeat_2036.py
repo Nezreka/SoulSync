@@ -179,8 +179,8 @@ def test_a_quick_scan_listens_to_any_client_that_reports_progress():
         get_recently_updated_albums = get_recently_added_albums
 
     class _Db:
-        def get_database_info_for_server(self, _server):
-            return {"tracks": 500}
+        def count_server_tracks_up_to(self, _server, most):
+            return min(500, most)
 
     phases = []
     worker = duw.DatabaseUpdateWorker.__new__(duw.DatabaseUpdateWorker)

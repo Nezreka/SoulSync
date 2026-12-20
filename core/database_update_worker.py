@@ -1050,14 +1050,10 @@ class DatabaseUpdateWorker:
             # Check if database has enough content for incremental updates (server-specific)
             try:
                 # Get stats for the specific server we're updating
-                if hasattr(self.database, 'get_database_info_for_server'):
-                    # live counts, not the dashboard's minute-old copy
-                    live = getattr(self.database, '_database_info_for_server', None)
-                    stats = (live or self.database.get_database_info_for_server)(self.server_type)
-                else:
-                    stats = self.database.get_database_info()
-                track_count = stats.get('tracks', 0)
-                
+                # only whether there are a hundred: counting every one took
+                # minutes on a large library, with the background jobs paused
+                track_count = self.database.count_server_tracks_up_to(self.server_type, 100)
+
                 if track_count < 100:  # Minimum threshold for meaningful incremental updates
                     logger.warning(f"Database has only {track_count} tracks - insufficient for incremental updates")
                     logger.info("Switching to full refresh mode (incremental updates require established database)")
@@ -1065,7 +1061,7 @@ class DatabaseUpdateWorker:
                     self.full_refresh = True
                     return self._get_all_artists()
                     
-                logger.info(f"Database has {track_count} tracks - proceeding with incremental update")
+                logger.info("Database has an established library - proceeding with incremental update")
                 
             except Exception as e:
                 logger.warning(f"Could not check database state: {e} - defaulting to full refresh")
