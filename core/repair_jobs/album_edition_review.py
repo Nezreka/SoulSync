@@ -1,5 +1,7 @@
 """Findings-only bulk edition review over native owned file subjects."""
 
+from functools import partial
+
 from core.repair_jobs import register_job
 from core.repair_jobs.base import JobContext, JobResult, RepairJob, artist_scoped_subjects
 from utils.logging_config import get_logger
@@ -51,18 +53,20 @@ class AlbumEditionReviewJob(RepairJob):
         return len({row['album_id'] for row in self._subjects(context)})
 
     def scan(self, context: JobContext) -> JobResult:
-        from core.library2.edition_review import propose_album_edition
+        from core.library2.edition_review import fetch_alternative_releases, propose_album_edition
+        from core.metadata.canonical_resolver import ArtistAlbumLists
         result = JobResult()
         settings = dict(self.default_settings)
         if context.config_manager:
             raw = context.config_manager.get(f'repair.jobs.{self.job_id}.settings', {})
             if isinstance(raw, dict):
                 settings.update(raw)
+        alternates = partial(fetch_alternative_releases, list_artist_albums=ArtistAlbumLists())
         changes = getattr(context, 'album_changes', None)
         if changes is None:
             subjects = self._subjects(context)
             total = len({row['album_id'] for row in subjects})
-            self._review(context, result, settings, subjects, total, propose_album_edition)
+            self._review(context, result, settings, subjects, total, propose_album_edition, alternates)
             return result
         # the whole library, a few albums at a time: every file's subject at
         # once is 14 GB on a 1.2M-file library
@@ -72,7 +76,7 @@ class AlbumEditionReviewJob(RepairJob):
                 context.db, context.config_manager, chunk_files=500,
                 read=active_file_subjects, changes=changes):
             done = self._review(context, result, settings, subjects, total,
-                                propose_album_edition, sweep=True)
+                                propose_album_edition, alternates, sweep=True)
             changes.checked(done)
             if context.check_stop():
                 break
@@ -81,7 +85,7 @@ class AlbumEditionReviewJob(RepairJob):
                 break
         return result
 
-    def _review(self, context, result, settings, subjects, total, propose_album_edition, sweep=False):
+    def _review(self, context, result, settings, subjects, total, propose_album_edition, alternates, sweep=False):
         """propose an edition for each album of ``subjects``; the ids it got through"""
         from core.library2.edition_review import describe_edition_proposal
         by_album = {}
@@ -100,7 +104,8 @@ class AlbumEditionReviewJob(RepairJob):
                 proposal = propose_album_edition(
                     context.db, context.config_manager, album_id,
                     mode=settings.get('source_selection', 'active_preferred'),
-                    min_score=settings.get('min_score', 0.5), file_subjects=files)
+                    min_score=settings.get('min_score', 0.5), file_subjects=files,
+                    fetch_alternates=alternates)
                 if proposal and sweep and self._already_used(proposal):
                     proposal = None
                 if proposal and context.create_finding:
