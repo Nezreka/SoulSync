@@ -1083,6 +1083,10 @@ class RepairWorker:
         self._force_run_queue: List[str] = []
         # job id -> runs in a row that failed on a locked database
         self._lock_retries: Dict[str, int] = {}
+        # passes cut by the end of their turn: {job_id: (monotonic time to go
+        # on from, the pass's AlbumChanges or None)}
+        self._unfinished: Dict[str, Tuple[float, Any]] = {}
+        self._unfinished_loaded = False
         # {job id: {release pair: finding ids}} while a job runs
         self._release_pairs: Optional[Dict[str, Dict[str, list]]] = None
         self._force_run_lock = threading.Lock()
@@ -1920,6 +1924,8 @@ class RepairWorker:
                 # a small batch every few minutes (core/library2/tag_fill)
                 self._maybe_fill_tags()
                 self._maybe_queue_findings_followups()
+                if self._maybe_continue_pass():
+                    continue
                 if self._sleep_or_stop(5):
                     break
 
@@ -2096,7 +2102,16 @@ class RepairWorker:
         # every full_pass_days (30): hours less per run on a big library
         try:
             from core.library2.album_changes import changes_for_run
-            context.album_changes = changes_for_run(self.db, self._config_manager, job_id, run_scope)
+            kept = None
+            if not any(k != 'library' for k in (run_scope or {})):
+                kept = self._unfinished.pop(job_id, (0.0, None))[1]
+            if kept is not None and time.monotonic() - kept.created < self.KEEP_PASS_SECONDS:
+                context.album_changes = kept.left()
+            else:
+                context.album_changes = changes_for_run(
+                    self.db, self._config_manager, job_id, run_scope)
+            if context.album_changes is not None and getattr(job, 'runs_in_slices', False):
+                context.slice_ends = time.monotonic() + self.SLICE_SECONDS
         except Exception as exc:  # noqa: BLE001 - a whole pass, as before
             logger.warning("change check for %s skipped: %s", job_id, exc)
             context.album_changes = None
@@ -2166,6 +2181,10 @@ class RepairWorker:
         if run_status == 'completed' and getattr(result, 'stopped_early', ''):
             run_status = 'stopped'
             run_error = str(result.stopped_early)[:500]
+            if context.slice_ends is not None:
+                # a service that stopped answering is asked again later
+                wait = 0.0 if getattr(result, 'unfinished', False) else self.RETRY_PASS_SECONDS
+                self._unfinished[job_id] = (time.monotonic() + wait, context.album_changes)
 
         # Optional Library-v2 interoperability pass. The callee repeats the
         # strict feature gate; failures are counted because the underlying
@@ -2236,6 +2255,48 @@ class RepairWorker:
         self._current_job_id = None
         self._current_job_name = None
         self._current_progress = {'scanned': 0, 'total': 0, 'percent': 0}
+
+    # a long pass works this long, then lets whatever is queued run first
+    SLICE_SECONDS = 45 * 60
+    RETRY_PASS_SECONDS = 30 * 60
+    # the library's signatures a pass goes on with, before they are read again
+    KEEP_PASS_SECONDS = 24 * 3600
+
+    def _load_unfinished_passes(self) -> None:
+        """the passes a restart cut short, from what they recorded"""
+        conn = self.db._get_connection()
+        try:
+            rows = conn.execute("SELECT job_id FROM lib2_job_passes WHERE pass_started_at IS NOT NULL"
+                                " AND (last_full_at IS NULL OR pass_started_at > last_full_at)").fetchall()
+        except sqlite3.OperationalError:
+            rows = []   # no pass was ever recorded
+        finally:
+            conn.close()
+        for (job_id,) in (tuple(r) for r in rows):
+            if getattr(self._jobs.get(job_id), 'runs_in_slices', False):
+                self._unfinished.setdefault(job_id, (time.monotonic() + 300, None))
+
+    def _maybe_continue_pass(self) -> bool:
+        """Give the next unfinished long pass another turn. Runs on the worker
+        thread when nothing is queued; the passes take turns. Never raises."""
+        try:
+            if not self.enabled or self._held or self.db is None:
+                return False
+            if not self._unfinished_loaded:
+                self._unfinished_loaded = True
+                self._load_unfinished_passes()
+            now = time.monotonic()
+            for job_id, (when, _changes) in list(self._unfinished.items()):
+                if when > now:
+                    continue
+                if not self.get_job_config(job_id).get('enabled', False):
+                    self._unfinished.pop(job_id, None)
+                    continue
+                self._run_job(job_id, forced=True, background=True)
+                return True
+        except Exception as exc:  # noqa: BLE001 - the next tick tries again
+            logger.warning("Going on with a long pass failed: %s", exc, exc_info=True)
+        return False
 
     def _maybe_fill_tags(self, *, force: bool = False) -> Optional[dict]:
         """One pass of the blank-tag fill queue, when it is due.
