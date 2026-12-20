@@ -68,7 +68,9 @@ _UPGRADE_FRESH = 30.0
 # of the time between recounts. on a library whose count takes minutes, a
 # 30s window meant an open tab recounted it back to back while downloads ran
 _UPGRADE_COST_FACTOR = 10.0
-_UPGRADE_FRESH_MAX = 1800.0
+# two hours at most: with half an hour a count of 5-7 minutes ran nearly a
+# fifth of the time
+_UPGRADE_FRESH_MAX = 7200.0
 
 
 def _upgrade_ttl(hit: Dict[str, Any]) -> float:
@@ -109,7 +111,7 @@ def refresh_upgradable_counts() -> None:
     click (core/library2/library_watch calls it once new files settle).
 
     A count recounted less than its own window ago (``_upgrade_ttl``: ten
-    times what it cost, 30 s to 30 min) waits for the window. While downloads
+    times what it cost, 30 s to 2 h) waits for the window. While downloads
     run, files settle every minute or two, and on a library whose recount
     takes minutes each settle started one: the refresh thread never rested."""
     now = time.monotonic()
