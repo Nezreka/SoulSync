@@ -181,9 +181,11 @@ class JellyfinFavorites:
         self._http = session or requests
 
     def _headers(self) -> Dict[str, str]:
-        h = {"X-Emby-Token": self._key, "Accept": "application/json"}
-        if self._auth:
-            h["Authorization"] = self._auth
+        # both auth headers from the one helper (#1250): jellyfin 12 turns
+        # x-emby-token alone down
+        from core.jellyfin_client import jellyfin_auth_headers
+        h = jellyfin_auth_headers(self._key)
+        h["Accept"] = "application/json"
         return h
 
     def _call(self, method: str, path: str, params: Optional[dict] = None) -> Any:
@@ -317,9 +319,11 @@ def jellyfin_user_name(user_id: str) -> str:
     if not (cfg.get("base_url") and cfg.get("api_key") and user_id):
         return ""
     try:
+        from core.jellyfin_client import jellyfin_auth_headers
+        headers = jellyfin_auth_headers(cfg["api_key"])
+        headers["Accept"] = "application/json"
         r = requests.get(f"{cfg['base_url'].rstrip('/')}/Users/{user_id}",
-                         headers={"X-Emby-Token": cfg["api_key"], "Accept": "application/json",
-                                  "Authorization": _jellyfin_auth(cfg["api_key"])}, timeout=TIMEOUT)
+                         headers=headers, timeout=TIMEOUT)
         if r.ok:
             return str((r.json() or {}).get("Name") or "")
     except Exception:  # noqa: BLE001
