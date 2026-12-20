@@ -126,12 +126,15 @@ def test_the_command():
                     "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-c:v", "copy",
                     "-c:a", "aac", "-b:a", "192k", "-ac", "2",
                     "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
+    from core.player import hwaccel
+    threads = str(hwaccel.cpu_threads())
     seek = T.command("ffmpeg", "/m/a.mkv", T.plan("hevc", "aac", quality="720p"), 754.5, cpu)
     assert seek == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", "754.500",
                     "-i", "/m/a.mkv", "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
                     "-vf", "scale=-2:'min(720,ih)',format=yuv420p", "-c:v", "libx264",
+                    "-threads", threads,
                     "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-maxrate", "4M", "-bufsize", "8000k",
-                    "-g", "48", "-keyint_min", "48", "-sc_threshold", "0", "-c:a", "copy",
+                    "-g", "240", "-force_key_frames", "expr:gte(t,n_forced*2)", "-sc_threshold", "0", "-c:a", "copy",
                     "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
     hdr = T.plan("hevc", "aac", hdr="HDR10")
     mapped = T.command("ffmpeg", "x", hdr, 0, cpu, can_tonemap=True)
@@ -932,3 +935,67 @@ def test_the_cpu_decoded_retry_keeps_the_4k_pace(monkeypatch):
     assert next(run) == b"sw"
     assert argvs[1] == ["sw", "-progress", path] and run.meter is not None
     run.close()
+
+
+def test_copied_hevc_gets_hvc1_tag():
+    p = T.plan("hevc", "aac", copyable=({"h264", "hevc"}, {"aac"}))
+    assert p.copy_video and p.copy_audio
+    cmd = T.command("ffmpeg", "/m/uhd.mkv", p, 0, ("libx264", "CPU", [], ""))
+    assert "-c:v" in cmd and cmd[cmd.index("-c:v") + 1] == "copy"
+    assert "-tag:v" in cmd and cmd[cmd.index("-tag:v") + 1] == "hvc1"
+    # H.264 copy does NOT get hvc1
+    p264 = T.plan("h264", "aac")
+    assert "-tag:v" not in T.command("ffmpeg", "/m/hd.mkv", p264, 0, ("libx264", "CPU", [], ""))
+
+
+def test_multichannel_audio_preserved_for_tv_and_stereo_for_browser():
+    # TV-class (max_audio_channels=6 or 3-tuple copyable) keeps 5.1 at 384k
+    tv = T.plan("h264", "dts", audio_channels=6, copyable=({"h264"}, {"aac"}, 6))
+    assert not tv.copy_audio and tv.out_channels == 6
+    assert tv.public()["channels"] == 6
+    tv_cmd = T.command("ffmpeg", "/m/a.mkv", tv, 0, ("libx264", "CPU", [], ""))
+    assert tv_cmd[tv_cmd.index("-ac") + 1] == "6"
+    assert tv_cmd[tv_cmd.index("-b:a") + 1] == T.AUDIO_SURROUND_KBPS
+    # 7.1 caps at 5.1 (6 channels)
+    tv71 = T.plan("h264", "truehd", audio_channels=8, max_audio_channels=6)
+    assert tv71.out_channels == 6
+    # Browser stays stereo at 192k
+    br = T.plan("h264", "dts", audio_channels=6)
+    assert br.out_channels == 2 and "channels" not in br.public()
+    br_cmd = T.command("ffmpeg", "/m/a.mkv", br, 0, ("libx264", "CPU", [], ""))
+    assert br_cmd[br_cmd.index("-ac") + 1] == "2"
+    assert br_cmd[br_cmd.index("-b:a") + 1] == T.AUDIO_KBPS
+    # Copied audio is untouched
+    cp = T.plan("h264", "ac3", audio_channels=6, copyable=({"h264"}, {"ac3"}, 6))
+    assert cp.copy_audio and "-ac" not in T.command("ffmpeg", "/m/a.mkv", cp, 0, ("libx264", "CPU", [], ""))
+
+
+def test_seek_point_caches_keyframe_window_across_scrubbing(monkeypatch):
+    T.clear_keyframe_cache()
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return type("R", (), {"stdout": "50.0\n55.0\n60.0\n65.0\n70.0\n80.0\n90.0\n120.0\n"})()
+
+    monkeypatch.setattr(T.subprocess, "run", fake_run)
+    # First seek probes once
+    s1, k1 = T.seek_point("ffprobe", "/m/movie.mkv", 62.0)
+    assert s1 == 60.0 and len(calls) == 1
+    # Scrubbing to a DIFFERENT timestamp inside the cached 4-minute window spawns NO subprocess
+    s2, k2 = T.seek_point("ffprobe", "/m/movie.mkv", 83.0)
+    assert s2 == 80.0 and len(calls) == 1
+    # Resume at original point also hits cache
+    s3, _ = T.seek_point("ffprobe", "/m/movie.mkv", 62.0)
+    assert s3 == 60.0 and len(calls) == 1
+
+
+def test_cpu_thread_budget_scales_with_slots(monkeypatch):
+    from core.player import hwaccel
+    monkeypatch.setattr(hwaccel.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(hwaccel, "settings", lambda: {"slots": 1, "gpu": "off", "device": "auto", "four_k": "ask", "speed": "balanced"})
+    cmd1 = T.command("ffmpeg", "/m/a.mkv", T.plan("hevc", "aac"), 0, hwaccel.CPU)
+    assert cmd1[cmd1.index("-threads") + 1] == "12"
+    monkeypatch.setattr(hwaccel, "settings", lambda: {"slots": 3, "gpu": "off", "device": "auto", "four_k": "ask", "speed": "balanced"})
+    cmd3 = T.command("ffmpeg", "/m/a.mkv", T.plan("hevc", "aac"), 0, hwaccel.CPU)
+    assert cmd3[cmd3.index("-threads") + 1] == "4"

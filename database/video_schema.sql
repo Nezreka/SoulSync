@@ -423,6 +423,10 @@ CREATE TABLE IF NOT EXISTS media_files (
     atmos          INTEGER,          -- Dolby Atmos audio present
     audio_languages    TEXT,         -- 'ja,en' audio track languages (NULL = not probed, '' = none tagged)
     subtitle_languages TEXT,         -- embedded subtitle tracks, same shape
+    bit_depth          INTEGER,      -- probed video bit depth (8 | 10 | 12)
+    pix_fmt            TEXT,         -- probed pixel format ('yuv420p', 'yuv420p10le', ...)
+    interlaced         INTEGER,      -- 1 when stored as interlaced fields, 0 when progressive
+    video_bitrate_kbps INTEGER,      -- probed video stream bitrate in kbps
     added_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK ((movie_id IS NOT NULL) + (episode_id IS NOT NULL) + (video_id IS NOT NULL) = 1)
 );

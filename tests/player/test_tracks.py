@@ -183,3 +183,64 @@ def test_bit_depth_reads_semiplanar_and_endianless_pixel_formats():
         if fmt is not None:
             st["pix_fmt"] = fmt
         assert K._bit_depth(st) == want, fmt
+
+
+def test_probe_cache_uses_lru_eviction_and_splits_relay_timeout(monkeypatch):
+    from collections import OrderedDict
+    timeouts = []
+    monkeypatch.setattr(K, "_probe_cache", OrderedDict())
+    monkeypatch.setattr(K, "_PROBE_CACHE_MAX", 10)
+
+    def fake_run(cmd, **kw):
+        timeouts.append((cmd[-1], kw["timeout"]))
+        return type("R", (), {"stdout": '{"streams": [{"codec_type": "video", "codec_name": "h264"}]}'})()
+
+    monkeypatch.setattr(K.subprocess, "run", fake_run)
+    K.probe("ffprobe", "/local/hot.mkv", ("k", 0))
+    for i in range(1, 10):
+        K.probe("ffprobe", f"/local/f{i}.mkv", ("k", i))
+    # Touch key 0 so it becomes hottest (most recently used)
+    assert K.cached(("k", 0)) is not None
+    # Insert 11th item -> evicts oldest (key 1), keeps hot key 0!
+    K.probe("ffprobe", "http://plex:32400/stream/10", ("k", 10))
+    assert K.cached(("k", 0)) is not None
+    assert K.cached(("k", 1)) is None
+    assert timeouts[0] == ("/local/hot.mkv", K.PROBE_LOCAL_TIMEOUT)
+    assert timeouts[-1] == ("http://plex:32400/stream/10", K.PROBE_RELAY_TIMEOUT)
+
+
+def test_media_files_video_facts_migration_and_db_first_read(tmp_path, monkeypatch):
+    import sqlite3
+    import api.player_stream as PS
+    from core.player.playable import Source
+    from database.video_database import VideoDatabase
+
+    # Build DB at schema BEFORE the 4 new columns, then run VideoDatabase migration
+    db_path = tmp_path / "video.db"
+    vdb = VideoDatabase(str(db_path))
+    with vdb._get_connection() as conn:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(media_files)")}
+    assert {"bit_depth", "pix_fmt", "interlaced", "video_bitrate_kbps"} <= cols
+    # Simulate an older DB lacking the columns by verifying _COLUMN_MIGRATIONS runs idempotently
+    old_path = tmp_path / "old_video.db"
+    c = sqlite3.connect(str(old_path))
+    c.execute(
+        "CREATE TABLE media_files (id INTEGER PRIMARY KEY, movie_id INTEGER, episode_id INTEGER, "
+        "video_id INTEGER, relative_path TEXT NOT NULL, size_bytes INTEGER)"
+    )
+    c.execute("INSERT INTO media_files (id, movie_id, relative_path, size_bytes) VALUES (1, 1, 'a.mkv', 1000)")
+    c.commit()
+    c.close()
+    migrated = VideoDatabase(str(old_path))
+    with migrated._get_connection() as conn:
+        row = conn.execute("SELECT bit_depth, pix_fmt, interlaced, video_bitrate_kbps FROM media_files WHERE id=1").fetchone()
+    assert tuple(row) == (None, None, None, None)
+
+    # DB-first read in _video_facts skips ffprobe completely when persisted facts are present
+    monkeypatch.setattr("api.player_tracks.source_probe", lambda s: (_ for _ in ()).throw(AssertionError("should not probe")))
+    src = Source("file", "video/x-matroska", path="/m/a.mkv", duration=120.0,
+                 private={"video_codec": "mpeg2video", "bit_depth": 8, "pix_fmt": "yuv420p",
+                          "interlaced": True, "video_bitrate_kbps": 12000})
+    facts = PS._video_facts(src)
+    assert facts == {"codec": "mpeg2video", "bit_depth": 8, "pix_fmt": "yuv420p",
+                     "interlaced": True, "bitrate_kbps": 12000}

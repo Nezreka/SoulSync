@@ -81,3 +81,38 @@ def test_after_stalling_the_cap_steps_it_down():
     assert (c.converts, c.quality) == (True, "720p")
     assert Caps.from_args({"cap": "480p"}).cap == 480
     assert Caps.from_args({"cap": "junk"}).cap is None
+
+
+def test_plays_as_is_checks_audio_codec_and_acodecs():
+    ac3_1080 = {"file_id": 1, "height": 1080, "video_codec": "h264", "audio_codec": "ac3",
+                "size_bytes": 4 * 1024 ** 3, "runtime_seconds": 7200}
+    aac_720 = {"file_id": 2, "height": 720, "video_codec": "h264", "audio_codec": "aac",
+               "size_bytes": 2 * 1024 ** 3, "runtime_seconds": 7200}
+    # default browser (no ac3): picks 720p h264+aac as plays-as-is over 1080p h264+ac3
+    c = choose([ac3_1080, aac_720], Caps(max_height=1080))
+    assert c.version["file_id"] == 2 and not c.converts
+    # Safari/TV declaring ac3: 1080p h264+ac3 plays as-is and wins
+    c_ac3 = choose([ac3_1080, aac_720], Caps.from_args({"max_h": "1080", "acodecs": "aac,ac3"}))
+    assert c_ac3.version["file_id"] == 1 and not c_ac3.converts
+
+
+def test_step2_cost_scoring_respects_quality_floor_and_prefers_audio_only():
+    # Quality floor: 2160p + 480p for a 720p target MUST pick 2160p (downscale), never 480p
+    uhd = {"file_id": 10, "height": 2160, "video_codec": "hevc", "audio_codec": "aac",
+           "size_bytes": 20 * 1024 ** 3, "runtime_seconds": 7200}
+    sd = {"file_id": 11, "height": 480, "video_codec": "hevc", "audio_codec": "aac",
+          "size_bytes": 1 * 1024 ** 3, "runtime_seconds": 7200}
+    c = choose([uhd, sd], Caps(max_height=720))
+    assert c.version["file_id"] == 10 and c.quality == "720p" and c.converts
+    # Two copies above 720p target: picks the shorter/cheaper-decode 1080p over 2160p
+    hd = {"file_id": 12, "height": 1080, "video_codec": "hevc", "audio_codec": "aac",
+          "size_bytes": 6 * 1024 ** 3, "runtime_seconds": 7200}
+    c2 = choose([uhd, hd, sd], Caps(max_height=720))
+    assert c2.version["file_id"] == 12 and c2.quality == "720p"
+    # Audio-only beats full video codec swap at the same height
+    h264_ac3 = {"file_id": 20, "height": 1080, "video_codec": "h264", "audio_codec": "ac3",
+                "size_bytes": 4 * 1024 ** 3, "runtime_seconds": 7200}
+    hevc_aac = {"file_id": 21, "height": 1080, "video_codec": "hevc", "audio_codec": "aac",
+                "size_bytes": 4 * 1024 ** 3, "runtime_seconds": 7200}
+    c3 = choose([hevc_aac, h264_ac3], Caps(max_height=1080))
+    assert c3.version["file_id"] == 20 and c3.quality == "original" and not c3.big_conversion

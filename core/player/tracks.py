@@ -17,6 +17,7 @@ big file or a sleeping drive. later asks are instant.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import hashlib
 import json
 import os
@@ -37,8 +38,28 @@ BROWSER_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
 # ffprobe's field_order for a picture stored as two fields
 INTERLACED_ORDERS = {"tt", "bb", "tb", "bt"}
 
-_probe_cache: Dict[Any, Dict[str, Any]] = {}
+_PROBE_CACHE_MAX = 2000
+PROBE_LOCAL_TIMEOUT = 60
+PROBE_RELAY_TIMEOUT = 20
+_probe_cache: OrderedDict[Any, Dict[str, Any]] = OrderedDict()
 _probe_lock = threading.Lock()
+
+
+def _lru_put(cache: Any, key: Any, value: Any, max_size: int) -> None:
+    """insert into a bounded OrderedDict (or dict), evicting the oldest ~10% at the cap"""
+    if key in cache:
+        if hasattr(cache, "move_to_end"):
+            cache.move_to_end(key)
+        else:
+            cache.pop(key, None)
+    cache[key] = value
+    if len(cache) > max_size:
+        drop = max(1, max_size // 10)
+        for _ in range(min(drop, len(cache) - 1)):
+            if hasattr(cache, "popitem") and isinstance(cache, OrderedDict):
+                cache.popitem(last=False)
+            else:
+                cache.pop(next(iter(cache)), None)
 
 
 def file_key(path: Optional[str], fallback: Any) -> Any:
@@ -208,6 +229,8 @@ def probe(ffprobe: str, source: str, key: Any) -> Dict[str, List[Dict[str, Any]]
     """the source's own tracks, kept per ``key``. can't read it: none."""
     with _probe_lock:
         hit = _probe_cache.get(key)
+        if hit is not None and hasattr(_probe_cache, "move_to_end"):
+            _probe_cache.move_to_end(key)
     if hit is not None:
         return hit
     cmd = [ffprobe, "-v", "error", "-show_entries",
@@ -216,8 +239,9 @@ def probe(ffprobe: str, source: str, key: Any) -> Dict[str, List[Dict[str, Any]]
            ":stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,attached_pic"
            ":format=format_name,bit_rate,duration"
            ":chapter=start_time,end_time:chapter_tags=title", "-of", "json", source]
+    timeout = PROBE_RELAY_TIMEOUT if "://" in str(source) else PROBE_LOCAL_TIMEOUT
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=60).stdout  # noqa: S603 - our own argv
+        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout).stdout  # noqa: S603 - our own argv
         data = json.loads(out or "{}")
         tracks = parse_probe(data)
         tracks["chapters"] = parse_chapters(data)
@@ -226,16 +250,17 @@ def probe(ffprobe: str, source: str, key: Any) -> Dict[str, List[Dict[str, Any]]
                        exc_info=True)
         return {"audio": [], "subtitles": []}
     with _probe_lock:
-        if len(_probe_cache) > 2000:
-            _probe_cache.clear()
-        _probe_cache[key] = tracks
+        _lru_put(_probe_cache, key, tracks, _PROBE_CACHE_MAX)
     return tracks
 
 
 def cached(key: Any) -> Optional[Dict[str, Any]]:
     """a probe already made for ``key``, never a new one"""
     with _probe_lock:
-        return _probe_cache.get(key)
+        hit = _probe_cache.get(key)
+        if hit is not None and hasattr(_probe_cache, "move_to_end"):
+            _probe_cache.move_to_end(key)
+        return hit
 
 
 def cached_like(file_name: str, size: Any) -> Optional[Dict[str, Any]]:

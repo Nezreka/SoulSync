@@ -134,8 +134,10 @@ export interface Playable {
   url: string;
   /** set when the url is the converted stream: it starts at ?t= and can't seek by range */
   transcode?: TranscodeInfo | null;
-  /** a 'maybe' file: the converted stream to switch to if the browser can't play it */
+  /** a 'maybe' file or remux-primary stream: the converted stream to switch to on error */
   fallback_url?: string;
+  /** the transcode plan that fallback_url serves (marks a remux-primary answer too) */
+  fallback_transcode?: TranscodeInfo | null;
   /** why a file that needs converting can't be (no ffmpeg) */
   transcode_unavailable?: string;
   /** a song converted for this browser: the url is its converted copy (a real file, it seeks) */
@@ -1387,14 +1389,16 @@ export class PlayerEngine {
     el.addEventListener('ended', () => mine() && this.onEnded());
     el.addEventListener('error', () => {
       if (!mine() || !this.state.item) return;
-      // a 'maybe' file this browser couldn't play after all: the converted stream, same spot
+      // a 'maybe' file or remux-primary stream this browser couldn't play after all:
+      // swap to the full-convert fallback at the same spot
       const p = this.playable;
-      if (p?.fallback_url && !p.transcode) {
+      if (p?.fallback_url && (!p.transcode || p.fallback_transcode)) {
         this.playable = {
           ...p,
           url: p.fallback_url,
           fallback_url: undefined,
-          transcode: {
+          fallback_transcode: undefined,
+          transcode: p.fallback_transcode ?? {
             video: 'h264',
             audio: 'aac',
             reasons: ["this browser couldn't play it as it is"],

@@ -313,6 +313,11 @@ _COLUMN_MIGRATIONS = [
     # _set_media_file carries a probed value over for the same file.
     ("media_files", "audio_languages", "TEXT"),
     ("media_files", "subtitle_languages", "TEXT"),
+    # transcoder facts persisted from ffprobe (§8) so restarts don't re-probe
+    ("media_files", "bit_depth", "INTEGER"),
+    ("media_files", "pix_fmt", "TEXT"),
+    ("media_files", "interlaced", "INTEGER"),
+    ("media_files", "video_bitrate_kbps", "INTEGER"),
     # v61: anime movies get the anilist backfill too (shows had it already)
     ("movies", "anilist_status", "TEXT"),
     ("movies", "anilist_attempted", "TEXT"),

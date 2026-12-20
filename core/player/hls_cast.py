@@ -29,16 +29,20 @@ Implementation:
 from __future__ import annotations
 
 import atexit
+from collections import OrderedDict
+import hashlib
 import math
 import os
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -53,9 +57,23 @@ WAIT_SEGMENT_TIMEOUT_SEC = 25.0
 MAX_SESSIONS = 3
 # a timed 4K session's -progress file, in its folder
 PROGRESS_FILE = "progress.txt"
-# segments one ffmpeg makes before the next session takes over (10 minutes):
-# keeps the cut list short and a runaway session bounded
-WINDOW_SEGMENTS = 100
+# segments one ffmpeg makes before the next session takes over (3 minutes):
+# hard bound under all circumstances (§3a cut from 100 -> 30)
+WINDOW_SEGMENTS = 30
+# Plex-class producer throttle: SIGSTOP ffmpeg once it is 60s (10 segments)
+# ahead of the viewer, SIGCONT once the gap closes to half that (POSIX only)
+AHEAD_SEGMENTS = 10
+RESUME_AHEAD_SEGMENTS = 5
+# bumped whenever hls_command() output-affecting construction changes (§3c)
+PLAN_VERSION = 1
+
+
+def _throttle_enabled() -> bool:
+    try:
+        from core.player import hwaccel
+        return bool(hwaccel.settings().get("hls_throttle", True))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def segment_count(duration_sec: float, seg_sec: int = SEGMENT_SECONDS) -> int:
@@ -91,6 +109,119 @@ def render_vod_playlist(
     return "\n".join(lines) + "\n"
 
 
+def _m3u8_quote(value: Any) -> str:
+    return str(value or "").replace("\\", "\\\\").replace('"', "'").replace("\r", " ").replace("\n", " ")
+
+
+def render_master_playlist(
+    duration_sec: float,
+    query_string: str = "",
+    subtitles: Optional[List[Dict[str, Any]]] = None,
+    *,
+    bandwidth: int = 8_000_000,
+    resolution: Optional[str] = None,
+) -> str:
+    """Build an HLS master playlist referencing the video media playlist plus
+    toggleable segmented WebVTT subtitle renditions (G1)."""
+    if segment_count(duration_sec) <= 0:
+        return ""
+    suffix = f"?{query_string}" if query_string else ""
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3"]
+    text_subs = [s for s in (subtitles or []) if s.get("kind") == "text" and s.get("id")]
+    if text_subs:
+        for idx, sub in enumerate(text_subs):
+            sid = str(sub["id"])
+            lang = _m3u8_quote(sub.get("language") or "und")
+            name = _m3u8_quote(sub.get("label") or sub.get("title") or sub.get("language") or f"Subtitle {idx + 1}")
+            default = "YES" if sub.get("default") else "NO"
+            forced = "YES" if sub.get("forced") else "NO"
+            lines.append(
+                f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="{name}",'
+                f'LANGUAGE="{lang}",DEFAULT={default},AUTOSELECT=YES,FORCED={forced},'
+                f'URI="sub/{sid}/index.m3u8{suffix}"'
+            )
+    attrs = [f"BANDWIDTH={max(500_000, int(bandwidth))}"]
+    if resolution:
+        attrs.append(f"RESOLUTION={resolution}")
+    if text_subs:
+        attrs.append('SUBTITLES="subs"')
+    lines.append("#EXT-X-STREAM-INF:" + ",".join(attrs))
+    lines.append(f"media.m3u8{suffix}")
+    return "\n".join(lines) + "\n"
+
+
+def render_subtitle_playlist(
+    duration_sec: float,
+    query_string: str = "",
+    seg_sec: int = SEGMENT_SECONDS,
+) -> str:
+    """Build a VOD HLS media playlist of segmented WebVTT files aligned to
+    the video segment boundaries (G1)."""
+    count = segment_count(duration_sec, seg_sec)
+    if count <= 0:
+        return ""
+    suffix = f"?{query_string}" if query_string else ""
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        f"#EXT-X-TARGETDURATION:{seg_sec}",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+    ]
+    remaining = float(duration_sec)
+    for idx in range(count):
+        seg_dur = min(float(seg_sec), max(0.25, remaining))
+        remaining = max(0.0, remaining - seg_dur)
+        lines.append(f"#EXTINF:{seg_dur:.3f},")
+        lines.append(f"seg/{idx}.vtt{suffix}")
+    lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
+_VTT_TS = re.compile(
+    r"^\s*(?:(\d{1,3}):)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(?:(\d{1,3}):)?(\d{2}):(\d{2})[.,](\d{3})(.*)$"
+)
+
+
+def _vtt_sec(h: Optional[str], m: str, s: str, ms: str) -> float:
+    return int(h or 0) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
+
+
+def slice_vtt_segment(
+    vtt_text: str,
+    seg_idx: int,
+    seg_sec: int = SEGMENT_SECONDS,
+    mpegts_offset: int = 0,
+) -> str:
+    """Slice cues overlapping [seg_idx * seg_sec, (seg_idx + 1) * seg_sec)
+    from a full WebVTT file and prepend the HLS X-TIMESTAMP-MAP header."""
+    win_start = float(seg_idx * seg_sec)
+    win_end = float((seg_idx + 1) * seg_sec)
+    header = f"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:{int(mpegts_offset)},LOCAL:00:00:00.000\n\n"
+    blocks = re.split(r"\r?\n\r?\n+", (vtt_text or "").replace("\ufeff", "").strip())
+    kept: List[str] = []
+    for block in blocks:
+        lines = block.splitlines()
+        if not lines:
+            continue
+        ts_idx = None
+        m = None
+        for i, ln in enumerate(lines[:2]):
+            mm = _VTT_TS.match(ln)
+            if mm:
+                ts_idx, m = i, mm
+                break
+        if m is None or ts_idx is None:
+            continue
+        c_start = _vtt_sec(m.group(1), m.group(2), m.group(3), m.group(4))
+        c_end = _vtt_sec(m.group(5), m.group(6), m.group(7), m.group(8))
+        if c_end > win_start and c_start < win_end:
+            kept.append("\n".join(lines[ts_idx:]))
+    if not kept:
+        return header
+    return header + "\n\n".join(kept) + "\n"
+
+
 def window_times(start_seg: int, end_seg: int, first: float, t0: float = 0.0,
                  seg_sec: int = SEGMENT_SECONDS) -> str:
     """where a session cuts: every segment boundary after its first, through
@@ -102,11 +233,33 @@ def window_times(start_seg: int, end_seg: int, first: float, t0: float = 0.0,
     return ",".join(f"{t0 + k * seg_sec - first:.3f}" for k in range(start_seg + 1, end_seg + 2))
 
 
+_KF_CACHE_MAX = 256
+_kf_cache: OrderedDict[Any, List[Tuple[float, float, List[float]]]] = OrderedDict()
+_kf_lock = threading.Lock()
+
+
+def clear_keyframe_cache() -> None:
+    with _kf_lock:
+        _kf_cache.clear()
+
+
 def keyframes_between(ffprobe: str, source: str, a: float, b: float) -> Optional[List[float]]:
-    """the video keyframes from a to b seconds (packets only, nothing decoded).
+    """the video keyframes from a to b seconds (packets only, nothing decoded),
+    cached in per-file windows so copy_start + copy_ok reuse one probe.
     None: couldn't tell"""
+    from core.player import tracks as K
+    fkey = K.file_key(source if "://" not in str(source) else None, ("hls-kf", str(source)))
+    with _kf_lock:
+        windows = _kf_cache.get(fkey)
+        if windows is not None:
+            _kf_cache.move_to_end(fkey)
+            for lo, hi, cached_keys in windows:
+                if lo <= a and hi >= b:
+                    return [k for k in cached_keys if a - 0.001 <= k <= b]
+    win_lo = max(0.0, a - 1.0)
+    win_hi = max(b, a + 180.0)
     cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags",
-           "-of", "csv=p=0", "-read_intervals", f"{max(0.0, a - 1):.3f}%{b:.3f}", source]
+           "-of", "csv=p=0", "-read_intervals", f"{win_lo:.3f}%{win_hi:.3f}", source]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30).stdout  # noqa: S603
     except Exception:  # noqa: BLE001 - no answer
@@ -119,7 +272,15 @@ def keyframes_between(ffprobe: str, source: str, a: float, b: float) -> Optional
                 keys.append(float(parts[0]))
             except ValueError:
                 continue
-    return sorted(k for k in keys if a - 0.001 <= k <= b)
+    keys.sort()
+    if keys:
+        with _kf_lock:
+            existing = list(_kf_cache.get(fkey) or [])
+            existing.append((win_lo, win_hi, keys))
+            if len(existing) > 32:
+                existing = existing[-32:]
+            K._lru_put(_kf_cache, fkey, existing, _KF_CACHE_MAX)
+    return [k for k in keys if a - 0.001 <= k <= b]
 
 
 def copy_start(ffprobe: str, source: str, start_seg: int, t0: float = 0.0,
@@ -176,7 +337,8 @@ def hls_command(
     end_seg = end_seg if end_seg is not None else start_seg + WINDOW_SEGMENTS
     start_sec = max(0.0, float(start_seg * seg_sec))
     tonemap = plan.tonemap and can_tonemap
-    pre, on_gpu, _dec = T.gpu_input(enc, plan, tonemap) if enc is not None else ([], False, None)
+    gpu_tm = bool(tonemap and not plan.copy_video and enc is not None and hwaccel.tonemap_support(ffmpeg, enc))
+    pre, on_gpu, _dec = T.gpu_input(enc, plan, tonemap, gpu_tonemap=gpu_tm) if enc is not None else ([], False, None)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if plan.pace and not plan.copy_video:
         # how much it has made, for the 4K pace (core/player/pace)
@@ -199,8 +361,12 @@ def hls_command(
     if plan.copy_video:
         cmd += ["-c:v", "copy", "-bsf:v", _ANNEXB.get(_codec(plan), "h264_mp4toannexb")]
     else:
-        cmd += T._video_args(enc or ("libx264", "CPU", [], ""), plan, tonemap, on_gpu,
-                             keyframes=["-force_key_frames", times, "-g", "48", "-sc_threshold", "0"])
+        eff_enc = enc or ("libx264", "CPU", [], "")
+        live_n = T._live_transcode_count() if hwaccel.enc_for(eff_enc).key == "cpu" else None
+        cpu_t = hwaccel.cpu_threads(live_n) if live_n else None
+        cmd += T._video_args(eff_enc, plan, tonemap, on_gpu,
+                             keyframes=["-force_key_frames", times, "-g", "48", "-sc_threshold", "0"],
+                             threads=cpu_t, gpu_tonemap=gpu_tm)
     if plan.copy_audio and not plan.delay_ms:
         cmd += ["-c:a", "copy"]
     else:
@@ -208,7 +374,7 @@ def hls_command(
             cmd += ["-af", f"adelay={plan.delay_ms}:all=1"]
         elif plan.delay_ms < 0:
             cmd += ["-af", f"atrim=start={-plan.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS"]
-        cmd += ["-c:a", "aac", "-b:a", T.AUDIO_KBPS, "-ac", "2"]
+        cmd += T.audio_args(plan)
     cmd += [
         "-output_ts_offset", f"{ss:.3f}",
         "-f", "segment",
@@ -247,6 +413,82 @@ class _HlsSession:
     # the tv home's hero preview: bounded to its clip, the first to give its
     # slot up, and gone soon after nobody asks for it
     preview: bool = False
+    # producer throttle bookkeeping (§3a) and active-serve protection (§3b)
+    highest_produced: int = -1
+    throttled: bool = False
+    serving: set = field(default_factory=set)
+    # shared segment store signature (§3c), None when store disabled/preview
+    cache_sig: Optional[str] = None
+
+    def produced_frontier(self) -> int:
+        """highest segment index complete on disk for this session"""
+        listed = self.listed()
+        hi = max(listed) if listed else self.highest_produced
+        # also notice seg_k when seg_{k+1} has already opened
+        try:
+            for p in Path(self.out_dir).glob("seg_*.ts"):
+                try:
+                    rel = int(p.stem[4:])
+                except ValueError:
+                    continue
+                idx = self.start_seg + rel
+                if idx > hi and (self.seg_path(idx + 1).exists() or self.proc.poll() is not None):
+                    hi = idx
+        except OSError:
+            pass
+        if hi > self.highest_produced:
+            self.highest_produced = hi
+        return self.highest_produced
+
+    def pause_producer(self) -> bool:
+        """SIGSTOP ffmpeg on POSIX when far ahead of the viewer"""
+        sigstop = getattr(signal, "SIGSTOP", None)
+        if sigstop is None or os.name == "nt" or self.throttled or self.proc.poll() is not None:
+            return False
+        try:
+            self.proc.send_signal(sigstop)
+            self.throttled = True
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def resume_producer(self) -> bool:
+        """SIGCONT ffmpeg on POSIX when the viewer catches up or seeks ahead"""
+        sigcont = getattr(signal, "SIGCONT", None)
+        if not self.throttled:
+            return False
+        if sigcont is None or os.name == "nt" or self.proc.poll() is not None:
+            self.throttled = False
+            return False
+        try:
+            self.proc.send_signal(sigcont)
+            self.throttled = False
+            return True
+        except Exception:  # noqa: BLE001
+            self.throttled = False
+            return False
+
+    def sync_throttle(self, requested_seg: Optional[int] = None) -> None:
+        """pause ffmpeg when produced - served >= AHEAD_SEGMENTS; resume
+        immediately when a serve request asks past the produced frontier or
+        when the gap closes to <= RESUME_AHEAD_SEGMENTS"""
+        if not _throttle_enabled() or getattr(signal, "SIGSTOP", None) is None or os.name == "nt":
+            if self.throttled:
+                self.resume_producer()
+            return
+        if self.proc.poll() is not None:
+            self.throttled = False
+            return
+        produced = self.produced_frontier()
+        if requested_seg is not None and requested_seg > produced:
+            self.resume_producer()
+            return
+        served = max(self.highest_written, requested_seg if requested_seg is not None else self.highest_written)
+        gap = produced - served
+        if not self.throttled and gap >= AHEAD_SEGMENTS:
+            self.pause_producer()
+        elif self.throttled and gap <= RESUME_AHEAD_SEGMENTS:
+            self.resume_producer()
 
     def seg_path(self, idx: int) -> Path:
         # files are numbered from 0 in each session
@@ -291,6 +533,8 @@ class _HlsSession:
 
     def too_slow(self) -> bool:
         """a timed 4K session that has run long enough and was slower than it plays"""
+        if self.throttled:
+            return False
         meter = self.meter
         if meter is None or meter.done:
             return False
@@ -314,6 +558,8 @@ class _HlsSession:
 
     def close(self) -> None:
         try:
+            if self.throttled:
+                self.resume_producer()
             if self.proc.poll() is None:
                 self.proc.kill()
                 try:
@@ -394,6 +640,8 @@ def _trim_locked() -> None:
         if floor <= sess.start_seg:
             continue
         for idx in range(max(sess.start_seg, sess.trimmed_to), floor):
+            if idx in sess.serving:
+                continue
             try:
                 sess.seg_path(idx).unlink()
             except OSError:
@@ -405,6 +653,9 @@ def reap_once(now: Optional[float] = None) -> None:
     with _lock:
         _prune_locked(time.monotonic() if now is None else now)
         _trim_locked()
+        active = list(_sessions.values())
+    for sess in active:
+        sess.sync_throttle()
 
 
 def _reap_loop() -> None:
@@ -607,7 +858,8 @@ def _reusable(sess: _HlsSession, seg_idx: int) -> bool:
         return False
     if sess.seg_path(seg_idx).exists():
         return True
-    if seg_idx > max(sess.start_seg, sess.highest_written) + 6:
+    frontier = max(sess.start_seg, sess.highest_written, sess.highest_produced)
+    if seg_idx > frontier + 6:
         return False
     return sess.proc.poll() is None
 
@@ -625,10 +877,187 @@ def _remember(bucket: set, key: str) -> None:
     bucket.add(key)
 
 
+# ── shared content-addressed segment store (§3c) ─────────────────────────
+
+_build_ids: Dict[str, str] = {}
+_build_id_lock = threading.Lock()
+_store_lock = threading.Lock()
+
+
+def segment_cache_dir() -> Path:
+    from database.player_database import default_path
+    return Path(default_path()).parent / "player-cache" / "hls-segments"
+
+
+def _segment_cache_cap_bytes() -> int:
+    try:
+        from core.player import hwaccel
+        gb = float(hwaccel.settings().get("segment_cache_gb", 0.0) or 0.0)
+        return max(0, int(gb * 1024 * 1024 * 1024))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _ffmpeg_build_id(ffmpeg: str) -> str:
+    """ffmpeg binary identity (version/build line) so an ffmpeg upgrade never
+    serves stale segments under a previously valid plan signature"""
+    with _build_id_lock:
+        hit = _build_ids.get(ffmpeg)
+    if hit is not None:
+        return hit
+    ident = str(ffmpeg)
+    try:
+        res = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True,  # noqa: S603
+                             errors="replace", timeout=10)
+        lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()][:2]
+        if lines:
+            ident = "|".join(lines)
+    except Exception:  # noqa: BLE001
+        logger.debug("couldn't read ffmpeg version for segment cache key", exc_info=True)
+    with _build_id_lock:
+        _build_ids[ffmpeg] = ident
+    return ident
+
+
+def plan_signature(
+    source_origin: str,
+    plan,
+    enc: Any,
+    can_tonemap: bool,
+    ffmpeg: str,
+) -> str:
+    """deterministic content-address signature over file identity, every
+    output-affecting plan field, encoder backend, speed preset, PLAN_VERSION,
+    and the ffmpeg binary build identity itself"""
+    from core.player import hwaccel
+    from core.player import tracks as K
+    e = hwaccel.enc_for(enc) if enc is not None else hwaccel.CPU
+    fkey = K.file_key(source_origin if "://" not in str(source_origin) else None,
+                      ("src", str(source_origin)))
+    speed = hwaccel.settings().get("speed", "balanced")
+    payload = repr((
+        PLAN_VERSION,
+        _ffmpeg_build_id(ffmpeg),
+        fkey,
+        bool(getattr(plan, "copy_video", False)),
+        bool(getattr(plan, "copy_audio", False)),
+        getattr(plan, "out_codec", "h264"),
+        getattr(plan, "height", None),
+        getattr(plan, "cap", None),
+        bool(getattr(plan, "tonemap", False) and can_tonemap),
+        int(getattr(plan, "audio", 0) or 0),
+        getattr(plan, "burn", None),
+        int(getattr(plan, "delay_ms", 0) or 0),
+        bool(getattr(plan, "keep_hdr", False)),
+        bool(getattr(plan, "deinterlace", False)),
+        int(getattr(plan, "out_channels", 2) or 2),
+        getattr(plan, "src_codec", None),
+        e.key, e.device, tuple(e.extra),
+        speed,
+    ))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+
+
+def _store_path(sig: str, seg_idx: int) -> Path:
+    return segment_cache_dir() / sig[:2] / sig / f"{seg_idx}.ts"
+
+
+def _store_get(sig: Optional[str], seg_idx: int) -> Optional[Path]:
+    if not sig or _segment_cache_cap_bytes() <= 0:
+        return None
+    p = _store_path(sig, seg_idx)
+    try:
+        if p.is_file() and p.stat().st_size > 0:
+            try:
+                os.utime(p, None)
+            except OSError:
+                pass
+            return p
+    except OSError:
+        return None
+    return None
+
+
+def _store_evict_locked(cap: int) -> None:
+    root = segment_cache_dir()
+    if not root.exists():
+        return
+    files: List[Tuple[float, int, Path]] = []
+    total = 0
+    for path in root.rglob("*.ts"):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        total += st.st_size
+        files.append((st.st_mtime, st.st_size, path))
+    if total <= cap:
+        return
+    files.sort(key=lambda x: x[0])
+    for _mtime, sz, path in files:
+        if total <= cap:
+            break
+        try:
+            path.unlink()
+            total -= sz
+        except OSError:
+            pass
+
+
+def _store_put(sig: Optional[str], seg_idx: int, src: Path) -> Optional[Path]:
+    cap = _segment_cache_cap_bytes()
+    if not sig or cap <= 0 or not src.is_file():
+        return None
+    dest = _store_path(sig, seg_idx)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dest)
+        with _store_lock:
+            _store_evict_locked(cap)
+        return dest
+    except OSError:
+        return None
+
+
+def segment_cache_usage() -> Dict[str, Any]:
+    root = segment_cache_dir()
+    total = 0
+    count = 0
+    if root.exists():
+        for p in root.rglob("*.ts"):
+            try:
+                total += p.stat().st_size
+                count += 1
+            except OSError:
+                pass
+    cap_bytes = _segment_cache_cap_bytes()
+    return {
+        "bytes": total,
+        "segments": count,
+        "cap_gb": round(cap_bytes / (1024 ** 3), 2) if cap_bytes else 0.0,
+    }
+
+
+def clear_segment_cache() -> int:
+    root = segment_cache_dir()
+    gone = 0
+    with _store_lock:
+        if root.exists():
+            for p in root.rglob("*.ts"):
+                try:
+                    p.unlink()
+                    gone += 1
+                except OSError:
+                    pass
+    return gone
+
+
 def _gpu_decode_stuck(sess: "_HlsSession", began: float) -> bool:
     """a session decoding on the GPU that has written nothing and either
     said the GPU can't decode the stream or has been at it too long"""
-    if sess.hw_decode is None or sess.proc.poll() is not None:
+    if getattr(sess, "throttled", False) or sess.hw_decode is None or sess.proc.poll() is not None:
         return False
     now = time.monotonic()
     if any(Path(sess.out_dir).glob("seg_*.ts")):
@@ -639,7 +1068,7 @@ def _gpu_decode_stuck(sess: "_HlsSession", began: float) -> bool:
     return hwaccel.decode_refused(sess.read_stderr_tail(4000))
 
 
-def get_segment_bytes(
+def get_segment_path(
     session_key: str,
     seg_idx: int,
     ffmpeg: str,
@@ -649,24 +1078,30 @@ def get_segment_bytes(
     can_tonemap: bool = False,
     t0: float = 0.0,
     preview_end_seg: Optional[int] = None,
-) -> Optional[bytes]:
-    """Return the MPEG-TS bytes for ``seg_idx``, starting or reusing a session.
-
-    two things restart it: a copied picture whose segment starts outside its
-    6 seconds (a long gap between keyframes: the rest is converted), and a
-    GPU that fails before its first segment (a GPU decode that failed runs
-    again decoded on the CPU, still encoded on the GPU; an encoder that
-    failed, or that retry failing too, runs on the CPU; the GPU is checked
-    and marked once a retry works)."""
+) -> Optional[Path]:
+    """Return the on-disk Path for MPEG-TS segment ``seg_idx``, consulting
+    the shared segment store first (for non-preview plays), then starting or
+    reusing a throttled session. Serves directly from disk via send_file."""
     from core.player import hwaccel
-    # a GPU failure is only blamed on the GPU once the CPU session works
     pending_mark = None
     if session_key in _slow:
         plan = plan.stepped_down()
+    sig = (None if preview_end_seg is not None or _segment_cache_cap_bytes() <= 0
+           else plan_signature(source_origin, plan, enc, can_tonemap, ffmpeg))
+    hit = _store_get(sig, seg_idx)
+    if hit is not None:
+        return hit
     stuck = False
     for _attempt in range(4):
         sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0,
                             preview_end_seg)
+        if sig and getattr(sess, "cache_sig", None) is None and hasattr(sess, "cache_sig"):
+            sess.cache_sig = sig
+        # serve-path throttle check BEFORE waiting: a viewer seeking into a
+        # parked session's unwritten range wakes ffmpeg immediately instead
+        # of timing out into a 504 (§3a)
+        if hasattr(sess, "sync_throttle"):
+            sess.sync_throttle(requested_seg=seg_idx)
         target = sess.seg_path(seg_idx)
         began = time.monotonic()
         deadline = began + WAIT_SEGMENT_TIMEOUT_SEC
@@ -678,21 +1113,24 @@ def get_segment_bytes(
                     outcome = "off_step"
                     break
                 try:
-                    data = target.read_bytes()
+                    ok_size = target.is_file() and target.stat().st_size > 0
                 except OSError:
-                    data = b""
-                if data:
+                    ok_size = False
+                if ok_size:
                     with _lock:
                         sess.last_access = time.monotonic()
                         if seg_idx > sess.highest_written:
                             sess.highest_written = seg_idx
+                    if hasattr(sess, "sync_throttle"):
+                        sess.sync_throttle(requested_seg=seg_idx)
                     if pending_mark is not None:
                         hwaccel.mark_failed(ffmpeg, *pending_mark)
-                    return data
+                    cached = _store_put(getattr(sess, "cache_sig", None), seg_idx, target)
+                    return cached or target
             if time.monotonic() - checked_at >= 1.0:
-                # the GPU can't decode this stream and ffmpeg keeps saying
-                # so instead of stopping: off to the CPU now, not a 504
                 checked_at = time.monotonic()
+                if hasattr(sess, "sync_throttle"):
+                    sess.sync_throttle(requested_seg=seg_idx)
                 if _gpu_decode_stuck(sess, began):
                     outcome, stuck = "gpu_failed", True
                     break
@@ -712,8 +1150,6 @@ def get_segment_bytes(
             _drop(sess)
             continue
         if outcome == "too_slow":
-            # 4K slower than it plays: from this segment on at 1080p (and
-            # pace remembered it, so the next play starts there)
             logger.info("cast %s: 4K couldn't keep up, 1080p from segment %d", session_key, seg_idx)
             _remember(_slow, session_key)
             _drop(sess)
@@ -724,7 +1160,6 @@ def get_segment_bytes(
             reason = hwaccel._words(err.encode())
             by_encoder = not hwaccel.decode_refused(err) and hwaccel.encoder_failed(err, sess.enc)
             if sess.hw_decode is not None and (stuck or not by_encoder):
-                # the GPU couldn't decode it: the CPU decodes, the GPU still encodes
                 pending_mark = (sess.enc, sess.hw_decode, reason)
                 _remember(_cpu_decode, session_key)
             else:
@@ -740,3 +1175,39 @@ def get_segment_bytes(
                                sess.proc.returncode, session_key, seg_idx, err)
         return None
     return None
+
+
+def get_segment_bytes(
+    session_key: str,
+    seg_idx: int,
+    ffmpeg: str,
+    source_origin: str,
+    plan,
+    enc: Optional[tuple] = None,
+    can_tonemap: bool = False,
+    t0: float = 0.0,
+    preview_end_seg: Optional[int] = None,
+) -> Optional[bytes]:
+    """Return the MPEG-TS bytes for ``seg_idx`` (thin wrapper over
+    get_segment_path for internal/test callers)."""
+    path = get_segment_path(
+        session_key=session_key,
+        seg_idx=seg_idx,
+        ffmpeg=ffmpeg,
+        source_origin=source_origin,
+        plan=plan,
+        enc=enc,
+        can_tonemap=can_tonemap,
+        t0=t0,
+        preview_end_seg=preview_end_seg,
+    )
+    if path is None:
+        return None
+    try:
+        data = path.read_bytes()
+        return data or None
+    except OSError:
+        return None
+
+
+_ORIG_GET_SEGMENT_BYTES = get_segment_bytes

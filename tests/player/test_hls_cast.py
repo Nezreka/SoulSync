@@ -39,9 +39,11 @@ def test_cut_points_count_from_the_session_first_frame():
 def test_a_converted_session_forces_a_keyframe_at_every_cut():
     cmd = H.hls_command("ffmpeg", "in.mkv", converted(), 4, "/tmp/s", enc=hwaccel.CPU, end_seg=6)
     times = "6.000,12.000,18.000"
+    threads = str(hwaccel.cpu_threads())
     assert cmd == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", "24.000",
                    "-t", "24.000", "-i", "in.mkv", "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
                    "-vf", "scale=-2:'min(1080,ih)',format=yuv420p", "-c:v", "libx264",
+                   "-threads", threads,
                    "-preset", "veryfast", "-crf", "21", "-profile:v", "high",
                    "-force_key_frames", times, "-g", "48", "-sc_threshold", "0",
                    "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-output_ts_offset", "24.000",
@@ -485,3 +487,198 @@ def test_hls_fallback_from_copy_to_convert_keeps_hdr_tonemap(monkeypatch, tmp_pa
     seen.clear()
     H._start("k-hdr-av1-no-tm", 0, "ffmpeg", "in.mkv", p, hwaccel.CPU, False, 0.0)
     assert "tonemap" not in seen["cmd"][seen["cmd"].index("-vf") + 1]
+
+
+def test_hls_throttle_pauses_at_ahead_gap_and_resumes_from_serve_path(monkeypatch, tmp_path):
+    """§3a: SIGSTOP at AHEAD_SEGMENTS, never flagged GPU-stuck while parked,
+    and requesting an unwritten segment past produced frontier resumes immediately"""
+    import signal as _sig
+    if not hasattr(_sig, "SIGSTOP") or os.name == "nt":
+        pytest.skip("POSIX SIGSTOP/SIGCONT only")
+    assert H.WINDOW_SEGMENTS == 30
+    signals = []
+    out_dir = tmp_path / "sess"
+    out_dir.mkdir()
+
+    class _FakeProc:
+        def __init__(self):
+            self.pid = 4242
+
+        def poll(self):
+            return None
+
+        def send_signal(self, sig):
+            signals.append(sig)
+            if sig == _sig.SIGCONT:
+                # Resumed producer writes the requested segment 14 immediately!
+                (out_dir / "seg_14.ts").write_bytes(b"SEG14")
+                with open(out_dir / "list.csv", "a", encoding="utf-8") as f:
+                    f.write("seg_14.ts,84.0,90.0\n")
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    proc = _FakeProc()
+    # Producer already wrote segments 0..11 (12 segments ahead of served=0)
+    rows = []
+    for i in range(12):
+        (out_dir / f"seg_{i}.ts").write_bytes(f"S{i}".encode())
+        rows.append(f"seg_{i}.ts,{i * 6:.1f},{(i + 1) * 6:.1f}")
+    (out_dir / "list.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    sess = H._HlsSession(
+        key="thr:1", start_seg=0, out_dir=str(out_dir), proc=proc,
+        err_path=out_dir / "ffmpeg.log", highest_written=0,
+        hw_decode=("hevc", 10), end_seg=30,
+    )
+    sess.sync_throttle(requested_seg=0)
+    assert sess.throttled is True
+    assert signals == [_sig.SIGSTOP]
+    # Parked session must NEVER be misdiagnosed as a hung GPU decode
+    assert H._gpu_decode_stuck(sess, began=0.0) is False
+    assert sess.too_slow() is False
+    # Serve-path seek into unwritten segment 14 resumes immediately and serves it
+    with H._lock:
+        H._sessions["thr:1"] = sess
+    try:
+        path = H.get_segment_path("thr:1", 14, "ffmpeg", "in.mkv", converted(), enc=hwaccel.CPU)
+        assert path is not None and path.read_bytes() == b"SEG14"
+        assert _sig.SIGCONT in signals
+        assert sess.throttled is False
+    finally:
+        H.close_all()
+
+
+def test_shared_segment_store_reuses_bytes_and_invalidates_on_build_id(monkeypatch, tmp_path):
+    """§3c: second session hits shared content-addressed store with 0 ffmpeg spawns;
+    ffmpeg build change invalidates the signature"""
+    cache_root = tmp_path / "segcache"
+    monkeypatch.setattr(H, "segment_cache_dir", lambda: cache_root)
+    monkeypatch.setattr(H, "_segment_cache_cap_bytes", lambda: 10 * 1024 * 1024)
+    build = {"v": "ffmpeg version 8.0-build1"}
+    monkeypatch.setattr(H, "_ffmpeg_build_id", lambda ff: build["v"])
+    spawns = []
+
+    def fake_popen(cmd, **kw):
+        spawns.append(cmd)
+        out_dir = Path(cmd[-1]).parent
+        (out_dir / "seg_0.ts").write_bytes(b"TS-SEGMENT-ZERO")
+        (out_dir / "list.csv").write_text("seg_0.ts,0.0,6.0\n", encoding="utf-8")
+        return type("P", (), {"pid": 1, "returncode": 0, "poll": lambda self: 0, "kill": lambda self: None, "wait": lambda self, timeout=None: 0})()
+
+    monkeypatch.setattr(H.subprocess, "Popen", fake_popen)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"media")
+    plan = converted()
+    # Viewer 1 produces and writes through to store
+    p1 = H.get_segment_path("viewer:1", 0, "ffmpeg", str(src), plan, enc=hwaccel.CPU)
+    assert p1 is not None and p1.read_bytes() == b"TS-SEGMENT-ZERO" and len(spawns) == 1
+    H.close_all()
+    # Viewer 2 hits store directly — zero ffmpeg spawns!
+    p2 = H.get_segment_path("viewer:2", 0, "ffmpeg", str(src), plan, enc=hwaccel.CPU)
+    assert p2 is not None and p2.read_bytes() == b"TS-SEGMENT-ZERO" and len(spawns) == 1
+    # Distro ffmpeg upgrade changes signature -> re-encodes
+    build["v"] = "ffmpeg version 8.1-build2"
+    p3 = H.get_segment_path("viewer:3", 0, "ffmpeg", str(src), plan, enc=hwaccel.CPU)
+    assert p3 is not None and len(spawns) == 2
+    assert H.segment_cache_usage()["segments"] == 2
+    assert H.clear_segment_cache() == 2
+    H.close_all()
+
+
+def test_g1_master_playlist_and_segmented_webvtt_slicing():
+    subs = [
+        {"id": "s0", "kind": "text", "language": "eng", "label": "English", "default": True, "forced": False},
+        {"id": "s1", "kind": "image", "language": "eng", "label": "PGS"},
+    ]
+    master = H.render_master_playlist(18.0, query_string="ct=tok", subtitles=subs)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="eng"' in master
+    assert 'URI="sub/s0/index.m3u8?ct=tok"' in master
+    assert 's1' not in master  # image subtitles stay burn-in only
+    assert 'SUBTITLES="subs"' in master and "media.m3u8?ct=tok" in master
+
+    sub_pl = H.render_subtitle_playlist(18.0, query_string="ct=tok", seg_sec=6)
+    assert "seg/0.vtt?ct=tok" in sub_pl and "seg/2.vtt?ct=tok" in sub_pl and "#EXT-X-ENDLIST" in sub_pl
+
+    vtt = (
+        "WEBVTT\n\n"
+        "00:00:01.000 --> 00:00:04.000\nFirst cue\n\n"
+        "00:00:05.500 --> 00:00:08.000\nCrosses boundary\n\n"
+        "00:00:13.000 --> 00:00:15.000\nThird segment\n"
+    )
+    seg0 = H.slice_vtt_segment(vtt, 0, seg_sec=6)
+    assert "X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000" in seg0
+    assert "First cue" in seg0 and "Crosses boundary" in seg0 and "Third segment" not in seg0
+    seg1 = H.slice_vtt_segment(vtt, 1, seg_sec=6)
+    assert "Crosses boundary" in seg1 and "First cue" not in seg1 and "Third segment" not in seg1
+    seg2 = H.slice_vtt_segment(vtt, 2, seg_sec=6)
+    assert "Third segment" in seg2 and "First cue" not in seg2
+    empty = H.slice_vtt_segment(vtt, 5, seg_sec=6)
+    assert empty.startswith("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n")
+
+
+def test_cast_receiver_declarations_and_picks_parity(monkeypatch):
+    """§5 fixes 3-4: cast-token accepts receiver declarations (gated by
+    cast_declarations kill switch) and cast-hls routes honor audio/burn/delay"""
+    pytest.importorskip("flask")
+    from flask import Flask
+    import api.player_stream as PS
+    import api.player_tracks as PT
+    from core.player.playable import Source
+
+    app = Flask(__name__)
+    app.secret_key = "cast-decl-test"
+    app.register_blueprint(PS.create_blueprint())
+    src = Source("file", "video/x-matroska", path="/m/uhd.mkv", duration=120.0,
+                 verdict={"verdict": "no", "container": ".mkv", "video": "hevc", "audio": "ac3"},
+                 private={"video_codec": "hevc", "audio_codec": "ac3", "height": 2160, "audio_channels": 6})
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda s: ("hevc", "ac3", 120.0))
+    monkeypatch.setattr(PS, "_video_facts", lambda s: {})
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: True)
+    monkeypatch.setattr(T, "encoder", lambda ff: hwaccel.CPU)
+
+    # Without declaration: conservative CAST_COPYABLE + 1080p 'cast'
+    with app.test_request_context("/x"):
+        p_default = PS._cast_plan(src)
+    assert not p_default.copy_video and not p_default.copy_audio and p_default.quality == "cast"
+
+    # With HEVC + AC3 receiver declaration in signed token: copies BOTH at 'original'!
+    decl = PS._parse_cast_declaration({"containers": ["mkv", "mp4"], "vcodecs": ["h264", "hevc"], "acodecs": ["aac", "ac3"]})
+    with app.app_context():
+        tok = PS._sign_cast_token(1, "movie", "5", "10", cast_decl=decl)
+        pid, part, got_decl = PS._verify_cast_token_claims(tok, "movie", "5")
+    assert pid == 1 and part == "10" and "hevc" in got_decl["v"] and "ac3" in got_decl["a"]
+    with app.test_request_context("/x"):
+        p_decl = PS._cast_plan(src, cast_decl=got_decl)
+    assert p_decl.copy_video and p_decl.copy_audio and p_decl.quality == "original"
+
+    # Kill switch off restores conservative CAST_COPYABLE even with a declared token
+    monkeypatch.setattr(hwaccel, "settings", lambda: {
+        "slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask", "speed": "balanced",
+        "segment_cache_gb": 0.0, "browser_remux": True, "hls_throttle": True, "cast_declarations": False,
+    })
+    with app.test_request_context("/x"):
+        p_off = PS._cast_plan(src, cast_decl=got_decl)
+    assert not p_off.copy_video and p_off.quality == "cast"
+
+    # Cast HLS routes forward audio/burn/delay and enforce §13 burn validation
+    captured = []
+    monkeypatch.setattr(PS, "_resolve_cast_source", lambda t, i: (1, "10", src, None))
+    monkeypatch.setattr(PT, "source_tracks", lambda s: (
+        {"audio": [{"codec": "ac3", "channels": 6}, {"codec": "aac", "channels": 2}],
+         "subtitles": [{"external": False, "kind": "text", "codec": "subrip"}], "chapters": []},
+        "/m/uhd.mkv", "ffmpeg", ("k",),
+    ))
+    monkeypatch.setattr(H, "get_segment_bytes",
+                        lambda **kw: captured.append((kw["session_key"], kw["plan"])) or b"TS")
+    client = app.test_client()
+    pl = client.get(f"/api/player/cast-hls/movie/5/index.m3u8?ct={tok}&audio=1&burn=0&delay=250").get_data(as_text=True)
+    assert "audio=1" in pl and "burn=0" in pl and "delay=250" in pl
+    seg = client.get(f"/api/player/cast-hls/movie/5/seg/0.ts?ct={tok}&audio=1&burn=0&delay=250")
+    assert seg.status_code == 200 and seg.get_data() == b"TS"
+    skey, splan = captured[-1]
+    assert splan.audio == 1 and splan.burn is None and splan.delay_ms == 250  # text burn dropped!
+    assert skey.endswith(":1:None:250") and skey.startswith("cast-hls:1:movie:5:10:")

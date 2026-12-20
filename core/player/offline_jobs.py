@@ -454,7 +454,9 @@ def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None, cpu_decode: boo
     if plan.copy_video:
         cmd += ["-c:v", "copy"]
     else:
-        cmd += T._video_args(enc, plan, tonemap, on_gpu)
+        from core.player import hwaccel
+        # offline jobs fall back to configured slots (never hog live playback)
+        cmd += T._video_args(enc, plan, tonemap, on_gpu, threads=hwaccel.cpu_threads())
     cmd += ["-c:a", "aac", "-b:a", VIDEO_AUDIO, "-ac", "2"]
     if job.text_subs:
         cmd += ["-c:s", "mov_text"]
@@ -553,9 +555,11 @@ def parse_progress(line: str, duration: float) -> Optional[float]:
 def _ffmpeg(cmd: List[str], duration: float, progress: Callable[[float], None]) -> None:
     """run it to the end, reporting how far it got every couple of seconds"""
     import tempfile
+    from core.player import hwaccel
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL,  # noqa: S603 - our own argv
                                 text=True, errors="replace")
+        hwaccel.lower_priority(proc.pid)
         last = 0.0
         assert proc.stdout is not None
         for line in proc.stdout:

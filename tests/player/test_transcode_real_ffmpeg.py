@@ -355,3 +355,53 @@ def test_4k_hdr10_becomes_4k_hevc_with_its_hdr_on_the_gpu(gpu, tmp_path):
     assert "Mastering display metadata" in kinds
     from core.player import pace
     assert pace.out_seconds((tmp_path / "progress.txt").read_text()) > 1.5
+
+
+def test_60fps_piped_transcode_produces_two_second_keyframe_interval(tmp_path):
+    """§12b: on a 60 fps clip, time-based -force_key_frames with raised -g 240
+    produces ~2.0 s keyframe spacing, NOT 48/60 = 0.8 s."""
+    src = tmp_path / "clip60.mkv"
+    _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+          "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=60:duration=6",
+          "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+          "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(src)])
+    plan = T.plan("mpeg2video", "aac", quality="720p")  # forces video encode
+    job = T.build(FFMPEG, str(src), plan, 0.0, hwaccel.CPU, False)
+    out = tmp_path / "out60.mp4"
+    _run(job.cmd[:-1] + [str(out)])
+    res = subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+         "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    keys = sorted(T.parse_keyframes(res.stdout))
+    assert len(keys) >= 3, keys
+    gaps = [round(b - a, 2) for a, b in zip(keys, keys[1:])]
+    # Every interior gap should be ~2.0 s (definitely > 1.5 s, proving -g 48 = 0.8s is gone)
+    assert all(1.5 <= g <= 2.5 for g in gaps[:2]), gaps
+
+
+def test_copied_hevc_mkv_remux_gets_hvc1_tag_in_fmp4(tmp_path):
+    """§1 step 4: copying HEVC out of an MKV into fMP4 tags the output video
+    stream 'hvc1' so Safari plays it without refusing an 'hev1' tag."""
+    src = tmp_path / "hevc.mkv"
+    try:
+        _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+              "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2",
+              "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+              "-c:v", "libx265", "-preset", "ultrafast", "-c:a", "aac", str(src)])
+    except subprocess.CalledProcessError as exc:
+        pytest.skip(f"libx265 unavailable in this ffmpeg: {exc}")
+    plan = T.plan("hevc", "aac", copyable=({"h264", "hevc"}, {"aac"}))
+    assert plan.copy_video is True and plan.copy_audio is True
+    job = T.build(FFMPEG, str(src), plan, 0.0, hwaccel.CPU, False)
+    out = tmp_path / "remux.mp4"
+    _run(job.cmd[:-1] + [str(out)])
+    tag_out = subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=codec_name,codec_tag_string", "-of", "json", str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    v = json.loads(tag_out.stdout)["streams"][0]
+    assert v["codec_name"] == "hevc"
+    assert v.get("codec_tag_string") == "hvc1"

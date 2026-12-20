@@ -65,17 +65,23 @@ def _picked_track(source, audio_track: int) -> Optional[Dict[str, Any]]:
 
 
 def _converted_to(plan: Dict[str, Any]) -> Optional[str]:
-    """what the viewer gets of what changed: '1080p', 'H.264', 'SDR', 'AAC stereo'"""
+    """what the viewer gets of what changed: '1080p', 'H.264', 'HEVC', 'SDR', 'AAC stereo', 'AAC 5.1'"""
     parts = []
     rung = plan.get("quality")
     if rung and rung != "original":
         parts.append(str(rung))
     elif plan.get("video") not in (None, "copy"):
-        parts.append("H.264")
+        parts.append("HEVC" if plan.get("video") == "hevc" else "H.264")
     if plan.get("tonemap"):
         parts.append("SDR")
     if plan.get("audio") not in (None, "copy"):
-        parts.append("AAC stereo")  # the converter's audio (transcode: -c:a aac -ac 2)
+        ch = plan.get("channels")
+        if ch and int(ch) >= 6:
+            parts.append("AAC 5.1")
+        elif ch and int(ch) > 2:
+            parts.append(f"AAC {int(ch)}ch")
+        else:
+            parts.append("AAC stereo")
     return " · ".join(parts) or None
 
 

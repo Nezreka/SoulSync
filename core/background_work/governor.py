@@ -139,10 +139,10 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
         pass
     try:
-        from core.player import hls_vod
-        n = hls_vod.get_hls_manager().active_count()
+        from core.player import hls_cast
+        n = hls_cast.watching_sessions()
         p.transcodes += n
-        p.cpu_transcodes += n  # hls sessions don't say their encoder: be careful
+        p.cpu_transcodes += n  # conservative until hls_cast reports per-session encoder
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
         pass
     p.games = _streaming_games()

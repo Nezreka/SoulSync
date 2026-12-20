@@ -44,6 +44,20 @@ from utils.logging_config import get_logger
 # and made stream-prep failures invisible in app.log.
 logger = get_logger("streaming.prepare")
 
+# Formats that play cleanly from a growing partial file (container metadata sits
+# at the start; .m4a/.mp4 can keep moov at EOF and must wait for completion) (§12d)
+PROGRESSIVE_EXTS = frozenset({".mp3", ".flac", ".ogg", ".opus"})
+PROGRESSIVE_MIN_BYTES = 64 * 1024
+NO_PROGRESS_TIMEOUT = 60.0
+MAX_TOTAL_WAIT = 600.0
+POLL_INTERVAL = 1.5
+QUEUE_TIMEOUT = 15.0
+
+
+def is_progressive_format(filename: str | None) -> bool:
+    ext = os.path.splitext(str(filename or ""))[1].lower()
+    return ext in PROGRESSIVE_EXTS
+
 
 @dataclass
 class PrepareStreamDeps:
@@ -132,13 +146,21 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
             
             logger.info("Download initiated for streaming")
             
-            # Enhanced monitoring with queue timeout detection (matching GUI)
-            max_wait_time = 60  # Increased timeout
-            poll_interval = 1.5  # More frequent polling
-            queue_timeout = 15   # Queue timeout like GUI
+            # Enhanced monitoring with queue timeout + no-progress timeout (§12d):
+            # slow-but-progressing downloads survive past 60s; stalled downloads
+            # with zero byte growth for NO_PROGRESS_TIMEOUT give up cleanly.
+            poll_interval = POLL_INTERVAL
+            queue_timeout = QUEUE_TIMEOUT
+            no_progress_timeout = NO_PROGRESS_TIMEOUT
+            started_at = time.monotonic()
+            last_progress_at = started_at
+            last_bytes_seen = -1
+            progressive_ready = False
+            can_progressive = is_progressive_format(track_data.get('filename'))
             wait_count = 0
-            
-            while wait_count * poll_interval < max_wait_time:
+
+            while (time.monotonic() - last_progress_at < no_progress_timeout
+                   and time.monotonic() - started_at < MAX_TOTAL_WAIT):
                 wait_count += 1
                 
                 # Check download progress via orchestrator (works for Soulseek and YouTube)
@@ -166,6 +188,13 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                         _stream_transferred = download_status.get('bytesTransferred', 0)
                         _bytes_ok = _stream_expected <= 0 or _stream_transferred >= _stream_expected
                         is_completed = ('succeeded' in download_state or api_progress >= 100) and _bytes_ok
+
+                        # Advance no-progress clock whenever bytes or percent grow
+                        if (_stream_transferred > last_bytes_seen
+                                or (api_progress is not None and api_progress > last_progress_sent)):
+                            last_progress_at = time.monotonic()
+                            if _stream_transferred > last_bytes_seen:
+                                last_bytes_seen = _stream_transferred
                         
                         # Handle queue state timing
                         if is_queued and queue_start_time is None:
@@ -177,8 +206,9 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                             actively_downloading = True
                             queue_start_time = None  # Reset queue timer
                             logger.info(f"Download started actively downloading: {original_state}")
-                            with deps.stream_lock:
-                                deps.stream_state["status"] = "loading"
+                            if not progressive_ready:
+                                with deps.stream_lock:
+                                    deps.stream_state["status"] = "loading"
                         
                         # Check for queue timeout (matching GUI)
                         if is_queued and queue_start_time:
@@ -197,6 +227,32 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                             if api_progress != last_progress_sent:
                                 deps.stream_state["progress"] = api_progress
                                 last_progress_sent = api_progress
+
+                        # Progressive playback on growing streamable files (.mp3/.flac/.ogg/.opus):
+                        # mark 'ready' as soon as PROGRESSIVE_MIN_BYTES are on disk so first-byte
+                        # latency drops from a full download to a couple of seconds (§12d)
+                        if can_progressive and not is_completed and not progressive_ready:
+                            cand = download_status.get('file_path')
+                            growing = (cand if (cand and os.path.exists(cand))
+                                       else deps.find_downloaded_file(download_path, track_data))
+                            if growing and is_progressive_format(growing):
+                                try:
+                                    cur_sz = os.path.getsize(growing)
+                                except OSError:
+                                    cur_sz = 0
+                                if cur_sz > last_bytes_seen:
+                                    last_bytes_seen = cur_sz
+                                    last_progress_at = time.monotonic()
+                                if cur_sz >= PROGRESSIVE_MIN_BYTES:
+                                    progressive_ready = True
+                                    with deps.stream_lock:
+                                        deps.stream_state.update({
+                                            "status": "ready",
+                                            "file_path": growing,
+                                            "progressive": True,
+                                            "expected_size": int(_stream_expected or 0),
+                                        })
+                                    logger.info("Progressive stream ready at %d bytes: %s", cur_sz, growing)
                         
                         # Check if download is complete
                         if is_completed:
@@ -256,12 +312,13 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                                     # Clean up empty directories (matching GUI)
                                     deps.cleanup_empty_directories(download_path, found_file)
                                     
-                                    # Update state to ready
+                                    # Update state to ready (finalized on disk)
                                     with deps.stream_lock:
                                         deps.stream_state.update({
                                             "status": "ready",
                                             "progress": 100,
-                                            "file_path": stream_path
+                                            "file_path": stream_path,
+                                            "progressive": False,
                                         })
                                     
                                     # Clean up download from API / engine
@@ -317,8 +374,8 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                 # Wait before next poll
                 time.sleep(poll_interval)
             
-            # If we get here, download timed out
-            logger.warning(f"Download timed out after {max_wait_time}s")
+            # If we get here, download stalled with no progress
+            logger.warning(f"Download stalled with no progress for {no_progress_timeout}s")
             with deps.stream_lock:
                 deps.stream_state.update({
                     "status": "error", 

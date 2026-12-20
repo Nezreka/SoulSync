@@ -211,7 +211,8 @@ def test_frames_left_on_an_nvidia_card_scale_to_10_bit_there():
     cmd = T.command("ffmpeg", "x", p, 0, NVENC)
     assert "-hwaccel_output_format" in cmd
     assert _after(cmd, "-vf") == "scale_cuda=w=-2:h='min(2160,ih)':format=p010le"
-    assert H.gpu_scale(H.make("vaapi"), 2160, ten_bit=True) is None
+    assert H.gpu_scale(H.make("vaapi"), 2160, ten_bit=True) == "scale_vaapi=w=-2:h='min(2160,ih)':format=p010le"
+    assert H.gpu_scale(H.CPU, 2160, ten_bit=True) is None
 
 
 def test_hls_segments_carry_hevc_with_a_progress_file_and_no_mp4_tag(tmp_path):
@@ -246,8 +247,10 @@ def test_hevc_support_is_a_real_encode_once_and_10_bit_only_where_it_can():
     assert H.hevc_support("ffmpeg", NVENC, tester) == (True, True)
     assert H.hevc_support("ffmpeg", NVENC, tester) == (True, True)
     assert calls == [("hevc_nvenc", False), ("hevc_nvenc", True)], "found once"
-    assert H.hevc_support("ffmpeg", H.make("vaapi"), tester) == (True, False)
-    assert ("hevc_vaapi", True) not in calls, "vaapi uploads nv12: no 10-bit try"
+    assert H.hevc_support("ffmpeg", H.make("vaapi"), tester) == (True, True)
+    assert ("hevc_vaapi", True) in calls, "vaapi probes 10-bit via p010le,hwupload (§4 step 4)"
+    H.forget()
+    assert H.hevc_support("ffmpeg", H.make("vaapi"), lambda f, e, t=False: (not t, "no p010")) == (True, False)
     assert H.hevc_support("ffmpeg", H.CPU, tester) == (False, False)
     H.forget()
     assert H.hevc_support("ffmpeg", NVENC, lambda f, e, t=False: (False, "no hevc")) == (False, False)

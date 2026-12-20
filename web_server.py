@@ -13924,21 +13924,20 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
 
-def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False):
+def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False,
+                                 progressive=False, expected_size=0):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
     crossfade pre-loader, which plays the NEXT track on a second <audio>).
 
-    ``mimetype_override`` lets callers supply the Content-Type explicitly when
-    the on-disk extension isn't the audio extension — e.g. the quarantine
-    streamer, whose files end in ``.quarantined`` (real type recovered from the
-    sidecar). When None, the type is inferred from the file extension as before.
-    """
+    ``progressive``: file is still growing on disk (§12d); skips song_convert
+    probe, guards byte_start >= file_size with 416, and announces expected_size
+    as the Content-Range total so the browser keeps requesting newer ranges."""
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
 
-    if for_browser and not mimetype_override:
+    if for_browser and not mimetype_override and not progressive:
         # a song a browser can't play (alac, aiff, wma...) goes out as its
         # converted copy (core/player/song_convert.py), made once and kept.
         # music apps (subsonic) never ask for this: they get the file
@@ -13953,6 +13952,7 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     file_ext = os.path.splitext(file_path)[1].lower()
     mimetype = mimetype_override or _AUDIO_MIME_TYPES.get(file_ext, 'audio/mpeg')
     file_size = os.path.getsize(file_path)
+    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
 
     range_header = request.headers.get('Range', None)
     if range_header:
@@ -13970,6 +13970,11 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     byte_end = file_size - 1
         except (ValueError, AttributeError):
             pass
+
+        if file_size <= 0 or byte_start >= file_size:
+            resp = Response(b'', status=416, mimetype=mimetype)
+            resp.headers['Content-Range'] = f'bytes */{total_size}'
+            return resp
 
         byte_start = max(0, byte_start)
         byte_end = min(file_size - 1, byte_end)
@@ -13991,10 +13996,26 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     yield chunk
 
         response = Response(generate(), status=206, mimetype=mimetype, direct_passthrough=True)
-        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{file_size}')
+        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{total_size}')
         response.headers.add('Accept-Ranges', 'bytes')
         response.headers.add('Content-Length', str(content_length))
-        response.headers.add('Cache-Control', 'no-cache')
+        response.headers.add('Cache-Control', 'no-store' if progressive else 'no-cache')
+        return response
+    elif progressive:
+        def generate_full():
+            with open(file_path, 'rb') as f:
+                remaining = file_size
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        response = Response(generate_full(), status=200, mimetype=mimetype, direct_passthrough=True)
+        response.headers.add('Accept-Ranges', 'bytes')
+        response.headers.add('Content-Length', str(file_size))
+        response.headers['Cache-Control'] = 'no-store'
         return response
     else:
         response = send_file(file_path, as_attachment=False, mimetype=mimetype)
@@ -14026,6 +14047,8 @@ def stream_audio():
             mimetype_override = (sess.get("mimetype_override")
                                  if sess.get("mimetype_override_path") == file_path
                                  else None)
+            progressive = bool(sess.get("progressive"))
+            expected_size = int(sess.get("expected_size") or 0)
 
         # Library track played via the media server's stream API (#809).
         if stream_url:
@@ -14040,7 +14063,10 @@ def stream_audio():
         if file_path != _LAST_SERVED_AUDIO.get('path'):
             _LAST_SERVED_AUDIO['path'] = file_path
             logger.info(f"Serving audio file: {os.path.basename(file_path)}")
-        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override, for_browser=True)
+        return _serve_audio_file_with_range(
+            file_path, mimetype_override=mimetype_override, for_browser=True,
+            progressive=progressive, expected_size=expected_size,
+        )
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -26768,8 +26794,6 @@ from api.background_work import bp as _bp_background_work
 app.register_blueprint(_bp_background_work)
 from api.subtitle_tools import bp as _bp_subtitle_tools
 app.register_blueprint(_bp_subtitle_tools)
-from api.hls_vod import bp as _bp_hls_vod
-app.register_blueprint(_bp_hls_vod)
 from api.player_playlists import bp as _bp_player_video_playlists
 app.register_blueprint(_bp_player_video_playlists)
 # ...and its home videos (core/video/home_videos.py)

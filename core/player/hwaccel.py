@@ -82,10 +82,10 @@ HEVC: Dict[str, str] = {
     "amf": "hevc_amf",
 }
 _BY_ENCODER.update({v: k for k, v in HEVC.items()})
-# the backends that take 10-bit frames straight from the CPU (p010): HDR
-# kept as HDR needs one. VA-API and Quick Sync upload through nv12, so HDR
-# converted on those is tone mapped to SDR as before
-TEN_BIT = ("nvenc", "amf", "videotoolbox")
+# the backends that support 10-bit HEVC (p010) when their per-box 10-bit
+# test encode passes: NVENC/AMF/VideoToolbox accept p010le from CPU memory,
+# while VA-API and Quick Sync upload p010le via ten_bit_tail() (§4 step 4)
+TEN_BIT = ("nvenc", "amf", "videotoolbox", "vaapi", "qsv")
 
 # what each backend's decoder takes: codec -> the deepest bit depth. 4:2:0
 # only (4:2:2 and 4:4:4 decode on the CPU everywhere). NVDEC has no 10-bit
@@ -179,7 +179,38 @@ def _bufsize(cap: str) -> str:
 _DEFAULT_TARGET = {2160: 20_000_000, 1080: 8_000_000, 720: 4_000_000, 480: 1_500_000}
 
 
-def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21", ten_bit: bool = False) -> List[str]:
+SPEED_PRESETS = ("faster", "balanced", "quality")
+_CPU_PRESETS = {"faster": "ultrafast", "balanced": "veryfast", "quality": "fast"}
+_NVENC_PRESETS = {"faster": "p2", "balanced": "p4", "quality": "p6"}
+_QSV_PRESETS = {"faster": "veryfast", "balanced": "veryfast", "quality": "medium"}
+_AMF_QUALITY = {"faster": "speed", "balanced": "speed", "quality": "quality"}
+
+
+def cpu_threads(active: Optional[int] = None) -> int:
+    """thread budget for one CPU video encode: cpu_count // live occupancy
+    (or configured slots when live occupancy isn't tracked, e.g. offline jobs).
+    always at least 1."""
+    cpus = os.cpu_count() or 2
+    slots = max(1, int(settings().get("slots") or SLOTS_DEFAULT))
+    divisor = max(1, min(slots, int(active))) if active is not None else slots
+    return max(1, cpus // divisor)
+
+
+def lower_priority(pid: int, nice: int = 10) -> bool:
+    """lower a background ffmpeg's scheduling priority after spawn (POSIX).
+    no-op on Windows; swallows ProcessLookupError so fast-exiting jobs
+    (thumbnails, short clips) never fail bookkeeping."""
+    if not pid or not hasattr(os, "setpriority"):
+        return False
+    try:
+        os.setpriority(os.PRIO_PROCESS, int(pid), int(nice))
+        return True
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+
+
+def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21", ten_bit: bool = False,
+              speed: Optional[str] = None) -> List[str]:
     """quality and bitrate for each encoder. a capped quality caps the
     bitrate on every backend (vbr held under maxrate); uncapped is constant
     quality where the encoder has it, else a sane target for the height.
@@ -192,20 +223,24 @@ def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21", ten_bit
     bits = _cap_bits(cap)
     key = enc.key
     hevc = enc.name in HEVC.values()
+    if speed not in SPEED_PRESETS:
+        speed = settings().get("speed", "balanced")
+        if speed not in SPEED_PRESETS:
+            speed = "balanced"
     profile = ["-profile:v", ("main10" if ten_bit else "main") if hevc else "high"]
     if key == "cpu":
-        out = ["-preset", "veryfast", "-crf", crf, "-profile:v", "high"]
+        out = ["-preset", _CPU_PRESETS[speed], "-crf", crf, "-profile:v", "high"]
         return out + (["-maxrate", cap, "-bufsize", _bufsize(cap)] if cap else [])
     if key == "nvenc":
         # vbr + cq with -b:v 0: quality led, maxrate the ceiling
-        out = ["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", *profile]
+        out = ["-preset", _NVENC_PRESETS[speed], "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", *profile]
         return out + (["-maxrate", cap, "-bufsize", _bufsize(cap)] if cap else [])
     target = bits or _DEFAULT_TARGET.get(max_h) or _DEFAULT_TARGET[1080]
     vbr = ["-b:v", _rate(target * 3 // 4), "-maxrate", _rate(target), "-bufsize", _rate(target * 2)]
     if key == "qsv":
         if bits:
-            return ["-preset", "veryfast", *vbr, *profile]
-        return ["-preset", "veryfast", "-global_quality", "23", "-look_ahead", "0", *profile]
+            return ["-preset", _QSV_PRESETS[speed], *vbr, *profile]
+        return ["-preset", _QSV_PRESETS[speed], "-global_quality", "23", "-look_ahead", "0", *profile]
     if key == "vaapi":
         # vaapi's default is CQP, which ignores -maxrate: a cap needs VBR said out loud
         lp = list(enc.extra)
@@ -213,11 +248,12 @@ def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21", ten_bit
             return ["-rc_mode", "VBR", *vbr, *lp, *profile]
         return ["-rc_mode", "CQP", "-qp", "23", *lp, *profile]
     if key == "amf":
+        aq = _AMF_QUALITY[speed]
         if bits:
-            return ["-quality", "speed", "-rc", "vbr_peak", *vbr, *profile]
+            return ["-quality", aq, "-rc", "vbr_peak", *vbr, *profile]
         # hevc_amf has no b-frame qp
         qp = ["-qp_i", "21", "-qp_p", "23"] + ([] if hevc else ["-qp_b", "25"])
-        return ["-quality", "speed", "-rc", "cqp", *qp, *profile]
+        return ["-quality", aq, "-rc", "cqp", *qp, *profile]
     if key == "videotoolbox":
         # no bitrate at all and ffmpeg's generic 200 kbps default applies
         return ["-b:v", _rate(target), "-maxrate", _rate(target), "-bufsize", _rate(target * 2),
@@ -264,30 +300,77 @@ def decode_args(enc: Enc, frames_on_gpu: bool) -> List[str]:
     return []
 
 
-def gpu_scale(enc: Enc, max_h: int, ten_bit: bool = False) -> Optional[str]:
-    """the GPU's own scaler (frames never leave the card), or None.
-    ten_bit: a 10-bit picture out (HDR kept), NVIDIA only"""
-    h = f"'min({max_h},ih)'"
-    if enc.key == "nvenc":
-        return f"scale_cuda=w=-2:h={h}:format={'p010le' if ten_bit else 'nv12'}"
-    if ten_bit:
-        return None
+def ten_bit_tail(enc: Enc) -> str:
+    """filter tail after format=p010le for 10-bit encodes: surface-only
+    backends (VA-API / Quick Sync) upload p010le onto GPU surfaces; backends
+    that accept system-memory p010le directly need no upload tail (§4 step 4)"""
     if enc.key == "vaapi":
-        return f"scale_vaapi=w=-2:h={h}:format=nv12"
+        return ",hwupload"
     if enc.key == "qsv":
-        return f"scale_qsv=w=-2:h={h}:format=nv12"
+        return ",hwupload=extra_hw_frames=64"
+    return ""
+
+
+def has_vaapi_device(enc: Enc) -> bool:
+    """True when this encoder has an initialized VA-API device ('va'): native
+    VA-API or Linux QSV derived from VA-API (qsv=qs@va). Windows native QSV
+    has no VA-API device and stays on CPU zscale tone mapping (§4 step 3)."""
+    if enc.key == "vaapi":
+        return True
+    if enc.key == "qsv":
+        return any("qsv=qs@va" in str(arg) for arg in (enc.pre or ()))
+    return False
+
+
+def gpu_tonemap_filter(enc: Enc, max_h: int) -> Optional[str]:
+    """GPU HDR -> SDR tone-mapping + scaling filter chain for backends with a
+    VA-API device, or None for backends that use the CPU zscale chain"""
+    h = f"'min({max_h},ih)'"
+    if enc.key == "vaapi":
+        return (f"tonemap_vaapi=format=nv12:matrix=bt709:primaries=bt709:transfer=bt709,"
+                f"scale_vaapi=w=-2:h={h}:format=nv12")
+    if enc.key == "qsv" and has_vaapi_device(enc):
+        return (f"hwmap=derive_device=vaapi:reverse=1,"
+                f"tonemap_vaapi=format=nv12:matrix=bt709:primaries=bt709:transfer=bt709,"
+                f"scale_vaapi=w=-2:h={h}:format=nv12,hwmap=derive_device=qsv,format=qsv")
+    return None
+
+
+def gpu_scale(enc: Enc, max_h: int, ten_bit: bool = False) -> Optional[str]:
+    """the GPU's own scaler (frames never leave the card), or None."""
+    h = f"'min({max_h},ih)'"
+    fmt = "p010le" if ten_bit else "nv12"
+    if enc.key == "nvenc":
+        return f"scale_cuda=w=-2:h={h}:format={fmt}"
+    if enc.key == "vaapi":
+        return f"scale_vaapi=w=-2:h={h}:format={fmt}"
+    if enc.key == "qsv":
+        return f"scale_qsv=w=-2:h={h}:format={fmt}"
     return None
 
 
 # ── settings ────────────────────────────────────────────────────────────
 
 FOUR_K_RULES = ("ask", "allow", "never")
+SEGMENT_CACHE_DEFAULT_GB = 2.0
+SEGMENT_CACHE_RANGE_GB = (0.0, 200.0)
+_BOOL_FLAGS = ("browser_remux", "hls_throttle", "cast_declarations")
 
 
 def settings() -> Dict[str, Any]:
-    """the admin's transcoding settings: slots, gpu mode, VA-API device, and
-    converting a 4k file for a screen that can't play it (ask, allow, never)"""
-    out = {"slots": SLOTS_DEFAULT, "gpu": "auto", "device": "auto", "four_k": "ask"}
+    """the admin's transcoding settings: slots, gpu mode, VA-API device,
+    4k conversion rule, encoder speed preset, segment cache cap, and rollout kill switches"""
+    out: Dict[str, Any] = {
+        "slots": SLOTS_DEFAULT,
+        "gpu": "auto",
+        "device": "auto",
+        "four_k": "ask",
+        "speed": "balanced",
+        "segment_cache_gb": SEGMENT_CACHE_DEFAULT_GB,
+        "browser_remux": True,
+        "hls_throttle": True,
+        "cast_declarations": True,
+    }
     try:
         from core.settings import config_manager
         raw = config_manager.get("player.transcode", {}) or {}
@@ -304,6 +387,18 @@ def settings() -> Dict[str, Any]:
         out["device"] = dev if dev == "auto" or dev.startswith("/dev/dri/") else "auto"
         if raw.get("four_k") in FOUR_K_RULES:
             out["four_k"] = raw["four_k"]
+        if raw.get("speed") in SPEED_PRESETS:
+            out["speed"] = raw["speed"]
+        if "segment_cache_gb" in raw and not isinstance(raw.get("segment_cache_gb"), bool):
+            try:
+                gb = float(raw["segment_cache_gb"])
+                if SEGMENT_CACHE_RANGE_GB[0] <= gb <= SEGMENT_CACHE_RANGE_GB[1]:
+                    out["segment_cache_gb"] = round(gb, 2)
+            except (TypeError, ValueError):
+                pass
+        for flag in _BOOL_FLAGS:
+            if isinstance(raw.get(flag), bool):
+                out[flag] = raw[flag]
     return out
 
 
@@ -331,9 +426,32 @@ def save_settings(changes: Dict[str, Any]) -> Dict[str, Any]:
         if changes["four_k"] not in FOUR_K_RULES:
             raise ValueError("four_k is ask, allow or never")
         now["four_k"] = changes["four_k"]
+    if "speed" in changes:
+        if changes["speed"] not in SPEED_PRESETS:
+            raise ValueError("speed is faster, balanced or quality")
+        now["speed"] = changes["speed"]
+    if "segment_cache_gb" in changes:
+        raw_gb = changes["segment_cache_gb"]
+        if isinstance(raw_gb, bool):
+            raise ValueError("segment_cache_gb is a number")
+        try:
+            gb = float(raw_gb)
+        except (TypeError, ValueError):
+            raise ValueError("segment_cache_gb is a number") from None
+        if not SEGMENT_CACHE_RANGE_GB[0] <= gb <= SEGMENT_CACHE_RANGE_GB[1]:
+            raise ValueError(
+                f"segment_cache_gb goes from {SEGMENT_CACHE_RANGE_GB[0]:g} to {SEGMENT_CACHE_RANGE_GB[1]:g}"
+            )
+        now["segment_cache_gb"] = round(gb, 2)
+    for flag in _BOOL_FLAGS:
+        if flag in changes:
+            if not isinstance(changes[flag], bool):
+                raise ValueError(f"{flag} is true or false")
+            now[flag] = changes[flag]
     from core.settings import config_manager
     config_manager.set("player.transcode", now)
-    forget()
+    if any(k in changes for k in ("gpu", "device")):
+        forget()
     return now
 
 
@@ -348,14 +466,40 @@ _decode_broken: Dict[Tuple[str, str, int], str] = {}
 _last_fallback: Optional[Dict[str, Any]] = None
 # HEVC per encoder (backend, card, options): {works, ten_bit, reason}
 _hevc: Dict[Tuple[str, str, Tuple[str, ...]], Dict[str, Any]] = {}
+# GPU tone mapping per encoder (backend, card, options): bool (§4 step 3)
+_tonemap: Dict[Tuple[str, str, Tuple[str, ...]], bool] = {}
+_tonemap_inflight: Dict[Tuple[str, str, Tuple[str, ...]], threading.Event] = {}
 
 # a decode the GPU refused, kept across restarts: before, every restart
 # forgot it and the next 4K AV1 play on a GTX 1080 failed on the card first
 # (Dec 16 2026). each entry names the card, so a new card gets its own go
 DECODE_CONFIG_KEY = "player.gpu_decode_cpu"
+# last working GPU backend, kept across restarts so cold start verifies it
+# with a single one-frame encode instead of running the full battery (§9)
+DETECT_CONFIG_KEY = "player.gpu_detected"
+DETECT_WAIT_TIMEOUT = 30.0
 _decode_loaded = False
 # backend + device -> the card's name (or PCI ids), asked once
 _gpu_ids: Dict[Tuple[str, str], str] = {}
+_detect_inflight: Optional[threading.Event] = None
+_hevc_inflight: Dict[Tuple[str, str, Tuple[str, ...]], threading.Event] = {}
+
+
+def _detect_store_load() -> Optional[Dict[str, Any]]:
+    try:
+        from core.settings import config_manager
+        raw = config_manager.get(DETECT_CONFIG_KEY, None)
+        return raw if isinstance(raw, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _detect_store_save(entry: Optional[Dict[str, Any]]) -> None:
+    try:
+        from core.settings import config_manager
+        config_manager.set(DETECT_CONFIG_KEY, entry or {})
+    except Exception:  # noqa: BLE001
+        logger.debug("couldn't persist detected GPU backend", exc_info=True)
 
 
 def _store_load() -> List[Dict[str, Any]]:
@@ -445,11 +589,14 @@ def forget() -> None:
         _broken.clear()
         _decode_broken.clear()
         _hevc.clear()
+        _tonemap.clear()
         _gpu_ids.clear()
         _last_fallback = None
         _decode_loaded = True
     if _store_load():
         _store_save([])
+    if _detect_store_load():
+        _detect_store_save(None)
 
 
 def render_devices() -> List[str]:
@@ -485,8 +632,9 @@ def candidates(mode: str, device: str = "auto") -> List[Enc]:
 
 def try_encode(ffmpeg: str, enc: Enc, ten_bit: bool = False) -> Tuple[bool, str]:
     """a real one-frame encode through the same filter tail a job uses.
-    ten_bit: a 10-bit frame in main10 (HEVC keeping HDR). (works, ffmpeg's last words)"""
-    vf = ("format=p010le" if ten_bit else "format=yuv420p") + ("" if ten_bit else enc.tail)
+    ten_bit: a 10-bit frame in main10 (HEVC keeping HDR), uploading p010le
+    for surface-only backends (VA-API / QSV) via ten_bit_tail(). (works, ffmpeg's last words)"""
+    vf = ("format=p010le" + ten_bit_tail(enc)) if ten_bit else ("format=yuv420p" + enc.tail)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *enc.pre,
            "-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.1",
            "-vf", vf, "-frames:v", "1", "-c:v", enc.name, *enc.extra,
@@ -503,6 +651,68 @@ def try_encode(ffmpeg: str, enc: Enc, ten_bit: bool = False) -> Tuple[bool, str]
     return False, _words(p.stderr)
 
 
+def try_tonemap_encode(ffmpeg: str, enc: Enc) -> Tuple[bool, str]:
+    """one-frame 10-bit HDR -> SDR test encode through tonemap_vaapi (§4 step 3)"""
+    if not has_vaapi_device(enc):
+        return False, "no VA-API device"
+    tm = "tonemap_vaapi=format=nv12:matrix=bt709:primaries=bt709:transfer=bt709"
+    if enc.key == "vaapi":
+        vf = f"setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,format=p010le,hwupload,{tm}"
+    else:
+        vf = (f"setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,"
+              f"format=p010le,hwupload=derive_device=vaapi,{tm},hwmap=derive_device=qsv,format=qsv")
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *enc.pre,
+           "-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.1",
+           "-vf", vf, "-frames:v", "1", "-c:v", enc.name, *enc.extra, "-f", "null", "-"]
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,  # noqa: S603 - our own argv
+                           timeout=20)
+    except subprocess.TimeoutExpired:
+        return False, "the tone-map test encode took longer than 20 seconds"
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)[:200]
+    if p.returncode == 0:
+        return True, ""
+    return False, _words(p.stderr)
+
+
+def tonemap_support(ffmpeg: str, enc: Any, tester=None) -> bool:
+    """does this encoder's GPU tone-map HDR -> SDR on the card? proven once
+    per (backend, device, extra) via a real one-frame 10-bit test encode;
+    falls back to CPU zscale on any failure (§4 step 3)."""
+    enc = enc_for(enc)
+    if not has_vaapi_device(enc):
+        return False
+    tester = tester or try_tonemap_encode
+    k = (enc.key, enc.device, tuple(enc.extra))
+    while True:
+        with _lock:
+            if k in _tonemap:
+                return bool(_tonemap[k])
+            wait_ev = _tonemap_inflight.get(k)
+            if wait_ev is None:
+                _tonemap_inflight[k] = threading.Event()
+        if wait_ev is not None:
+            wait_ev.wait(timeout=DETECT_WAIT_TIMEOUT)
+            with _lock:
+                if k in _tonemap:
+                    return bool(_tonemap[k])
+            return False
+        break
+    try:
+        ok, why = tester(ffmpeg, enc)
+        with _lock:
+            _tonemap[k] = bool(ok)
+        logger.info("%s GPU tone mapping %s%s", enc.label, "available" if ok else "unavailable",
+                    f" ({why})" if not ok and why else "")
+        return bool(ok)
+    finally:
+        with _lock:
+            ev = _tonemap_inflight.pop(k, None)
+            if ev is not None:
+                ev.set()
+
+
 def _words(err: bytes) -> str:
     """the useful end of ffmpeg's complaint, short enough to show"""
     text = (err or b"").decode("utf-8", "replace").strip().splitlines()
@@ -513,54 +723,115 @@ def _words(err: bytes) -> str:
 
 
 def detect(ffmpeg: str, tester=None) -> Enc:
-    """the encoder to use (found once per settings change). the CPU's when
-    nothing works or the GPU is off"""
-    global _chosen, _checked
+    """the encoder to use (found once per settings change, single-flight
+    across concurrent callers, and persisted across restarts so a cold start
+    verifies the saved backend with one test encode before falling back to
+    the full battery). the CPU's when nothing works or the GPU is off."""
+    global _chosen, _checked, _detect_inflight
     tester = tester or try_encode
-    with _lock:
-        if _checked:
-            return _chosen or CPU
-    conf = settings()
-    found: Optional[Enc] = None
-    results: Dict[str, Dict[str, Any]] = {}
-    for enc in candidates(conf["gpu"], conf["device"]):
+    while True:
         with _lock:
-            if enc.key in _broken:
-                results.setdefault(enc.key, {"label": enc.label, "works": False, "reason": _broken[enc.key]})
-                continue
-        ok, why = tester(ffmpeg, enc)
-        prev = results.get(enc.key)
-        if ok or not prev or not prev["works"]:
-            results[enc.key] = {"label": enc.label, "works": ok, "reason": why,
-                                "device": enc.device or None, "low_power": bool(enc.extra)}
-        if ok:
-            found = enc
-            break
-    with _lock:
-        _results.clear()
-        _results.update(results)
-        _chosen = found
-        _checked = True
-    if found:
-        logger.info("player transcoding on %s%s", found.label, f" ({found.device})" if found.device else "")
-    else:
-        logger.info("player transcoding on the CPU (libx264)%s", "" if conf["gpu"] != "off" else ": GPU off")
-    return found or CPU
+            if _checked:
+                return _chosen or CPU
+            if _detect_inflight is not None:
+                wait_ev = _detect_inflight
+            else:
+                wait_ev = None
+                _detect_inflight = threading.Event()
+        if wait_ev is not None:
+            wait_ev.wait(timeout=DETECT_WAIT_TIMEOUT)
+            with _lock:
+                if _checked:
+                    return _chosen or CPU
+            # bounded wait expired while detection is still running: fall back
+            # to CPU for this caller rather than hanging the play request
+            return CPU
+        break
+
+    try:
+        conf = settings()
+        found: Optional[Enc] = None
+        results: Dict[str, Dict[str, Any]] = {}
+        # fast path: verify the persisted backend with one test encode first
+        saved = _detect_store_load() if conf["gpu"] != "off" else None
+        if (saved and saved.get("key") in BACKENDS
+                and saved.get("ffmpeg") == ffmpeg
+                and saved.get("gpu") == conf["gpu"]
+                and saved.get("dev_setting") == conf["device"]):
+            s_key = str(saved["key"])
+            with _lock:
+                is_broken = s_key in _broken
+            if not is_broken:
+                s_enc = make(s_key, str(saved.get("device") or ""),
+                             tuple(str(x) for x in (saved.get("extra") or ())))
+                ok, why = tester(ffmpeg, s_enc)
+                results[s_enc.key] = {"label": s_enc.label, "works": ok, "reason": why,
+                                      "device": s_enc.device or None, "low_power": bool(s_enc.extra)}
+                if ok:
+                    found = s_enc
+        if found is None:
+            for enc in candidates(conf["gpu"], conf["device"]):
+                with _lock:
+                    if enc.key in _broken:
+                        results.setdefault(enc.key, {"label": enc.label, "works": False, "reason": _broken[enc.key]})
+                        continue
+                ok, why = tester(ffmpeg, enc)
+                prev = results.get(enc.key)
+                if ok or not prev or not prev["works"]:
+                    results[enc.key] = {"label": enc.label, "works": ok, "reason": why,
+                                        "device": enc.device or None, "low_power": bool(enc.extra)}
+                if ok:
+                    found = enc
+                    break
+        with _lock:
+            _results.clear()
+            _results.update(results)
+            _chosen = found
+            _checked = True
+        if found is not None:
+            _detect_store_save({
+                "key": found.key, "device": found.device, "extra": list(found.extra),
+                "ffmpeg": ffmpeg, "gpu": conf["gpu"], "dev_setting": conf["device"],
+            })
+            logger.info("player transcoding on %s%s", found.label, f" ({found.device})" if found.device else "")
+        else:
+            logger.info("player transcoding on the CPU (libx264)%s", "" if conf["gpu"] != "off" else ": GPU off")
+        return found or CPU
+    finally:
+        with _lock:
+            ev = _detect_inflight
+            _detect_inflight = None
+            if ev is not None:
+                ev.set()
 
 
 def hevc_support(ffmpeg: str, enc: Any, tester=None) -> Tuple[bool, bool]:
     """(converts to HEVC, keeps 10-bit HDR) on this encoder: a real one-frame
     HEVC encode, and a 10-bit one where the backend takes 10-bit frames.
-    found once per encoder until forget(); the CPU never (libx265 can't
+    single-flight per encoder until forget(); the CPU never (libx265 can't
     keep up with 4K as it plays)"""
     enc = enc_for(enc)
     if enc.key not in HEVC:
         return False, False
     tester = tester or try_encode
     k = (enc.key, enc.device, tuple(enc.extra))
-    with _lock:
-        hit = _hevc.get(k)
-    if hit is None:
+    while True:
+        with _lock:
+            hit = _hevc.get(k)
+            if hit is not None:
+                return bool(hit["works"]), bool(hit["ten_bit"])
+            wait_ev = _hevc_inflight.get(k)
+            if wait_ev is None:
+                _hevc_inflight[k] = threading.Event()
+        if wait_ev is not None:
+            wait_ev.wait(timeout=DETECT_WAIT_TIMEOUT)
+            with _lock:
+                hit = _hevc.get(k)
+                if hit is not None:
+                    return bool(hit["works"]), bool(hit["ten_bit"])
+            return False, False
+        break
+    try:
         h = as_hevc(enc)
         ok, why = tester(ffmpeg, h)
         ten = False
@@ -571,7 +842,12 @@ def hevc_support(ffmpeg: str, enc: Any, tester=None) -> Tuple[bool, bool]:
             _hevc[k] = hit
         logger.info("%s %s HEVC%s", enc.label, "converts to" if ok else "can't convert to",
                     " (10-bit too)" if ten else "")
-    return bool(hit["works"]), bool(hit["ten_bit"])
+        return bool(hit["works"]), bool(hit["ten_bit"])
+    finally:
+        with _lock:
+            ev = _hevc_inflight.pop(k, None)
+            if ev is not None:
+                ev.set()
 
 
 def chosen() -> Optional[Enc]:

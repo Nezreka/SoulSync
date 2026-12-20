@@ -17,12 +17,21 @@ const PROBE_BYTES = 2 * 1024 * 1024;
 const CODEC_PROBES: [string, string][] = [
   ['hevc', 'video/mp4; codecs="hvc1.1.6.L120.90"'],
   ['av1', 'video/mp4; codecs="av01.0.08M.08"'],
-  ['vp9', 'video/webm; codecs="vp9"'],
+  ['vp9', 'video/mp4; codecs="vp09.00.10.08"'],
+];
+
+const AUDIO_PROBES: [string, string][] = [
+  ['mp3', 'audio/mp4; codecs="mp3"'],
+  ['opus', 'audio/mp4; codecs="opus"'],
+  ['flac', 'audio/mp4; codecs="flac"'],
+  ['ac3', 'audio/mp4; codecs="ac-3"'],
+  ['eac3', 'audio/mp4; codecs="ec-3"'],
 ];
 
 export interface DeviceCaps {
   max_h: number;
   codecs: string;
+  acodecs?: string;
   hdr: 0 | 1;
 }
 
@@ -45,13 +54,14 @@ export function deviceCaps(): DeviceCaps {
   // the picture's height on this screen held sideways: its shorter side
   const maxH = Math.round(Math.min(w, h) * ratio);
   const codecs = ['h264', ...CODEC_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)];
+  const acodecs = ['aac', ...AUDIO_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)];
   let hdr: 0 | 1 = 0;
   try {
     hdr = typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches ? 1 : 0;
   } catch {
     hdr = 0;
   }
-  return { max_h: maxH, codecs: codecs.join(','), hdr };
+  return { max_h: maxH, codecs: codecs.join(','), acodecs: acodecs.join(','), hdr };
 }
 
 function remembered(): number | null {

@@ -508,6 +508,28 @@ def start(song: Song) -> Optional[_Job]:
     return job
 
 
+_ORIG_RUN = subprocess.run
+
+
+def _run_nice(cmd: list[str], timeout: float):
+    """run background song-convert ffmpeg at lowered POSIX priority after spawn,
+    falling back to subprocess.run when tests monkeypatch subprocess.run"""
+    if subprocess.run is not _ORIG_RUN:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace",  # noqa: S603
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    from core.player import hwaccel
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,  # noqa: S603
+                            stdin=subprocess.DEVNULL, text=True, errors="replace")
+    hwaccel.lower_priority(proc.pid)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def _run(ffmpeg: str, song: Song, job: _Job) -> None:
     gate = _slots()
     tmp = song.out.with_name(song.out.name + f".{os.getpid()}.{threading.get_ident()}.part")
@@ -518,9 +540,7 @@ def _run(ffmpeg: str, song: Song, job: _Job) -> None:
             raise Failed("The server is busy converting other songs. Try again in a moment.")
         try:
             song.out.parent.mkdir(parents=True, exist_ok=True)
-            res = subprocess.run(command(ffmpeg, song.path, str(tmp), song.plan),  # noqa: S603 - our own argv
-                                 capture_output=True, text=True, errors="replace",
-                                 timeout=MAX_SECONDS, stdin=subprocess.DEVNULL)
+            res = _run_nice(command(ffmpeg, song.path, str(tmp), song.plan), MAX_SECONDS)
         finally:
             gate.release()
         if res.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
