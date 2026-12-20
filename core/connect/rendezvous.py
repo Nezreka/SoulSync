@@ -575,9 +575,10 @@ def _game_udp_range() -> tuple[int, int] | None:
 
         db_path = games_db_path()
         if db_path and os.path.isfile(db_path):
+            import contextlib
             import sqlite3
 
-            with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0) as conn:
+            with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)) as conn:
                 row = conn.execute(
                     "SELECT value FROM game_settings WHERE key = ?",
                     ("stream_udp_ports",),

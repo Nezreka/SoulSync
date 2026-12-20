@@ -1771,12 +1771,15 @@ private:
                 intra_refresh_ = attempt.intra_refresh;
                 applied_kbps_.store(kbps);
                 // NVENC and x264 update bitrate in-place; AMF, QSV, VAAPI, and
-                // VideoToolbox step dynamically via a clean reopen on BitratePlan
-                // intervals (every 4 s at most, in >=25% steps).
+                // VideoToolbox require a close+reopen (causing an IDR hitch),
+                // so keep them fixed by default unless explicitly opted in via
+                // SOULSYNC_EMU_DYNAMIC_HW_REOPEN=1.
                 bool nvenc = std::strcmp(name, "h264_nvenc") == 0;
                 bool x264 = std::strcmp(name, "libx264") == 0;
+                const char *reopen_env = std::getenv("SOULSYNC_EMU_DYNAMIC_HW_REOPEN");
+                bool allow_reopen = reopen_env && std::strcmp(reopen_env, "1") == 0;
                 bitrate_in_place_ = (nvenc || x264);
-                bitrate_dynamic_.store(true);
+                bitrate_dynamic_.store(bitrate_in_place_ || allow_reopen);
                 double step_interval = x264 ? 0.0 : (nvenc ? 2.0 : 4.0);
                 if (!plan_) plan_.emplace(profile_.bitrate_kbps, RateController::kFloorKbps, step_interval);
                 break;

@@ -405,6 +405,10 @@ class UpnpPortMapper:
                 ok = bool(res and res[0] == port)
             if ok:
                 mapped.append(port)
+            else:
+                log.debug("connect upnp: router refused UDP port %d via %s; stopping UDP range map",
+                          port, m.method)
+                break
         with self._lock:
             self._udp_mapped = mapped
         if mapped:

@@ -22,6 +22,8 @@ import contextlib
 import ipaddress
 import os
 import re
+import socket
+import time
 
 # the env twins of the two settings, for compose files (the setting wins when both are set)
 ENV_UDP_PORTS = "SOULSYNC_GAMES_UDP_PORTS"
@@ -113,9 +115,44 @@ _LAN_NETS = (
 )
 
 
+_IPV6_PREFIX_CACHE: tuple[float, tuple[ipaddress.IPv6Network, ...]] = (0.0, ())
+_IPV6_PREFIX_TTL = 60.0
+
+
+def _local_ipv6_prefixes() -> tuple[ipaddress.IPv6Network, ...]:
+    """Server's local global IPv6 /64 prefixes (cached 60 s) so dual-stack
+    home devices reaching the server over their ISP-delegated IPv6 /64 are
+    recognized as LAN clients rather than remote WAN traffic."""
+    global _IPV6_PREFIX_CACHE
+    now = time.monotonic()
+    ts, cached = _IPV6_PREFIX_CACHE
+    if ts and now - ts < _IPV6_PREFIX_TTL:
+        return cached
+    prefixes: list[ipaddress.IPv6Network] = []
+    seen: set[str] = set()
+    with contextlib.suppress(OSError):
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6):
+            raw = str(info[4][0]).split("%", 1)[0]
+            try:
+                addr = ipaddress.IPv6Address(raw)
+            except ValueError:
+                continue
+            if addr.is_loopback or addr.is_link_local or addr.is_private or addr.is_multicast:
+                continue
+            net = ipaddress.IPv6Network(f"{addr}/64", strict=False)
+            key = str(net)
+            if key not in seen:
+                seen.add(key)
+                prefixes.append(net)
+    result = tuple(prefixes)
+    _IPV6_PREFIX_CACHE = (now, result)
+    return result
+
+
 def is_lan_client(client_ip: str | None, *, via_cloudflare: bool = False) -> bool:
     """True when the connecting client is on the local private LAN (not WAN,
-    not Cloudflare Tunnel, and not Tailscale)."""
+    not Cloudflare Tunnel, and not Tailscale). Includes dual-stack global IPv6
+    clients sharing a /64 prefix with one of the server's own interfaces."""
     if via_cloudflare or not client_ip:
         return False
     text = str(client_ip).strip().strip("[]").split("%", 1)[0]
@@ -129,7 +166,11 @@ def is_lan_client(client_ip: str | None, *, via_cloudflare: bool = False) -> boo
         from core.connect.tailnet import is_tailnet_ip
         if is_tailnet_ip(text):
             return False
-    return any(ip in net for net in _LAN_NETS)
+    if any(ip in net for net in _LAN_NETS):
+        return True
+    if isinstance(ip, ipaddress.IPv6Address):
+        return any(ip in net for net in _local_ipv6_prefixes())
+    return False
 
 
 def resolve_advertise_address(

@@ -236,6 +236,41 @@ def test_upnp_maps_and_cleans_udp_port_range(monkeypatch):
     assert ("TCP", 8443) in deleted
 
 
+def test_upnp_stops_udp_loop_on_first_refusal(monkeypatch):
+    udp_attempts = []
+
+    monkeypatch.setattr(U, "primary_lan_ip", lambda: "192.168.1.10")
+    monkeypatch.setattr(U, "_ssdp_discover", lambda local_ip, timeout=2.0: [("192.168.1.1", "http://192.168.1.1/root.xml")])
+    monkeypatch.setattr(
+        U,
+        "_find_upnp_control",
+        lambda desc_url, timeout=2.0: ("http://192.168.1.1/ctl", "urn:schemas-upnp-org:service:WANIPConnection:1"),
+    )
+    monkeypatch.setattr(U, "_upnp_get_external_ip", lambda c, s, timeout=2.0: "203.0.113.10")
+
+    def fake_add(ctrl, svc, *, external_port, internal_port, internal_ip, lease_seconds, description="", protocol="TCP", timeout=2.0):
+        if protocol == "UDP":
+            udp_attempts.append(external_port)
+            return False
+        return True
+
+    monkeypatch.setattr(U, "_upnp_add_mapping", fake_add)
+    mapper = U.UpnpPortMapper(8443, udp_range_provider=lambda: (50000, 50019))
+    assert mapper.map_once() is not None
+    # Refused on the very first UDP port: never burns 20 sequential SOAP calls.
+    assert udp_attempts == [50000]
+    assert mapper.udp_ports == []
+
+
+def test_ipv6_same_slash64_treated_as_lan(monkeypatch):
+    import ipaddress
+
+    monkeypatch.setattr(SN, "_local_ipv6_prefixes", lambda: (ipaddress.IPv6Network("2001:db8:abcd:1::/64"),))
+    assert SN.is_lan_client("2001:db8:abcd:1::42") is True
+    assert SN.is_lan_client("2001:db8:abcd:2::42") is False
+    assert SN.is_lan_client("2001:db8:abcd:1::42", via_cloudflare=True) is False
+
+
 def test_bounded_connect_https_server_sheds_when_saturated():
     from flask import Flask
 
