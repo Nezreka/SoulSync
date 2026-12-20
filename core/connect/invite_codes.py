@@ -59,6 +59,12 @@ def ensure_tables(cursor) -> None:
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_device_invite_codes_selector "
                    "ON device_invite_codes (selector_hmac)")
+    # a grant minted for a linked device can carry the profile it joins as
+    # (DESIGN-CONNECT 11.5). NULL is a normal code: the device picks
+    cursor.execute("PRAGMA table_info(device_invite_codes)")
+    cols = {c[1] for c in cursor.fetchall()}
+    if cols and "profile_id" not in cols:
+        cursor.execute("ALTER TABLE device_invite_codes ADD COLUMN profile_id INTEGER DEFAULT NULL")
 
 
 # ── the code ─────────────────────────────────────────────────────────────
@@ -130,8 +136,11 @@ def live_codes(db, *, now: Optional[float] = None) -> List[Dict[str, Any]]:
 
 
 def create(db, secret_hex: str, *, created_by: Optional[int] = None, note: str = "",
+           profile_id: Optional[int] = None,
            now: Optional[float] = None) -> Tuple[str, Dict[str, Any]]:
-    """(code, row) for a new code. raises TooManyLive past MAX_LIVE."""
+    """(code, row) for a new code. raises TooManyLive past MAX_LIVE.
+    ``profile_id``: the profile the redeeming device joins as (a linked
+    device's grant); None for a normal code, which picks as always."""
     now = time.time() if now is None else now
     with db._get_connection() as conn:
         live = conn.execute(f"SELECT selector_hmac FROM device_invite_codes WHERE {_LIVE_SQL}",  # noqa: S608
@@ -147,10 +156,10 @@ def create(db, secret_hex: str, *, created_by: Optional[int] = None, note: str =
         else:  # pragma: no cover - 20 collisions in a 2^20 space
             raise RuntimeError("could not make a code")
         cur = conn.execute(
-            "INSERT INTO device_invite_codes (code_hmac, selector_hmac, code_hash, note, created_by, expires_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO device_invite_codes (code_hmac, selector_hmac, code_hash, note, created_by, "
+            "expires_at, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (code_hmac(secret_hex, code), sel, code_hash(code), str(note or "").strip()[:80] or None,
-             created_by, now + LIFETIME))
+             created_by, now + LIFETIME, int(profile_id) if profile_id is not None else None))
         conn.commit()
         row_id = int(cur.lastrowid)
     return code, {"id": row_id, "expires_at": now + LIFETIME, "seconds_left": LIFETIME,
@@ -202,6 +211,15 @@ def redeem(db, secret_hex: str, raw: Any, *, now: Optional[float] = None) -> Tup
     return INVALID, None
 
 
+def profile_for(db, code_id: int) -> Optional[int]:
+    """the profile a code was minted for (a linked device's grant), or None"""
+    with db._get_connection() as conn:
+        row = conn.execute("SELECT profile_id FROM device_invite_codes WHERE id = ?", (int(code_id),)).fetchone()
+    if not row or row[0] is None:
+        return None
+    return int(row[0])
+
+
 def mark_device(db, code_id: int, device_id: int) -> None:
     with db._get_connection() as conn:
         conn.execute("UPDATE device_invite_codes SET used_by_device = ? WHERE id = ?",
@@ -221,4 +239,4 @@ def sweep(db, *, now: Optional[float] = None, keep_days: int = 7) -> int:
 
 __all__ = ["ALPHABET", "LENGTH", "LIFETIME", "MAX_LIVE", "MAX_WRONG_TRIES", "ensure_tables", "new_code",
            "display", "normalize", "code_hash", "code_hmac", "selector_hmac", "TooManyLive", "live_codes",
-           "create", "cancel", "REDEEMED", "INVALID", "redeem", "mark_device", "sweep"]
+           "create", "cancel", "REDEEMED", "INVALID", "redeem", "profile_for", "mark_device", "sweep"]

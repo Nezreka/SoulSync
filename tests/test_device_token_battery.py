@@ -290,6 +290,7 @@ OPTED_IN = {
     "games_api.games_session_save_state": A.PLAYBACK,
     "games_api.games_session_load_state": A.PLAYBACK,
     "games_api.games_session_telemetry": A.PLAYBACK,
+    "games_api.games_session_ping": A.PLAYBACK,  # the app's latency ping, behind stream access
     "games_api.games_session_preflight_start": A.PLAYBACK,
     "games_api.games_session_return_control": A.PLAYBACK,
     "games_api.games_session_coop_join": A.PLAYBACK,
@@ -302,7 +303,6 @@ OPTED_IN = {
     "games_api.games_session_webrtc_ice": A.PLAYBACK,
     "games_api.games_session_hls_manifest": A.PLAYBACK,
     "games_api.games_session_hls_segment": A.PLAYBACK,
-    "games_api.games_session_ping": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
     "audiobooks_api.library_cover": A.PLAYBACK,
     "audiobooks_api.library_about": A.PLAYBACK,

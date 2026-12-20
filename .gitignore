@@ -107,3 +107,14 @@ services/emu_host/test_core/libtest_retro.dll
 services/emu_host/build/
 services/emu_host/tests/stream_control_test
 services/emu_host/tests/stream_control_test.exe
+
+# runtime data the server writes next to the database (games saves, avatars,
+# caches, roku screensaver audio) and the folders a data move leaves behind
+database/avatars/
+database/external_cache/
+database/games_saves/
+database/games_saves.zip.backup_*
+database/playlist_covers/
+database/screensaver-roku-mp3/
+storage/avatars/
+storage/*.migrated/
