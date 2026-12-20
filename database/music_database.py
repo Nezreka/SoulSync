@@ -30433,27 +30433,28 @@ class MusicDatabase:
         The per-track resolver runs LOWER(title) = ? per call — an unindexed
         full scan of the tracks table EACH time, which turned a 50-track
         playlist into minutes on a 300k-track library. This collects every
-        wanted title into one IN() query (one scan total) and matches the
-        artist in Python. Returns {(title_lower, artist_lower): row}; pairs
-        whose track isn't on disk are simply absent."""
+        wanted title into one IN() probe of the LOWER(title) index and matches
+        the artist in Python. SQLite LOWER() folds only A-Z, so the probe asks
+        for its fold of each title as well as Python's lower(): a stored
+        "Сибирь" or "сибирь" is found. A non-ascii title stored in yet another
+        case is read from its artist's tracks. Returns {(title_lower,
+        artist_lower): row}; pairs whose track isn't on disk are simply absent."""
+        from core.library2.title_match import sqlite_lower
+        from core.text.normalize import artist_name_key
+
         wants = set()
+        probes = set()
         for t, a in pairs or []:
-            t2 = str(t or '').strip().lower()
+            raw = str(t or '').strip()
+            t2 = raw.lower()
             a2 = str(a or '').strip().lower()
             if t2:
                 wants.add((t2, a2))
+                probes.update((t2, sqlite_lower(raw)))
         if not wants:
             return {}
-        titles = sorted({k[0] for k in wants})
         out: Dict[tuple, Dict[str, Any]] = {}
-        try:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                _CHUNK = 400   # stay far under SQLite's placeholder limit
-                for i in range(0, len(titles), _CHUNK):
-                    chunk = titles[i:i + _CHUNK]
-                    ph = ','.join('?' * len(chunk))
-                    cursor.execute(f"""
+        select = """
                         SELECT t.id, t.title, f.path AS file_path, f.bitrate, t.duration,
                                ar.name AS artist_name, al.title AS album_title,
                                al.image_url AS thumb_url, ar.id AS artist_id, t.album_id
@@ -30470,16 +30471,46 @@ class MusicDatabase:
                              LIMIT 1),
                             al.primary_artist_id
                         )
-                        WHERE LOWER(t.title) IN ({ph})
+                        WHERE {where}
                           AND f.path IS NOT NULL AND f.path != ''
                         ORDER BY f.id
-                    """, chunk)
-                    for row in cursor.fetchall():
-                        r = dict(row)
-                        key = (str(r['title'] or '').lower(),
-                               str(r['artist_name'] or '').lower())
-                        if key in wants and key not in out:
-                            out[key] = r
+        """
+
+        def _take(rows) -> None:
+            for row in rows:
+                r = dict(row)
+                key = (str(r['title'] or '').lower(),
+                       str(r['artist_name'] or '').lower())
+                if key in wants and key not in out:
+                    out[key] = r
+
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                _CHUNK = 400   # stay far under SQLite's placeholder limit
+
+                def _run(where, values, repeat=1) -> None:
+                    for i in range(0, len(values), _CHUNK):
+                        chunk = values[i:i + _CHUNK]
+                        ph = ','.join('?' * len(chunk))
+                        cursor.execute(select.format(where=where.format(ph=ph)),
+                                       chunk * repeat)
+                        _take(cursor.fetchall())
+
+                _run("LOWER(t.title) IN ({ph})", sorted(probes))
+                # what neither fold found: the artist's own tracks, reached
+                # through indexes (name_key, then album artist or credit).
+                # ar.name_key in the WHERE would scan every file instead,
+                # because the credited-artist join cannot drive the query.
+                missing = sorted({artist_name_key(a) for t, a in wants
+                                  if (t, a) not in out and not t.isascii()} - {''})
+                _run("t.id IN (SELECT t2.id FROM lib2_artists a"
+                     " JOIN lib2_albums al2 ON al2.primary_artist_id = a.id"
+                     " JOIN lib2_tracks t2 ON t2.album_id = al2.id"
+                     " WHERE a.name_key IN ({ph})"
+                     " UNION SELECT ta.track_id FROM lib2_artists a"
+                     " JOIN lib2_track_artists ta ON ta.artist_id = a.id"
+                     " WHERE a.name_key IN ({ph}))", missing, repeat=2)
             return out
         except Exception as e:
             logger.error("Error batch-resolving library tracks: %s", e)
