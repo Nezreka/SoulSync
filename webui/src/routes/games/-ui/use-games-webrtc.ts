@@ -503,7 +503,7 @@ export function useGamesWebRtc({
         await pc.setLocalDescription(offer);
         if (cancelled || !offer.sdp) return;
 
-        const answer = await sendGameWebRtcOffer(sessionId, offer.sdp, offer.type);
+        const answer = await sendGameWebRtcOffer(sessionId, offer.sdp, offer.type, true);
         if (cancelled) return;
         if (!answer.ok || !answer.sdp) {
           setStreamState(answer.simulated ? 'simulator' : 'error');

@@ -50,6 +50,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <cstdlib>
 #include <utility>
 #include <vector>
@@ -379,7 +380,9 @@ public:
     // a receiver report off the data channel ({"type":"net",...})
     using NetHandler = std::function<void(double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms)>;
     void set_allow_hevc(bool allow) { allow_hevc_.store(allow); }
-    bool negotiated_hevc() const { return negotiated_hevc_.load(); }
+    bool allow_hevc() const { return allow_hevc_.load(); }
+    bool offers_hevc() const { return offers_hevc_.load(); }
+    bool pixel_scale() const { return pixel_scale_.load(); }
 
     void set_input_handler(InputHandler fn) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -445,13 +448,14 @@ public:
     // container in Docker's bridge network can map them (#2852)
     json handle_offer(const std::string &sdp, const std::string &type,
                       const json &ice_servers, bool audio_sync = true, bool native_sync = false,
-                      std::pair<uint16_t, uint16_t> port_range = {0, 0}) {
+                      std::pair<uint16_t, uint16_t> port_range = {0, 0}, bool pixel_scale = false) {
 #ifndef SOULSYNC_WITH_WEBRTC
-        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync; (void)native_sync; (void)port_range;
+        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync; (void)native_sync; (void)port_range; (void)pixel_scale;
         return {{"ok", false}, {"error", "built without libdatachannel WebRTC support"}};
 #else
         std::unique_lock<std::mutex> lk(mu_);
         close_locked();
+        pixel_scale_.store(pixel_scale);
         // Native sync keeps packet pacing but lets WebRTC align video to audio.
         pace_audio_ = !audio_sync || native_sync;
         audio_stream_id_ = audio_sync ? std::string(kStreamId) : std::string(kStreamId) + "-audio";
@@ -582,78 +586,81 @@ public:
                     }
                 }
                 if (h264_pt < 0) h264_pt = 96;
-                const bool use_hevc = allow_hevc_.load() && h265_pt >= 0;
-                negotiated_hevc_.store(use_hevc);
-                const int pt = use_hevc ? h265_pt : h264_pt;
+                offers_hevc_.store(h265_pt >= 0);
                 constexpr uint32_t kVideoSsrc = 4201;
                 // one CNAME and one stream for picture and sound: a browser only
                 // lines up tracks that share both (with the sender reports below);
                 // two names played them apart, the sound behind the picture
                 desc.addSSRC(kVideoSsrc, std::string(kStreamCname), std::string(kStreamId), "video");
                 track->setDescription(desc);
-                auto cfg = std::make_shared<rtc::RtpPacketizationConfig>(
-                    kVideoSsrc, kStreamCname, static_cast<uint8_t>(pt),
-                    rtc::H264RtpPacketizer::defaultClockRate);
-                // render on decode: the playout-delay extension at (0, 0) on every
-                // packet, when the receiver offered it (Chrome and Android do).
-                // the web client's playoutDelayHint did this for Chrome alone;
-                // the Android app had nothing, and buffered frames by its jitter
-                for (int id : desc.extIds()) {
-                    const auto *ext = desc.extMap(id);
-                    if (!native_sync && ext && ext->uri == kPlayoutDelayUri && id > 0 && id < 15) {
-                        cfg->playoutDelayId = static_cast<uint8_t>(id);
-                        cfg->playoutDelayMin = 0;
-                        cfg->playoutDelayMax = 0;
-                    }
-                }
-                std::shared_ptr<rtc::MediaHandler> video_pkt;
-                if (use_hevc) {
-                    video_pkt = std::make_shared<rtc::H265RtpPacketizer>(
-                        rtc::NalUnit::Separator::StartSequence, cfg);
-                } else {
-                    video_pkt = std::make_shared<rtc::H264RtpPacketizer>(
-                        rtc::NalUnit::Separator::StartSequence, cfg);
-                }
-                auto sr = std::make_shared<rtc::RtcpSrReporter>(cfg);
-                video_pkt->addToChain(sr);
-                // test hook: before the NACK responder, so a dropped packet is
-                // gone for good (a burst NACK can't repair) and the receiver
-                // asks for a keyframe and reports the loss
+
                 std::shared_ptr<LossInjector> loss;
-                if (test_hooks()) {
-                    loss = std::make_shared<LossInjector>();
-                    loss->drop_pct.store(test_drop_pct_.load());
-                    video_pkt->addToChain(loss);
-                }
-                // test hook: a bandwidth with a queue, before the NACK responder: a
-                // packet dropped off a full queue is gone (on a real link its
-                // retransmission would wait behind the same traffic)
                 std::shared_ptr<LinkEmulator> shaper;
-                if (test_hooks()) {
-                    shaper = std::make_shared<LinkEmulator>();
-                    shaper->rate_kbps.store(test_link_kbps_.load());
-                    video_pkt->addToChain(shaper);
-                }
-                video_pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
-                // a receiver that lost what it can't recover asks for a keyframe
-                // (PLI / FIR): with intra refresh there's no periodic IDR to wait for
                 std::shared_ptr<LinkEmulator> link;
-                auto pli = std::make_shared<rtc::PliHandler>([this]() {
-                    pli_received_++;
-                    std::function<void()> kf;
-                    {
-                        std::lock_guard<std::mutex> hlk(mu_);
-                        kf = keyframe_handler_;
+                auto make_chain = [&](int pt, bool is_hevc, bool attach_hooks)
+                    -> std::tuple<std::shared_ptr<rtc::MediaHandler>,
+                                  std::shared_ptr<rtc::RtpPacketizationConfig>,
+                                  std::shared_ptr<rtc::RtcpSrReporter>> {
+                    auto cfg = std::make_shared<rtc::RtpPacketizationConfig>(
+                        kVideoSsrc, kStreamCname, static_cast<uint8_t>(pt),
+                        rtc::H264RtpPacketizer::defaultClockRate);
+                    for (int id : desc.extIds()) {
+                        const auto *ext = desc.extMap(id);
+                        if (!native_sync && ext && ext->uri == kPlayoutDelayUri && id > 0 && id < 15) {
+                            cfg->playoutDelayId = static_cast<uint8_t>(id);
+                            cfg->playoutDelayMin = 0;
+                            cfg->playoutDelayMax = 0;
+                        }
                     }
-                    if (kf) kf();
-                });
-                video_pkt->addToChain(pli);
-                if (test_hooks()) {
-                    link = std::make_shared<LinkEmulator>();
-                    link->loss_pct.store(test_link_loss_.load());
-                    video_pkt->addToChain(link);
+                    std::shared_ptr<rtc::MediaHandler> pkt;
+                    if (is_hevc) {
+                        pkt = std::make_shared<rtc::H265RtpPacketizer>(
+                            rtc::NalUnit::Separator::StartSequence, cfg);
+                    } else {
+                        pkt = std::make_shared<rtc::H264RtpPacketizer>(
+                            rtc::NalUnit::Separator::StartSequence, cfg);
+                    }
+                    auto sr = std::make_shared<rtc::RtcpSrReporter>(cfg);
+                    pkt->addToChain(sr);
+                    if (attach_hooks && test_hooks()) {
+                        loss = std::make_shared<LossInjector>();
+                        loss->drop_pct.store(test_drop_pct_.load());
+                        pkt->addToChain(loss);
+                        shaper = std::make_shared<LinkEmulator>();
+                        shaper->rate_kbps.store(test_link_kbps_.load());
+                        pkt->addToChain(shaper);
+                    }
+                    pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
+                    auto pli = std::make_shared<rtc::PliHandler>([this]() {
+                        pli_received_++;
+                        std::function<void()> kf;
+                        {
+                            std::lock_guard<std::mutex> hlk(mu_);
+                            kf = keyframe_handler_;
+                        }
+                        if (kf) kf();
+                    });
+                    pkt->addToChain(pli);
+                    if (attach_hooks && test_hooks()) {
+                        link = std::make_shared<LinkEmulator>();
+                        link->loss_pct.store(test_link_loss_.load());
+                        pkt->addToChain(link);
+                    }
+                    return {pkt, cfg, sr};
+                };
+
+                // Always build H.264 handler; also build H.265 handler when peer
+                // offered H.265 and HEVC is allowed, so mixed-codec sessions can
+                // switch seamlessly between H.265 and H.264 on the same open track.
+                auto [h264_pkt, h264_cfg, h264_sr] = make_chain(h264_pt, false, true);
+                std::shared_ptr<rtc::MediaHandler> h265_pkt;
+                std::shared_ptr<rtc::RtpPacketizationConfig> h265_cfg;
+                std::shared_ptr<rtc::RtcpSrReporter> h265_sr;
+                const bool start_hevc = allow_hevc_.load() && h265_pt >= 0;
+                if (start_hevc) {
+                    std::tie(h265_pkt, h265_cfg, h265_sr) = make_chain(h265_pt, true, false);
                 }
-                track->setMediaHandler(video_pkt);
+                track->setMediaHandler(start_hevc ? h265_pkt : h264_pkt);
                 // a new viewer starts on a keyframe, not the next refresh wave
                 track->onOpen([this]() {
                     {
@@ -672,12 +679,19 @@ public:
                 });
                 std::lock_guard<std::mutex> tlk(mu_);
                 video_track_ = track;
-                video_rtp_cfg_ = cfg;
-                video_sr_ = sr;
+                h264_pkt_ = h264_pkt;
+                h264_cfg_ = h264_cfg;
+                h264_sr_ = h264_sr;
+                h265_pkt_ = h265_pkt;
+                h265_cfg_ = h265_cfg;
+                h265_sr_ = h265_sr;
+                active_hevc_ = start_hevc;
+                video_rtp_cfg_ = start_hevc ? h265_cfg : h264_cfg;
+                video_sr_ = start_hevc ? h265_sr : h264_sr;
                 loss_ = loss;
                 link_ = link;
                 shaper_ = shaper;
-                playout_delay_ext_ = cfg->playoutDelayId != 0;
+                playout_delay_ext_ = video_rtp_cfg_->playoutDelayId != 0;
             } else if (desc.type() == "audio") {
                 int pt = 111;
                 for (int payload_type : desc.payloadTypes()) {
@@ -751,10 +765,26 @@ public:
 #endif
     }
 
-    void send_h264(const uint8_t *data, size_t size, uint32_t pts_90khz) {
+    void send_h264(const uint8_t *data, size_t size, uint32_t pts_90khz, bool is_hevc = false) {
 #ifdef SOULSYNC_WITH_WEBRTC
         std::lock_guard<std::mutex> lk(mu_);
-        if (!video_track_ || !video_track_->isOpen() || !video_rtp_cfg_) return;
+        if (!video_track_ || !video_track_->isOpen()) return;
+        if (is_hevc != active_hevc_) {
+            if (is_hevc && h265_pkt_ && h265_cfg_) {
+                video_track_->setMediaHandler(h265_pkt_);
+                video_rtp_cfg_ = h265_cfg_;
+                video_sr_ = h265_sr_;
+                active_hevc_ = true;
+            } else if (!is_hevc && h264_pkt_ && h264_cfg_) {
+                video_track_->setMediaHandler(h264_pkt_);
+                video_rtp_cfg_ = h264_cfg_;
+                video_sr_ = h264_sr_;
+                active_hevc_ = false;
+            } else {
+                return;
+            }
+        }
+        if (!video_rtp_cfg_) return;
         video_rtp_cfg_->timestamp = pts_90khz;
         maybe_report_locked(video_sr_, last_video_sr_);
         try {
@@ -763,7 +793,7 @@ public:
         } catch (...) {
         }
 #else
-        (void)data; (void)size; (void)pts_90khz;
+        (void)data; (void)size; (void)pts_90khz; (void)is_hevc;
 #endif
     }
 
@@ -947,11 +977,19 @@ private:
         audio_rtp_cfg_.reset();
         video_sr_.reset();
         audio_sr_.reset();
+        h264_pkt_.reset();
+        h264_cfg_.reset();
+        h264_sr_.reset();
+        h265_pkt_.reset();
+        h265_cfg_.reset();
+        h265_sr_.reset();
         loss_.reset();
         link_.reset();
         shaper_.reset();
+        active_hevc_ = false;
         playout_delay_ext_ = false;
-        negotiated_hevc_.store(false);
+        offers_hevc_.store(false);
+        pixel_scale_.store(false);
 #endif
     }
 
@@ -969,12 +1007,20 @@ private:
     std::atomic<int> test_link_loss_{0};
     std::atomic<int> test_link_kbps_{0};
     std::atomic<bool> allow_hevc_{false};
-    std::atomic<bool> negotiated_hevc_{false};
+    std::atomic<bool> offers_hevc_{false};
+    std::atomic<bool> pixel_scale_{false};
+    bool active_hevc_ = false;
     bool playout_delay_ext_ = false;
     std::string audio_stream_id_ = kStreamId;
 #ifdef SOULSYNC_WITH_WEBRTC
     std::shared_ptr<rtc::RtcpSrReporter> video_sr_;
     std::shared_ptr<rtc::RtcpSrReporter> audio_sr_;
+    std::shared_ptr<rtc::MediaHandler> h264_pkt_;
+    std::shared_ptr<rtc::RtpPacketizationConfig> h264_cfg_;
+    std::shared_ptr<rtc::RtcpSrReporter> h264_sr_;
+    std::shared_ptr<rtc::MediaHandler> h265_pkt_;
+    std::shared_ptr<rtc::RtpPacketizationConfig> h265_cfg_;
+    std::shared_ptr<rtc::RtcpSrReporter> h265_sr_;
     std::shared_ptr<LossInjector> loss_;
     std::shared_ptr<LinkEmulator> link_;
     std::shared_ptr<LinkEmulator> shaper_;
@@ -1089,15 +1135,55 @@ public:
         } else free->bridge.close();
         return result;
     }
+    bool all_peers_support_hevc() const {
+        bool any = false;
+        if (WebRtcBridge::connected()) {
+            any = true;
+            if (!WebRtcBridge::offers_hevc()) return false;
+        }
+        for (size_t i = 0; i < players_.size(); ++i) {
+            if (owners_[i].load() && players_[i].connected()) {
+                any = true;
+                if (!players_[i].offers_hevc()) return false;
+            }
+        }
+        const auto t = now();
+        for (const auto &v : viewers_) {
+            if (v.until.load() > t && v.bridge.connected()) {
+                any = true;
+                if (!v.bridge.offers_hevc()) return false;
+            }
+        }
+        return any;
+    }
+    bool all_peers_pixel_scale() const {
+        bool any = false;
+        if (WebRtcBridge::connected()) {
+            any = true;
+            if (!WebRtcBridge::pixel_scale()) return false;
+        }
+        for (size_t i = 0; i < players_.size(); ++i) {
+            if (owners_[i].load() && players_[i].connected()) {
+                any = true;
+                if (!players_[i].pixel_scale()) return false;
+            }
+        }
+        const auto t = now();
+        for (const auto &v : viewers_) {
+            if (v.until.load() > t && v.bridge.connected()) {
+                any = true;
+                if (!v.bridge.pixel_scale()) return false;
+            }
+        }
+        return any;
+    }
     void send_h264(const uint8_t *data, size_t size, uint32_t pts, bool is_hevc = false) {
-        if (WebRtcBridge::negotiated_hevc() == is_hevc) WebRtcBridge::send_h264(data, size, pts);
+        WebRtcBridge::send_h264(data, size, pts, is_hevc);
         for (size_t i = 0; i < players_.size(); ++i)
-            if (owners_[i].load() && players_[i].negotiated_hevc() == is_hevc)
-                players_[i].send_h264(data, size, pts);
+            if (owners_[i].load()) players_[i].send_h264(data, size, pts, is_hevc);
         const auto t = now();
         for (auto &v : viewers_)
-            if (v.until.load() > t && v.bridge.negotiated_hevc() == is_hevc)
-                v.bridge.send_h264(data, size, pts);
+            if (v.until.load() > t) v.bridge.send_h264(data, size, pts, is_hevc);
     }
     void send_opus(const uint8_t *data, size_t size, uint32_t pts) {
         WebRtcBridge::send_opus(data, size, pts);
@@ -1180,7 +1266,31 @@ public:
                 ctx->framerate = AVRational{60, 1};
                 ctx->bit_rate = 1000000;
                 ctx->max_b_frames = 0;
-                const bool ok = avcodec_open2(ctx, codec, nullptr) == 0;
+                ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
+                AVDictionary *opts = nullptr;
+                if (std::strcmp(name, "hevc_nvenc") == 0) {
+                    av_dict_set(&opts, "preset", "p1", 0);
+                    av_dict_set(&opts, "tune", "ull", 0);
+                    av_dict_set(&opts, "zerolatency", "1", 0);
+                    av_dict_set(&opts, "forced-idr", "1", 0);
+                    av_dict_set(&opts, "rc", "cbr", 0);
+                    av_dict_set(&opts, "rc-lookahead", "0", 0);
+                    av_dict_set(&opts, "delay", "0", 0);
+                } else if (std::strcmp(name, "hevc_videotoolbox") == 0) {
+                    av_dict_set(&opts, "realtime", "1", 0);
+                    av_dict_set(&opts, "allow_sw", "0", 0);
+                } else if (std::strcmp(name, "hevc_amf") == 0) {
+                    av_dict_set(&opts, "usage", "ultralowlatency", 0);
+                    av_dict_set(&opts, "quality", "speed", 0);
+                    av_dict_set(&opts, "rc", "cbr", 0);
+                    av_dict_set(&opts, "forced_idr", "1", 0);
+                } else if (std::strcmp(name, "hevc_qsv") == 0) {
+                    av_dict_set(&opts, "preset", "veryfast", 0);
+                    av_dict_set(&opts, "look_ahead", "0", 0);
+                    av_dict_set(&opts, "async_depth", "1", 0);
+                }
+                const bool ok = avcodec_open2(ctx, codec, &opts) == 0;
+                av_dict_free(&opts);
                 avcodec_free_context(&ctx);
                 if (ok) {
                     available = true;
@@ -1375,8 +1485,10 @@ private:
         const double now_s = std::chrono::duration<double>(t0.time_since_epoch()).count();
         smooth_ = smooth;
         is_2d_.store(!smooth);
-        const bool want_hevc = webrtc_.negotiated_hevc() && !hls_aac_enabled_.load();
-        if (vcodec_ctx_ && want_hevc != using_hevc_) {
+        const bool want_hevc =
+            webrtc_.allow_hevc() && webrtc_.all_peers_support_hevc() && !hls_aac_enabled_.load();
+        const bool cap_2d_3x = !smooth && !hls_aac_enabled_.load() && webrtc_.all_peers_pixel_scale();
+        if (vcodec_ctx_ && (want_hevc != using_hevc_ || (!smooth && cap_2d_3x != using_2d_3x_))) {
             close_video_encoder_locked();
         }
         // a link too thin for the stream's height: a step down in height (a new
@@ -1404,7 +1516,7 @@ private:
                 }
             }
         }
-        if (!ensure_video_encoder_locked(width, height, src_fmt, want_hevc)) return;
+        if (!ensure_video_encoder_locked(width, height, src_fmt, want_hevc, cap_2d_3x)) return;
         // half rate at the lowest step: every other frame, by the frame's own time
         if (quality_level_.load() >= 2 && last_pts_90k_ >= 0 &&
             static_cast<int64_t>(std::llround(at * 90000.0)) - last_pts_90k_ < 90000 / stream_fps_locked() - 750)
@@ -1719,7 +1831,7 @@ public:
 private:
 #ifdef SOULSYNC_WITH_FFMPEG
     bool ensure_video_encoder_locked(unsigned src_w, unsigned src_h, AVPixelFormat src_fmt = AV_PIX_FMT_YUV420P,
-                                     bool want_hevc = false) {
+                                     bool want_hevc = false, bool cap_2d_3x = false) {
         if (vcodec_ctx_) return true;
 
         if (smooth_) {
@@ -1730,13 +1842,16 @@ private:
             out_h_ = stream_height_locked() & ~1;
             out_w_ = static_cast<int>(std::lround(out_h_ * aspect)) & ~1;
         } else {
-            // Cap 2D integer pixel-art upscale at 3x (e.g. SNES 256x224 -> 768x672):
-            // 3x preserves crisp 4:2:0 chroma edges while encoding 2-4x fewer pixels;
-            // the client upscales cleanly to display resolution via image-rendering: pixelated.
-            int factor = std::clamp(stream_height_locked() / std::max(1, static_cast<int>(src_h)), 1, 3);
+            // Integer pixel-art upscale keeping aspect ratio, even dimensions for YUV420P.
+            // Cap at 3x (e.g. SNES 256x224 -> 768x672) ONLY when every active client
+            // declared nearest-neighbor scaling (pixel_scale=true, e.g. web player);
+            // Android TV SurfaceViewRenderer, Roku, and HLS keep the full integer scale.
+            int factor = std::max(1, stream_height_locked() / std::max(1, static_cast<int>(src_h)));
+            if (cap_2d_3x && factor > 3) factor = 3;
             out_w_ = (static_cast<int>(src_w) * factor) & ~1;
             out_h_ = (static_cast<int>(src_h) * factor) & ~1;
         }
+        using_2d_3x_ = cap_2d_3x;
         if (out_w_ < 64) out_w_ = 640;
         if (out_h_ < 64) out_h_ = 480;
         stream_w_.store(out_w_);
@@ -2232,6 +2347,7 @@ private:
     double box_time_ = 0.0;
     std::chrono::steady_clock::time_point box_enqueued_at_{};
     bool using_hevc_ = false;
+    bool using_2d_3x_ = false;
     std::array<uint64_t, 4> box_seqs_{};
     std::array<uint64_t, 4> acked_seq_{};
     int64_t audio_next_pos_ = 0;
@@ -2653,7 +2769,7 @@ public:
         return peer->handle_offer(req.value("sdp", ""), req.value("type", "offer"),
                                   req.value("ice_servers", json::array()),
                                   req.value("audio_sync", true), req.value("native_sync", false),
-                                  port_range_of(req));
+                                  port_range_of(req), req.value("pixel_scale", false));
     }
     json player_status() const {
         auto connected = json::array();

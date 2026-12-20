@@ -96,7 +96,7 @@ VALID_STREAM_RESOLUTIONS = (720, 1080, 1440)
 #   wired-LAN max quality ceiling for 3D games.
 SYSTEMS_3D = frozenset({
     "ps1", "n64", "saturn", "dreamcast", "ps2", "gc", "wii",
-    "psp", "nds", "3ds", "ps3", "xbox", "xbox360",
+    "psp", "3ds", "ps3", "xbox", "xbox360",
 })
 RETRO_2D_BITRATE_KBPS = {720: 6000, 1080: 10000, 1440: 14000}
 RETRO_2D_HIGH_KBPS = {720: 10000, 1080: 16000, 1440: 22000}

@@ -1152,11 +1152,12 @@ export async function sendGameWebRtcOffer(
   sessionId: string,
   sdp: string,
   type = 'offer',
+  pixelScale = false,
 ): Promise<GameWebRtcAnswer> {
   try {
     return await readJson<GameWebRtcAnswer>(
       apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
-        json: { sdp, type },
+        json: { sdp, type, ...(pixelScale ? { pixel_scale: true } : {}) },
       }),
     );
   } catch (err) {

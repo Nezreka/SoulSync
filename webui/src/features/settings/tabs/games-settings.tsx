@@ -1049,7 +1049,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
         <Row
           label="Wired LAN max quality"
           htmlFor="games-high-quality"
-          help="Raises 3D bitrate ceilings to 35–55 Mbps (2D retro stays compact at 10–16 Mbps). Recommended for wired Ethernet only — larger frames can add delivery delay on Wi-Fi."
+          help="Recommended for wired Ethernet only — raises 3D ceilings to 35–55 Mbps and 2D retro to 16–22 Mbps (larger frames can add delivery delay on Wi-Fi)."
         >
           <Switch
             id="games-high-quality"

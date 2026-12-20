@@ -25,6 +25,7 @@ def test_content_aware_stream_bitrate_ceilings(tmp_path, monkeypatch):
         assert s.stream_bitrate_for("nes") == RETRO_2D_BITRATE_KBPS[res]
         assert s.stream_bitrate_for("snes") == RETRO_2D_BITRATE_KBPS[res]
         assert s.stream_bitrate_for("gba") == RETRO_2D_BITRATE_KBPS[res]
+        assert s.stream_bitrate_for("nds") == RETRO_2D_BITRATE_KBPS[res]
         assert s.stream_bitrate_for("ps2") == NATIVE_3D_BITRATE_KBPS[res]
         assert s.stream_bitrate_for("gc") == NATIVE_3D_BITRATE_KBPS[res]
 
@@ -80,10 +81,24 @@ def test_session_manager_uses_content_aware_bitrate_and_forwards_pipeline_stats(
     # Fixture game in _app is SNES (2D retro) -> 10 Mbps at 1080p, not 15 Mbps.
     assert captured[-1]["bitrate_kbps"] == RETRO_2D_BITRATE_KBPS[1080]
     assert started["session"]["bitrate_kbps"] == RETRO_2D_BITRATE_KBPS[1080]
+    assert started["session"]["is_2d"] is True
 
-    # Verify host_stats() propagates the new per-frame timing, codec, and 2D/resolution fields.
+    # Verify pixel_scale flag on webrtc/offer forwards only when client declares it
+    # (web player sends pixel_scale=True; Android TV/Roku omit it to keep full 4x scale).
+    rpc_calls: list[dict] = []
     host = lib.sessions._hosts[sid]
     monkeypatch.setattr(type(host), "is_native", property(lambda self: True))
+    monkeypatch.setattr(
+        host,
+        "send_rpc",
+        lambda cmd, **kw: rpc_calls.append({"cmd": cmd, **kw}) or {"ok": True, "sdp": "v=0\r\n", "type": "answer"},
+    )
+    lib.sessions.negotiate_webrtc_offer(sid, sdp="v=0\r\n", pixel_scale=True)
+    assert rpc_calls[-1].get("pixel_scale") is True
+    lib.sessions.negotiate_webrtc_offer(sid, sdp="v=0\r\n", pixel_scale=False)
+    assert "pixel_scale" not in rpc_calls[-1]
+
+    # Verify host_stats() propagates the new per-frame timing, codec, and 2D/resolution fields.
     monkeypatch.setattr(
         host,
         "send_rpc",

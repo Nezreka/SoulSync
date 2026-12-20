@@ -829,6 +829,7 @@ def register_routes(bp):
                 session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
                 profile_id=_profile_id(),
                 native_sync=body.get("native_sync") is True and audio_sync,
+                pixel_scale=body.get("pixel_scale") is True,
                 # the address this device reached SoulSync at, for the stream's own (#2852)
                 client_address=request_address(host_header),
                 host_header=host_header,

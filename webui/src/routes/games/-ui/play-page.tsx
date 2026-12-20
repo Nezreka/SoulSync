@@ -37,22 +37,6 @@ import styles from './games.module.css';
 import { useEndedElsewhere } from './use-ended-elsewhere';
 import { buildKeyMap, useGamesWebRtc } from './use-games-webrtc';
 
-const SYSTEMS_3D = new Set([
-  'ps1',
-  'n64',
-  'saturn',
-  'dreamcast',
-  'ps2',
-  'gc',
-  'wii',
-  'psp',
-  'nds',
-  '3ds',
-  'ps3',
-  'xbox',
-  'xbox360',
-]);
-
 const REBINDABLE_BUTTONS: ReadonlyArray<readonly [string, number]> = [
   ['B (South)', 0],
   ['A (East)', 8],
@@ -310,8 +294,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             <video
               ref={videoRef}
               className={`${styles.viewportVideo} ${
-                (liveTelemetry?.host?.is_2d ??
-                !SYSTEMS_3D.has((sess.system_code || '').toLowerCase()))
+                (liveTelemetry?.host?.is_2d ?? Boolean(sess.is_2d))
                   ? styles.viewportVideoPixelated
                   : ''
               }`}
