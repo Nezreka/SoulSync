@@ -609,6 +609,20 @@ def find_artist(db, name: str, budget: Optional[Budget] = None) -> Optional[Dict
     return None
 
 
+def find_artist_unique(db, name: str, budget: Optional[Budget] = None) -> Optional[Dict[str, Any]]:
+    """the catalogue artist for a name only one deezer artist answers to.
+    with no album of theirs to check against, the name is the only evidence,
+    and two artists of one name can't be told apart: then nothing (#2889)"""
+    n = _norm(name)
+    if not n:
+        return None
+    hits = _cached(("artist-by-name", n, 1), lambda: _client().search_artists(name, limit=5), [], budget)
+    exact = [f for f in (_artist_facts(a) for a in hits or []) if f and _norm(f["name"]) == n]
+    if len({str(f["provider_id"]) for f in exact}) != 1:
+        return None
+    return _remember(db, "artist", exact[0]["provider_id"], **exact[0])
+
+
 def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """the deezer album an artist's release name is, or None: a searched song
     by an artist the library doesn't have links to it (#2574). the title and
@@ -617,17 +631,26 @@ def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None)
     ``artists``: every artist the song credits. a collab's album is one of
     theirs, and "BABYMETAL, Electric Callboy" never equals the album's
     artist "BABYMETAL" (#2754): search by the first, accept any of them"""
+    from core.musicbrainz_service import strip_featuring_credit
     credited = [str(x).strip() for x in (artists or []) if str(x or "").strip()] or [artist]
     first = credited[0]
     a, t = _norm(first), _norm(album)
     if not a or not t:
         return None
+    # either title can carry the song's credit where the other has none
+    # ("from me to u (feat. Poppy)" / "from me to u", "DEMON'S SHOT" /
+    # "DEMON'S SHOT (feat. DEMONDICE)"): compared without it too (#2883).
+    # the artist still has to match, so another artist's same title doesn't
+    bare = strip_featuring_credit(album) or album
+    titles = {t, _norm(bare)} - {""}
     names = {_norm(x) for x in credited} | {_norm(artist)}
     hits = _cached(("album-by-name", a + "\x00" + t, 1),
-                   lambda: _client().search_albums(f"{first} {album}", limit=5), [])
+                   lambda: _client().search_albums(f"{first} {bare}", limit=5), [])
     for al in hits or []:
         facts = _album_facts(al)
-        if facts and _norm(facts["name"]) == t and _norm(facts.get("artist_name")) in names:
+        if not facts or _norm(facts.get("artist_name")) not in names:
+            continue
+        if _norm(facts["name"]) in titles or _norm(strip_featuring_credit(facts["name"])) in titles:
             return _remember(db, "album", facts["provider_id"], **facts)
     return None
 

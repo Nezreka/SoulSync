@@ -268,6 +268,10 @@ def rest(name):
                         _mark_otf_stars(ctx, out)
                     except Exception:  # noqa: BLE001 - a heart is a nicety on an answer
                         logger.debug("on-the-fly stars unreadable", exc_info=True)
+                    try:
+                        _credit_otf_artists(ctx, out)
+                    except Exception:  # noqa: BLE001 - the song plays without the links
+                        logger.debug("on-the-fly artist links unreadable", exc_info=True)
     except R.SubsonicError as exc:
         resp = error_response(exc.code, exc.message)
         if name in PICTURE_METHODS and exc.code == R.NOT_FOUND:
@@ -296,21 +300,79 @@ SONG_METHODS = frozenset({
 })
 
 
-def _mark_otf_stars(ctx, out: Any) -> None:
-    """a song you don't own shows its heart wherever it's listed, as a
-    library song does (#2753): it showed none, so an app could only star it
-    again, never unstar it"""
+def _otf_songs(out: Any) -> List[Dict[str, Any]]:
+    """every song you don't own anywhere in an answer"""
     songs: List[Dict[str, Any]] = []
     todo = [out]
     while todo:
         x = todo.pop()
         if isinstance(x, dict):
             sid = x.get("id")
-            if isinstance(sid, str) and sid.startswith(L.OTF + "-") and not x.get("starred"):
+            if isinstance(sid, str) and sid.startswith(L.OTF + "-"):
                 songs.append(x)
             todo.extend(v for v in x.values() if isinstance(v, (dict, list)))
         elif isinstance(x, list):
             todo.extend(v for v in x if isinstance(v, (dict, list)))
+    return songs
+
+
+def _credit_otf_artists(ctx, out: Any) -> None:
+    """a song you don't own links every artist it credits, as a library song
+    does (#2883): a collab was one link, "BABYMETAL, Electric Callboy", and
+    Electric Callboy couldn't be reached from it. the OpenSubsonic artists
+    list, each with an id an app can open: the library's artist, else the
+    catalogue artist only one deezer artist of that name is. given only when
+    every credit has one. a song with no artist link at all (its album isn't
+    in the catalogue) gets its first artist's the same way (#2889).
+
+    one short budget for the whole answer; a name not settled in time is
+    asked again next listing, from the cache by then"""
+    from core.subsonic import catalogue as C
+    from core.subsonic import on_the_fly as OTF
+    songs = [s for s in _otf_songs(out) if not s.get("artists") or not s.get("artistId")]
+    if not songs:
+        return
+    by_id: Dict[int, Dict[str, Any]] = {}
+    for song in songs:
+        try:
+            by_id[int(str(song["id"]).split("-", 1)[1])] = song
+        except (ValueError, IndexError):
+            continue
+    names_of = {int(r["id"]): OTF.row_artists(r) for r in OTF.get_tracks(ctx.db, list(by_id))}
+    budget = C.Budget(1.0) if _catalogue_on(ctx) else None
+    found: Dict[str, Optional[str]] = {}
+
+    def link(name: str) -> Optional[str]:
+        key = C._norm(name)
+        if key not in found:
+            lib = _library_ids_for(ctx, name).get("artist_id")
+            row = None
+            if not lib and budget is not None and budget.left() > 0:
+                row = C.find_artist_unique(ctx.db, name, budget)
+            found[key] = (L.sid(L.ARTIST, lib) if lib
+                          else "%s-%s" % (C.XARTIST, row["id"]) if row else None)
+        return found[key]
+
+    for n, song in by_id.items():
+        names = names_of.get(n) or []
+        if not names:
+            continue
+        if not song.get("artistId"):
+            first = link(names[0])
+            if first:
+                song["artistId"] = first
+        if len(names) > 1 and not song.get("artists"):
+            ids = [link(name) for name in names]
+            if all(ids):
+                song["artists"] = [{"id": i, "name": name} for i, name in zip(ids, names, strict=True)]
+                song.setdefault("displayArtist", song.get("artist"))
+
+
+def _mark_otf_stars(ctx, out: Any) -> None:
+    """a song you don't own shows its heart wherever it's listed, as a
+    library song does (#2753): it showed none, so an app could only star it
+    again, never unstar it"""
+    songs = [s for s in _otf_songs(out) if not s.get("starred")]
     if not songs:
         return
     starred = ctx.lib.starred
@@ -564,9 +626,14 @@ def get_artist(ctx):
         return {"artist": artist}
     try:
         info = ctx.lib.artist_row(aid)
+        # their own albums, then the ones they're credited on (apps show those
+        # under "appears on"), so a collab stays on their page (#2512)
+        album_ids = ctx.lib.artist_page_album_ids(aid)
     except R.SubsonicError:
         # a watchlist artist, a discography release's artist: nothing you can
-        # play yet, so the catalogue's page under the library's id (#2564)
+        # play yet, so the catalogue's page under the library's id (#2564).
+        # a wished-for artist has its row, so it's having nothing this
+        # profile can see that sends them here, not a missing row (#2883)
         if not _catalogue_on(ctx):
             raise
         named = ctx.conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (int(aid),)).fetchone()
@@ -576,9 +643,6 @@ def get_artist(ctx):
         albums = _catalogue_artist_page(ctx, row, artist_id=L.sid(L.ARTIST, aid))
         artist = {**C.artist_id3(row, len(albums)), "id": L.sid(L.ARTIST, aid), "album": albums}
         return {"artist": artist}
-    # their own albums, then the ones they're credited on (apps show those
-    # under "appears on"), so a collab stays on their page (#2512)
-    album_ids = ctx.lib.artist_page_album_ids(aid)
     artist = ctx.lib.artist_id3(aid, info)
     artist["album"] = ctx.lib.albums(album_ids)
     if _catalogue_on(ctx):
