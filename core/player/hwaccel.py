@@ -172,7 +172,7 @@ def _bufsize(cap: str) -> str:
     spend what the quiet ones saved (a buffer the size of the cap itself
     starves it, and the picture pulses)"""
     bits = _cap_bits(cap)
-    return _rate(bits * 2) if bits else cap
+    return _rate(bits * 2) if bits and bits >= 500 else cap
 
 
 # what a bitrate-only encoder aims for when the quality has no cap
@@ -201,7 +201,7 @@ def rate_args(enc: Enc, cap: Optional[str], max_h: int, crf: str = "21", ten_bit
         out = ["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", *profile]
         return out + (["-maxrate", cap, "-bufsize", _bufsize(cap)] if cap else [])
     target = bits or _DEFAULT_TARGET.get(max_h) or _DEFAULT_TARGET[1080]
-    vbr = ["-b:v", _rate(target * 3 // 4), "-maxrate", _rate(target), "-bufsize", _rate(target)]
+    vbr = ["-b:v", _rate(target * 3 // 4), "-maxrate", _rate(target), "-bufsize", _rate(target * 2)]
     if key == "qsv":
         if bits:
             return ["-preset", "veryfast", *vbr, *profile]
@@ -231,10 +231,14 @@ def can_decode(key: str, codec: Optional[str], bit_depth: Optional[int], pix_fmt
     """this backend decodes this stream on the GPU (and it hasn't failed before)"""
     if key == "cpu" or not codec:
         return False
+    pix = str(pix_fmt or "").lower()
+    if pix and any(tag in pix for tag in ("422", "444", "gbr", "rgb", "bgr", "p210", "p410")):
+        return False
+    if bit_depth is None and pix:
+        from core.player.tracks import _bit_depth
+        bit_depth = _bit_depth({"pix_fmt": pix})
     depth = _DECODE.get(key, {}).get(str(codec).lower())
     if depth is None or (bit_depth or 8) > depth:
-        return False
-    if pix_fmt and ("422" in pix_fmt or "444" in pix_fmt):
         return False
     _load_decode_broken()
     with _lock:

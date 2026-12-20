@@ -51,8 +51,7 @@ def _refused(e):
     return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
 
 
-def source_tracks(source):
-    """(tracks, origin, ffmpeg) for a resolved video, or None without ffmpeg"""
+def _probe_args(source):
     from core.player import tracks as K
     from core.player import transcode as T
     ffmpeg = T.ffmpeg_path()
@@ -60,6 +59,29 @@ def source_tracks(source):
         return None
     origin = source.path if source.mode == "file" else source.url
     key = K.file_key(source.path, ("media-file", source.extra.get("file_id"), origin if source.mode == "file" else None))
+    return origin, ffmpeg, key
+
+
+def source_probe(source):
+    """(probed_tracks, origin, ffmpeg, key) for a resolved video, without
+    scanning the folder for sidecar subtitles. None without ffmpeg"""
+    from core.player import tracks as K
+    from core.player import transcode as T
+    args = _probe_args(source)
+    if args is None:
+        return None
+    origin, ffmpeg, key = args
+    return K.probe(T.ffprobe_for(ffmpeg), origin, key), origin, ffmpeg, key
+
+
+def source_tracks(source):
+    """(tracks, origin, ffmpeg, key) for a resolved video, or None without ffmpeg"""
+    from core.player import tracks as K
+    from core.player import transcode as T
+    args = _probe_args(source)
+    if args is None:
+        return None
+    origin, ffmpeg, key = args
     return K.all_tracks(T.ffprobe_for(ffmpeg), origin, key, source.path), origin, ffmpeg, key
 
 

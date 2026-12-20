@@ -83,7 +83,8 @@ def parse_probe(data: Dict[str, Any]) -> Dict[str, Any]:
             video.append({"codec": codec, "profile": st.get("profile") or None,
                           "width": _num(st.get("width")), "height": _num(st.get("height")),
                           "fps": _fps(st.get("avg_frame_rate") or st.get("r_frame_rate")),
-                          "bit_depth": _bit_depth(st), "transfer": st.get("color_transfer") or None,
+                          "bit_depth": _bit_depth(st), "pix_fmt": st.get("pix_fmt") or None,
+                          "transfer": st.get("color_transfer") or None,
                           "bitrate": _num(st.get("bit_rate")),
                           # broadcast recordings (1080i hdtv): copied into the
                           # converter's mp4 they stutter on a tv, so they're
@@ -115,14 +116,17 @@ def _fps(rate: Any) -> Optional[float]:
 
 
 def _bit_depth(st: Dict[str, Any]) -> Optional[int]:
-    """from the stream's own count, else its pixel format (yuv420p10le: 10)"""
+    """from the stream's own count, else its pixel format (yuv420p10le, p010le: 10)"""
     raw = _num(st.get("bits_per_raw_sample"))
     if raw:
         return raw
-    m = re.search(r"p(\d{2})(?:le|be)$", str(st.get("pix_fmt") or ""))
+    pix = str(st.get("pix_fmt") or "").lower()
+    if not pix:
+        return None
+    m = re.match(r"^p[024](\d{2})(?:le|be)?$", pix) or re.search(r"(?:p|gray)(\d{1,2})(?:le|be)?$", pix)
     if m:
         return int(m.group(1))
-    return 8 if st.get("pix_fmt") else None
+    return 8
 
 
 _LANG_IN_NAME = re.compile(r"\.([a-z]{2,3}(?:-[a-z]{2,4})?)(?:\.(forced|sdh|cc|hi))*$", re.I)

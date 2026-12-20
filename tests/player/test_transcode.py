@@ -45,6 +45,62 @@ def test_can_tonemap_needs_both_filters(monkeypatch):
     assert T.can_tonemap("ffmpeg") is False
 
 
+def test_has_filter_probes_once_and_never_caches_a_transient_failure(monkeypatch):
+    """can_tonemap asks for zscale and tonemap in one ffmpeg -filters call,
+    and a timed-out or failing probe must not poison the cache forever"""
+    import subprocess
+    monkeypatch.setattr(T, "_filters", {})
+    monkeypatch.setattr(T, "_filter_sets", {})
+    calls = []
+
+    class Done:
+        def __init__(self, rc, out):
+            self.returncode, self.stdout = rc, out
+
+    mode = {"state": "timeout"}
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        if mode["state"] == "timeout":
+            raise subprocess.TimeoutExpired("ffmpeg", 20)
+        if mode["state"] == "fail":
+            return Done(1, "")
+        return Done(0, " .. zscale V->V scale\n .. tonemap V->V map\n")
+
+    monkeypatch.setattr(T.subprocess, "run", fake_run)
+    assert T.can_tonemap("/fake/ff") is False
+    mode["state"] = "fail"
+    assert T.can_tonemap("/fake/ff") is False
+    assert T._filters == {} and T._filter_sets == {}
+    mode["state"] = "ok"
+    calls.clear()
+    assert T.can_tonemap("/fake/ff") is True
+    assert len(calls) == 1  # both zscale and tonemap answered from one call
+    assert T.has_filter("/fake/ff", "scale") is False
+    assert len(calls) == 1
+
+
+def test_for_h264_and_plan_for_honor_can_tonemap(monkeypatch):
+    """derived H.264 plans and _plan_for both keep tonemap honest when ffmpeg
+    lacks zscale/tonemap"""
+    import api.player_stream as PS
+    hevc_hdr = T.plan("hevc", "aac", height=2160, hdr="HDR10", hevc=True, ten_bit=True, show_hdr=True)
+    assert hevc_hdr.keep_hdr is True and hevc_hdr.tonemap is False
+    h264_no = hevc_hdr.for_h264(can_tonemap=False)
+    assert h264_no.tonemap is False
+    assert "HDR not tone mapped (this ffmpeg can't)" in h264_no.reasons
+    h264_yes = hevc_hdr.for_h264(can_tonemap=True)
+    assert h264_yes.tonemap is True
+    # _plan_for wires T.can_tonemap(ffmpeg) into T.plan
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "can_tonemap", lambda ff: False)
+    monkeypatch.setattr(PS, "_video_facts", lambda s: {})
+    src = Source("file", "video/x-matroska", path="/hdr.mkv", duration=120.0, extra={},
+                 private={"video_codec": "hevc", "audio_codec": "aac", "height": 2160, "dynamic_range": "HDR10"})
+    p = PS._plan_for(src, "original")
+    assert p.tonemap is False and "HDR not tone mapped (this ffmpeg can't)" in p.reasons
+
+
 def test_a_plan_that_cannot_tonemap_says_so():
     """the plan's tonemap means the mapping will really run: without the
     filters the picture still converts, and the plan (and what the player
@@ -133,8 +189,12 @@ def test_h264_only_a_pc_decodes_is_converted():
     assert T.plan("h264", "aac", codec_facts={"profile": "High 4:4:4 Predictive"}).reasons == [
         "4:4:4 H.264 to 4:2:0 H.264"]
     assert T.plan("h264", "aac", codec_facts={"pix_fmt": "yuv422p"}).reasons == ["4:2:2 H.264 to 4:2:0 H.264"]
+    assert T.plan("h264", "aac", codec_facts={"pix_fmt": "gbrp"}).reasons == ["4:4:4 H.264 to 4:2:0 H.264"]
+    assert T.plan("h264", "aac", codec_facts={"pix_fmt": "p210le"}).reasons == ["4:2:2 H.264 to 4:2:0 H.264"]
+    assert T.plan("h264", "aac", codec_facts={"pix_fmt": "yuv422p"}).deep is True
     # 8-bit high profile plays
     assert T.plan("h264", "aac", codec_facts={"bit_depth": 8, "profile": "High"}).copy_video
+    assert T.plan("h264", "aac", codec_facts={"bit_depth": 8, "profile": "High"}).deep is False
     # hevc 10-bit isn't h264's business: the codec table decides
     assert T.plan("hevc", "aac", codec_facts={"bit_depth": 10}).reasons == ["HEVC video to H.264"]
 
@@ -505,6 +565,177 @@ def test_interlaced_video_is_deinterlaced_not_copied():
     # a shrink still says why it shrinks, and still deinterlaces
     small = T.plan("h264", "aac", quality="720p", height=1080, codec_facts={"interlaced": True})
     assert small.deinterlace and small.reasons == ["H264 video to H.264 at 720p"]
+
+
+def test_a_converting_plan_with_interlaced_facts_deinterlaces():
+    # a broadcast mpeg-2 picture converts whatever the client is: with its
+    # facts in hand the plan deinterlaces, and the picture's pixel format
+    # rides along for the decode checks
+    p = T.plan("mpeg2video", "mp2", codec_facts={"interlaced": True, "pix_fmt": "yuv420p",
+                                                 "bit_depth": 8, "codec": "mpeg2video"})
+    assert p.copy_video is False and p.deinterlace is True
+    assert p.src_pix_fmt == "yuv420p"
+    cpu = ("libx264", "CPU", [], "")
+    assert "bwdif" in " ".join(T.command("ffmpeg", "x.mpg", p, 0, cpu))
+
+
+# ── §7: a file's facts reach every plan; a relay's gate is unchanged ────
+
+def _facts_probe(**video):
+    """a parsed probe whose picture is an interlaced broadcast stream"""
+    from core.player import tracks as K
+    st = {"codec_type": "video", "codec_name": "mpeg2video", "field_order": "tt",
+          "pix_fmt": "yuv420p", "bits_per_raw_sample": "8", "width": 1920, "height": 1080}
+    st.update(video)
+    return K.parse_probe({"streams": [st, {"codec_type": "audio", "codec_name": "mp2"}],
+                          "format": {"format_name": "mpegts", "bit_rate": "8000000"}})
+
+
+def test_offer_transcode_drops_invalid_burn_and_routes_deep_h264_to_converter(client, monkeypatch):
+    import api.player_stream as PS
+    import api.player_tracks as R
+    tracks = {"audio": [{"codec": "aac"}],
+              "subtitles": [{"external": False, "kind": "text", "codec": "subrip"}]}
+    monkeypatch.setattr(R, "source_tracks", lambda s: (tracks, "x", "ffmpeg", "k"))
+    monkeypatch.setattr(PS, "_video_facts", lambda s: {})
+    # invalid burn on a direct-playable file: burn is dropped, never leaks into
+    # the fallback url, and the file still direct-plays
+    dropped = client.get("/api/player/playable/movie/fine?burn=0").get_json()
+    assert dropped["url"].startswith("/api/player/stream/")
+    assert "burn=" not in dropped["fallback_url"]
+    # invalid burn on a converting file: url omits &burn=0 and reasons confess
+    dropped_conv = client.get("/api/player/playable/movie/ac3?burn=0").get_json()
+    assert dropped_conv["url"].startswith("/api/player/transcode/")
+    assert "burn=" not in dropped_conv["url"]
+    assert "subtitle burn ignored: not an embedded picture subtitle" in dropped_conv["transcode"]["reasons"]
+    # Hi10P / 4:2:2 H.264 in an mp4 (verdict "yes"): browsers show a black screen
+    # without an error event, so playable routes it straight to the converter
+    monkeypatch.setattr(PS, "_video_facts", lambda s: {"codec": "h264", "bit_depth": 10, "pix_fmt": "yuv420p10le"})
+    hi10 = client.get("/api/player/playable/movie/fine").get_json()
+    assert hi10["url"].startswith("/api/player/transcode/")
+    assert hi10["transcode"]["video"] == "h264"
+    assert hi10["transcode"]["reasons"] == ["10-bit H.264 to 8-bit H.264"]
+
+
+def test_burn_runs_deinterlace_and_tonemap_before_overlay():
+    """progressive SDR picture subtitles must be overlaid AFTER bwdif and HDR
+    tone mapping, never fed through them"""
+    cpu = ("libx264", "CPU", [], "")
+    p_int = T.plan("mpeg2video", "mp2", burn=0, codec_facts={"interlaced": True})
+    cmd_int = T.command("ffmpeg", "x.mpg", p_int, 0, cpu)
+    g_int = cmd_int[cmd_int.index("-filter_complex") + 1]
+    assert g_int.startswith("[0:v:0]bwdif=mode=send_field:deint=interlaced[vpre];[vpre][0:s:0]overlay=eof_action=pass,")
+    assert g_int.endswith("[v]")
+    p_hdr = T.plan("hevc", "aac", hdr="HDR10", burn=1)
+    cmd_hdr = T.command("ffmpeg", "x.mkv", p_hdr, 0, cpu, can_tonemap=True)
+    g_hdr = cmd_hdr[cmd_hdr.index("-filter_complex") + 1]
+    assert g_hdr.index("tonemap=hable") < g_hdr.index("overlay")
+    assert "[vpre][0:s:1]overlay=eof_action=pass," in g_hdr
+    p_both = T.plan("hevc", "aac", hdr="HDR10", burn=0, codec_facts={"interlaced": True})
+    cmd_both = T.command("ffmpeg", "x.mkv", p_both, 0, cpu, can_tonemap=True)
+    g_both = cmd_both[cmd_both.index("-filter_complex") + 1]
+    assert g_both.index("bwdif") < g_both.index("tonemap=hable") < g_both.index("overlay")
+
+
+def test_saving_song_cache_alone_does_not_wipe_gpu_state(monkeypatch):
+    import api.player_stream as PS
+    from core.player import hwaccel, song_convert as SC
+    saved_gpu = []
+    saved_song = []
+    monkeypatch.setattr(hwaccel, "save_settings", lambda changes: saved_gpu.append(changes) or {})
+    monkeypatch.setattr(hwaccel, "status", lambda ff: {"slots": 3})
+    monkeypatch.setattr(SC, "save_cap_gb", lambda gb: saved_song.append(gb))
+    monkeypatch.setattr(SC, "usage", lambda: {"cap_gb": 2})
+    monkeypatch.setattr("core.profile_context.is_admin_request", lambda: True)
+    app = Flask(__name__)
+    app.register_blueprint(PS.create_blueprint())
+    res = app.test_client().put("/api/player/converting/settings", json={"song_cache_gb": 2})
+    assert res.status_code == 200
+    assert saved_song == [2] and saved_gpu == []
+    res2 = app.test_client().put("/api/player/converting/settings", json={"slots": 4, "four_k": "allow"})
+    assert res2.status_code == 200
+    assert saved_gpu == [{"slots": 4, "four_k": "allow"}]  # single call, not two
+
+
+def _plan_with_facts(monkeypatch, source, facts, burn=None, subs=None):
+    """_plan_for with the source's probe already read, and a count of how
+    often the facts were fetched: (the plan, the count)"""
+    import api.player_tracks as PT
+    import api.player_stream as PS
+    from core.player import tracks as K
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
+    monkeypatch.setattr(PT, "source_tracks",
+                        lambda s: ({"audio": [{"codec": "mp2"}], "subtitles": subs or [],
+                                    "chapters": []}, "/x", "ffmpeg", "k"))
+    monkeypatch.setattr(PT, "source_probe",
+                        lambda s: (facts, "/x", "ffmpeg", "k"))
+    monkeypatch.setattr(K, "cached", lambda key: facts)
+    fetched = []
+    real = PS._video_facts
+    monkeypatch.setattr(PS, "_video_facts", lambda s: fetched.append(1) or real(s))
+    return PS._plan_for(source, "original", 0, burn), len(fetched)
+
+
+def test_video_facts_does_not_scan_folder_for_sidecars(monkeypatch, tmp_path):
+    """_video_facts runs on every plan (and every HLS segment): it must read
+    the probe cache directly without calling tracks.sidecars / os.listdir"""
+    import api.player_stream as PS
+    from core.player import tracks as K
+    media = tmp_path / "m.mkv"
+    media.write_bytes(b"x")
+    key = K.file_key(str(media), None)
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(K, "probe", lambda ff, origin, k: K._probe_cache.setdefault(k, _facts_probe()))
+    monkeypatch.setattr(K, "sidecars", lambda path: pytest.fail("sidecars must not run for _video_facts"))
+    src = Source("file", "video/x-matroska", path=str(media), duration=120.0, extra={},
+                 private={"video_codec": "mpeg2video", "audio_codec": "mp2", "height": 1080})
+    try:
+        got = PS._video_facts(src)
+        assert got["interlaced"] is True and got["pix_fmt"] == "yuv420p"
+    finally:
+        K._probe_cache.pop(key, None)
+
+
+def _file_source(codec="mpeg2video"):
+    return Source("file", "video/mp2t", path="/x.mpg", duration=120.0, extra={},
+                  private={"video_codec": codec, "audio_codec": "mp2", "height": 1080})
+
+
+def _relay_source(codec="mpeg2video"):
+    return Source("relay", "video/mp2t", url="http://server/x.mpg", duration=120.0, extra={},
+                  private={"video_codec": codec, "audio_codec": "mp2", "height": 1080})
+
+
+def test_a_file_that_always_converts_still_gets_its_facts(monkeypatch):
+    # mpeg-2 is never a copy candidate, so the old gate never fetched its
+    # facts and its plans never deinterlaced. a file's facts are now
+    # fetched for every plan, and the pixel format rides along
+    p, fetched = _plan_with_facts(monkeypatch, _file_source(), _facts_probe())
+    assert fetched == 1
+    assert p.deinterlace is True and p.copy_video is False
+    assert p.src_pix_fmt == "yuv420p"
+
+
+def test_a_burned_in_file_gets_its_facts_too(monkeypatch):
+    # a burn closed the old gate as well, so burn + interlaced lost the
+    # deinterlacing. the burn names an embedded picture subtitle, so it
+    # is kept — and the plan deinterlaces under it
+    subs = [{"external": False, "kind": "image", "codec": "hdmv_pgs_subtitle"}]
+    p, fetched = _plan_with_facts(monkeypatch, _file_source("h264"),
+                                  _facts_probe(codec_name="h264"), burn=0, subs=subs)
+    assert fetched == 1 and p.burn == 0
+    assert p.deinterlace is True
+
+
+def test_a_relayed_source_keeps_the_old_gate(monkeypatch):
+    # a relayed picture is planned exactly as before: no facts fetched
+    # for a plan that wouldn't have probed today (the media server's url
+    # is never probed fresh for it), and a copy candidate's still fetched
+    p, fetched = _plan_with_facts(monkeypatch, _relay_source(), _facts_probe())
+    assert fetched == 0 and p.deinterlace is False
+    p, fetched = _plan_with_facts(monkeypatch, _relay_source("h264"),
+                                  _facts_probe(codec_name="h264"))
+    assert fetched == 1 and p.deinterlace is True
 
 
 def test_build_keeps_a_cpu_twin_only_for_gpu_jobs():

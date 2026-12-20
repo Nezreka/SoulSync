@@ -172,7 +172,7 @@ def hls_command(
     from core.player import transcode as T
 
     if plan.out_codec == "hevc" and (enc is None or hwaccel.enc_for(enc).key not in hwaccel.HEVC):
-        plan = plan.for_h264()  # the CPU makes H.264, as always
+        plan = plan.for_h264(can_tonemap=can_tonemap)  # the CPU makes H.264, as always
     end_seg = end_seg if end_seg is not None else start_seg + WINDOW_SEGMENTS
     start_sec = max(0.0, float(start_seg * seg_sec))
     tonemap = plan.tonemap and can_tonemap
@@ -204,6 +204,10 @@ def hls_command(
     if plan.copy_audio and not plan.delay_ms:
         cmd += ["-c:a", "copy"]
     else:
+        if plan.delay_ms > 0:
+            cmd += ["-af", f"adelay={plan.delay_ms}:all=1"]
+        elif plan.delay_ms < 0:
+            cmd += ["-af", f"atrim=start={-plan.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS"]
         cmd += ["-c:a", "aac", "-b:a", T.AUDIO_KBPS, "-ac", "2"]
     cmd += [
         "-output_ts_offset", f"{ss:.3f}",
@@ -513,19 +517,21 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     seek = None
     if p.copy_video and _codec(p) not in _ANNEXB:
         p = replace(p, copy_video=False,
+                    tonemap=bool(p.src_hdr) and not p.keep_hdr and can_tonemap,
                     reasons=list(p.reasons) + [f"{(_codec(p) or 'this').upper()} video can't go in HLS segments"])
     if p.copy_video:
         if session_key not in _no_copy:
             seek = copy_ok(T.ffprobe_for(ffmpeg), source, seg_idx, t0)
         if seek is None:
-            p = replace(plan, copy_video=False,
-                        reasons=list(plan.reasons) + ["keyframes too far apart to copy"])
+            p = replace(p, copy_video=False,
+                        tonemap=bool(p.src_hdr) and not p.keep_hdr and can_tonemap,
+                        reasons=list(p.reasons) + ["keyframes too far apart to copy"])
     if session_key in _cpu_only:
         enc = hwaccel.CPU
     elif session_key in _cpu_decode:
         p = p.cpu_decoded()  # same size and codec, the GPU still encodes
     if p.out_codec == "hevc" and hwaccel.enc_for(enc).key not in hwaccel.HEVC:
-        p = p.for_h264()
+        p = p.for_h264(can_tonemap=can_tonemap)
     out_dir = tempfile.mkdtemp(prefix="ss_cast_hls_")
     end_seg = seg_idx + WINDOW_SEGMENTS
     if preview_end_seg is not None:
