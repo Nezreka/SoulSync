@@ -10,6 +10,12 @@ on:
       - "services/remote_bridge/**"
       - "core/games/bridge_install.py"
       - ".github/workflows/remote-bridge-windows.yml"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "services/remote_bridge/**"
+      - "core/games/bridge_install.py"
+      - ".github/workflows/remote-bridge-windows.yml"
   workflow_dispatch:
 
 permissions:
@@ -44,6 +50,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            "exists=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
           gh release view "${{ steps.fp.outputs.tag }}" --repo "${{ github.repository }}" *> $null
           $exists = if ($LASTEXITCODE -eq 0) { "true" } else { "false" }
           "exists=$exists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -61,8 +71,18 @@ jobs:
         shell: pwsh
         run: .\services\remote_bridge\build-windows.ps1 -Msys "${{ steps.msys2.outputs.msys2-location }}"
 
-      - name: Package and publish
+      - name: Verify --caps smoke test
         if: steps.have.outputs.exists != 'true'
+        shell: pwsh
+        run: |
+          $out = .\services\remote_bridge\bin\windows-x86_64\soulsync-remote-bridge.exe --caps
+          Write-Host "Bridge caps: $out"
+          if (-not ($out -match '"moonlight":true') -or -not ($out -match '"webrtc":true')) {
+            throw "Unexpected remote bridge caps output: $out"
+          }
+
+      - name: Package and publish
+        if: steps.have.outputs.exists != 'true' && github.event_name != 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

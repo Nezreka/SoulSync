@@ -9,6 +9,8 @@ param(
 )
 
 $LibDataChannelVersion = "0.22.6"
+# Pinned moonlight-common-c commit verified against src/Limelight.h
+$MoonlightCommonCommit = "ab8181cabaea5deb69d4c7d3911a04ecdfa4e114"
 $ErrorActionPreference = "Stop"
 
 if (-not $Msys) {
@@ -61,9 +63,11 @@ if (-not $haveRtc) {
 $haveMoonlight = Test-Path (Join-Path $Msys "ucrt64\include\Limelight.h")
 if (-not $haveMoonlight) {
     $msrc = "$posix/build/moonlight-common-c"
-    Invoke-Msys ("rm -rf '$msrc' && mkdir -p '$posix/build' && " +
-        "git clone --quiet --depth 1 --recurse-submodules --shallow-submodules " +
-        "https://github.com/moonlight-stream/moonlight-common-c.git '$msrc'")
+    Invoke-Msys ("rm -rf '$msrc' && mkdir -p '$msrc' && cd '$msrc' && " +
+        "git init -q && git remote add origin https://github.com/moonlight-stream/moonlight-common-c.git && " +
+        "git fetch --quiet --depth 1 origin $MoonlightCommonCommit && " +
+        "git checkout --quiet FETCH_HEAD && " +
+        "git submodule update --init --recursive --depth 1")
     Invoke-Msys ("cmake -S '$msrc' -B '$msrc/out' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
         "-DCMAKE_INSTALL_PREFIX=`$MINGW_PREFIX -DBUILD_SHARED_LIBS=ON && " +
         "cmake --build '$msrc/out' && cmake --install '$msrc/out'")

@@ -183,6 +183,7 @@ def register_routes(bp):
         body, err = json_object_body()
         if err is not None:
             return err
+        _, _, _, client_is_lan = _request_net_context()
         try:
             sess = get_games_library().remote_hosts.start_session(
                 host_id,
@@ -193,7 +194,11 @@ def register_routes(bp):
                 fps=int(body.get("fps") or 60),
                 bitrate_kbps=int(body["bitrate_kbps"]) if body.get("bitrate_kbps") else None,
                 wake=bool(body.get("wake", False)),
+                client_is_lan=client_is_lan,
+                prefer_hevc=bool(body.get("prefer_hevc", False)),
             )
+        except NotImplementedError as exc:
+            return jsonify({"error": str(exc), "code": "streaming_not_implemented"}), 501
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         except (MoonlightError, ChiakiError) as exc:

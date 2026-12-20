@@ -87,6 +87,8 @@ class RemoteBridgeSession:
     _reader: threading.Thread | None = field(default=None, repr=False)
     _identity: dict[str, str] | None = field(default=None, repr=False)
     _https_port: int = ML.DEFAULT_HTTPS_PORT
+    _pinned_cert_sha256: str | None = field(default=None, repr=False)
+    _server_cert_pem: str | None = field(default=None, repr=False)
 
     def start_reader(self) -> None:
         if self.proc is None or self.proc.stdout is None:
@@ -139,7 +141,13 @@ class RemoteBridgeSession:
         self.native_bridge = False
         if quit_app and self.kind == "moonlight" and self._identity:
             with contextlib.suppress(Exception):
-                ML.cancel_app(self.host_addr, self._identity, https_port=self._https_port)
+                ML.cancel_app(
+                    self.host_addr,
+                    self._identity,
+                    https_port=self._https_port,
+                    pinned_cert_sha256=self._pinned_cert_sha256,
+                    server_cert_pem=self._server_cert_pem,
+                )
 
     def public(self) -> dict[str, Any]:
         return {
@@ -322,6 +330,8 @@ class RemoteHostManager:
             new_creds = {
                 "identity": res["identity"],
                 "server_cert_pem": res["server_cert_pem"],
+                "server_cert_sha256": res.get("server_cert_sha256")
+                or ML.cert_sha256_fingerprint(res["server_cert_pem"]),
             }
             info = res.get("server_info") or {}
             if info.get("https_port"):
@@ -330,6 +340,10 @@ class RemoteHostManager:
                 meta["gpu_type"] = info["gpu_type"]
             if info.get("app_version"):
                 meta["app_version"] = info["app_version"]
+            if info.get("gfe_version"):
+                meta["gfe_version"] = info["gfe_version"]
+            if info.get("server_codec_mode_support"):
+                meta["server_codec_mode_support"] = int(info["server_codec_mode_support"])
             new_name = info.get("name") or row["name"]
             new_mac = info.get("mac_address") or row.get("mac_address") or ""
         else:
@@ -393,7 +407,13 @@ class RemoteHostManager:
             return [{"id": "remote_play", "title": f"{ht} Remote Play", "hdr_supported": ht == "PS5"}]
         creds = json.loads(row.get("credentials_json") or "{}")
         https_port = int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT)
-        return ML.fetch_applist(row["host"], creds.get("identity") or {}, https_port=https_port)
+        return ML.fetch_applist(
+            row["host"],
+            creds.get("identity") or {},
+            https_port=https_port,
+            pinned_cert_sha256=creds.get("server_cert_sha256"),
+            server_cert_pem=creds.get("server_cert_pem"),
+        )
 
     # ── Streaming Sessions & WebRTC Bridge ───────────────────────────────
 
@@ -408,6 +428,13 @@ class RemoteHostManager:
         bitrate_kbps: int,
         rikey: str = "",
         rikeyid: int = 0,
+        app_version: str = "",
+        gfe_version: str = "",
+        rtsp_url: str = "",
+        server_codec_support: int = 0,
+        packet_size: int = 1392,
+        is_remote: bool = False,
+        prefer_hevc: bool = False,
         rp_key: str = "",
         regist_key: str = "",
         is_ps5: bool = True,
@@ -421,7 +448,11 @@ class RemoteHostManager:
         if kind == "moonlight" and not caps.get("moonlight"):
             return None, "Installed remote bridge binary does not include Moonlight (PC/Steam) support."
         if kind == "chiaki" and not caps.get("chiaki"):
-            return None, "Installed remote bridge binary does not include Chiaki (PS5/PS4) support."
+            return (
+                None,
+                "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
+                "(discovery, pairing, and standby wakeup are supported).",
+            )
 
         argv = [
             str(exe),
@@ -433,7 +464,23 @@ class RemoteHostManager:
             "--bitrate-kbps", str(bitrate_kbps),
         ]
         if kind == "moonlight":
-            argv.extend(["--rikey", rikey, "--rikeyid", str(rikeyid)])
+            argv.extend([
+                "--rikey", rikey,
+                "--rikeyid", str(rikeyid),
+                "--packet-size", str(int(packet_size)),
+            ])
+            if app_version:
+                argv.extend(["--app-version", app_version])
+            if gfe_version:
+                argv.extend(["--gfe-version", gfe_version])
+            if rtsp_url:
+                argv.extend(["--rtsp-url", rtsp_url])
+            if server_codec_support:
+                argv.extend(["--server-codec-support", str(int(server_codec_support))])
+            if is_remote:
+                argv.append("--remote")
+            if prefer_hevc and caps.get("hevc"):
+                argv.append("--prefer-hevc")
         else:
             argv.extend(["--rp-key", rp_key, "--regist-key", regist_key])
             if not is_ps5:
@@ -463,6 +510,8 @@ class RemoteHostManager:
         fps: int = 60,
         bitrate_kbps: int | None = None,
         wake: bool = False,
+        client_is_lan: bool = True,
+        prefer_hevc: bool = False,
     ) -> dict[str, Any]:
         row = self._get_host_row(host_id)
         if row is None:
@@ -471,6 +520,15 @@ class RemoteHostManager:
             raise ValueError("Pair this remote host before starting a stream.")
 
         kind = str(row["kind"])
+        if kind == "chiaki":
+            exe = bridge_install.resolve_bridge_binary()
+            caps = bridge_install.probe_caps(exe) if exe is not None else {}
+            if not caps.get("chiaki"):
+                raise NotImplementedError(
+                    "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
+                    "(discovery, pairing, and standby wakeup are supported)."
+                )
+
         creds = json.loads(row.get("credentials_json") or "{}")
         meta = json.loads(row.get("metadata_json") or "{}")
         out_h = int(height or self.settings.stream_resolution or 1080)
@@ -478,6 +536,15 @@ class RemoteHostManager:
         out_w = (out_h * 16 // 9) & ~1
         out_fps = 60 if int(fps or 60) >= 45 else 30
         out_br = int(bitrate_kbps or self.settings.stream_bitrate_kbps or 15000)
+        if not client_is_lan:
+            from core.player import hwaccel
+
+            remote_cap = hwaccel.remote_cap_kbps()
+            if remote_cap is not None and remote_cap > 0:
+                out_br = min(out_br, remote_cap)
+            elif bitrate_kbps is None:
+                out_br = min(out_br, 10000)
+        packet_size = 1392 if client_is_lan else 1024
 
         if wake:
             with contextlib.suppress(Exception):
@@ -496,8 +563,6 @@ class RemoteHostManager:
             height=out_h,
             fps=out_fps,
             bitrate_kbps=out_br,
-            rikey="",
-            rikeyid=0,
             rp_key=str(creds.get("rp_key") or ""),
             regist_key=str(creds.get("regist_key") or ""),
             is_ps5=str(meta.get("host_type") or "PS5").upper() != "PS4",
@@ -514,11 +579,28 @@ class RemoteHostManager:
                         raise ML.MoonlightError("No apps configured on this Sunshine/Apollo host.")
                     chosen_app = apps[0]["id"]
                     app_title = app_title or apps[0]["title"]
+                # Refresh /serverinfo versions best-effort so Apollo / newer Sunshine
+                # protocol features match the live host rather than stale defaults.
+                live_info: dict[str, Any] = {}
+                with contextlib.suppress(Exception):
+                    live_info = ML.probe_sunshine_host(
+                        row["host"],
+                        http_port=int(row["port"] or ML.DEFAULT_HTTP_PORT),
+                        uniqueid=str((creds.get("identity") or {}).get("uniqueid") or "0123456789abcdef"),
+                        timeout=2.0,
+                    )
+                app_version = str(live_info.get("app_version") or meta.get("app_version") or "")
+                gfe_version = str(live_info.get("gfe_version") or meta.get("gfe_version") or "")
+                codec_support = int(
+                    live_info.get("server_codec_mode_support") or meta.get("server_codec_mode_support") or 0
+                )
                 launched = ML.launch_app(
                     row["host"],
                     creds.get("identity") or {},
                     str(chosen_app),
                     https_port=https_port,
+                    pinned_cert_sha256=creds.get("server_cert_sha256"),
+                    server_cert_pem=creds.get("server_cert_pem"),
                     width=out_w,
                     height=out_h,
                     fps=out_fps,
@@ -535,6 +617,13 @@ class RemoteHostManager:
                     bitrate_kbps=out_br,
                     rikey=rikey,
                     rikeyid=rikeyid,
+                    app_version=app_version,
+                    gfe_version=gfe_version,
+                    rtsp_url=str(launched.get("session_url") or ""),
+                    server_codec_support=codec_support,
+                    packet_size=packet_size,
+                    is_remote=not client_is_lan,
+                    prefer_hevc=prefer_hevc,
                 )
 
         sid = f"remote-{uuid.uuid4().hex[:16]}"
@@ -556,6 +645,8 @@ class RemoteHostManager:
             proc=proc,
             _identity=creds.get("identity") if kind == "moonlight" else None,
             _https_port=https_port,
+            _pinned_cert_sha256=creds.get("server_cert_sha256") if kind == "moonlight" else None,
+            _server_cert_pem=creds.get("server_cert_pem") if kind == "moonlight" else None,
         )
         if proc is not None:
             sess.start_reader()

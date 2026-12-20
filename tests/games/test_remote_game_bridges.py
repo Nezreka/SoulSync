@@ -16,6 +16,7 @@ import hashlib
 import io
 import os
 import socket
+import ssl
 import struct
 import threading
 import zipfile
@@ -95,9 +96,10 @@ def test_bridge_install_fingerprint_and_verified_install(tmp_path, monkeypatch):
 def test_moonlight_full_pairing_handshake_and_applist(monkeypatch):
     server_ident = ML.generate_client_identity()
     server_cert = x509.load_pem_x509_certificate(server_ident["cert_pem"].encode("ascii"))
+    server_fp = server_cert.fingerprint(hashes.SHA256()).hex().lower()
     server_key = serialization.load_pem_private_key(server_ident["key_pem"].encode("ascii"), password=None)
     pin = "4829"
-    state = {}
+    state = {"pinned_fps": []}
 
     class _Resp:
         def __init__(self, text: str):
@@ -111,7 +113,9 @@ def test_moonlight_full_pairing_handshake_and_applist(monkeypatch):
         if url.endswith("/serverinfo"):
             return _Resp(
                 '<root status_code="200"><hostname>GamingPC</hostname><HttpsPort>47984</HttpsPort>'
-                '<mac>AA:BB:CC:DD:EE:FF</mac><PairStatus>1</PairStatus><gputype>RTX 4080</gputype></root>'
+                '<mac>AA:BB:CC:DD:EE:FF</mac><PairStatus>1</PairStatus><gputype>RTX 4080</gputype>'
+                '<appversion>7.1.431.0</appversion><GfeVersion>3.28.0.100</GfeVersion>'
+                '<ServerCodecModeSupport>257</ServerCodecModeSupport></root>'
             )
         if url.endswith("/applist"):
             assert cert is not None
@@ -157,27 +161,95 @@ def test_moonlight_full_pairing_handshake_and_applist(monkeypatch):
                 return _Resp('<root status_code="200"><paired>1</paired></root>')
         raise AssertionError(f"Unexpected URL {url} params={params}")
 
+    class _FakeSession:
+        def mount(self, prefix, adapter):
+            assert prefix == "https://"
+            assert isinstance(adapter, ML._PinnedCertAdapter)
+            state["pinned_fps"].append(adapter._fp)
+
+        def get(self, url, params=None, cert=None, verify=False, timeout=5.0):
+            return fake_get(url, params=params, cert=cert, verify=verify, timeout=timeout)
+
+        def close(self):
+            pass
+
     monkeypatch.setattr(ML.requests, "get", fake_get)
+    monkeypatch.setattr(ML.requests, "Session", _FakeSession)
 
     paired = ML.pair_sunshine_host("192.168.1.50", pin)
     assert paired["paired"] is True
+    assert paired["server_cert_sha256"] == server_fp
     assert paired["server_info"]["name"] == "GamingPC"
     assert paired["server_info"]["mac_address"] == "AA:BB:CC:DD:EE:FF"
+    assert paired["server_info"]["app_version"] == "7.1.431.0"
+    assert paired["server_info"]["gfe_version"] == "3.28.0.100"
+    assert paired["server_info"]["server_codec_mode_support"] == 257
 
-    apps = ML.fetch_applist("192.168.1.50", paired["identity"])
+    # Missing TLS pin is refused (never falls back to unpinned verify=False).
+    with pytest.raises(ML.MoonlightError, match="pin"):
+        ML.fetch_applist("192.168.1.50", paired["identity"])
+
+    apps = ML.fetch_applist("192.168.1.50", paired["identity"], pinned_cert_sha256=server_fp)
     assert [a["title"] for a in apps] == ["Steam Big Picture", "Desktop"]
     assert apps[0]["hdr_supported"] is True
 
-    launched = ML.launch_app("192.168.1.50", paired["identity"], "101")
+    launched = ML.launch_app("192.168.1.50", paired["identity"], "101", pinned_cert_sha256=server_fp)
     assert launched["session_url"] == "rtsp://192.168.1.50:48010"
     assert len(bytes.fromhex(launched["rikey"])) == 16
-    assert ML.cancel_app("192.168.1.50", paired["identity"]) is True
+    assert ML.cancel_app("192.168.1.50", paired["identity"], pinned_cert_sha256=server_fp) is True
+    # Every HTTPS request (pairchallenge, applist, launch, cancel) mounted the pinned cert adapter!
+    assert len(state["pinned_fps"]) == 4
+    assert set(state["pinned_fps"]) == {server_fp}
 
     # Invalid PIN / MAC are rejected cleanly.
     with pytest.raises(ML.MoonlightError):
         ML.pair_sunshine_host("192.168.1.50", "12")
     with pytest.raises(ML.MoonlightError):
         ML.send_wol("not-a-mac")
+
+
+def test_moonlight_tls_certificate_pinning_real_socket(tmp_path):
+    """Real loopback TLS socket: matching SHA-256 pin passes; wrong cert (MITM) is rejected."""
+    ident = ML.generate_client_identity()
+    fp = ML.cert_sha256_fingerprint(ident["cert_pem"])
+    cert_file = tmp_path / "srv.pem"
+    key_file = tmp_path / "srv.key"
+    cert_file.write_text(ident["cert_pem"], encoding="ascii")
+    key_file.write_text(ident["key_pem"], encoding="ascii")
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(cert_file), str(key_file))
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    port = srv.getsockname()[1]
+
+    def serve_two():
+        body = b'<root status_code="200"><ok>1</ok></root>'
+        resp = b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+        for _ in range(2):
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                break
+            try:
+                with ctx.wrap_socket(conn, server_side=True) as tls:
+                    tls.recv(2048)
+                    tls.sendall(resp)
+            except Exception:
+                pass
+        srv.close()
+
+    t = threading.Thread(target=serve_two, daemon=True)
+    t.start()
+    try:
+        root = ML._http_get(f"https://127.0.0.1:{port}/applist", pinned_fingerprint=fp, timeout=3.0)
+        assert ML._xml_text(root, "ok") == "1"
+        with pytest.raises(ML.MoonlightError):
+            ML._http_get(f"https://127.0.0.1:{port}/applist", pinned_fingerprint="00" * 32, timeout=3.0)
+    finally:
+        srv.close()
+        t.join(timeout=3.0)
 
 
 # ── 3. Chiaki / PS5 & PS4 protocol tests ─────────────────────────────────────
@@ -305,9 +377,42 @@ def test_remote_routes_admin_only_and_watch_only_spectators(tmp_path, monkeypatc
     assert "deadbeef" not in raw_json
     assert "AAAAAAAAAAA=" not in raw_json
 
-    # Admin starts a remote session (no bridge binary installed -> simulated honest session).
+    # PlayStation live streaming is honestly reported as 501 until libchiaki is wired.
     monkeypatch.setattr(BI, "resolve_bridge_binary", lambda: None)
-    started = client.post(f"/api/games/remote/hosts/{host_id}/sessions", json={})
+    ps_start = client.post(f"/api/games/remote/hosts/{host_id}/sessions", json={})
+    assert ps_start.status_code == 501
+    assert ps_start.get_json()["code"] == "streaming_not_implemented"
+
+    # Admin pairs a PC (Moonlight/Sunshine) host and starts a session.
+    pc_added = client.post(
+        "/api/games/remote/hosts",
+        json={"kind": "moonlight", "host": "192.168.1.50", "name": "Gaming PC"},
+    )
+    assert pc_added.status_code == 201
+    pc_id = pc_added.get_json()["host"]["id"]
+    fake_ident = ML.generate_client_identity()
+    fake_fp = ML.cert_sha256_fingerprint(fake_ident["cert_pem"])
+    monkeypatch.setattr(
+        ML,
+        "pair_sunshine_host",
+        lambda *a, **kw: {
+            "paired": True,
+            "identity": fake_ident,
+            "server_cert_pem": fake_ident["cert_pem"],
+            "server_cert_sha256": fake_fp,
+            "server_info": {
+                "name": "Gaming PC",
+                "mac_address": "AA:BB:CC:DD:EE:FF",
+                "app_version": "7.1.431.0",
+                "gfe_version": "3.28.0.100",
+                "server_codec_mode_support": 257,
+            },
+        },
+    )
+    assert client.post(f"/api/games/remote/hosts/{pc_id}/pair", json={"pin": "1234"}).status_code == 200
+
+    # Admin starts a PC remote session (no bridge binary installed -> honest simulated session).
+    started = client.post(f"/api/games/remote/hosts/{pc_id}/sessions", json={})
     assert started.status_code == 201
     sid = started.get_json()["session"]["session_id"]
     assert started.get_json()["session"]["can_request_control"] is False
@@ -368,3 +473,126 @@ def test_remote_routes_admin_only_and_watch_only_spectators(tmp_path, monkeypatc
     who["profile"] = 1
     who["admin"] = True
     assert client.post(f"/api/games/remote/sessions/{sid}/end", json={}).status_code == 200
+
+
+def test_moonlight_spawn_args_lan_vs_wan_and_hevc(tmp_path, monkeypatch):
+    """Verify LAN uses 1392B packets + real server versions + optional HEVC,
+    and WAN caps bitrate to remote_bitrate_kbps with 1024B packets + --remote."""
+    _, lib, _, _ = _app(tmp_path, monkeypatch)
+    fake_ident = ML.generate_client_identity()
+    fake_fp = ML.cert_sha256_fingerprint(fake_ident["cert_pem"])
+    host = lib.remote_hosts.add_host(kind="moonlight", host="192.168.1.50", name="Apollo PC")
+    monkeypatch.setattr(
+        ML,
+        "pair_sunshine_host",
+        lambda *a, **kw: {
+            "paired": True,
+            "identity": fake_ident,
+            "server_cert_pem": fake_ident["cert_pem"],
+            "server_cert_sha256": fake_fp,
+            "server_info": {
+                "name": "Apollo PC",
+                "app_version": "7.1.446.0",
+                "gfe_version": "3.28.0.100",
+                "server_codec_mode_support": 257,
+            },
+        },
+    )
+    lib.remote_hosts.pair_host(host["id"], pin="9999")
+    monkeypatch.setattr(
+        ML,
+        "probe_sunshine_host",
+        lambda *a, **kw: {
+            "app_version": "7.1.446.0",
+            "gfe_version": "3.28.0.100",
+            "server_codec_mode_support": 257,
+        },
+    )
+    monkeypatch.setattr(
+        ML,
+        "launch_app",
+        lambda *a, **kw: {
+            "app_id": "101",
+            "session_url": "rtsp://192.168.1.50:48010",
+            "rikey": "11" * 16,
+            "rikeyid": 0x01020304,
+            "width": kw["width"],
+            "height": kw["height"],
+            "fps": kw["fps"],
+            "bitrate_kbps": kw["bitrate_kbps"],
+        },
+    )
+
+    fake_bin = tmp_path / "soulsync-remote-bridge.exe"
+    fake_bin.write_bytes(b"stub")
+    monkeypatch.setattr(BI, "resolve_bridge_binary", lambda: fake_bin)
+    monkeypatch.setattr(
+        BI,
+        "probe_caps",
+        lambda exe=None: {"webrtc": True, "moonlight": True, "chiaki": False, "hevc": True},
+    )
+
+    captured: list[list[str]] = []
+
+    class _FakeProc:
+        def __init__(self, argv):
+            captured.append(list(argv))
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO('{"ready": true, "kind": "moonlight", "video_codec": "hevc", "error": ""}\n')
+            self.stderr = io.StringIO()
+            self._rc = None
+
+        def poll(self):
+            return self._rc
+
+        def terminate(self):
+            self._rc = 0
+
+        def wait(self, timeout=None):
+            self._rc = 0
+
+        def kill(self):
+            self._rc = -9
+
+    import core.games.remote_hosts as RH
+
+    monkeypatch.setattr(RH.subprocess, "Popen", lambda argv, **kw: _FakeProc(argv))
+
+    # 1. LAN with HEVC preference -> 1392B packets, real versions, --prefer-hevc, no --remote
+    s_lan = lib.remote_hosts.start_session(
+        host["id"],
+        host_profile_id=1,
+        app_id="101",
+        bitrate_kbps=20000,
+        client_is_lan=True,
+        prefer_hevc=True,
+    )
+    assert s_lan["bitrate_kbps"] == 20000
+    lan_argv = captured[-1]
+    assert "--packet-size" in lan_argv and lan_argv[lan_argv.index("--packet-size") + 1] == "1392"
+    assert "--app-version" in lan_argv and lan_argv[lan_argv.index("--app-version") + 1] == "7.1.446.0"
+    assert "--gfe-version" in lan_argv and lan_argv[lan_argv.index("--gfe-version") + 1] == "3.28.0.100"
+    assert "--rtsp-url" in lan_argv and lan_argv[lan_argv.index("--rtsp-url") + 1] == "rtsp://192.168.1.50:48010"
+    assert "--server-codec-support" in lan_argv and lan_argv[lan_argv.index("--server-codec-support") + 1] == "257"
+    assert "--prefer-hevc" in lan_argv
+    assert "--remote" not in lan_argv
+    lib.remote_hosts.end_session(s_lan["session_id"])
+
+    # 2. WAN (client_is_lan=False) -> capped to hwaccel.remote_cap_kbps(), 1024B packets, --remote
+    from core.player import hwaccel
+
+    monkeypatch.setattr(hwaccel, "remote_cap_kbps", lambda: 6500)
+    s_wan = lib.remote_hosts.start_session(
+        host["id"],
+        host_profile_id=1,
+        app_id="101",
+        bitrate_kbps=20000,
+        client_is_lan=False,
+        prefer_hevc=False,
+    )
+    assert s_wan["bitrate_kbps"] == 6500
+    wan_argv = captured[-1]
+    assert "--packet-size" in wan_argv and wan_argv[wan_argv.index("--packet-size") + 1] == "1024"
+    assert "--remote" in wan_argv
+    assert "--prefer-hevc" not in wan_argv
+    lib.remote_hosts.end_session(s_wan["session_id"])

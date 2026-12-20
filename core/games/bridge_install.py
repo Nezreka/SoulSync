@@ -113,7 +113,7 @@ def probe_caps(binary: Path | None = None) -> dict[str, Any]:
     global _caps_cache
     exe = binary or resolve_bridge_binary()
     if exe is None:
-        return {"webrtc": False, "moonlight": False, "chiaki": False}
+        return {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
     key = str(exe)
     if _caps_cache and _caps_cache[0] == key:
         return dict(_caps_cache[1])
@@ -133,10 +133,11 @@ def probe_caps(binary: Path | None = None) -> dict[str, Any]:
                     "webrtc": bool(caps.get("webrtc")),
                     "moonlight": bool(caps.get("moonlight")),
                     "chiaki": bool(caps.get("chiaki")),
+                    "hevc": bool(caps.get("hevc")),
                 }
                 _caps_cache = (key, out)
                 return dict(out)
-    return {"webrtc": False, "moonlight": False, "chiaki": False}
+    return {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
 
 
 def status() -> dict[str, Any]:
@@ -144,7 +145,11 @@ def status() -> dict[str, Any]:
     fp = source_fingerprint()
     stamp = install_dir() / "FINGERPRINT"
     installed_fp = stamp.read_text(encoding="utf-8").strip() if stamp.is_file() else None
-    caps = probe_caps(binary) if binary is not None else {"webrtc": False, "moonlight": False, "chiaki": False}
+    caps = (
+        probe_caps(binary)
+        if binary is not None
+        else {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
+    )
     return {
         "installed": binary is not None,
         "path": str(binary) if binary else None,

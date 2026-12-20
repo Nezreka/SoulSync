@@ -28,12 +28,6 @@ ifeq ($(HAS_MOONLIGHT),1)
   LDFLAGS += -lmoonlight-common-c -lssl -lcrypto
 endif
 
-HAS_CHIAKI := $(shell (test -f $(PREFIX_INC)/chiaki/session.h || test -f /usr/local/include/chiaki/session.h || test -f /usr/include/chiaki/session.h) && echo 1 || echo 0)
-ifeq ($(HAS_CHIAKI),1)
-  CXXFLAGS += -DSOULSYNC_WITH_CHIAKI=1
-  LDFLAGS += -lchiaki-lib
-endif
-
 TARGET := soulsync-remote-bridge$(EXE)
 
 .PHONY: all clean info
@@ -41,7 +35,7 @@ TARGET := soulsync-remote-bridge$(EXE)
 all: $(TARGET)
 
 info:
-	@echo "WINDOWS=$(WINDOWS) HAS_WEBRTC=$(HAS_WEBRTC) HAS_MOONLIGHT=$(HAS_MOONLIGHT) HAS_CHIAKI=$(HAS_CHIAKI) TARGET=$(TARGET)"
+	@echo "WINDOWS=$(WINDOWS) HAS_WEBRTC=$(HAS_WEBRTC) HAS_MOONLIGHT=$(HAS_MOONLIGHT) TARGET=$(TARGET)"
 
 $(TARGET): src/main.cpp
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)

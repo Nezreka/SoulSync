@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import struct
 import tempfile
 import time
@@ -33,6 +34,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.x509.oid import NameOID
+from requests.adapters import HTTPAdapter
 
 from utils.logging_config import get_logger
 
@@ -111,20 +113,69 @@ def _client_cert_files(identity: dict[str, str]):
         yield (str(cert_path), str(key_path))
 
 
+def cert_sha256_fingerprint(cert_pem: str) -> str:
+    """Return the lowercase 64-hex SHA-256 fingerprint of a PEM X.509 certificate."""
+    cert = x509.load_pem_x509_certificate(cert_pem.encode("ascii"))
+    return cert.fingerprint(hashes.SHA256()).hex().lower()
+
+
+def resolve_pinned_fingerprint(
+    pinned_cert_sha256: str | None = None,
+    server_cert_pem: str | None = None,
+) -> str:
+    """Resolve and validate a host's pinned SHA-256 certificate fingerprint."""
+    fp = str(pinned_cert_sha256 or "").strip().lower().replace(":", "")
+    if not fp and server_cert_pem:
+        fp = cert_sha256_fingerprint(server_cert_pem)
+    if len(fp) != 64 or any(c not in "0123456789abcdef" for c in fp):
+        raise MoonlightError(
+            "Paired host TLS certificate pin is missing or invalid — re-pair this PC to pin its certificate."
+        )
+    return fp
+
+
+class _PinnedCertAdapter(HTTPAdapter):
+    """Requests HTTPS adapter pinning the server's exact SHA-256 TLS certificate."""
+
+    def __init__(self, fingerprint_sha256: str):
+        self._fp = fingerprint_sha256.lower()
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["assert_fingerprint"] = self._fp
+        kwargs["assert_hostname"] = False
+        kwargs["cert_reqs"] = ssl.CERT_NONE
+        return super().init_poolmanager(*args, **kwargs)
+
+
 def _http_get(
     url: str,
     *,
     params: dict[str, Any] | None = None,
     cert: tuple[str, str] | None = None,
+    pinned_fingerprint: str | None = None,
     timeout: float = 5.0,
 ) -> ET.Element:
-    # Sunshine/Apollo uses self-signed TLS certificates verified via pairing cert pinning.
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-    try:
-        resp = requests.get(url, params=params, cert=cert, verify=False, timeout=timeout)  # noqa: S501
-        resp.raise_for_status()
-    except requests.RequestException as exc:
-        raise MoonlightError(f"Could not reach Sunshine/Apollo host: {exc}") from exc
+    is_https = url.lower().startswith("https://")
+    if is_https:
+        fp = resolve_pinned_fingerprint(pinned_fingerprint)
+        # Sunshine/Apollo uses self-signed TLS certs: verify strictly by pinned SHA-256 fingerprint.
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        session = requests.Session()
+        session.mount("https://", _PinnedCertAdapter(fp))
+        try:
+            resp = session.get(url, params=params, cert=cert, verify=False, timeout=timeout)  # noqa: S501
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            raise MoonlightError(f"Could not reach Sunshine/Apollo host (TLS pin verified): {exc}") from exc
+        finally:
+            session.close()
+    else:
+        try:
+            resp = requests.get(url, params=params, timeout=timeout)
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            raise MoonlightError(f"Could not reach Sunshine/Apollo host: {exc}") from exc
     root = _parse_xml(resp.text)
     if root.attrib.get("status_code") not in (None, "200"):
         msg = root.attrib.get("status_message") or "Host rejected request"
@@ -155,6 +206,8 @@ def probe_sunshine_host(
         "uniqueid": _xml_text(root, "uniqueid"),
         "mac_address": _xml_text(root, "mac"),
         "app_version": _xml_text(root, "appversion"),
+        "gfe_version": _xml_text(root, "GfeVersion"),
+        "server_codec_mode_support": int(_xml_text(root, "ServerCodecModeSupport") or 0),
         "gpu_type": _xml_text(root, "gputype"),
         "current_game": int(_xml_text(root, "currentgame") or 0),
         "paired": _xml_text(root, "PairStatus") == "1",
@@ -303,6 +356,7 @@ def pair_sunshine_host(
         raise MoonlightError("Host did not return its certificate during pairing.")
     server_cert_pem = bytes.fromhex(plaincert_hex).decode("ascii")
     server_cert = x509.load_pem_x509_certificate(server_cert_pem.encode("ascii"))
+    server_cert_sha256 = server_cert.fingerprint(hashes.SHA256()).hex().lower()
     server_pub = server_cert.public_key()
     assert isinstance(server_pub, rsa.RSAPublicKey)
 
@@ -344,7 +398,7 @@ def pair_sunshine_host(
     if _xml_text(r4, "paired") != "1":
         raise MoonlightError("Host rejected client pairing secret.")
 
-    # Step 5: Mutual-TLS final confirmation on HTTPS port
+    # Step 5: Mutual-TLS final confirmation on HTTPS port (pinned to server_cert_sha256)
     with _client_cert_files(ident) as cert_pair:
         r5 = _http_get(
             f"https://{host}:{int(https_port)}/pair",
@@ -356,6 +410,7 @@ def pair_sunshine_host(
                 "uuid": uuid.uuid4().hex,
             },
             cert=cert_pair,
+            pinned_fingerprint=server_cert_sha256,
             timeout=timeout,
         )
     if _xml_text(r5, "paired") != "1":
@@ -368,6 +423,7 @@ def pair_sunshine_host(
         "paired": True,
         "identity": ident,
         "server_cert_pem": server_cert_pem,
+        "server_cert_sha256": server_cert_sha256,
         "server_info": info,
     }
 
@@ -377,16 +433,20 @@ def fetch_applist(
     identity: dict[str, str],
     *,
     https_port: int = DEFAULT_HTTPS_PORT,
+    pinned_cert_sha256: str | None = None,
+    server_cert_pem: str | None = None,
     timeout: float = 5.0,
 ) -> list[dict[str, Any]]:
     """Fetch the list of streamable apps/games from a paired Sunshine/Apollo host."""
     if not identity or not identity.get("cert_pem") or not identity.get("key_pem"):
         raise MoonlightError("Host is not paired.")
+    fp = resolve_pinned_fingerprint(pinned_cert_sha256, server_cert_pem)
     with _client_cert_files(identity) as cert_pair:
         root = _http_get(
             f"https://{host}:{int(https_port)}/applist",
             params={"uniqueid": identity["uniqueid"], "uuid": uuid.uuid4().hex},
             cert=cert_pair,
+            pinned_fingerprint=fp,
             timeout=timeout,
         )
     apps: list[dict[str, Any]] = []
@@ -409,6 +469,8 @@ def launch_app(
     app_id: str,
     *,
     https_port: int = DEFAULT_HTTPS_PORT,
+    pinned_cert_sha256: str | None = None,
+    server_cert_pem: str | None = None,
     width: int = 1920,
     height: int = 1080,
     fps: int = 60,
@@ -419,6 +481,7 @@ def launch_app(
     """Launch (or resume) an app on a paired Sunshine/Apollo PC and return RTSP session details."""
     if not identity or not identity.get("cert_pem") or not identity.get("key_pem"):
         raise MoonlightError("Host is not paired.")
+    fp = resolve_pinned_fingerprint(pinned_cert_sha256, server_cert_pem)
     rikey = os.urandom(16)
     rikeyid = struct.unpack("!I", os.urandom(4))[0] & 0x7FFFFFFF
     verb = "resume" if resume else "launch"
@@ -441,6 +504,7 @@ def launch_app(
                 "gcpersist": "0",
             },
             cert=cert_pair,
+            pinned_fingerprint=fp,
             timeout=timeout,
         )
     session_url = _xml_text(root, "sessionUrl0") or f"rtsp://{host}:48010"
@@ -461,17 +525,21 @@ def cancel_app(
     identity: dict[str, str],
     *,
     https_port: int = DEFAULT_HTTPS_PORT,
+    pinned_cert_sha256: str | None = None,
+    server_cert_pem: str | None = None,
     timeout: float = 5.0,
 ) -> bool:
     """Ask Sunshine/Apollo to stop the currently running streamed app."""
     if not identity or not identity.get("cert_pem") or not identity.get("key_pem"):
         return False
     try:
+        fp = resolve_pinned_fingerprint(pinned_cert_sha256, server_cert_pem)
         with _client_cert_files(identity) as cert_pair:
             root = _http_get(
                 f"https://{host}:{int(https_port)}/cancel",
                 params={"uniqueid": identity["uniqueid"], "uuid": uuid.uuid4().hex},
                 cert=cert_pair,
+                pinned_fingerprint=fp,
                 timeout=timeout,
             )
         return _xml_text(root, "cancel") == "1"
