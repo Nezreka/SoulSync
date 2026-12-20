@@ -1316,6 +1316,57 @@ def turn_candidates(tracks: list, automation_id, release_filter=None) -> list:
         return tracks
 
 
+_held_retry_turns: Dict[str, int] = {}
+
+
+# retries one scheduled turn plays next to never-tried tracks, its own or the
+# ones the other category has waiting for it to end
+RETRIES_PER_CONTESTED_TURN = 20
+
+
+def hold_retries_behind_fresh(category: str, tracks: list, *,
+                              held: Optional[Dict[str, int]] = None,
+                              limit: int = RETRY_ONLY_TURNS_DEFERRED,
+                              cap: int = RETRIES_PER_CONTESTED_TURN) -> list:
+    """the tracks a scheduled turn plays: when it mixes never-tried tracks
+    with retries, the never-tried ones plus the ``cap`` least-tried retries,
+    at most ``limit`` turns in a row; the next turn plays everything.
+
+    pick_wishlist_turn only skips a turn made of nothing but retries: one
+    new single among a hundred failed ones made the turn play all of them,
+    two to three hours of retries for the sake of one new track. with no
+    retries at all the turn was one track long and the next half hour idle,
+    over a thousand retries waiting."""
+    held = _held_retry_turns if held is None else held
+    fresh = [t for t in tracks if _never_tried(t)]
+    retries = [t for t in tracks if not _never_tried(t)]
+    if fresh and len(retries) > cap and held.get(category, 0) < limit:
+        held[category] = held.get(category, 0) + 1
+        kept = {id(t) for t in cap_cycle_tracks(retries, cap)} if cap > 0 else set()
+        return [t for t in tracks if _never_tried(t) or id(t) in kept]
+    held[category] = 0
+    return tracks
+
+
+def cap_retries_while_fresh_waits(tracks: list, other_tracks: list, *,
+                                  cap: int = RETRIES_PER_CONTESTED_TURN) -> list:
+    """every never-tried track of this turn plus its ``cap`` least-tried
+    retries, while the other category holds never-tried tracks; otherwise the
+    turn unchanged. the order is kept.
+
+    a deferred retry turn still has to play in the end, and it played whole:
+    85-105 hard singles at ~30 minutes each held the downloads about three
+    hours for 3 songs, with ~490 never-tried album tracks waiting. the
+    retries left out come first next time, having been tried less."""
+    if not any(_never_tried(t) for t in other_tracks):
+        return tracks
+    retries = [t for t in tracks if not _never_tried(t)]
+    if len(retries) <= cap:
+        return tracks
+    kept = {id(t) for t in cap_cycle_tracks(retries, cap)}
+    return [t for t in tracks if _never_tried(t) or id(t) in kept]
+
+
 def cap_cycle_tracks(tracks: list, cap: int) -> list:
     """the ``cap`` least-tried tracks (ties keep their order); all of them
     when ``cap`` is 0 or they fit"""
@@ -2274,6 +2325,25 @@ def process_wishlist_automatically(
                         logger.info(f"[Auto-Wishlist] Release types this run skips: {_said}")
                         runtime.update_automation_progress(
                             automation_id, log_line=f'Skipped by release type: {_said}', log_type='info')
+                if not scoped and not fixed_category and _backoff:
+                    _all = len(filtered_tracks)
+                    filtered_tracks = hold_retries_behind_fresh(current_cycle, filtered_tracks)
+                    if len(filtered_tracks) < _all:
+                        logger.info(
+                            f"[Auto-Wishlist] {current_cycle} turn: {sum(map(_never_tried, filtered_tracks))} "
+                            f"never-tried track(s) and the {RETRIES_PER_CONTESTED_TURN} least-tried retries "
+                            f"play, {_all - len(filtered_tracks)} retries wait "
+                            f"({_held_retry_turns.get(current_cycle, 0)}/{RETRY_ONLY_TURNS_DEFERRED} turns held)")
+                    _waiting, _ = filter_wishlist_tracks_by_category(
+                        turn_candidates(wishlist_tracks, automation_id, release_filter),
+                        'singles' if current_cycle == 'albums' else 'albums')
+                    _all = len(filtered_tracks)
+                    filtered_tracks = cap_retries_while_fresh_waits(filtered_tracks, _waiting)
+                    if len(filtered_tracks) < _all:
+                        logger.info(
+                            f"[Auto-Wishlist] {current_cycle} turn: {_all - len(filtered_tracks)} more "
+                            f"retries wait (at most {RETRIES_PER_CONTESTED_TURN} a turn while the other "
+                            "category has never-tried tracks)")
 
                 logger.info(f"[Auto-Wishlist] Current cycle: {current_cycle}")
                 logger.info(f"[Auto-Wishlist] Filtered {len(filtered_tracks)}/{len(wishlist_tracks)} tracks for '{current_cycle}' category")
@@ -2298,9 +2368,19 @@ def process_wishlist_automatically(
                     # happened to sit on the empty category (#1196). One click =
                     # one real attempt, so try the other category right now.
                     _other, _ = filter_wishlist_tracks_by_category(wishlist_tracks, next_cycle)
-                    if _is_user_initiated and _other:
+                    # a scheduled run idles a whole tick (30 min) on an empty
+                    # category, so it never hunts for retries (#1196). but when
+                    # one category is reduced to retries on cooldown and the
+                    # other still has never-tried tracks, that idle came every
+                    # other turn: a scheduled run plays the other category's
+                    # never-tried tracks instead, and only those
+                    if not _is_user_initiated:
+                        _other = [t for t in turn_candidates(_other, automation_id, release_filter)
+                                  if _never_tried(t)]
+                    if _other:
                         logger.info(
-                            f"[Auto-Wishlist] No {current_cycle} tracks — user-initiated run, "
+                            f"[Auto-Wishlist] No {current_cycle} tracks — "
+                            f"{'user-initiated' if _is_user_initiated else 'scheduled'} run, "
                             f"switching to {next_cycle} ({len(_other)} track(s)) instead of idling")
                         set_wishlist_cycle(lambda: music_database, next_cycle)
                         current_cycle = next_cycle
