@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH LicenseRef-OpenSSL-exception
+# Derived from chiaki-ng (https://github.com/streetpea/chiaki-ng), AGPL-3.0-only with the
+# OpenSSL exception. This file is AGPL, not MIT: see THIRD_PARTY_NOTICES.md.
 """PlayStation 5 / PlayStation 4 Remote Play discovery, pairing & wakeup (Chiaki protocol).
 
 Pure-Python control plane matching libchiaki / chiaki-ng wire formats:

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH LicenseRef-OpenSSL-exception
+# Derived from chiaki-ng (https://github.com/streetpea/chiaki-ng), AGPL-3.0-only with the
+# OpenSSL exception. This file is AGPL, not MIT: see THIRD_PARTY_NOTICES.md.
 """PlayStation Remote Play registration key tables.
 
 Copied from chiaki-ng lib/src/rpcrypt.c (https://github.com/streetpea/chiaki-ng,

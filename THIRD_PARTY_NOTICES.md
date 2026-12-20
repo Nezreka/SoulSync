@@ -1,0 +1,17 @@
+# Third-party notices
+
+SoulSync is MIT licensed (see `license.txt`), except for the parts listed here.
+
+## chiaki-ng (AGPL-3.0-only with the OpenSSL exception)
+
+PlayStation 5 / PS4 Remote Play only accepts registration, wakeup and streaming done exactly the way Sony's own client does it. SoulSync uses the implementation from [chiaki-ng](https://github.com/streetpea/chiaki-ng), which is licensed under the GNU Affero General Public License v3.0 only, with an exception for linking OpenSSL.
+
+These parts of SoulSync are derived from chiaki-ng and are licensed AGPL-3.0-only (with the same OpenSSL exception), not MIT:
+
+- `core/games/chiaki_protocol.py`: console registration, ported from chiaki-ng `lib/src/regist.c` and `lib/src/rpcrypt.c`
+- `core/games/chiaki_regist_keys.py`: registration key tables, from chiaki-ng `lib/src/rpcrypt.c`
+- `services/remote_bridge/` when it is built with chiaki-ng's library linked in (PlayStation streaming)
+
+The rest of SoulSync talks to these parts as separate pieces (a Python module for pairing, and the bridge as its own program over a local connection) and stays MIT.
+
+The full AGPL-3.0 text is at https://www.gnu.org/licenses/agpl-3.0.txt. The source of every AGPL part is in this repository.
