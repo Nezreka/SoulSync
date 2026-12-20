@@ -862,6 +862,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'acoustid fingerprint verify wrong song',
   },
   {
+    label: 'Try the next copy when a longer file cannot be confirmed',
+    tab: 'quality',
+    anchor: id('acoustid-reject-longer-unconfirmed'),
+    file: 'quality-tab.tsx',
+    hint: 'Audio Verification',
+    keywords: 'acoustid longer live version unconfirmed next candidate',
+  },
+  {
     label: 'Verify real audio with ffmpeg',
     tab: 'quality',
     anchor: id('audio-completeness-check'),

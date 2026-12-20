@@ -208,6 +208,7 @@ describe('the page', () => {
       'lossy-copy-bitrate',
       'lossy-copy-delete-original',
       'acoustid-require-verified',
+      'acoustid-reject-longer-unconfirmed',
       'audio-completeness-check',
       'verify-flac-decode',
       'qp-profile-list',
@@ -222,7 +223,7 @@ describe('the page', () => {
     expect(document.getElementById('qp-manager-overlay')).toBeNull();
     // the rare checks are behind More, which says how many and which
     const more = screen.getByRole('button', { name: /Checks and imports/ });
-    expect(more.textContent).toContain('· 5');
+    expect(more.textContent).toContain('· 6');
     expect(box('verify-flac-decode').closest('[data-more-body]')).not.toBeNull();
   });
 
@@ -376,6 +377,7 @@ describe('the values', () => {
       downsample_enabled: false,
       deep_audio_verify: true,
       lossless_verify: true,
+      reject_unconfirmed_longer: true,
       replace_lower_quality: true,
       lossy_copy_enabled: false,
       lossy_copy_codec: 'mp3',
@@ -383,6 +385,18 @@ describe('the values', () => {
       lossy_copy_delete_original: false,
       lossy_copy_from_lossy: false,
     });
+  });
+
+  it('a longer file AcoustID cannot confirm tries the next copy until a profile says no (#2870)', () => {
+    const base = extrasFromConfig({});
+    expect(base.rejectLongerUnconfirmed).toBe(true);
+    expect(extrasFrom({}, base).rejectLongerUnconfirmed).toBe(true);
+    expect(extrasFrom({ reject_unconfirmed_longer: false }, base).rejectLongerUnconfirmed).toBe(
+      false,
+    );
+    expect(extrasFrom({ reject_unconfirmed_longer: null }, base).rejectLongerUnconfirmed).toBe(
+      true,
+    );
   });
 });
 
