@@ -11699,6 +11699,17 @@ class MusicDatabase:
             logger.error(f"Error getting database statistics for {server_source}: {e}")
             return {'artists': 0, 'albums': 0, 'tracks': 0}
     
+    def count_server_tracks_up_to(self, server_source: str, most: int) -> int:
+        """the owned tracks of one server, counted no further than ``most``:
+        whether there is a library at all, without counting all of it"""
+        from core.library2.sql_util import on_server_sql
+        on_sql, on_params = on_server_sql('track', 't', server_source)
+        with self._get_connection() as conn:
+            return int(conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT 1 FROM lib2_tracks t "
+                f"WHERE {on_sql} AND {_owned_track()} LIMIT ?)",
+                (*on_params, int(most))).fetchone()[0])
+
     @staticmethod
     def _is_transient_sqlite_io_error(exc: Exception) -> bool:
         return "disk i/o error" in str(exc).lower()
