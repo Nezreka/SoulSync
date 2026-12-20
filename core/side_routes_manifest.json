@@ -2390,8 +2390,7 @@
     "_soulsync_access": [
      "admin",
      null
-    ],
-    "_soulsync_device": "playback"
+    ]
    },
    "methods": [
     "POST"
@@ -2436,8 +2435,7 @@
     "_soulsync_access": [
      "admin",
      null
-    ],
-    "_soulsync_device": "playback"
+    ]
    },
    "methods": [
     "GET"
@@ -2452,8 +2450,7 @@
     "_soulsync_access": [
      "admin",
      null
-    ],
-    "_soulsync_device": "playback"
+    ]
    },
    "methods": [
     "POST"
@@ -2500,8 +2497,7 @@
     "_soulsync_access": [
      "admin",
      null
-    ],
-    "_soulsync_device": "playback"
+    ]
    },
    "methods": [
     "POST"
@@ -2516,8 +2512,7 @@
     "_soulsync_access": [
      "admin",
      null
-    ],
-    "_soulsync_device": "playback"
+    ]
    },
    "methods": [
     "GET"
@@ -2532,8 +2527,7 @@
     "_soulsync_access": [
      "admin",
      null
-    ],
-    "_soulsync_device": "playback"
+    ]
    },
    "methods": [
     "POST"
