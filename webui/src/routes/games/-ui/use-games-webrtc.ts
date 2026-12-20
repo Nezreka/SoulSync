@@ -62,8 +62,32 @@ export interface LiveTelemetry {
 const HEARTBEAT_MS = 50;
 const GAMEPAD_POLL_MS = 4;
 
-// Libretro joypad button bit positions (matches services/emu_host/include/libretro_min.h)
-const KEY_TO_RETRO_BIT: Record<string, number> = {
+/** Encode a compact 24-byte little-endian binary input packet matching
+ *  services/emu_host/src/stream_control.hpp `parse_binary_input_packet`. */
+export function encodeBinaryInputPacket(
+  slot: number,
+  buttonsMask: number,
+  axes: readonly number[],
+  seq: number,
+  epoch: number,
+): ArrayBuffer {
+  const buf = new ArrayBuffer(24);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x53); // 'S'
+  view.setUint8(1, 0x01); // v1 input snapshot
+  view.setUint8(2, Math.max(1, Math.min(4, slot)));
+  view.setUint8(3, 0);
+  view.setUint32(4, buttonsMask >>> 0, true);
+  for (let i = 0; i < 4; i++) {
+    const v = Math.max(-32767, Math.min(32767, Math.round(axes[i] ?? 0)));
+    view.setInt16(8 + i * 2, v, true);
+  }
+  view.setUint32(16, seq >>> 0, true);
+  view.setUint32(20, epoch >>> 0, true);
+  return buf;
+}
+
+export const DEFAULT_KEY_TO_RETRO_BIT: Record<string, number> = {
   KeyZ: 0, // B
   KeyA: 1, // Y
   ShiftRight: 2, // Select
@@ -81,6 +105,18 @@ const KEY_TO_RETRO_BIT: Record<string, number> = {
   KeyQ: 10, // L
   KeyE: 11, // R
 };
+
+const KEY_TO_RETRO_BIT = DEFAULT_KEY_TO_RETRO_BIT;
+
+export function buildKeyMap(overrides?: Record<string, number>): Record<string, number> {
+  if (!overrides || Object.keys(overrides).length === 0) return KEY_TO_RETRO_BIT;
+  const overriddenBits = new Set(Object.values(overrides));
+  const next: Record<string, number> = {};
+  for (const [code, bit] of Object.entries(KEY_TO_RETRO_BIT)) {
+    if (!overriddenBits.has(bit)) next[code] = bit;
+  }
+  return { ...next, ...overrides };
+}
 
 // Standard W3C Gamepad button index -> libretro joypad bit position
 const GAMEPAD_TO_RETRO_BIT: ReadonlyArray<readonly [number, number]> = [
@@ -143,6 +179,8 @@ export function useGamesWebRtc({
   gamepadIndex = null,
   deadzone = 0.08,
   rumbleEnabled = true,
+  keyOverrides,
+  gamepadOverrides,
   videoRef,
 }: {
   sessionId: string;
@@ -151,6 +189,10 @@ export function useGamesWebRtc({
   gamepadIndex?: number | null;
   deadzone?: number;
   rumbleEnabled?: boolean;
+  /** Custom KeyboardEvent.code -> libretro bit overrides (merged over defaults). */
+  keyOverrides?: Record<string, number>;
+  /** Custom W3C gamepad button index -> libretro bit overrides. */
+  gamepadOverrides?: Record<string, number>;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
   const [retryVideo, setRetryVideo] = useState<(() => void) | undefined>();
@@ -170,6 +212,16 @@ export function useGamesWebRtc({
   deadzoneRef.current = deadzone;
   const rumbleRef = useRef(rumbleEnabled);
   rumbleRef.current = rumbleEnabled;
+  const keyMapRef = useRef<Record<string, number>>(KEY_TO_RETRO_BIT);
+  keyMapRef.current = buildKeyMap(keyOverrides);
+  const padMapRef = useRef<ReadonlyArray<readonly [number, number]>>(GAMEPAD_TO_RETRO_BIT);
+  padMapRef.current =
+    gamepadOverrides && Object.keys(gamepadOverrides).length > 0
+      ? GAMEPAD_TO_RETRO_BIT.map(([idx, bit]) => {
+          const custom = gamepadOverrides[String(idx)];
+          return [idx, typeof custom === 'number' ? custom : bit] as const;
+        })
+      : GAMEPAD_TO_RETRO_BIT;
 
   useEffect(() => {
     // no session yet (the route still resolving): nothing to ask the server about
@@ -210,17 +262,21 @@ export function useGamesWebRtc({
       if (change) latency.noteSent(seq, now);
       lastSentAt = now;
       try {
-        dc.send(
-          JSON.stringify({
-            slot: slotRef.current,
-            buttons_mask: mask,
-            axes,
-            seq,
-            epoch: epochRef.current,
-          }),
-        );
+        dc.send(encodeBinaryInputPacket(slotRef.current, mask, axes, seq, epochRef.current));
       } catch {
-        // Unreliable channel: drop silently if congested.
+        try {
+          dc.send(
+            JSON.stringify({
+              slot: slotRef.current,
+              buttons_mask: mask,
+              axes,
+              seq,
+              epoch: epochRef.current,
+            }),
+          );
+        } catch {
+          // Unreliable channel: drop silently if congested.
+        }
       }
     };
     // read everything now; out at once if it changed, else only on the heartbeat
@@ -245,7 +301,7 @@ export function useGamesWebRtc({
     const pressedKeys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.code in KEY_TO_RETRO_BIT && !pressedKeys.has(e.code)) {
+      if (e.code in keyMapRef.current && !pressedKeys.has(e.code)) {
         pressedKeys.add(e.code);
         pushInput();
       }
@@ -268,8 +324,9 @@ export function useGamesWebRtc({
       pad: boolean;
     } => {
       let mask = 0;
+      const km = keyMapRef.current;
       for (const code of pressedKeys) {
-        const bit = KEY_TO_RETRO_BIT[code];
+        const bit = km[code];
         if (bit !== undefined) mask |= 1 << bit;
       }
       let axes: [number, number, number, number] = [0, 0, 0, 0];
@@ -285,7 +342,7 @@ export function useGamesWebRtc({
           : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
       if (chosen) {
         hasPad = true;
-        for (const [gpIdx, retroBit] of GAMEPAD_TO_RETRO_BIT) {
+        for (const [gpIdx, retroBit] of padMapRef.current) {
           if (chosen.buttons[gpIdx]?.pressed) mask |= 1 << retroBit;
         }
         const dz = deadzoneRef.current;
@@ -446,7 +503,7 @@ export function useGamesWebRtc({
         await pc.setLocalDescription(offer);
         if (cancelled || !offer.sdp) return;
 
-        const answer = await sendGameWebRtcOffer(sessionId, offer.sdp, offer.type);
+        const answer = await sendGameWebRtcOffer(sessionId, offer.sdp, offer.type, true);
         if (cancelled) return;
         if (!answer.ok || !answer.sdp) {
           setStreamState(answer.simulated ? 'simulator' : 'error');
@@ -521,7 +578,7 @@ export function useGamesWebRtc({
               }
             });
 
-            // the host sets its bitrate by these: loss this second, the round trip
+            // the host sets its bitrate by these: loss this second, round trip, and jitter trend
             if (dc && dc.readyState === 'open') {
               try {
                 dc.send(
@@ -530,6 +587,7 @@ export function useGamesWebRtc({
                     loss_pct: intervalLoss,
                     rtt_ms: rttMs,
                     recv_kbps: bitrateKbps,
+                    jitter_ms: jitterMs,
                   }),
                 );
               } catch {
