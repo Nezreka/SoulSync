@@ -301,6 +301,7 @@ def register_routes(bp):
             return denied
         sess = lib.remote_hosts.get_session(session_id)
         assert sess is not None
+        sess.refresh_stats()
         return jsonify({"session": sess.public()})
 
     @bp.route("/remote/sessions/<session_id>/webrtc/ice-config", methods=["GET"])

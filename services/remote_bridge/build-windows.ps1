@@ -11,6 +11,8 @@ param(
 $LibDataChannelVersion = "0.22.6"
 # Pinned moonlight-common-c commit verified against src/Limelight.h
 $MoonlightCommonCommit = "ab8181cabaea5deb69d4c7d3911a04ecdfa4e114"
+# Pinned chiaki-ng commit (v1.10.1, AGPL-3.0-only with OpenSSL exception) verified against lib/include/chiaki/session.h
+$ChiakiNgCommit = "f30da0aaeb96fc0026cc03683153f682352e7d7c"
 $ErrorActionPreference = "Stop"
 
 if (-not $Msys) {
@@ -39,8 +41,15 @@ $packages = @(
     "mingw-w64-ucrt-x86_64-gcc",
     "mingw-w64-ucrt-x86_64-cmake",
     "mingw-w64-ucrt-x86_64-ninja",
+    "mingw-w64-ucrt-x86_64-pkgconf",
     "mingw-w64-ucrt-x86_64-openssl",
     "mingw-w64-ucrt-x86_64-nlohmann-json",
+    "mingw-w64-ucrt-x86_64-json-c",
+    "mingw-w64-ucrt-x86_64-miniupnpc",
+    "mingw-w64-ucrt-x86_64-libevent",
+    "mingw-w64-ucrt-x86_64-protobuf",
+    "mingw-w64-ucrt-x86_64-python",
+    "mingw-w64-ucrt-x86_64-python-protobuf",
     "git",
     "mingw-w64-ucrt-x86_64-ntldd"
 ) -join " "
@@ -76,11 +85,44 @@ if (-not $haveMoonlight) {
         "cp -f '$msrc/out/libmoonlight-common-c.dll.a' `"`$MINGW_PREFIX/lib/`"")
 }
 
+$haveChiaki = Test-Path (Join-Path $Msys "ucrt64\include\chiaki\session.h")
+if (-not $haveChiaki) {
+    $csrc = "$posix/build/chiaki-ng"
+    Invoke-Msys ("rm -rf '$csrc' && mkdir -p '$csrc' && cd '$csrc' && " +
+        "git init -q && git config core.autocrlf false && git config core.eol lf && " +
+        "git remote add origin https://github.com/streetpea/chiaki-ng.git && " +
+        "git fetch --quiet --depth 1 origin $ChiakiNgCommit && " +
+        "git -c core.autocrlf=false -c core.eol=lf checkout --quiet FETCH_HEAD && " +
+        "git -c core.autocrlf=false -c core.eol=lf submodule update --init --depth 1 " +
+        "third-party/nanopb third-party/gf-complete third-party/jerasure third-party/curl")
+    Invoke-Msys ("cmake -S '$csrc' -B '$csrc/out' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 " +
+        "-DBUILD_SHARED_LIBS=ON " +
+        "-DCMAKE_SHARED_LINKER_FLAGS='-Wl,--export-all-symbols' " +
+        "-DPYTHON_EXECUTABLE=`"`$MINGW_PREFIX/bin/python3.exe`" " +
+        "-DPython_EXECUTABLE=`"`$MINGW_PREFIX/bin/python3.exe`" " +
+        "-DCHIAKI_ENABLE_TESTS=OFF -DCHIAKI_ENABLE_CLI=OFF -DCHIAKI_ENABLE_GUI=OFF " +
+        "-DCHIAKI_ENABLE_ANDROID=OFF -DCHIAKI_ENABLE_BOREALIS=OFF " +
+        "-DCHIAKI_ENABLE_SETSU=OFF -DCHIAKI_ENABLE_STEAMDECK_NATIVE=OFF " +
+        "-DCHIAKI_ENABLE_SPEEX=OFF -DCHIAKI_ENABLE_FFMPEG_DECODER=OFF " +
+        "-DCHIAKI_ENABLE_PI_DECODER=OFF -DCHIAKI_ENABLE_STEAM_SHORTCUT=OFF " +
+        "-DCHIAKI_LIB_ENABLE_OPUS=OFF " +
+        "-DCHIAKI_USE_SYSTEM_CURL=OFF -DCHIAKI_USE_SYSTEM_NANOPB=OFF -DCHIAKI_USE_SYSTEM_JERASURE=OFF && " +
+        "cmake --build '$csrc/out' --target chiaki-lib && " +
+        "rm -rf `"`$MINGW_PREFIX/include/chiaki`" && " +
+        "cp -r '$csrc/lib/include/chiaki' `"`$MINGW_PREFIX/include/chiaki`" && " +
+        "cp -f '$csrc/out/lib/include/chiaki/config.h' `"`$MINGW_PREFIX/include/chiaki/config.h`" && " +
+        "cp -f '$csrc/out/lib/libchiaki.dll' `"`$MINGW_PREFIX/bin/`" && " +
+        "cp -f '$csrc/out/lib/libchiaki.dll.a' `"`$MINGW_PREFIX/lib/`"")
+}
+
 Invoke-Msys "cd '$posix' && make info && make clean && make -j`$(nproc)"
 
 $outDir = Join-Path $here "bin\windows-x86_64"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 Copy-Item (Join-Path $here "soulsync-remote-bridge.exe") $outDir -Force
+Copy-Item (Join-Path $here "LICENSE-AGPL-3.0-OpenSSL.txt") $outDir -Force
+Copy-Item (Join-Path $here "NOTICE.md") $outDir -Force
 
 $outPosix = "$posix/bin/windows-x86_64"
 Invoke-Msys ("ntldd -R '$outPosix/soulsync-remote-bridge.exe' | awk '/ucrt64/{print `$3}' | sort -u | " +

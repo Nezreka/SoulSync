@@ -81,6 +81,9 @@ class RemoteBridgeSession:
     created_at: str = field(default_factory=_utc_now)
     native_bridge: bool = False
     unavailable_reason: str | None = None
+    quit_reason: str | None = None
+    quit_reason_code: str | None = None
+    upstream_connected: bool | None = None
     proc: subprocess.Popen[str] | None = None
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _answers: queue.Queue[str | None] = field(default_factory=queue.Queue, repr=False)
@@ -149,8 +152,25 @@ class RemoteBridgeSession:
                     server_cert_pem=self._server_cert_pem,
                 )
 
+    def refresh_stats(self) -> dict[str, Any] | None:
+        if not self.native_bridge or self.proc is None or self.proc.poll() is not None:
+            return None
+        res = self.send_rpc("stats", timeout=1.0)
+        if isinstance(res, dict) and res.get("ok"):
+            if "upstream_connected" in res:
+                self.upstream_connected = bool(res["upstream_connected"])
+            q_reason = str(res.get("quit_reason") or "").strip()
+            q_detail = str(res.get("quit_reason_detail") or "").strip()
+            q_code = str(res.get("quit_reason_code") or "").strip()
+            if q_reason:
+                self.quit_reason = f"{q_reason} ({q_detail})" if (q_detail and q_detail not in q_reason) else q_reason
+            if q_code:
+                self.quit_reason_code = q_code
+            return res
+        return None
+
     def public(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "session_id": self.session_id,
             "host_id": self.host_id,
             "kind": self.kind,
@@ -170,6 +190,13 @@ class RemoteBridgeSession:
             "can_join_coop": False,
             "created_at": self.created_at,
         }
+        if self.upstream_connected is not None:
+            out["upstream_connected"] = self.upstream_connected
+        if self.quit_reason:
+            out["quit_reason"] = self.quit_reason
+        if self.quit_reason_code:
+            out["quit_reason_code"] = self.quit_reason_code
+        return out
 
 
 class RemoteHostManager:
@@ -437,6 +464,7 @@ class RemoteHostManager:
         prefer_hevc: bool = False,
         rp_key: str = "",
         regist_key: str = "",
+        psn_account_id: str = "",
         is_ps5: bool = True,
     ) -> tuple[subprocess.Popen[str] | None, str | None]:
         exe: Path | None = bridge_install.resolve_bridge_binary()
@@ -483,8 +511,12 @@ class RemoteHostManager:
                 argv.append("--prefer-hevc")
         else:
             argv.extend(["--rp-key", rp_key, "--regist-key", regist_key])
+            if psn_account_id:
+                argv.extend(["--psn-account-id", psn_account_id])
             if not is_ps5:
                 argv.append("--ps4")
+            if prefer_hevc and is_ps5 and caps.get("hevc"):
+                argv.append("--prefer-hevc")
 
         try:
             proc = subprocess.Popen(  # noqa: S603
@@ -565,7 +597,9 @@ class RemoteHostManager:
             bitrate_kbps=out_br,
             rp_key=str(creds.get("rp_key") or ""),
             regist_key=str(creds.get("regist_key") or ""),
+            psn_account_id=str(creds.get("psn_account_id") or ""),
             is_ps5=str(meta.get("host_type") or "PS5").upper() != "PS4",
+            prefer_hevc=prefer_hevc,
         ) if kind == "chiaki" else (None, None)
 
         if kind == "moonlight":
@@ -652,14 +686,20 @@ class RemoteHostManager:
             sess.start_reader()
             # Read initial readiness handshake line from bridge
             try:
-                first = sess._answers.get(timeout=5.0)
+                first = sess._answers.get(timeout=8.0)
                 if first:
                     init_msg = json.loads(first)
+                    q_reason = str(init_msg.get("quit_reason") or "").strip()
+                    q_code = str(init_msg.get("quit_reason_code") or "").strip()
+                    if q_reason:
+                        sess.quit_reason = q_reason
+                    if q_code:
+                        sess.quit_reason_code = q_code
                     if not init_msg.get("ready"):
-                        sess.unavailable_reason = init_msg.get("error") or "Remote bridge failed to connect upstream."
+                        sess.unavailable_reason = init_msg.get("error") or q_reason or "Remote bridge failed to connect upstream."
                         sess.stop()
             except queue.Empty:
-                sess.unavailable_reason = "Remote bridge did not report ready within 5 s."
+                sess.unavailable_reason = "Remote bridge did not report ready within 8 s."
                 sess.stop()
 
         with self._lock:
