@@ -218,3 +218,42 @@
   color: var(--fg-a55);
   font-size: calc(var(--u) * 0.82);
 }
+
+/* the PS5 user's sign-in passcode, asked for once */
+.pinForm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+.pinLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pinInput {
+  width: 9em;
+  padding: 6px 10px;
+  border: 1px solid var(--line-a18);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  letter-spacing: 0.3em;
+}
+
+.pinInput:focus {
+  border-color: var(--line-a25);
+  outline: none;
+}
+
+.pinHint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}

@@ -913,6 +913,11 @@ export function fetchGameSession(sessionId: string): Promise<{
         telemetry: {},
         hls_url: '',
         insurance_checkpoints: [],
+        // the console's own reason the stream ended (a PS5 asking for its
+        // passcode, remote play in use), shown instead of "no video"
+        remote_quit_reason: r.upstream_connected
+          ? null
+          : (r.quit_reason ?? r.unavailable_reason ?? null),
       } as unknown as GamesSession,
       quick_actions: [],
     }));
@@ -1140,6 +1145,8 @@ export function fetchGameChat(sessionId: string): Promise<{
   messages: GamesChatMessage[];
   quick_actions: Array<{ id: string; label: string }>;
 }> {
+  // a remote play stream has no chat of its own
+  if (isRemoteGameSession(sessionId)) return Promise.resolve({ messages: [], quick_actions: [] });
   return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/chat`));
 }
 
@@ -1313,6 +1320,8 @@ export async function postGameTelemetry(
     video_buffer_ms?: number;
   },
 ): Promise<{ telemetry: Record<string, unknown> & { host?: GameHostStats } }> {
+  // a remote play stream has no game host of ours to report on
+  if (isRemoteGameSession(sessionId)) return Promise.resolve({ telemetry: {} });
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/telemetry`, {
       json: telemetry,

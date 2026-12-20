@@ -20,6 +20,7 @@ import {
   fetchControllerProfiles,
   fetchGameChat,
   fetchGameSession,
+  isRemoteGameSession,
   joinGameCoop,
   leaveGameCoop,
   openGameHelp,
@@ -232,6 +233,12 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   }
 
   const sess = sessionQuery.data?.session;
+  // a PS5 or PC stream: no states, pause or park of ours, and the console's
+  // own reason when it ends
+  const remotePlay = isRemoteGameSession(sessionId);
+  const remoteQuit = remotePlay
+    ? ((sess as { remote_quit_reason?: string | null } | undefined)?.remote_quit_reason ?? null)
+    : null;
   if (!sess) {
     return (
       <PageFrame>
@@ -268,19 +275,31 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             >
               {controlsOpen ? 'Hide controls' : 'Controls'}
             </button>
-            <button
-              className={styles.buttonPlain}
-              type="button"
-              onClick={() => saveStateMut.mutate()}
-            >
-              Save state
-            </button>
-            <button className={styles.buttonPlain} type="button" onClick={() => pauseMut.mutate()}>
-              Pause
-            </button>
-            <button className={styles.buttonPlain} type="button" onClick={() => parkMut.mutate()}>
-              Park &amp; Resume later
-            </button>
+            {remotePlay ? null : (
+              <>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  onClick={() => saveStateMut.mutate()}
+                >
+                  Save state
+                </button>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  onClick={() => pauseMut.mutate()}
+                >
+                  Pause
+                </button>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  onClick={() => parkMut.mutate()}
+                >
+                  Park &amp; Resume later
+                </button>
+              </>
+            )}
             <button className={styles.button} type="button" onClick={() => endMut.mutate()}>
               End session
             </button>
@@ -317,7 +336,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 <GameStageMessage
                   state={streamState}
                   unavailable={unavailable}
-                  message={statusMessage}
+                  message={remoteQuit ?? statusMessage}
                   controller={
                     gamepadConnected
                       ? 'Controller connected'

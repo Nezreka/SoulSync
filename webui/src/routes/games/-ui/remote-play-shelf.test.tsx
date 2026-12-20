@@ -182,11 +182,75 @@ describe('RemotePlayShelf', () => {
         wake: true,
         prefer_hevc: expect.any(Boolean),
       });
+      // the player's tiles play on the player's own game page
       expect(mockNavigate).toHaveBeenCalledWith({
-        to: '/games/play/$sessionId',
-        params: { sessionId: 'remote-pc-sess' },
+        to: '/player/games/play/$gameId',
+        params: { gameId: 'remote' },
+        search: { session: 'remote-pc-sess' },
       });
     });
+  });
+
+  const SESSION = (over: Record<string, unknown> = {}) => ({
+    session: {
+      session_id: 'remote-ps5-sess',
+      host_id: 'ps5-1',
+      kind: 'chiaki' as const,
+      host_name: 'PS5-672',
+      app_id: null,
+      app_title: 'PS5 Remote Play',
+      host_profile_id: 1,
+      width: 1920,
+      height: 1080,
+      fps: 60,
+      bitrate_kbps: 15000,
+      native_bridge: true,
+      can_request_control: false,
+      can_join_coop: false,
+      created_at: '2026-12-20T12:00:00Z',
+      ...over,
+    },
+  });
+
+  it('in the player it opens on the player game page, like any game', async () => {
+    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST] });
+    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
+    vi.spyOn(remoteApi, 'startRemoteSession').mockResolvedValue(SESSION());
+    renderShelf('player');
+    fireEvent.click(await screen.findByRole('button', { name: 'Play PS5-672' }));
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: '/player/games/play/$gameId',
+        params: { gameId: 'remote' },
+        search: { session: 'remote-ps5-sess' },
+      }),
+    );
+  });
+
+  it('asks for the PS5 passcode once when the console wants it, then plays', async () => {
+    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST] });
+    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
+    const startSpy = vi
+      .spyOn(remoteApi, 'startRemoteSession')
+      .mockResolvedValueOnce(
+        SESSION({ native_bridge: false, quit_reason_code: 'login_pin_required' }),
+      )
+      .mockResolvedValueOnce(
+        SESSION({ native_bridge: false, quit_reason_code: 'login_pin_incorrect' }),
+      )
+      .mockResolvedValueOnce(SESSION());
+    renderShelf();
+    fireEvent.click(await screen.findByRole('button', { name: 'Play PS5-672' }));
+    const box = await screen.findByLabelText('PS5 passcode');
+    expect(mockNavigate).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: '12a34' } });
+    expect((box as HTMLInputElement).value).toBe('1234');
+    fireEvent.submit(box.closest('form')!);
+    const again = await screen.findByLabelText('That passcode was wrong. Try again');
+    fireEvent.change(again, { target: { value: '4321' } });
+    fireEvent.submit(again.closest('form')!);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    expect(startSpy.mock.calls.map((c) => c[1]?.login_pin)).toEqual([undefined, '1234', '4321']);
   });
 
   it('every button in the player can be reached with a remote or a gamepad', async () => {

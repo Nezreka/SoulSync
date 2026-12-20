@@ -21,6 +21,7 @@ import {
   gameStartError,
   fetchGameChat,
   fetchGameSession,
+  isRemoteGameSession,
   installGamesCore,
   joinGameCoop,
   leaveGameCoop,
@@ -152,6 +153,12 @@ function PlayerGamePlayPage() {
   const sess = sessionQ.data?.session ?? null;
   const profileId = sessionQ.data?.current_profile_id;
   const remote = Boolean(initialSlot && initialSessionId && sess?.host_profile_id !== profileId);
+  // a PS5 or PC stream (remote play), on this same page: no states, discs,
+  // pause or park of ours, and the console's own reason when it ends
+  const remotePlay = !!sessionId && isRemoteGameSession(sessionId);
+  const remoteQuit = remotePlay
+    ? ((sess as { remote_quit_reason?: string | null } | null)?.remote_quit_reason ?? null)
+    : null;
   const watch = () =>
     void navigate({
       to: '/player/games/watch/$sessionId',
@@ -486,7 +493,7 @@ function PlayerGamePlayPage() {
           </button>
 
           {/* a multi-disc game: the next disc in one press, whenever the game asks */}
-          {!remote && sess && sess.disc_count > 1 ? (
+          {!remote && !remotePlay && sess && sess.disc_count > 1 ? (
             <button
               type="button"
               className={k.btn}
@@ -524,12 +531,21 @@ function PlayerGamePlayPage() {
           ) : null}
           {!remote && (
             <>
-              <button type="button" className={k.btn} onClick={() => pauseMut.mutate()} data-nav>
-                Pause
-              </button>
-              <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
-                Park &amp; Resume later
-              </button>
+              {remotePlay ? null : (
+                <>
+                  <button
+                    type="button"
+                    className={k.btn}
+                    onClick={() => pauseMut.mutate()}
+                    data-nav
+                  >
+                    Pause
+                  </button>
+                  <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
+                    Park &amp; Resume later
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className={k.btnPrimary}
@@ -576,7 +592,7 @@ function PlayerGamePlayPage() {
               <GameStageMessage
                 state={streamState}
                 unavailable={unavailable}
-                message={statusMessage}
+                message={remoteQuit ?? statusMessage}
                 controller={
                   activeController
                     ? `${activeController.name} connected`
@@ -640,7 +656,7 @@ function PlayerGamePlayPage() {
               placeholder="Reply to watchers…"
             />
 
-            {!remote && (
+            {!remote && !remotePlay && (
               <section className={st.drawerCard} aria-label="Quick save states">
                 <div className={st.drawerTitle}>
                   <span>Quick save states</span>
@@ -694,7 +710,7 @@ function PlayerGamePlayPage() {
               </section>
             )}
 
-            {!remote && sess ? (
+            {!remote && !remotePlay && sess ? (
               <section className={st.drawerCard} aria-label="Handoff and co-op">
                 <div className={st.drawerTitle}>
                   <span>Handoff &amp; Co-op</span>

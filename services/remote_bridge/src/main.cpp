@@ -677,6 +677,9 @@ struct MoonlightOptions {
 
 struct ChiakiOptions {
     std::string host;
+    // the console user's sign-in passcode, when their PS5 profile has one:
+    // the console asks for it after the control connection logs in
+    std::string login_pin;
     std::string rp_key_hex;
     std::string regist_key;
     std::string psn_account_id_b64;
@@ -954,7 +957,10 @@ public:
             quit_reason_.clear();
             quit_reason_detail_.clear();
             quit_reason_code_.clear();
+            pin_quit_reason_.clear();
+            pin_quit_code_.clear();
         }
+        login_pin_ = opt.login_pin;
 
         const bool use_hevc = opt.is_ps5 && opt.prefer_hevc;
         upstream_hevc_.store(use_hevc);
@@ -1119,11 +1125,13 @@ public:
                 was_active = chiaki_active_.exchange(false);
             }
             if (was_active) {
+                if (pin_thread_.joinable()) pin_thread_.join();
                 chiaki_session_stop(&chiaki_session_);
                 chiaki_session_join(&chiaki_session_);
                 chiaki_session_fini(&chiaki_session_);
             }
         }
+        if (pin_thread_.joinable()) pin_thread_.join();
 #endif
         kind_.clear();
         stats_.upstream_connected.store(false);
@@ -1171,18 +1179,53 @@ private:
                 quit_reason_code_.clear();
             }
             chiaki_state_cv_.notify_all();
+        } else if (event->type == CHIAKI_EVENT_LOGIN_PIN_REQUEST) {
+            // the console user has a sign-in passcode. chiaki raises this with
+            // its session lock held and set_login_pin / stop take that lock, so
+            // the answer goes from a helper thread (joined in stop())
+            const bool wrong = event->login_pin_request.pin_incorrect;
+            if (!wrong && !login_pin_.empty()) {
+                std::cerr << "[bridge] the console asked for its sign-in passcode: sending the saved one\n";
+                run_pin_helper([this]() {
+                    chiaki_session_set_login_pin(&chiaki_session_,
+                                                 reinterpret_cast<const uint8_t *>(login_pin_.data()),
+                                                 login_pin_.size());
+                });
+            } else {
+                {
+                    std::lock_guard<std::mutex> slk(chiaki_state_mu_);
+                    pin_quit_reason_ = wrong ? "The PlayStation passcode was wrong."
+                                             : "The PlayStation asks for its sign-in passcode.";
+                    pin_quit_code_ = wrong ? "login_pin_incorrect" : "login_pin_required";
+                }
+                std::cerr << "[bridge] the console asked for its sign-in passcode ("
+                          << (wrong ? "the saved one was wrong" : "none saved") << "): ending\n";
+                run_pin_helper([this]() { chiaki_session_stop(&chiaki_session_); });
+            }
         } else if (event->type == CHIAKI_EVENT_QUIT) {
             stats_.upstream_connected.store(false);
             {
                 std::lock_guard<std::mutex> slk(chiaki_state_mu_);
                 chiaki_quit_ = true;
-                const char *rs = chiaki_quit_reason_string(event->quit.reason);
-                quit_reason_ = rs ? rs : "Unknown";
-                quit_reason_detail_ = event->quit.reason_str ? event->quit.reason_str : "";
-                quit_reason_code_ = chiaki_quit_code(event->quit.reason);
+                if (!pin_quit_code_.empty()) {
+                    // ended for its passcode: that, not chiaki's "stopped"
+                    quit_reason_ = pin_quit_reason_;
+                    quit_reason_detail_.clear();
+                    quit_reason_code_ = pin_quit_code_;
+                } else {
+                    const char *rs = chiaki_quit_reason_string(event->quit.reason);
+                    quit_reason_ = rs ? rs : "Unknown";
+                    quit_reason_detail_ = event->quit.reason_str ? event->quit.reason_str : "";
+                    quit_reason_code_ = chiaki_quit_code(event->quit.reason);
+                }
             }
             chiaki_state_cv_.notify_all();
         }
+    }
+
+    void run_pin_helper(std::function<void()> fn) {
+        if (pin_thread_.joinable()) pin_thread_.join();
+        pin_thread_ = std::thread(std::move(fn));
     }
 
     uint32_t next_video_pts_90k() {
@@ -1250,9 +1293,13 @@ private:
     std::string quit_reason_;
     std::string quit_reason_detail_;
     std::string quit_reason_code_;
+    std::string pin_quit_reason_;
+    std::string pin_quit_code_;
 #ifdef SOULSYNC_WITH_CHIAKI
     ChiakiLog chiaki_log_{};
     ChiakiSession chiaki_session_{};
+    std::string login_pin_;
+    std::thread pin_thread_;
     std::mutex chiaki_ctrl_mu_;
     std::atomic<bool> chiaki_active_{false};
     std::mutex chiaki_header_mu_;
@@ -1330,6 +1377,7 @@ int main(int argc, char **argv) {
         else if (a == "--rp-key") ch.rp_key_hex = next();
         else if (a == "--regist-key") ch.regist_key = next();
         else if (a == "--psn-account-id") ch.psn_account_id_b64 = next();
+        else if (a == "--login-pin") ch.login_pin = next();
         else if (a == "--ps4") ch.is_ps5 = false;
     }
     ch.host = ml.host;

@@ -64,6 +64,11 @@ export interface RemotePlaySession {
   bitrate_kbps: number;
   native_bridge: boolean;
   unavailable_reason?: string | null;
+  /** the console's own reason a stream ended (chiaki), and its code:
+   *  login_pin_required / login_pin_incorrect when the PS5 user has a passcode */
+  quit_reason?: string | null;
+  quit_reason_code?: string | null;
+  upstream_connected?: boolean;
   can_request_control: boolean;
   can_join_coop: boolean;
   created_at: string;
@@ -134,12 +139,15 @@ export function startRemoteSession(
     height?: number;
     fps?: number;
     prefer_hevc?: boolean;
+    /** the PS5 user's sign-in passcode: kept with the pairing; '' clears it */
+    login_pin?: string;
   } = {},
 ): Promise<{ session: RemotePlaySession }> {
   return readJson(
     apiClient.post(`games/remote/hosts/${encodeURIComponent(hostId)}/sessions`, {
       json: body,
-      timeout: 30_000,
+      // a PS5 in rest mode is woken and waited for (up to 35 s) first
+      timeout: 90_000,
     }),
   );
 }

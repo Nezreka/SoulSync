@@ -132,6 +132,11 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
   const [loadingAppsId, setLoadingAppsId] = useState<string | null>(null);
   const [appsByHost, setAppsByHost] = useState<Record<string, RemoteApp[]>>({});
   const [error, setError] = useState<string | null>(null);
+  // a PS5 whose user signs in with a passcode: asked once, kept with the pairing
+  const [pinFor, setPinFor] = useState<{ hostId: string; wrong: boolean; app?: RemoteApp } | null>(
+    null,
+  );
+  const [pin, setPin] = useState('');
 
   const hostsQuery = useQuery({
     queryKey: ['games', 'remote', 'hosts'],
@@ -170,7 +175,7 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
     }
   };
 
-  const onLaunch = async (host: RemoteGameHost, app?: RemoteApp) => {
+  const onLaunch = async (host: RemoteGameHost, app?: RemoteApp, loginPin?: string) => {
     setError(null);
     setLaunchingId(host.id);
     try {
@@ -180,11 +185,30 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
         app_title: app?.title,
         wake: true,
         prefer_hevc: preferHevc,
+        ...(loginPin !== undefined ? { login_pin: loginPin } : {}),
       });
-      void navigate({
-        to: '/games/play/$sessionId',
-        params: { sessionId: res.session.session_id },
-      });
+      const s = res.session;
+      if (
+        s.quit_reason_code === 'login_pin_required' ||
+        s.quit_reason_code === 'login_pin_incorrect'
+      ) {
+        setPin('');
+        setPinFor({ hostId: host.id, wrong: s.quit_reason_code === 'login_pin_incorrect', app });
+        return;
+      }
+      setPinFor(null);
+      if (!s.native_bridge && (s.unavailable_reason || s.quit_reason)) {
+        setError(s.quit_reason || s.unavailable_reason || `Could not start ${host.name}.`);
+        return;
+      }
+      // the player plays it on its own game page, like any game; the manager on its
+      if (variant === 'player')
+        void navigate({
+          to: '/player/games/play/$gameId',
+          params: { gameId: 'remote' },
+          search: { session: s.session_id },
+        });
+      else void navigate({ to: '/games/play/$sessionId', params: { sessionId: s.session_id } });
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : `Could not start ${host.name}.`);
     } finally {
@@ -284,6 +308,53 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
                   </button>
                 ) : null}
               </div>
+
+              {pinFor?.hostId === host.id ? (
+                <form
+                  className={styles.pinForm}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (/^\d{4,8}$/.test(pin)) void onLaunch(host, pinFor.app, pin);
+                  }}
+                >
+                  <label className={styles.pinLabel}>
+                    {pinFor.wrong ? 'That passcode was wrong. Try again' : `${model} passcode`}
+                    <input
+                      className={styles.pinInput}
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={8}
+                      value={pin}
+                      onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                      autoFocus
+                      data-nav
+                    />
+                  </label>
+                  <span className={styles.pinHint}>
+                    The digits you enter to sign in to your user on the console. Kept with the
+                    pairing, so it's asked for once.
+                  </span>
+                  <div className={styles.footer}>
+                    <button
+                      type="submit"
+                      data-nav
+                      className={styles.btnPrimary}
+                      disabled={busy || !/^\d{4,8}$/.test(pin)}
+                    >
+                      {busy ? 'Starting…' : 'Play'}
+                    </button>
+                    <button
+                      type="button"
+                      data-nav
+                      className={styles.btnGhost}
+                      onClick={() => setPinFor(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : null}
 
               {apps.length > 0 ? (
                 <div className={styles.appsList} aria-label={`${host.name} apps`}>

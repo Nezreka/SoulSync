@@ -455,6 +455,52 @@ class RemoteHostManager:
             conn.commit()
         return self.get_host(host_id) or {}
 
+    # a PS5 woken from rest mode answers discovery in 10-20 s and starts its
+    # remote play service a moment after that
+    PS_WAKE_WAIT_S = 35.0
+    PS_SETTLE_S = 2.0
+
+    def _playstation_status(self, addr: str) -> str | None:
+        """'awake', 'standby' or None (no answer) from the console itself"""
+        try:
+            hits = CH.discover_playstation_hosts(timeout=1.0, target=addr)
+        except Exception:  # noqa: BLE001 - no answer is an answer
+            return None
+        return next((h.get("status") for h in hits if h.get("host") == addr), None)
+
+    def _wake_playstation(self, host_id: str, addr: str) -> None:
+        """woken, and awake, before the session asks for it: a session asked
+        of a console still waking times out at its first connect"""
+        if self._playstation_status(addr) == "awake":
+            return
+        self.wake_host(host_id)
+        deadline = time.monotonic() + self.PS_WAKE_WAIT_S
+        while time.monotonic() < deadline:
+            if self._playstation_status(addr) == "awake":
+                time.sleep(self.PS_SETTLE_S)
+                return
+            time.sleep(1.0)
+        logger.info("PlayStation %s didn't say it was awake within %.0f s; trying anyway", addr, self.PS_WAKE_WAIT_S)
+
+    def _save_login_pin(self, host_id: str, creds: dict[str, Any], pin: str) -> str:
+        """the console user's sign-in passcode, kept with the pairing; empty
+        clears it"""
+        pin = str(pin).strip()
+        if pin and not (pin.isdigit() and 4 <= len(pin) <= 8):
+            raise ValueError("The PlayStation passcode is 4 digits.")
+        saved = dict(creds)
+        if pin:
+            saved["login_pin"] = pin
+        else:
+            saved.pop("login_pin", None)
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_remote_hosts SET credentials_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (json.dumps(saved), host_id),
+            )
+            conn.commit()
+        return pin
+
     def wake_host(self, host_id: str) -> dict[str, Any]:
         row = self._get_host_row(host_id)
         if row is None:
@@ -516,6 +562,7 @@ class RemoteHostManager:
         rp_key: str = "",
         regist_key: str = "",
         psn_account_id: str = "",
+        login_pin: str = "",
         is_ps5: bool = True,
     ) -> tuple[subprocess.Popen[str] | None, str | None]:
         exe: Path | None = bridge_install.resolve_bridge_binary()
@@ -564,6 +611,8 @@ class RemoteHostManager:
             argv.extend(["--rp-key", rp_key, "--regist-key", regist_key])
             if psn_account_id:
                 argv.extend(["--psn-account-id", psn_account_id])
+            if login_pin:
+                argv.extend(["--login-pin", login_pin])
             if not is_ps5:
                 argv.append("--ps4")
             if prefer_hevc and is_ps5 and caps.get("hevc"):
@@ -595,6 +644,7 @@ class RemoteHostManager:
         wake: bool = False,
         client_is_lan: bool = True,
         prefer_hevc: bool = False,
+        login_pin: str | None = None,
     ) -> dict[str, Any]:
         row = self._get_host_row(host_id)
         if row is None:
@@ -614,6 +664,8 @@ class RemoteHostManager:
 
         creds = json.loads(row.get("credentials_json") or "{}")
         meta = json.loads(row.get("metadata_json") or "{}")
+        if kind == "chiaki" and login_pin is not None:
+            creds["login_pin"] = self._save_login_pin(host_id, creds, login_pin)
         out_h = int(height or self.settings.stream_resolution or 1080)
         out_h = max(480, min(2160, out_h))
         out_w = (out_h * 16 // 9) & ~1
@@ -629,7 +681,10 @@ class RemoteHostManager:
                 out_br = min(out_br, 10000)
         packet_size = 1392 if client_is_lan else 1024
 
-        if wake:
+        if wake and kind == "chiaki":
+            with contextlib.suppress(Exception):
+                self._wake_playstation(host_id, str(row["host"]))
+        elif wake:
             with contextlib.suppress(Exception):
                 self.wake_host(host_id)
                 time.sleep(0.5)
@@ -649,6 +704,7 @@ class RemoteHostManager:
             rp_key=str(creds.get("rp_key") or ""),
             regist_key=str(creds.get("regist_key") or ""),
             psn_account_id=str(creds.get("psn_account_id") or ""),
+            login_pin=str(creds.get("login_pin") or ""),
             is_ps5=str(meta.get("host_type") or "PS5").upper() != "PS4",
             prefer_hevc=prefer_hevc,
         ) if kind == "chiaki" else (None, None)
