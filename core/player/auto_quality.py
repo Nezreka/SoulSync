@@ -32,6 +32,7 @@ UHD = "2160p"
 HEADROOM = 0.75          # a stream takes at most this share of the measured speed
 FOURK = 2000             # a source this tall is "4k" for the question
 _BROWSER_SAFE = {"h264"}  # what every browser plays
+_BROWSER_SAFE_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
 
 
 @dataclass
@@ -41,6 +42,7 @@ class Caps:
     decode_height: Optional[int] = None   # the tallest it can decode (a 1080p tv: 1080)
     cap: Optional[int] = None             # the player stepped down after stalling: no taller
     codecs: Set[str] = field(default_factory=lambda: set(_BROWSER_SAFE))
+    acodecs: Set[str] = field(default_factory=lambda: set(_BROWSER_SAFE_AUDIO))
     hdr: bool = False
     # what a conversion for it makes: HEVC (it plays HEVC and this server's
     # encoder makes it), and 10-bit HEVC (HDR kept as HDR)
@@ -57,9 +59,12 @@ class Caps:
                 return None
         raw = str(args.get("codecs") or "")
         codecs = {_norm(c) for c in raw.split(",") if c.strip()} or set(_BROWSER_SAFE)
+        raw_a = str(args.get("acodecs") or "")
+        acodecs = ({_norm_audio(c) for c in raw_a.split(",") if c.strip()} | {"aac"}
+                   if raw_a.strip() else set(_BROWSER_SAFE_AUDIO))
         cap = next((h for q, h, _k in LADDER if q == str(args.get("cap") or "")), None)
         return cls(max_height=num("max_h"), kbps=num("kbps"), decode_height=num("dec_h"), cap=cap,
-                   codecs=codecs | _BROWSER_SAFE,
+                   codecs=codecs | _BROWSER_SAFE, acodecs=acodecs,
                    hdr=str(args.get("hdr") or "") in ("1", "true", "yes"))
 
 
@@ -69,6 +74,11 @@ def _norm(codec: Any) -> str:
             "avc1": "h264", "x264": "h264", "av01": "av1", "vp09": "vp9"}.get(c, c)
 
 
+def _norm_audio(codec: Any) -> str:
+    from core.video.direct_play import _norm as _dp_norm
+    return _dp_norm(codec)
+
+
 def bitrate_kbps(version: Dict[str, Any]) -> Optional[int]:
     size, secs = version.get("size_bytes"), version.get("runtime_seconds")
     if not size or not secs:
@@ -76,9 +86,8 @@ def bitrate_kbps(version: Dict[str, Any]) -> Optional[int]:
     return int(int(size) * 8 / float(secs) / 1000)
 
 
-def plays_as_is(version: Dict[str, Any], caps: Caps) -> bool:
-    """the device decodes it as it is (a 1080p screen that can decode 4k
-    plays the 4k file and scales it itself: no conversion)"""
+def video_plays_as_is(version: Dict[str, Any], caps: Caps) -> bool:
+    """the video stream alone decodes as it is on this screen"""
     if _norm(version.get("video_codec")) not in caps.codecs:
         return False
     if caps.decode_height and (version.get("height") or 0) > caps.decode_height + 40:
@@ -86,6 +95,20 @@ def plays_as_is(version: Dict[str, Any], caps: Caps) -> bool:
     if version.get("dynamic_range") and not caps.hdr:
         return False  # hdr on an sdr screen looks washed out: tone mapped instead
     return True
+
+
+def audio_plays_as_is(version: Dict[str, Any], caps: Caps) -> bool:
+    """the audio stream alone plays as it is (unknown audio isn't penalized)"""
+    raw = version.get("audio_codec")
+    if not raw:
+        return True
+    return _norm_audio(raw) in caps.acodecs
+
+
+def plays_as_is(version: Dict[str, Any], caps: Caps) -> bool:
+    """the device decodes video AND audio as they are (a 1080p screen that
+    can decode 4k plays the 4k file and scales it itself: no conversion)"""
+    return video_plays_as_is(version, caps) and audio_plays_as_is(version, caps)
 
 
 def ladder(uhd: bool = False):
@@ -178,18 +201,47 @@ def choose(versions: List[Dict[str, Any]], caps: Caps,
         best = (max(within, key=lambda v: (v.get("height") or 0, -(bitrate_kbps(v) or 0))) if within
                 else min(direct, key=lambda v: v.get("height") or 0))
         return Choice(best, "original", False, "plays as it is")
-    # 2. convert: the shortest copy at or above the target (less to decode)
+    # 2. convert: rank copies at or above the target rung by conversion cost
+    #    (quality floor: a copy below the target rung is only eligible when
+    #    no copy at or above it exists). cost classes:
+    #      0 = audio-only (video copies untouched, connection carries it)
+    #      1 = same-height codec swap (no downscale)
+    #      2 = downscale from a decodable/smaller source
+    #      3 = decode-from-above-target + codec swap
+    #    tie-broken by the shortest height (less to decode).
+    def _audio_only(v, rung_h):
+        h = v.get("height") or 0
+        if not (video_plays_as_is(v, caps) and carried(v)):
+            return False
+        return not target or h <= target + 40
+
+    def _cost_key(v, rung_h):
+        h = v.get("height") or 0
+        if _audio_only(v, rung_h):
+            return (0, h)
+        needs_shrink = h > rung_h + 40 or not carried(v) or bool(caps.decode_height and h > caps.decode_height + 40)
+        if not needs_shrink:
+            return (1, h)
+        if video_plays_as_is(v, caps):
+            return (2, h)
+        return (3, h)
+
     def plan(uhd):
         rung = rung_for(target, uhd)
         rung_h = next(h for q, h, _k in LADDER if q == rung)
         above = [v for v in versions if (v.get("height") or 0) >= rung_h - 40]
-        return rung, rung_h, (min(above, key=lambda v: v.get("height") or 0) if above else versions[0])
+        pick = min(above, key=lambda v: _cost_key(v, rung_h)) if above else versions[0]
+        return rung, rung_h, pick
 
     rung, rung_h, pick = plan(caps.hevc_out)
     if rung == UHD and too_slow is not None and too_slow(pick):
         # this server can't keep a 4K conversion of this kind up: 1080p
         rung, rung_h, pick = plan(False)
     src_h = pick.get("height") or 0
+    if _audio_only(pick, rung_h):
+        return Choice(pick, "original", True, "audio converted for this device",
+                      big_conversion=False, codec="copy", out_height=src_h or None,
+                      hdr=bool(pick.get("dynamic_range")), loses_quality=False)
     shrink = src_h > rung_h + 40 or not carried(pick)
     if caps.decode_height and src_h > caps.decode_height + 40:
         shrink = True

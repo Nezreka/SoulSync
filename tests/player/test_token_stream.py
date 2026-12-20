@@ -455,10 +455,16 @@ def _hls(monkeypatch, state, dur=120.0):
     monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("hevc", "ac3", dur))
     segs, closed = [], []
 
+    import tempfile
+    from pathlib import Path
+    td = Path(tempfile.mkdtemp(prefix="ss_test_ts_"))
+
     def fake_segment(session_key, seg_idx, ffmpeg, source_origin, plan, enc=None, can_tonemap=False, t0=0.0):
         segs.append((session_key, seg_idx, plan))
-        return b"TS%d" % seg_idx
-    monkeypatch.setattr(H, "get_segment_bytes", fake_segment)
+        p = td / f"seg_{seg_idx}.ts"
+        p.write_bytes(b"TS%d" % seg_idx)
+        return p
+    monkeypatch.setattr(H, "get_segment_path", fake_segment)
     monkeypatch.setattr(H, "close_others", lambda prefix, keep: closed.append((prefix, keep)))
     import core.player.playable as P_
     src = P_.resolve("movie", "5")
@@ -534,6 +540,45 @@ def test_token_hls_keys_by_verified_token_part_and_effective_burn(route, monkeyp
     assert ":1:" in segs[0][0] and ":2:" in segs[1][0]
 
 
+def test_g1_token_hls_master_playlist_and_webvtt_subtitles(route, monkeypatch):
+    import api.player_tracks as PT
+    from core.player import tracks as K
+    client, state, _ = route
+    _hls(monkeypatch, state, dur=18.0)
+    subs = [{"id": "s0", "index": 0, "external": False, "kind": "text",
+             "language": "eng", "label": "English", "default": True, "forced": False}]
+    monkeypatch.setattr(PT, "source_tracks",
+                        lambda s: ({"audio": [{"codec": "aac"}], "subtitles": subs, "chapters": []},
+                                   "/x.mkv", "ffmpeg", ("k",)))
+    monkeypatch.setattr(K, "to_vtt",
+                        lambda *a, **k: "WEBVTT\n\n00:00:01.000 --> 00:00:03.500\nHello Roku\n\n00:00:10.000 --> 00:00:12.000\nLater cue\n")
+    url = _hls_url(client)
+    # Default /index.m3u8 stays a plain VOD media playlist (safe for Roku/TV apps)
+    plain = client.get(url).get_data(as_text=True)
+    assert "#EXT-X-PLAYLIST-TYPE:VOD" in plain and "seg/0.ts" in plain
+    assert "#EXT-X-MEDIA:TYPE=SUBTITLES" not in plain
+    # Opt-in ?subs=1 (or /master.m3u8) returns the G1 master playlist with AUTOSELECT=NO
+    master = client.get(url + "&subs=1").get_data(as_text=True)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs"' in master
+    assert "AUTOSELECT=NO" in master
+    assert 'URI="sub/s0/index.m3u8?' in master
+    assert "media.m3u8?" in master
+    master2 = client.get(url.replace("/index.m3u8", "/master.m3u8")).get_data(as_text=True)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs"' in master2
+    # /media.m3u8 serves the VOD video media playlist
+    media = client.get(url.replace("/index.m3u8", "/media.m3u8")).get_data(as_text=True)
+    assert "#EXT-X-PLAYLIST-TYPE:VOD" in media and "seg/0.ts" in media
+    # /sub/s0/index.m3u8 serves the segmented WebVTT playlist
+    sub_pl = client.get(url.replace("/index.m3u8", "/sub/s0/index.m3u8")).get_data(as_text=True)
+    assert "seg/0.vtt?" in sub_pl and "seg/2.vtt?" in sub_pl
+    # /sub/s0/seg/0.vtt carries X-TIMESTAMP-MAP and only segment 0 cues
+    vtt0 = client.get(url.replace("/index.m3u8", "/sub/s0/seg/0.vtt"))
+    assert vtt0.status_code == 200 and vtt0.headers["Content-Type"].startswith("text/vtt")
+    body0 = vtt0.get_data(as_text=True)
+    assert "X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000" in body0
+    assert "Hello Roku" in body0 and "Later cue" not in body0
+
+
 def test_a_new_pick_is_a_new_session_key(route, monkeypatch):
     client, state, _ = route
     _, segs, _ = _hls(monkeypatch, state)
@@ -586,10 +631,16 @@ def _cast_hls(monkeypatch, state):
     monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("hevc", "ac3", 120.0))
     segs = []
 
+    import tempfile
+    from pathlib import Path
+    td = Path(tempfile.mkdtemp(prefix="ss_test_cs_"))
+
     def fake_segment(session_key, seg_idx, ffmpeg, source_origin, plan, enc=None, can_tonemap=False):
         segs.append((session_key, seg_idx))
-        return b"TS%d" % seg_idx
-    monkeypatch.setattr(H, "get_segment_bytes", fake_segment)
+        p = td / f"seg_{seg_idx}.ts"
+        p.write_bytes(b"TS%d" % seg_idx)
+        return p
+    monkeypatch.setattr(H, "get_segment_path", fake_segment)
     return segs
 
 
@@ -612,8 +663,8 @@ def test_two_parts_of_one_item_get_different_cast_sessions(route, monkeypatch):
     assert r.status_code == 200 and r.get_data() == b"TS0"
     r = client.get(f"/api/player/cast-hls/movie/5/seg/0.ts?ct={t2}")
     assert r.status_code == 200 and r.get_data() == b"TS0"
-    assert segs[0][0] == "cast-hls:1:movie:5:1"
-    assert segs[1][0] == "cast-hls:1:movie:5:2"
+    assert segs[0][0].startswith("cast-hls:1:movie:5:1:")
+    assert segs[1][0].startswith("cast-hls:1:movie:5:2:")
     assert segs[0][0] != segs[1][0]
     # the same part again is the same session
     client.get(f"/api/player/cast-hls/movie/5/seg/1.ts?ct={t1}")

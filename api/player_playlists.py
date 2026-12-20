@@ -282,32 +282,66 @@ def player_hero_preview_youtube(video_id: str):
 
 
 def _proxy_trailer(youtube_key: str):
-    """a resolved youtube trailer, relayed with ranges"""
+    """a resolved youtube trailer, served from the LRU disk cache when warm,
+    remuxed to 1080p MP4 when an adaptive avc1+mp4a pair is offered, or
+    relayed with ranges (teeing complete 200 responses to disk; evicting and
+    re-resolving once on upstream >=400 errors) (§11)."""
+    from flask import send_file
+
+    # 1. Disk cache hit: real Range 206 support with zero upstream contact
+    cached = TS.cached_file(youtube_key)
+    if cached is not None:
+        ctype = "video/webm" if cached.suffix == ".webm" else "video/mp4"
+        resp = send_file(cached, mimetype=ctype, conditional=True, as_attachment=False)
+        resp.headers["Cache-Control"] = "private, max-age=300"
+        return resp
+
     resolved = TS.resolve_trailer(youtube_key)
     if not resolved:
         return jsonify({"success": False, "error": "Trailer stream unavailable."}), 404
 
-    req_headers = dict(resolved.headers)
     range_hdr = request.headers.get("Range")
-    if range_hdr:
-        req_headers["Range"] = range_hdr
 
-    try:
-        upstream = requests.get(
-            resolved.url,
-            headers=req_headers,
-            stream=True,
-            timeout=(10, 30),
-        )
-    except requests.RequestException:
-        return jsonify({"success": False, "error": "Could not reach trailer stream."}), 502
+    # 3. 1080p adaptive avc1+mp4a remux into disk cache when available (falls back
+    # seamlessly to the progressive proxy below on any failure)
+    if (request.method == "GET" and not range_hdr
+            and resolved.adaptive_video_url and resolved.adaptive_audio_url):
+        remuxed = TS.remux_adaptive(youtube_key, resolved)
+        if remuxed is not None:
+            resp = send_file(remuxed, mimetype="video/mp4", conditional=True, as_attachment=False)
+            resp.headers["Cache-Control"] = "private, max-age=300"
+            return resp
 
-    if upstream.status_code >= 400:
+    def _fetch(res_obj):
+        req_headers = dict(res_obj.headers)
+        if range_hdr:
+            req_headers["Range"] = range_hdr
+        return requests.get(res_obj.url, headers=req_headers, stream=True, timeout=(10, 30))
+
+    # 2. Unstick failures: evict + re-resolve ONCE on upstream >=400
+    upstream = None
+    for attempt in range(2):
+        try:
+            upstream = _fetch(resolved)
+        except requests.RequestException:
+            return jsonify({"success": False, "error": "Could not reach trailer stream."}), 502
+        if upstream.status_code < 400:
+            break
+        status_code = upstream.status_code
         upstream.close()
-        return jsonify({"success": False, "error": f"Upstream returned {upstream.status_code}"}), 502
+        upstream = None
+        if attempt == 0:
+            TS.forget(youtube_key)
+            resolved = TS.resolve_trailer(youtube_key)
+            if not resolved:
+                return jsonify({"success": False, "error": f"Upstream returned {status_code}"}), 502
+        else:
+            return jsonify({"success": False, "error": f"Upstream returned {status_code}"}), 502
 
+    assert upstream is not None
+    ctype = upstream.headers.get("Content-Type", resolved.content_type)
     resp_headers: dict[str, str] = {
-        "Content-Type": upstream.headers.get("Content-Type", resolved.content_type),
+        "Content-Type": ctype,
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=300",
     }
@@ -320,13 +354,50 @@ def _proxy_trailer(youtube_key: str):
         upstream.close()
         return Response(b"", status=upstream.status_code, headers=resp_headers)
 
+    # Tee complete 200 responses (no Range request) into the disk cache
+    ext = ".webm" if "webm" in str(ctype).lower() else ".mp4"
+    tee_tmp = TS.begin_cache_temp(youtube_key, ext) if (upstream.status_code == 200 and not range_hdr) else None
+    try:
+        expected_len = int(upstream.headers.get("Content-Length") or 0)
+    except ValueError:
+        expected_len = 0
+
     def _generate():
+        written = 0
+        completed = False
+        fh = None
+        if tee_tmp is not None:
+            try:
+                fh = open(tee_tmp, "wb")
+            except OSError:
+                fh = None
         try:
             for chunk in upstream.iter_content(chunk_size=65536):
                 if chunk:
+                    if fh is not None:
+                        try:
+                            fh.write(chunk)
+                            written += len(chunk)
+                        except OSError:
+                            fh.close()
+                            fh = None
                     yield chunk
+            completed = True
         finally:
             upstream.close()
+            if fh is not None:
+                try:
+                    fh.close()
+                except OSError:
+                    pass
+            if tee_tmp is not None:
+                if completed and written > 0 and (expected_len <= 0 or written >= expected_len):
+                    TS.commit_cache_temp(tee_tmp, youtube_key, ext)
+                else:
+                    try:
+                        tee_tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     return Response(
         stream_with_context(_generate()),

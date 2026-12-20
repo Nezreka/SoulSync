@@ -12,7 +12,7 @@ from core.player import transcode as T
 
 HEAD = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 TAIL_COPY_AUDIO = ["-c:a", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
-GOP = ["-g", "48", "-keyint_min", "48", "-sc_threshold", "0"]
+GOP = ["-g", "240", "-force_key_frames", "expr:gte(t,n_forced*2)", "-sc_threshold", "0"]
 MAP = ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
 # the real settings reader, before the fixture below stands in for it
 REAL_SETTINGS = H.settings
@@ -269,18 +269,38 @@ def config(monkeypatch):
 
 
 def test_settings_are_checked_and_kept(config):
-    assert H.settings() == {"slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask"}
-    assert H.save_settings({"slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129",
-                            "four_k": "never"}) == {
-        "slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129", "four_k": "never"}
+    defaults = {
+        "slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask",
+        "speed": "balanced", "segment_cache_gb": 2.0,
+        "browser_remux": True, "hls_throttle": True, "cast_declarations": True,
+    }
+    assert H.settings() == defaults
+    saved = H.save_settings({"slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129",
+                             "four_k": "never", "speed": "quality", "browser_remux": False})
+    assert saved == {
+        **defaults, "slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129",
+        "four_k": "never", "speed": "quality", "browser_remux": False,
+    }
     assert config.data["player.transcode"]["slots"] == 6
     for bad in ({"slots": 0}, {"slots": 99}, {"slots": "x"}, {"gpu": "cuda"}, {"device": "/etc/passwd"},
-                {"device": "/dev/dri/../../etc"}, {"four_k": "sometimes"}):
+                {"device": "/dev/dri/../../etc"}, {"four_k": "sometimes"},
+                {"speed": "ludicrous"}, {"browser_remux": "yes"}, {"hls_throttle": 1}):
         with pytest.raises(ValueError):
             H.save_settings(bad)
     # junk in the config reads as the defaults
-    config.data["player.transcode"] = {"slots": "lots", "gpu": "quantum", "device": "/tmp/x", "four_k": 9}
-    assert H.settings() == {"slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask"}
+    config.data["player.transcode"] = {"slots": "lots", "gpu": "quantum", "device": "/tmp/x",
+                                       "four_k": 9, "speed": "nope", "browser_remux": "nope"}
+    assert H.settings() == defaults
+
+
+def test_speed_preset_maps_cpu_and_nvenc_rate_args():
+    assert H.rate_args(H.CPU, "8M", 1080, speed="faster")[1] == "ultrafast"
+    assert H.rate_args(H.CPU, "8M", 1080, speed="balanced")[1] == "veryfast"
+    assert H.rate_args(H.CPU, "8M", 1080, speed="quality")[1] == "fast"
+    nv = H.make("nvenc")
+    assert H.rate_args(nv, "8M", 1080, speed="faster")[1] == "p2"
+    assert H.rate_args(nv, "8M", 1080, speed="balanced")[1] == "p4"
+    assert H.rate_args(nv, "8M", 1080, speed="quality")[1] == "p6"
 
 
 def test_changing_a_setting_finds_the_gpu_again(config, monkeypatch):
@@ -479,3 +499,115 @@ def test_offline_video_job_carries_probed_facts_so_hi10p_and_interlaced_plan_hon
                           "duration": 120.0, "source": src_i})
     cmd_i = OJ._video_cmd("ffmpeg", job_i, str(tmp_path / "out2.mp4"), enc=H.CPU)
     assert "bwdif" in " ".join(cmd_i)
+    assert "-threads" in cmd_i
+
+
+def test_detect_is_single_flight_and_persists_with_single_verify_on_restart(monkeypatch):
+    import threading
+    import time as _time
+    calls = []
+    started = threading.Event()
+    release = threading.Event()
+    cands = [H.make("nvenc"), H.make("qsv"), H.make("vaapi")]
+    monkeypatch.setattr(H, "candidates", lambda mode, device="auto": list(cands))
+
+    def slow_tester(ff, enc, ten_bit=False):
+        calls.append(enc.key)
+        started.set()
+        release.wait(timeout=5)
+        return (enc.key == "vaapi", "" if enc.key == "vaapi" else "no")
+
+    out = []
+    t1 = threading.Thread(target=lambda: out.append(H.detect("ffmpeg", tester=slow_tester).key))
+    t2 = threading.Thread(target=lambda: out.append(H.detect("ffmpeg", tester=slow_tester).key))
+    t1.start()
+    assert started.wait(timeout=2)
+    t2.start()
+    _time.sleep(0.05)
+    release.set()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert out == ["vaapi", "vaapi"]
+    # Battery ran ONCE across both concurrent callers (nvenc -> fail, qsv -> fail, vaapi -> ok)
+    assert calls == ["nvenc", "qsv", "vaapi"]
+
+    # Lower-priority saved backend (vaapi) does NOT lock out higher-priority nvenc on restart:
+    # full battery runs so a recovered NVENC driver wins!
+    H._checked = False
+    H._chosen = None
+    recover_calls = []
+    enc_rec = H.detect("ffmpeg", tester=lambda ff, e, ten=False: (recover_calls.append(e.key) or True, ""))
+    assert enc_rec.key == "nvenc" and recover_calls == ["nvenc"]
+
+    # Now nvenc IS the top candidate in candidates() order -> restart verifies it in ONE encode!
+    H._checked = False
+    H._chosen = None
+    verify_calls = []
+    enc2 = H.detect("ffmpeg", tester=lambda ff, e, ten=False: (verify_calls.append(e.key) or True, ""))
+    assert enc2.key == "nvenc" and verify_calls == ["nvenc"]
+
+    # Simulate top GPU removed (persisted nvenc now fails verify -> falls through full battery)
+    H._checked = False
+    H._chosen = None
+    stale_calls = []
+    enc3 = H.detect("ffmpeg", tester=lambda ff, e, ten=False: (
+        stale_calls.append(e.key) or (e.key == "qsv"), "" if e.key == "qsv" else "gone"))
+    assert enc3.key == "qsv" and stale_calls == ["nvenc", "nvenc", "qsv"]
+
+
+def test_lower_priority_swallows_process_lookup_error(monkeypatch):
+    def gone(which, pid, prio):
+        raise ProcessLookupError("already exited")
+    monkeypatch.setattr(H.os, "setpriority", gone, raising=False)
+    monkeypatch.setattr(H.os, "PRIO_PROCESS", 0, raising=False)
+    assert H.lower_priority(999999) is False
+
+
+def test_vaapi_gpu_tonemap_keeps_frames_on_gpu_when_supported(monkeypatch):
+    va = H.make("vaapi", "/dev/dri/renderD128")
+    p = T.plan("hevc", "aac", hdr="HDR10", height=2160, codec_facts={"bit_depth": 10, "pix_fmt": "yuv420p10le"})
+    assert p.tonemap is True
+    # Proven GPU tonemap -> frames stay on VA-API GPU through tonemap_vaapi + scale_vaapi
+    calls = []
+    assert H.tonemap_support("ffmpeg", va, tester=lambda ff, e: (calls.append(e.key) or True, "")) is True
+    assert H.tonemap_support("ffmpeg", va, tester=lambda ff, e: (calls.append("again") or False, "")) is True
+    assert calls == ["vaapi"]  # cached per backend/device/extra
+    cmd = T.command("ffmpeg", "/m/hdr.mkv", p, 0, va, can_tonemap=True)
+    assert "-hwaccel_output_format" in cmd and cmd[cmd.index("-hwaccel_output_format") + 1] == "vaapi"
+    vf = cmd[cmd.index("-vf") + 1]
+    assert "tonemap_vaapi=format=nv12:matrix=bt709:primaries=bt709:transfer=bt709" in vf
+    assert "scale_vaapi" in vf and "zscale" not in vf
+    # Windows native QSV (no qsv=qs@va) never uses tonemap_vaapi
+    win_qsv = H.Enc("h264_qsv", "Intel Quick Sync", ["-init_hw_device", "qsv=qs", "-filter_hw_device", "qs"],
+                    ",format=nv12,hwupload=extra_hw_frames=64", "qsv")
+    assert H.has_vaapi_device(win_qsv) is False
+    assert H.gpu_tonemap_filter(win_qsv, 1080) is None
+
+
+def test_vaapi_and_qsv_ten_bit_use_p010_hwupload_and_gate_on_real_test(monkeypatch):
+    va = H.make("vaapi", "/dev/dri/renderD128")
+    qsv = H.Enc("h264_qsv", "Intel Quick Sync",
+                ["-init_hw_device", "vaapi=va:/dev/dri/renderD128", "-init_hw_device", "qsv=qs@va",
+                 "-filter_hw_device", "qs"], ",format=nv12,hwupload=extra_hw_frames=64", "qsv", "/dev/dri/renderD128")
+    seen_cmds = []
+
+    def fake_run(cmd, **kw):
+        seen_cmds.append(cmd)
+        return type("P", (), {"returncode": 0, "stderr": b""})()
+
+    monkeypatch.setattr(H.subprocess, "run", fake_run)
+    ok_va, _ = H.try_encode("ffmpeg", H.as_hevc(va), ten_bit=True)
+    ok_qsv, _ = H.try_encode("ffmpeg", H.as_hevc(qsv), ten_bit=True)
+    assert ok_va and ok_qsv
+    assert seen_cmds[0][seen_cmds[0].index("-vf") + 1] == "format=p010le,hwupload"
+    assert seen_cmds[1][seen_cmds[1].index("-vf") + 1] == "format=p010le,hwupload=extra_hw_frames=64"
+    # CPU-decoded 10-bit HDR encode on VA-API also appends p010 hwupload tail
+    p_hdr = T.plan("hevc", "aac", hdr="HDR10", height=2160, hevc=True, ten_bit=True, show_hdr=True,
+                   codec_facts={"bit_depth": 10, "pix_fmt": "yuv420p10le"})
+    cmd_cpu_dec = T.command("ffmpeg", "/m/hdr.mkv", p_hdr.cpu_decoded(), 0, va, can_tonemap=True)
+    assert "format=p010le,hwupload" in cmd_cpu_dec[cmd_cpu_dec.index("-vf") + 1]
+    # hevc_support gates ten_bit on the 10-bit test encode passing
+    H.forget()
+    assert H.hevc_support("ffmpeg", va, tester=lambda ff, e, ten=False: (not ten, "no p010")) == (True, False)
+    H.forget()
+    assert H.hevc_support("ffmpeg", va, tester=lambda ff, e, ten=False: (True, "")) == (True, True)

@@ -313,6 +313,11 @@ _COLUMN_MIGRATIONS = [
     # _set_media_file carries a probed value over for the same file.
     ("media_files", "audio_languages", "TEXT"),
     ("media_files", "subtitle_languages", "TEXT"),
+    # transcoder facts persisted from ffprobe (§8) so restarts don't re-probe
+    ("media_files", "bit_depth", "INTEGER"),
+    ("media_files", "pix_fmt", "TEXT"),
+    ("media_files", "interlaced", "INTEGER"),
+    ("media_files", "video_bitrate_kbps", "INTEGER"),
     # v61: anime movies get the anilist backfill too (shows had it already)
     ("movies", "anilist_status", "TEXT"),
     ("movies", "anilist_attempted", "TEXT"),
@@ -6437,12 +6442,14 @@ class VideoDatabase:
         a file's id (its menu, an open preview, an undo) still points at that
         file after a scan or a refresh of the title."""
         was = conn.execute(
-            f"SELECT id, relative_path, added_at, size_bytes FROM media_files WHERE {owner_col} = ?",
+            f"SELECT id, relative_path, added_at, size_bytes, "
+            f"bit_depth, pix_fmt, interlaced, video_bitrate_kbps "
+            f"FROM media_files WHERE {owner_col} = ?",
             (owner_id,)).fetchall()
-        kept = {r[1]: (r[0], r[2]) for r in was}
+        kept = {r[1]: (r[0], r[2], r[3], (r[4], r[5], r[6], r[7])) for r in was}
         # a file renamed in place is the same file: a row whose path is gone
-        # hands its id and add date to the new path of the same size, when
-        # that is the only candidate either way
+        # hands its id, add date, and probed facts to the new path of the same
+        # size, when that is the only candidate either way
         if files:
             flist = [files] if isinstance(files, dict) else [f for f in files if f]
             new_paths = {(f.get("relative_path") or f.get("path") or "") for f in flist}
@@ -6452,8 +6459,11 @@ class VideoDatabase:
                 same = [r for r in gone if r[3] and r[3] == f.get("size_bytes")]
                 twins = [x for x in fresh if x.get("size_bytes") == f.get("size_bytes")]
                 if len(same) == 1 and len(twins) == 1:
-                    kept[f.get("relative_path") or f.get("path") or ""] = (same[0][0], same[0][2])
-                    gone.remove(same[0])
+                    r0 = same[0]
+                    kept[f.get("relative_path") or f.get("path") or ""] = (
+                        r0[0], r0[2], r0[3], (r0[4], r0[5], r0[6], r0[7]),
+                    )
+                    gone.remove(r0)
         # a new file is numbered past every row there was, so it never takes
         # the id of a file this same rewrite just dropped
         next_id = (conn.execute("SELECT MAX(id) FROM media_files").fetchone()[0] or 0) + 1
@@ -6488,21 +6498,32 @@ class VideoDatabase:
                 if not file.get("atmos") and probed.get("atmos"):
                     file["atmos"] = True
             # two copies reported at one path would both claim the id: the first keeps it
-            old_id, old_added = kept.pop(path, (None, None))
+            old_id, old_added, old_size, old_facts = kept.pop(path, (None, None, None, (None, None, None, None)))
             if old_id is None:
                 old_id, next_id = next_id, next_id + 1
+            # carry over persisted transcoder facts across library syncs when
+            # the file size hasn't changed; a replaced file resets to NULL (§8)
+            same_file = (old_size is not None and file.get("size_bytes") is not None
+                         and int(old_size) == int(file.get("size_bytes")))
+            f_bd, f_pf, f_il, f_br = old_facts if same_file else (None, None, None, None)
+            bit_depth = file.get("bit_depth") if file.get("bit_depth") is not None else f_bd
+            pix_fmt = file.get("pix_fmt") if file.get("pix_fmt") is not None else f_pf
+            interlaced = file.get("interlaced") if file.get("interlaced") is not None else f_il
+            v_kbps = file.get("video_bitrate_kbps") if file.get("video_bitrate_kbps") is not None else f_br
             conn.execute(
                 f"INSERT INTO media_files (id, added_at, {owner_col}, relative_path, size_bytes, resolution, "
                 "video_codec, audio_codec, release_source, quality, runtime_seconds, aspect, "
-                "audio_channels, dynamic_range, atmos, audio_languages, subtitle_languages, edition) "
-                "VALUES (?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "audio_channels, dynamic_range, atmos, audio_languages, subtitle_languages, edition, "
+                "bit_depth, pix_fmt, interlaced, video_bitrate_kbps) "
+                "VALUES (?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (old_id, old_added, owner_id, path,
                  file.get("size_bytes"), file.get("resolution"), file.get("video_codec"),
                  file.get("audio_codec"), file.get("release_source"), file.get("quality"),
                  file.get("runtime_seconds"), canonical_aspect(file.get("aspect")),
                  channels, file.get("dynamic_range"),
                  1 if file.get("atmos") else 0, audio_langs, sub_langs,
-                 (str(file.get("edition")).strip() or None) if file.get("edition") else None),
+                 (str(file.get("edition")).strip() or None) if file.get("edition") else None,
+                 bit_depth, pix_fmt, interlaced, v_kbps),
             )
 
     @staticmethod

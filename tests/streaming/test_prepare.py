@@ -307,3 +307,213 @@ def test_find_streaming_download_deezer_alias_match():
     assert matched['file_path'] == '/downloads/Artist - Title.mp3'
     assert matched['percentComplete'] == 100.0
 
+
+class _SeqOrch:
+    def __init__(self, steps):
+        self._steps = list(steps)
+        self._idx = 0
+
+    async def download(self, username, filename, size):
+        return True
+
+    async def get_all_downloads(self):
+        i = min(self._idx, len(self._steps) - 1)
+        self._idx += 1
+        step = self._steps[i]
+        return step() if callable(step) else step
+
+
+def _prog_deps(tmp_path, orch, state):
+    import os as _os
+    import threading
+    dl_dir = tmp_path / "dl"
+    dl_dir.mkdir(exist_ok=True)
+    return sp.PrepareStreamDeps(
+        config_manager=type("C", (), {"get": lambda self, k, d=None: str(dl_dir)})(),
+        download_orchestrator=orch,
+        stream_lock=threading.Lock(),
+        project_root=str(tmp_path),
+        docker_resolve_path=lambda p: p,
+        find_streaming_download_in_all_downloads=lambda all_dl, td: all_dl[0] if all_dl else None,
+        find_downloaded_file=lambda p, td: None,
+        extract_filename=lambda fp: _os.path.basename(fp),
+        cleanup_empty_directories=lambda p, f: None,
+        _get_stream_state=lambda: state,
+        _set_stream_state=lambda v: state.update(v),
+    )
+
+
+def test_mp3_becomes_ready_progressively_while_m4a_waits_for_completion(tmp_path, monkeypatch):
+    monkeypatch.setattr(sp, "POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(sp, "PROGRESSIVE_MIN_BYTES", 1024)
+    monkeypatch.setattr(sp, "NO_PROGRESS_TIMEOUT", 2.0)
+
+    mp3_file = tmp_path / "dl" / "song.mp3"
+    mp3_file.parent.mkdir(exist_ok=True)
+    state_mp3 = {}
+    observed_mid = []
+
+    def s1_mp3():
+        mp3_file.write_bytes(b"A" * 2048)
+        return [{"state": "InProgress", "percentComplete": 25, "size": 8192,
+                 "bytesTransferred": 2048, "file_path": str(mp3_file)}]
+
+    def s2_mp3():
+        observed_mid.append((state_mp3.get("status"), state_mp3.get("progressive")))
+        mp3_file.write_bytes(b"A" * 8192)
+        return [{"state": "Completed, Succeeded", "percentComplete": 100, "size": 8192,
+                 "bytesTransferred": 8192, "file_path": str(mp3_file)}]
+
+    sp.prepare_stream_task({"username": "u", "filename": "song.mp3", "size": 8192},
+                           _prog_deps(tmp_path, _SeqOrch([s1_mp3, s2_mp3]), state_mp3))
+    assert observed_mid == [("ready", True)]
+    assert state_mp3["status"] == "ready" and state_mp3["progressive"] is False
+
+    m4a_file = tmp_path / "dl" / "song.m4a"
+    state_m4a = {}
+    observed_m4a = []
+
+    def s1_m4a():
+        m4a_file.write_bytes(b"B" * 4096)
+        return [{"state": "InProgress", "percentComplete": 50, "size": 8192,
+                 "bytesTransferred": 4096, "file_path": str(m4a_file)}]
+
+    def s2_m4a():
+        observed_m4a.append(state_m4a.get("status"))
+        m4a_file.write_bytes(b"B" * 8192)
+        return [{"state": "Completed, Succeeded", "percentComplete": 100, "size": 8192,
+                 "bytesTransferred": 8192, "file_path": str(m4a_file)}]
+
+    sp.prepare_stream_task({"username": "u", "filename": "song.m4a", "size": 8192},
+                           _prog_deps(tmp_path, _SeqOrch([s1_m4a, s2_m4a]), state_m4a))
+    assert observed_m4a == ["loading"]
+    assert state_m4a["status"] == "ready" and state_m4a["progress"] == 100
+
+
+def test_unknown_expected_size_never_goes_progressive(tmp_path, monkeypatch):
+    """When total size is unknown (0), don't go progressive or browsers cap the track at ~64 KB."""
+    monkeypatch.setattr(sp, "POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(sp, "PROGRESSIVE_MIN_BYTES", 1024)
+    monkeypatch.setattr(sp, "NO_PROGRESS_TIMEOUT", 2.0)
+
+    mp3_file = tmp_path / "dl" / "nosize.mp3"
+    mp3_file.parent.mkdir(exist_ok=True)
+    state = {}
+    observed_mid = []
+
+    def s1():
+        mp3_file.write_bytes(b"A" * 2048)
+        return [{"state": "InProgress", "percentComplete": 25, "size": 0,
+                 "bytesTransferred": 2048, "file_path": str(mp3_file)}]
+
+    def s2():
+        observed_mid.append((state.get("status"), state.get("progressive")))
+        mp3_file.write_bytes(b"A" * 8192)
+        return [{"state": "Completed, Succeeded", "percentComplete": 100, "size": 0,
+                 "bytesTransferred": 8192, "file_path": str(mp3_file)}]
+
+    sp.prepare_stream_task({"username": "u", "filename": "nosize.mp3", "size": 0},
+                           _prog_deps(tmp_path, _SeqOrch([s1, s2]), state))
+    assert observed_mid == [("loading", None)]
+    assert state["status"] == "ready" and state["progressive"] is False
+
+
+def test_finalize_falls_back_to_copy_when_move_locked(tmp_path, monkeypatch):
+    """On Windows, a live Range reader can hold the source open; copy instead of failing."""
+    src = tmp_path / "growing.mp3"
+    dst = tmp_path / "Stream" / "growing.mp3"
+    dst.parent.mkdir()
+    src.write_bytes(b"hello-audio")
+
+    def locked_move(a, b):
+        raise PermissionError("file in use by reader")
+
+    monkeypatch.setattr(sp.shutil, "move", locked_move)
+    monkeypatch.setattr(sp.time, "sleep", lambda _s: None)
+    sp._finalize_stream_file(str(src), str(dst))
+    assert dst.read_bytes() == b"hello-audio"
+
+
+def test_progressive_range_waits_for_bytes_instead_of_416(tmp_path):
+    """A Range request past current disk size waits for bytes instead of failing with 416."""
+    import threading
+    import time
+    import web_server as ws
+
+    growing = tmp_path / "live.mp3"
+    growing.write_bytes(b"A" * 100)
+
+    class _FakeSess(dict):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.lock = threading.Lock()
+
+    sess = _FakeSess(status="ready", progressive=True, file_path=str(growing), expected_size=500)
+
+    def writer():
+        time.sleep(0.15)
+        growing.write_bytes(b"A" * 300)
+
+    t = threading.Thread(target=writer, daemon=True)
+    t.start()
+    with ws.app.test_request_context("/stream/audio", headers={"Range": "bytes=150-249"}):
+        resp = ws._serve_audio_file_with_range(
+            str(growing), for_browser=True, progressive=True, expected_size=500,
+            progressive_state=sess, progressive_wait_s=2.0,
+        )
+    t.join(timeout=2.0)
+    assert resp.status_code == 206
+    assert resp.headers["Content-Range"] == "bytes 150-249/500"
+    assert len(b"".join(resp.iter_encoded())) == 100
+    resp.close()
+
+    # Once download finishes, requesting past EOF returns 416 immediately.
+    with sess.lock:
+        sess["progressive"] = False
+    with ws.app.test_request_context("/stream/audio", headers={"Range": "bytes=400-499"}):
+        resp2 = ws._serve_audio_file_with_range(
+            str(growing), for_browser=True, progressive=True, expected_size=500,
+            progressive_state=sess, progressive_wait_s=2.0,
+        )
+    assert resp2.status_code == 416
+
+
+def test_slow_progressing_download_survives_past_no_progress_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(sp, "POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(sp, "NO_PROGRESS_TIMEOUT", 0.15)
+    monkeypatch.setattr(sp, "PROGRESSIVE_MIN_BYTES", 10_000_000)
+
+    flac_file = tmp_path / "dl" / "slow.flac"
+    flac_file.parent.mkdir(exist_ok=True)
+    flac_file.write_bytes(b"F" * 1000)
+    clock = {"t": 0.0}
+    monkeypatch.setattr(sp.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(sp.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + 0.08))
+
+    steps = [
+        [{"state": "InProgress", "percentComplete": pct, "size": 1000,
+          "bytesTransferred": pct * 10, "file_path": str(flac_file)}]
+        for pct in (20, 40, 60, 80)
+    ] + [[{"state": "Completed, Succeeded", "percentComplete": 100, "size": 1000,
+           "bytesTransferred": 1000, "file_path": str(flac_file)}]]
+
+    state = {}
+    sp.prepare_stream_task({"username": "u", "filename": "slow.flac", "size": 1000},
+                           _prog_deps(tmp_path, _SeqOrch(steps), state))
+    assert state["status"] == "ready" and state["progress"] == 100
+    assert clock["t"] > 0.15
+
+
+def test_stalled_download_times_out_when_no_bytes_advance(tmp_path, monkeypatch):
+    monkeypatch.setattr(sp, "POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(sp, "NO_PROGRESS_TIMEOUT", 0.15)
+    clock = {"t": 0.0}
+    monkeypatch.setattr(sp.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(sp.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + 0.06))
+
+    stalled = [{"state": "InProgress", "percentComplete": 10, "size": 10000, "bytesTransferred": 1000}]
+    state = {}
+    sp.prepare_stream_task({"username": "u", "filename": "stuck.mp3", "size": 10000},
+                           _prog_deps(tmp_path, _SeqOrch([stalled]), state))
+    assert state["status"] == "error" and "timed out" in state["error_message"].lower()
+

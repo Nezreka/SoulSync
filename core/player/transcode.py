@@ -23,11 +23,12 @@ arguments, decoding on the card, falling back to the CPU) is hwaccel.py.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -41,6 +42,7 @@ PRIME_BYTES = 64 * 1024
 MAX_HEIGHT = 1080
 VIDEO_CRF = "21"
 AUDIO_KBPS = "192k"
+AUDIO_SURROUND_KBPS = "384k"
 MIME = "video/mp4"
 # audio sync goes this far either way
 MAX_DELAY_MS = 10_000
@@ -129,6 +131,9 @@ class Plan:
     # browsers play it as a black screen without an error event, so playable
     # routes it straight to the converter instead of direct-playing it
     deep: bool = False
+    # output audio channels when converting (2 stereo default, up to 6 / 5.1
+    # for declaring TV-class clients)
+    out_channels: int = 2
 
     @property
     def needed(self) -> bool:
@@ -151,12 +156,15 @@ class Plan:
 
     def public(self, encoder_label: str = "") -> dict:
         """what the player shows about it"""
-        return {"video": "copy" if self.copy_video else self.out_codec,
-                "audio": "copy" if self.copy_audio else "aac", "reasons": self.reasons,
-                "quality": self.quality, "tonemap": self.tonemap,
-                "hdr": bool(self.keep_hdr) if not self.copy_video else bool(self.src_hdr),
-                "height": self.out_height(),
-                "encoder": None if self.copy_video else encoder_label}
+        out = {"video": "copy" if self.copy_video else self.out_codec,
+               "audio": "copy" if self.copy_audio else "aac", "reasons": self.reasons,
+               "quality": self.quality, "tonemap": self.tonemap,
+               "hdr": bool(self.keep_hdr) if not self.copy_video else bool(self.src_hdr),
+               "height": self.out_height(),
+               "encoder": None if self.copy_video else encoder_label}
+        if not self.copy_audio and self.out_channels > 2:
+            out["channels"] = self.out_channels
+        return out
 
     def stepped_down(self) -> "Plan":
         """the same conversion at 1080p: a 4K one that couldn't keep up"""
@@ -260,7 +268,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
          delay_ms: int = 0, codec_facts: Optional[Dict[str, Any]] = None,
          copyable: Optional[tuple] = None, hevc: bool = False, ten_bit: bool = False,
          show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None,
-         can_tonemap: bool = True) -> Plan:
+         can_tonemap: bool = True, audio_channels: Optional[int] = None,
+         max_audio_channels: int = 2) -> Plan:
     """copy what a browser plays, convert the rest. unknown counts as
     convert: a guess that fails is a silent picture. a quality below the
     source's own height converts the video too (it has to shrink), and HDR
@@ -269,8 +278,9 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     codec_facts (the probed video stream: bit_depth, profile, pix_fmt,
     bitrate_kbps): 10-bit or 4:2:2 h264 is converted, and a copy over the
     quality's bitrate ceiling is converted down to it.
-    copyable: (video codecs, audio codecs) another client plays, in place
-    of the browser table (a chromecast).
+    copyable: (video codecs, audio codecs[, max audio channels]) another
+    client plays, in place of the browser table (a chromecast, TV, or
+    declaring browser).
 
     hevc: the picture, when converted, becomes HEVC (the device plays it,
     the encoder makes it): up to 4K (``uhd``; False when this server
@@ -283,7 +293,9 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     from core.video.direct_play import _norm, stream_verdicts
     facts = codec_facts or {}
     if copyable is not None:
-        vids, auds = copyable
+        vids, auds = copyable[0], copyable[1]
+        if len(copyable) >= 3 and copyable[2]:
+            max_audio_channels = max(max_audio_channels, int(copyable[2]))
         v = {"video": "yes" if _norm(video_codec) in vids else "no",
              "audio": "yes" if _norm(audio_codec) in auds else "no"}
     else:
@@ -337,8 +349,12 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
                            + (f" at {qlabel}" if smaller or over else "")
                            + (f" (the source's {_mbps(src_kbps)} is over {_mbps(cap_kbps)})" if over else "")
                            + (" with subtitles drawn in" if burn is not None else ""))
+    cap_ch = min(max(2, int(max_audio_channels or 2)), 6)
+    src_ch = int(audio_channels) if audio_channels and int(audio_channels) > 0 else None
+    out_channels = min(src_ch, cap_ch) if (src_ch and src_ch > 2 and cap_ch > 2) else 2
     if not copy_audio:
-        reasons.append(f"{(audio_codec or 'unknown').upper()} audio to AAC")
+        ch_label = " 5.1" if out_channels >= 6 else (f" {out_channels}ch" if out_channels > 2 else "")
+        reasons.append(f"{(audio_codec or 'unknown').upper()} audio to AAC{ch_label}")
     delay_ms = max(-MAX_DELAY_MS, min(MAX_DELAY_MS, int(delay_ms or 0)))
     if delay_ms:
         reasons.append(f"sound moved {'later' if delay_ms > 0 else 'earlier'} by {abs(delay_ms)} ms")
@@ -349,14 +365,16 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     if wants_tonemap and not can_tonemap:
         reasons.append("HDR not tone mapped (this ffmpeg can't)")
     out_codec = "hevc" if hevc and not copy_video else "h264"
+    src_codec = _norm(facts.get("codec") or video_codec) or None
     return Plan(copy_video, copy_audio, reasons, quality=quality,
                 tonemap=wants_tonemap and can_tonemap, audio=max(0, int(audio or 0)), burn=burn,
-                delay_ms=delay_ms, src_codec=(facts.get("codec") or _norm(video_codec) or None),
+                delay_ms=delay_ms, src_codec=src_codec,
                 src_bit_depth=facts.get("bit_depth"), src_pix_fmt=facts.get("pix_fmt"),
                 deinterlace=interlaced and not copy_video, out_codec=out_codec,
                 out_h=max_h, out_cap=out_cap, keep_hdr=keep_hdr, src_hdr=str(hdr) if hdr else None,
                 pace=pace_key if (out_codec == "hevc" and max_h > 1080 and height and height > 1080) else None,
-                src_height=int(height) if height else None, deep=bool(deep))
+                src_height=int(height) if height else None, deep=bool(deep),
+                out_channels=out_channels)
 
 
 # ── the encoder: the GPU's when it works, else the CPU's ────────────────
@@ -428,10 +446,13 @@ def hdr_tags(p: Plan) -> List[str]:
 
 
 def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
-                keyframes: Optional[List[str]] = None) -> List[str]:
+                keyframes: Optional[List[str]] = None, threads: Optional[int] = None,
+                gpu_tonemap: bool = False) -> List[str]:
     """the video encode. gpu_frames: the decoder left the frames on the GPU,
-    so the GPU's own scaler is used and nothing comes back to the CPU.
-    keyframes: in place of a keyframe every 2 seconds (HLS cuts)"""
+    so the GPU's own scaler (and GPU tone mapper when gpu_tonemap is True) is
+    used and nothing comes back to the CPU.
+    keyframes: in place of a keyframe every 2 seconds (HLS cuts).
+    threads: CPU thread budget override (None: computed from hwaccel.cpu_threads)."""
     from core.player import hwaccel
     enc = hwaccel.enc_for(enc)
     if p.out_codec == "hevc":
@@ -439,7 +460,9 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
     max_h, cap = p.height, p.cap
     ten = p.keep_hdr
     if gpu_frames:
-        args = ["-vf", hwaccel.gpu_scale(enc, max_h, ten), "-c:v", enc.name]
+        vf = (hwaccel.gpu_tonemap_filter(enc, max_h) if (tonemap and gpu_tonemap)
+              else hwaccel.gpu_scale(enc, max_h, ten))
+        args = ["-vf", vf, "-c:v", enc.name]
     else:
         pre_burn: List[str] = []
         if p.deinterlace:
@@ -453,10 +476,10 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
         post_burn: List[str] = [
             # never upscale; anything taller comes down to the quality's height
             f"scale=-2:'min({max_h},ih)'",
-            # HDR kept: 10-bit frames to an encoder that takes them as they are
+            # HDR kept: 10-bit frames (p010le + hwupload on VA-API/QSV)
             "format=p010le" if ten else "format=yuv420p",
         ]
-        tail = "" if ten else enc.tail
+        tail = hwaccel.ten_bit_tail(enc) if ten else enc.tail
         if p.burn is not None:
             # deinterlace and tone-map the picture BEFORE drawing progressive
             # SDR subtitles over it: overlaying first runs bwdif across the
@@ -473,14 +496,26 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
             args = ["-filter_complex", graph, "-c:v", enc.name]
         else:
             args = ["-vf", ",".join(pre_burn + post_burn) + tail, "-c:v", enc.name]
+    if enc.key == "cpu":
+        n_threads = threads if threads is not None else hwaccel.cpu_threads()
+        args += ["-threads", str(max(1, int(n_threads)))]
     args += hwaccel.rate_args(enc, cap, max_h, VIDEO_CRF, ten)
     args += hdr_tags(p)
     if keyframes:
         args += keyframes
     else:
-        # a keyframe every 2 seconds: fragments stay small, starts stay quick
-        args += ["-g", "48", "-keyint_min", "48", "-sc_threshold", "0"]
+        # a keyframe every 2 seconds of time at any frame rate (24, 30, 50,
+        # 60 fps): fragments stay small without cutting 60 fps GOPs to 0.8s
+        args += ["-g", "240", "-force_key_frames", "expr:gte(t,n_forced*2)", "-sc_threshold", "0"]
     return args
+
+
+def audio_args(p: Plan) -> List[str]:
+    """AAC encode options: 5.1 at 384k for multichannel-capable targets,
+    stereo at 192k otherwise"""
+    ch = max(2, int(getattr(p, "out_channels", 2) or 2))
+    kbps = AUDIO_SURROUND_KBPS if ch > 2 else AUDIO_KBPS
+    return ["-c:a", "aac", "-b:a", kbps, "-ac", str(ch)]
 
 
 @dataclass
@@ -504,7 +539,7 @@ class Job:
         return self.enc.label if self.enc is not None else "CPU"
 
 
-def gpu_input(enc: Any, p: Plan, tonemap: bool) -> tuple:
+def gpu_input(enc: Any, p: Plan, tonemap: bool, gpu_tonemap: bool = False) -> tuple:
     """(input options, frames stay on the GPU, (codec, depth) decoded there or None)"""
     from core.player import hwaccel
     enc = hwaccel.enc_for(enc)
@@ -514,9 +549,10 @@ def gpu_input(enc: Any, p: Plan, tonemap: bool) -> tuple:
     if (enc.key == "cpu" or not p.gpu_decode
             or not hwaccel.can_decode(enc.key, p.src_codec, p.src_bit_depth, p.src_pix_fmt)):
         return pre, False, None
-    # tone mapping, burn-in and deinterlacing still run on the CPU: the GPU decodes, the
-    # frames come back for those filters
-    on_gpu = (not tonemap and p.burn is None and not p.deinterlace
+    # burn-in and deinterlacing run on the CPU; tone mapping stays on the GPU
+    # when the backend proved GPU tone mapping (tonemap_vaapi on VA-API/Linux QSV)
+    can_keep_tm = (not tonemap) or (gpu_tonemap and hwaccel.gpu_tonemap_filter(enc, 1080) is not None)
+    on_gpu = (can_keep_tm and p.burn is None and not p.deinterlace
               and hwaccel.gpu_scale(enc, 1080, p.keep_hdr) is not None)
     pre += hwaccel.decode_args(enc, on_gpu)
     return pre, on_gpu, (str(p.src_codec).lower(), p.src_bit_depth or 8)
@@ -533,7 +569,8 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
     if p.out_codec == "hevc" and enc.key not in hwaccel.HEVC:
         p = p.for_h264(can_tonemap=can_tonemap)  # the CPU (a retry, or no GPU): H.264 as always
     tonemap = p.tonemap and can_tonemap
-    pre, on_gpu, hw_decode = gpu_input(enc, p, tonemap)
+    gpu_tm = bool(tonemap and not p.copy_video and hwaccel.tonemap_support(ffmpeg, enc))
+    pre, on_gpu, hw_decode = gpu_input(enc, p, tonemap, gpu_tonemap=gpu_tm)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if p.pace and not p.copy_video:
         # how much it has made, for the 4K pace (core/player/pace): a file of
@@ -549,9 +586,14 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
             # file with no audio still plays), no subtitle or data streams out
             "-map", "[v]" if p.burn is not None and not p.copy_video else "0:v:0",
             "-map", f"0:a:{p.audio}?", "-sn", "-dn"]
-    cmd += ["-c:v", "copy"] if p.copy_video else _video_args(enc, p, tonemap, on_gpu)
-    if p.out_codec == "hevc" and not p.copy_video:
-        cmd += ["-tag:v", "hvc1"]  # what Apple's players and most TVs look for in mp4
+    if p.copy_video:
+        cmd += ["-c:v", "copy"]
+    else:
+        live_n = _live_transcode_count() if enc.key == "cpu" else None
+        cpu_t = hwaccel.cpu_threads(live_n) if live_n else None
+        cmd += _video_args(enc, p, tonemap, on_gpu, threads=cpu_t, gpu_tonemap=gpu_tm)
+    if (p.out_codec == "hevc" and not p.copy_video) or (p.copy_video and p.src_codec in ("hevc", "h265", "x265")):
+        cmd += ["-tag:v", "hvc1"]  # what Apple's players and most TVs look for in mp4 (encoded OR copied)
     if p.copy_audio and not p.delay_ms:
         cmd += ["-c:a", "copy"]
     else:
@@ -561,7 +603,7 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
         elif p.delay_ms < 0:
             # earlier: the first part of the sound cut off
             cmd += ["-af", f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS"]
-        cmd += ["-c:a", "aac", "-b:a", AUDIO_KBPS, "-ac", "2"]
+        cmd += audio_args(p)
     # delay_moov: the header waits for the first fragment. AC3 and EAC3
     # copied (a Shield or a Roku plays them) can't be described before
     # their first packet: ffmpeg 8 stopped with "Cannot write moov atom
@@ -951,6 +993,20 @@ def slots_in_use() -> int:
     return _slots.in_use
 
 
+def _live_transcode_count() -> Optional[int]:
+    """current active video transcodes across piped + HLS when any are running;
+    None when idle so callers fall back to the configured slot budget."""
+    piped = int(getattr(_slots, "in_use", 0) or 0)
+    hls = 0
+    try:
+        from core.player import hls_cast
+        hls = hls_cast.watching_sessions()
+    except Exception:  # noqa: BLE001
+        logger.debug("couldn't count hls_cast sessions for thread budget", exc_info=True)
+    total = piped + hls
+    return total + 1 if total > 0 else None
+
+
 def _reclaim(full: bool = False) -> int:
     """end the conversions nobody is reading: any past ABANDONED_SECONDS, and
     when ``full`` (every slot taken) the longest-stalled one past
@@ -1013,24 +1069,24 @@ def parse_keyframes(text: str) -> List[float]:
 # (b-frames), and asking for the display time exactly lands on the one before
 SEEK_PAST = 0.3
 
+# per-file keyframe window cache (§8): scrubbing across a cached 4-minute
+# window costs zero ffprobe subprocesses, bounded by LRU eviction
+_KF_CACHE_MAX = 256
+_kf_cache: OrderedDict[Any, List[Tuple[float, float, List[float]]]] = OrderedDict()
+_kf_lock = threading.Lock()
 
-def seek_point(ffprobe: str, source: str, t: float) -> tuple:
-    """(start, seek) for a copied video asked to start at ``t``: ``start`` is
-    the last keyframe at or before it (where the stream really begins, the
-    player's clock), ``seek`` what to hand ffmpeg so it lands there: a little
-    past the keyframe, never more than halfway to the next. reads only around
-    ``t``. can't tell: (t, t)."""
-    if t <= 0:
-        return 0.0, 0.0
-    cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
-           "-show_entries", "frame=pts_time", "-of", "csv=p=0",
-           "-read_intervals", f"{max(0.0, t - 30):.3f}%{t + 15:.3f}", source]
-    try:
-        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30).stdout  # noqa: S603 - our own argv
-    except Exception:  # noqa: BLE001 - no answer: start where asked
-        logger.debug("keyframe probe failed for %s", source, exc_info=True)
-        return t, t
-    keys = sorted(parse_keyframes(out))
+
+def clear_keyframe_cache() -> None:
+    with _kf_lock:
+        _kf_cache.clear()
+
+
+def _kf_file_key(source: str) -> Any:
+    from core.player import tracks as K
+    return K.file_key(source if "://" not in str(source) else None, ("kf", str(source)))
+
+
+def _seek_from_keys(keys: List[float], t: float) -> tuple:
     before = [k for k in keys if k <= t + 0.001]
     if not before:
         return t, t
@@ -1038,6 +1094,44 @@ def seek_point(ffprobe: str, source: str, t: float) -> tuple:
     after = [k for k in keys if k > start + 0.001]
     room = (after[0] - start) / 2 if after else SEEK_PAST
     return start, start + min(SEEK_PAST, room)
+
+
+def seek_point(ffprobe: str, source: str, t: float) -> tuple:
+    """(start, seek) for a copied video asked to start at ``t``: ``start`` is
+    the last keyframe at or before it (where the stream really begins, the
+    player's clock), ``seek`` what to hand ffmpeg so it lands there: a little
+    past the keyframe, never more than halfway to the next. caches per-file
+    keyframe windows so scrubbing reuses earlier probes. can't tell: (t, t)."""
+    if t <= 0:
+        return 0.0, 0.0
+    fkey = _kf_file_key(source)
+    with _kf_lock:
+        windows = _kf_cache.get(fkey)
+        if windows is not None:
+            _kf_cache.move_to_end(fkey)
+            for lo, hi, cached_keys in windows:
+                if (lo <= t or lo == 0.0) and t <= hi - 1.0:
+                    return _seek_from_keys(cached_keys, t)
+    win_lo = max(0.0, t - 60.0)
+    win_hi = t + 180.0
+    cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+           "-show_entries", "frame=pts_time", "-of", "csv=p=0",
+           "-read_intervals", f"{win_lo:.3f}%{win_hi:.3f}", source]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30).stdout  # noqa: S603 - our own argv
+    except Exception:  # noqa: BLE001 - no answer: start where asked
+        logger.debug("keyframe probe failed for %s", source, exc_info=True)
+        return t, t
+    keys = sorted(parse_keyframes(out))
+    if keys:
+        from core.player.tracks import _lru_put
+        with _kf_lock:
+            existing = list(_kf_cache.get(fkey) or [])
+            existing.append((win_lo, win_hi, keys))
+            if len(existing) > 32:
+                existing = existing[-32:]
+            _lru_put(_kf_cache, fkey, existing, _KF_CACHE_MAX)
+    return _seek_from_keys(keys, t)
 
 
 def ffmpeg_path() -> Optional[str]:
