@@ -698,7 +698,8 @@ def _make_pack_importer(db, organize):
         use_absolute = show.get("anime") or not _any_sxxeyy(files)
         out = map_pack(files, want_season=None if several else want,
                        root=folder, air_dates=show.get("air_dates") or None,
-                       absolute_map=(show.get("absolute_map") or None) if use_absolute else None)
+                       absolute_map=(show.get("absolute_map") or None) if use_absolute else None,
+                       numbering=show.get("numbering") or None)
         claimed, skipped = out["claimed"], out["skipped"]
         movies, extras = out.get("movies") or [], out.get("extras") or []
         # 'South Park - S01 à S28 + Films + Bonus' grabbed from season 1's
@@ -863,7 +864,7 @@ def _pack_show_context(db, dl) -> dict:
     monitored in the library or with an episode on the wishlist. {} when the
     show isn't known; never raises"""
     out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set(), "anime": False,
-           "specials": []}
+           "specials": [], "numbering": None}
     try:
         _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
         tmdb_id = _as_int(tmdb_id)
@@ -878,6 +879,10 @@ def _pack_show_context(db, dl) -> dict:
             n = 0
             if shows:
                 first = shows[0]
+                # packs numbered by another TMDB order (#2861)
+                from core.video.pack_numbering import translation
+                row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
+                out["numbering"] = translation(row[0]) if row and row[0] else None
                 # counted the way db.episode_absolute_number counts
                 for s, e, air, title, has_file in conn.execute(
                         "SELECT season_number, episode_number, air_date, title, has_file FROM episodes "

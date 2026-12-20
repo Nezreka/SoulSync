@@ -5221,6 +5221,54 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.video_show_pack_numbering",
+   "marks": {
+    "_soulsync_access": [
+     "perm",
+     [
+      "movies.access",
+      "tv.access"
+     ]
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/detail/show/<int:library_id>/pack-numbering": [
+      "perm",
+      [
+       "movies.access",
+       "tv.access"
+      ]
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/detail/show/<int:library_id>/pack-numbering",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.video_show_pack_numbering_set",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "PUT /api/video/detail/show/<int:library_id>/pack-numbering": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "PUT"
+   ],
+   "rule": "/api/video/detail/show/<int:library_id>/pack-numbering",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.video_set_season_monitor",
    "marks": {
     "_soulsync_access": [

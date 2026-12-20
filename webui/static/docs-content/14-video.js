@@ -778,6 +778,8 @@ A title with no profile of its own uses its kind's default: set **New movies use
 | **Anime** | Absolute numbering and anime-specific matching |
 
 Both the quality profile and series type ride the download pipeline for every future grab and upgrade of that title. See [Quality Profiles & Formats](#vdl-quality).
+
+**Packs numbered another way.** Some shows are cut differently than TMDB has them: Dragon Ball Z Kai is 6 seasons in one country and 3 in another, and a DVD release can split seasons its own way. A season pack numbered like that would land on the wrong episodes. In a show's **Details**, **Packs numbered by** lists the other orders TMDB keeps for the show (DVD, story arc, another country's seasons). Pick the one your packs follow and their SxxEyy is read through it: each file goes in where TMDB has that episode, so the library, the guide and watch state stay on TMDB's numbering. A file numbered past what that order lists is left in the download, never filed by its raw numbers. **TMDB's own numbering** (the default) turns it off. The order is read from TMDB once when you pick it and kept with the show.
 `
         },
         {

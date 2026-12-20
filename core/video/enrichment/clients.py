@@ -863,6 +863,30 @@ class TMDBClient:
                 "poster_url": (self.IMG + data["poster_path"]) if data.get("poster_path") else None,
                 "episodes": out}
 
+    def episode_groups(self, tv_id):
+        """The other orderings TMDB knows for a show (DVD, story arc, a
+        country's split...): [{id, name, type, group_count, episode_count,
+        description}]. [] without a key; raises on a TMDB error (#2861)."""
+        if not self.api_key or tv_id is None:
+            return []
+        import requests
+        r = requests.get(self.BASE + "/tv/" + str(tv_id) + "/episode_groups",
+                         params={"api_key": self.api_key}, timeout=15)
+        r.raise_for_status()
+        return [g for g in ((r.json() or {}).get("results") or []) if isinstance(g, dict) and g.get("id")]
+
+    def episode_group(self, group_id):
+        """One ordering with its seasons and the TMDB episode in each slot:
+        {id, name, type, groups: [{name, order, episodes: [{season_number,
+        episode_number, order}]}]}. Raises on a TMDB error (#2861)."""
+        if not self.api_key or not group_id:
+            return None
+        import requests
+        r = requests.get(self.BASE + "/tv/episode_group/" + str(group_id),
+                         params={"api_key": self.api_key}, timeout=15)
+        r.raise_for_status()
+        return r.json() or None
+
     def episode_detail(self, tv_id, season_number, episode_number):
         """One episode's deeper detail (guest stars + a bigger still) for the
         episode expand. Returns {guest_stars, still_url, rating, overview, ...}."""

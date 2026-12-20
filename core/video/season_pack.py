@@ -357,8 +357,15 @@ def _inside(path: Any, root: Any) -> str:
 
 def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
              air_dates: Optional[Dict[str, tuple]] = None,
-             absolute_map: Optional[Dict[int, tuple]] = None) -> Dict[str, Any]:
+             absolute_map: Optional[Dict[int, tuple]] = None,
+             numbering: Optional[Dict[tuple, tuple]] = None) -> Dict[str, Any]:
     """Assign a pack's files to episodes.
+
+    ``numbering`` is a show whose packs are numbered another way than TMDB
+    (core.video.pack_numbering, #2861): ``{(pack s, pack e): (s, e)}``. A
+    file's own SxxEyy is read through it before anything else, so
+    ``want_season`` and the result are TMDB's numbers. A file numbered by
+    that order but not in it is skipped, never placed by its raw numbers.
 
     ``files`` = [{"path", "size_bytes"}, ...]. Returns
     ``{"claimed": {(s, e): {...}}, "skipped": [{"path", "why"}], "movies": [...],
@@ -410,11 +417,23 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
             continue
 
         # the file's own numbering first; the show's date and absolute lists
-        # only for a file that has none, and never in a movie folder (#2764)
-        keys = episode_keys_for(path, want_season=want_season)
+        # only for a file that has none, and never in a movie folder (#2764).
+        # with another numbering the wanted season is TMDB's, so it can't
+        # stand in for a season the file's name leaves out (#2861)
+        hint = None if numbering else want_season
+        keys = episode_keys_for(path, want_season=hint)
         named = bool(keys)
+        if keys and numbering:
+            # season 0 that the order doesn't list stays a special as named
+            missing = [k for k in keys if k not in numbering and k[0] != 0]
+            if missing:
+                skipped.append({"path": str(path), "unplaced": True,
+                                "why": "S%02dE%02d isn't in the order this show's packs "
+                                       "are numbered by" % missing[0]})
+                continue
+            keys = [numbering.get(k, k) for k in keys]
         if not keys and not _in_movie_dir(inside):
-            keys = episode_keys_for(path, want_season=want_season,
+            keys = episode_keys_for(path, want_season=hint,
                                     air_dates=air_dates, absolute_map=absolute_map)
         if not keys:
             guess = movie_guess(inside)
