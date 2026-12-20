@@ -715,6 +715,10 @@ def _best_candidate(
     sped-up or english version unless the song itself says so"""
     entries = list(entries)
     want_t = _fold(title)
+    # the upload often leaves out the song's featuring credit: "Sunset Kiss"
+    # for "Sunset Kiss (feat. Polyphia)" on the artist's own channel (#2884)
+    from core.musicbrainz_service import strip_featuring_credit
+    bare_t = _fold(strip_featuring_credit(title))
     # a collab's credit ("Daft Punk, Pharrell Williams") matches on any of its
     # names: a Topic upload carries only the first (#2437)
     names = [n for n in (_fold(x) for x in re.split(r",|&|\bfeat\.?\b|\bft\.?\b|\bx\b", str(artist or ""), flags=re.I)) if n]
@@ -722,21 +726,25 @@ def _best_candidate(
     for e in entries:
         got_t = _fold(e.get("title"))
         where = got_t + " " + _fold(e.get("channel") or e.get("uploader"))
+        use_t = want_t
         if want_t and want_t not in got_t:
-            continue
+            if not (bare_t and bare_t != want_t and bare_t in got_t):
+                continue
+            use_t = bare_t      # the live/cover check below reads this title
         if names and not any(n in where for n in names):
             exact_length = bool(duration_ms and e.get("duration")) and \
                 abs(float(e["duration"]) - duration_ms / 1000.0) <= 2.0
             if strict_artist or not exact_length:
                 continue
         # whole words only: "live" isn't in "oliver", "cover" isn't in "discovery"
-        title_words, want_words = _words(got_t), _words(want_t)
+        title_words, want_words = _words(got_t), _words(use_t)
         if any(w in title_words and w not in want_words for w in _ODD_TAKES if " " not in w) \
-                or any(w in got_t and w not in want_t for w in _ODD_TAKES if " " in w):
+                or any(w in got_t and w not in use_t for w in _ODD_TAKES if " " in w):
             continue
         if not want_t and not (duration_ms and e.get("duration")):
             continue            # nothing to go by: a title that folds to nothing needs the length
-        score = 1.0
+        # an upload with the whole title, credit and all, beats one without
+        score = 1.0 if use_t == want_t else 0.75
         dur = e.get("duration")
         if duration_ms and dur:
             diff = abs(float(dur) - duration_ms / 1000.0)
