@@ -540,7 +540,10 @@ CHANGED_ONLY_JOBS = {
     "album_completeness": True,
     "album_edition_review": False,
     "missing_cover_art": False,
+    "missing_lyrics": False,
 }
+# these judge album by album only with this setting on
+_ONLY_WITH_SETTING = {"missing_lyrics": "save_directly"}
 
 
 PASS_NEUTRAL_SETTINGS = ("remember_empty_lookups", "recheck_after_days")
@@ -595,6 +598,8 @@ def changes_for_run(database: Any, config_manager: Any, job_id: str,
             settings = dict(raw)
     except Exception:  # noqa: BLE001
         settings = {}
+    if job_id in _ONLY_WITH_SETTING and settings.get(_ONLY_WITH_SETTING[job_id]) is not True:
+        return None
     # settings that only decide whether a source is asked again, never what
     # an album's verdict is: switching on "remember empty lookups" threw away a
     # whole pass 65k albums in (dec 11), as if every verdict had changed
