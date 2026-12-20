@@ -106,6 +106,7 @@ def resolve_remote_play_bitrate_kbps(
     client_is_lan: bool,
     prefer_hevc: bool,
     remote_cap_kbps: int | None = None,
+    base_kbps: int | None = None,
 ) -> int:
     """Resolve target bitrate (kbps) for PS5/PS4/PC Remote Play.
 
@@ -118,6 +119,10 @@ def resolve_remote_play_bitrate_kbps(
         mode = DEFAULT_REMOTE_PLAY_QUALITY
     if mode == "auto":
         kbps = REMOTE_PLAY_QUALITY_KBPS["high"] if (client_is_lan and prefer_hevc) else REMOTE_PLAY_QUALITY_KBPS["standard"]
+        # auto never goes below what the stream settings already give this
+        # resolution (a 1440p pc stream is 25 Mbps, more with high quality on)
+        if base_kbps:
+            kbps = max(kbps, int(base_kbps))
     else:
         kbps = REMOTE_PLAY_QUALITY_KBPS[mode]
     if not client_is_lan:

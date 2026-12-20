@@ -63,6 +63,27 @@ class TestRemotePlayLanQualitySetting:
         assert resolve_remote_play_bitrate_kbps("high", client_is_lan=False, prefer_hevc=True, remote_cap_kbps=None) == 10000
         assert resolve_remote_play_bitrate_kbps("auto", client_is_lan=False, prefer_hevc=True, remote_cap_kbps=6000) == 6000
 
+    def test_auto_never_streams_below_the_resolutions_own_rate(self):
+        """a 1440p pc stream was 25 Mbps (55 with high quality) before the
+        quality setting: auto keeps that, the named qualities are what they say"""
+        assert resolve_remote_play_bitrate_kbps(
+            "auto", client_is_lan=True, prefer_hevc=False, base_kbps=25000) == 25000
+        assert resolve_remote_play_bitrate_kbps(
+            "auto", client_is_lan=True, prefer_hevc=True, base_kbps=55000) == 55000
+        assert resolve_remote_play_bitrate_kbps(
+            "standard", client_is_lan=True, prefer_hevc=False, base_kbps=25000) == 15000
+        assert resolve_remote_play_bitrate_kbps(
+            "auto", client_is_lan=False, prefer_hevc=False, base_kbps=25000) == 10000
+
+    def test_stream_base_follows_height_and_high_quality(self, tmp_path: Path):
+        _db, settings, mgr = _make_manager(tmp_path)
+        assert mgr._stream_base_kbps(1440) == 25000
+        assert mgr._stream_base_kbps(2160) == 25000
+        assert mgr._stream_base_kbps(1080) == 15000
+        assert mgr._stream_base_kbps(480) is None
+        settings.update({"high_quality_stream": True})
+        assert mgr._stream_base_kbps(1440) == 55000
+
     def test_settings_persistence_and_play_settings_payload(self, tmp_path: Path):
         _, settings, _ = _make_manager(tmp_path)
         assert settings.remote_play_quality == DEFAULT_REMOTE_PLAY_QUALITY

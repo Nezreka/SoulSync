@@ -482,6 +482,15 @@ class RemoteHostManager:
             time.sleep(1.0)
         logger.info("PlayStation %s didn't say it was awake within %.0f s; trying anyway", addr, self.PS_WAKE_WAIT_S)
 
+    def _stream_base_kbps(self, out_h: int) -> int | None:
+        """what the stream settings give this height (720/1080/1440 rungs,
+        high quality on or off): auto never streams below it"""
+        from core.games import settings as gs
+
+        rates = gs.HIGH_STREAM_KBPS if getattr(self.settings, "high_quality_stream", False) else gs.STREAM_BITRATE_KBPS
+        rung = max((h for h in rates if h <= out_h), default=None)
+        return rates[rung] if rung is not None else None
+
     def _save_login_pin(self, host_id: str, creds: dict[str, Any], pin: str) -> str:
         """the console user's sign-in passcode, kept with the pairing; empty
         clears it"""
@@ -702,6 +711,7 @@ class RemoteHostManager:
                 client_is_lan=client_is_lan,
                 prefer_hevc=effective_hevc,
                 remote_cap_kbps=remote_cap,
+                base_kbps=self._stream_base_kbps(out_h),
             )
         packet_size = 1392 if client_is_lan else 1024
 
