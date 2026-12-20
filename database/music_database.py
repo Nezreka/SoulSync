@@ -116,8 +116,13 @@ _database_initialization_lock = threading.Lock()
 _PLANNER_ANALYSIS_LIMIT = 1000
 _PLANNER_STATS_MIN_ROWS = 1000
 # between two indexes' ANALYZE: a writer that waited on one gets the lock
-# before the next starts (sqlite's busy handler sleeps up to 100 ms a try)
+# before the next starts. a waiting writer sleeps up to 100 ms between tries
+# (sqlite's busy handler), so after an index that held the lock for longer
+# than the short gap, the gap must outlast that sleep, and it grows with the
+# hold for the queue that built up meanwhile.
 _PLANNER_STATS_YIELD_SECONDS = 0.05
+_PLANNER_STATS_CONTENDED_YIELD_SECONDS = 0.25
+_PLANNER_STATS_MAX_YIELD_SECONDS = 5.0
 # the after-scan refresh (no tables named) runs at most this often per
 # database. an update runs about hourly on a big library, and under disk load
 # one index's ANALYZE held the write lock up to ~54 s; statistics barely move
@@ -163,6 +168,20 @@ def _yield_to_writers(seconds: float) -> None:
     """pause between two short write transactions of one long job, with no
     transaction open, so a writer waiting on the lock gets it first"""
     time.sleep(seconds)
+
+
+def _planner_stats_gap(held: float) -> float:
+    """seconds to leave the write lock free after an ANALYZE that held it"""
+    if held <= _PLANNER_STATS_YIELD_SECONDS:
+        return _PLANNER_STATS_YIELD_SECONDS
+    return min(max(_PLANNER_STATS_CONTENDED_YIELD_SECONDS, held / 2),
+               _PLANNER_STATS_MAX_YIELD_SECONDS)
+
+
+def _backup_running() -> bool:
+    """is a database backup (or restore) reading the disk right now"""
+    from core.db_integrity import backup_lock
+    return backup_lock.locked()
 
 
 def _env_mb(name: str, default: int) -> int:
@@ -5001,8 +5020,13 @@ class MusicDatabase:
         pause between them lets a waiting writer in.
 
         with no tables named (after a scan) it runs at most every
-        _PLANNER_STATS_MIN_INTERVAL per database."""
+        _PLANNER_STATS_MIN_INTERVAL per database, and not during a backup:
+        both read the whole file, and each index then holds the lock for as
+        long as the disk makes it wait. the next scan catches up."""
         if tables is None:
+            if _backup_running():
+                logger.debug("planner stats left for the next scan: a backup is running")
+                return
             key = str(self.database_path)
             now = time.monotonic()
             with _planner_stats_lock:
@@ -5017,9 +5041,11 @@ class MusicDatabase:
                 conn.execute(f"PRAGMA analysis_limit = {_PLANNER_ANALYSIS_LIMIT}")
                 for target in self._planner_stats_targets(
                         conn, tables or self._PLANNER_STATS_TABLES):
+                    started = time.perf_counter()
                     conn.execute(f'ANALYZE "{target}"')
                     conn.commit()
-                    _yield_to_writers(_PLANNER_STATS_YIELD_SECONDS)
+                    held = time.perf_counter() - started
+                    _yield_to_writers(_planner_stats_gap(held))
             finally:
                 conn.close()
         except Exception as e:
