@@ -30398,27 +30398,27 @@ class MusicDatabase:
 
         The per-track resolver runs LOWER(title) = ? per call — an unindexed
         full scan of the tracks table EACH time, which turned a 50-track
-        playlist into minutes on a 300k-track library. ASCII titles stay on
-        one LOWER() index probe. A Cyrillic title is already lowercased by
-        the time it gets here, and SQLite LOWER() does not fold those
-        letters, so those pairs are read through the artist name_key and
-        matched in Python. Returns {(title_lower, artist_lower): row}; pairs
-        whose track isn't on disk are simply absent."""
+        playlist into minutes on a 300k-track library. This collects every
+        wanted title into one IN() probe of the LOWER(title) index and matches
+        the artist in Python. SQLite LOWER() folds only A-Z, so the probe asks
+        for its fold of each title as well as Python's lower(): a stored
+        "Сибирь" or "сибирь" is found. A non-ascii title stored in yet another
+        case is read from its artist's tracks. Returns {(title_lower,
+        artist_lower): row}; pairs whose track isn't on disk are simply absent."""
+        from core.library2.title_match import sqlite_lower
         from core.text.normalize import artist_name_key
 
         wants = set()
+        probes = set()
         for t, a in pairs or []:
-            t2 = str(t or '').strip().lower()
+            raw = str(t or '').strip()
+            t2 = raw.lower()
             a2 = str(a or '').strip().lower()
             if t2:
                 wants.add((t2, a2))
+                probes.update((t2, sqlite_lower(raw)))
         if not wants:
             return {}
-        ascii_titles = sorted(t for t, _a in wants if t.isascii())
-        cyr_artists = sorted({
-            artist_name_key(a) for t, a in wants
-            if not t.isascii() and artist_name_key(a)
-        })
         out: Dict[tuple, Dict[str, Any]] = {}
         select = """
                         SELECT t.id, t.title, f.path AS file_path, f.bitrate, t.duration,
@@ -30454,15 +30454,29 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 _CHUNK = 400   # stay far under SQLite's placeholder limit
-                for label, values in (("LOWER(t.title)", ascii_titles),
-                                      ("ar.name_key", cyr_artists)):
+
+                def _run(where, values, repeat=1) -> None:
                     for i in range(0, len(values), _CHUNK):
                         chunk = values[i:i + _CHUNK]
                         ph = ','.join('?' * len(chunk))
-                        cursor.execute(
-                            select.format(where=f"{label} IN ({ph})"),
-                            chunk)
+                        cursor.execute(select.format(where=where.format(ph=ph)),
+                                       chunk * repeat)
                         _take(cursor.fetchall())
+
+                _run("LOWER(t.title) IN ({ph})", sorted(probes))
+                # what neither fold found: the artist's own tracks, reached
+                # through indexes (name_key, then album artist or credit).
+                # ar.name_key in the WHERE would scan every file instead,
+                # because the credited-artist join cannot drive the query.
+                missing = sorted({artist_name_key(a) for t, a in wants
+                                  if (t, a) not in out and not t.isascii()} - {''})
+                _run("t.id IN (SELECT t2.id FROM lib2_artists a"
+                     " JOIN lib2_albums al2 ON al2.primary_artist_id = a.id"
+                     " JOIN lib2_tracks t2 ON t2.album_id = al2.id"
+                     " WHERE a.name_key IN ({ph})"
+                     " UNION SELECT ta.track_id FROM lib2_artists a"
+                     " JOIN lib2_track_artists ta ON ta.artist_id = a.id"
+                     " WHERE a.name_key IN ({ph}))", missing, repeat=2)
             return out
         except Exception as e:
             logger.error("Error batch-resolving library tracks: %s", e)
