@@ -27554,8 +27554,13 @@ def _library_v2_configured_match_services() -> set:
     return configured
 
 
-def _acquisition_runtime_evidence():
-    """Take short, lock-protected copies before any client or DB I/O."""
+def _acquisition_runtime_evidence(*, markers_only=False):
+    """Take short, lock-protected copies before any client or DB I/O.
+
+    ``markers_only``: the quarantine entries carry just the download marker.
+    The monitor runs every 15 s and needs no more; reading every sidecar in
+    full each time (750 of them, 11 MB, twice) kept a sixth of the process's
+    python time busy."""
     with tasks_lock:
         runtime_tasks = {
             str(task_id): dict(task)
@@ -27573,6 +27578,11 @@ def _acquisition_runtime_evidence():
         get_quarantine_entry_context,
         list_quarantine_entries,
     )
+    if markers_only:
+        from core.acquisition.reconciler import marker_context
+        from core.imports.quarantine import list_reduced_contexts
+        return runtime_tasks, matched_contexts, list_reduced_contexts(
+            _get_quarantine_dir(), marker_context)
     quarantine_entries = []
     for entry in list_quarantine_entries(_get_quarantine_dir()):
         item = dict(entry)
@@ -27617,7 +27627,7 @@ def _run_persistent_acquisition_reconciliation(*, dry_run=True):
     from core.acquisition.reconciler import reconcile_persistent_grabs
 
     runtime_tasks, matched_contexts, quarantine_entries = (
-        _acquisition_runtime_evidence()
+        _acquisition_runtime_evidence(markers_only=True)
     )
     client_observations = _acquisition_client_observations()
     conn = get_database()._get_connection()
