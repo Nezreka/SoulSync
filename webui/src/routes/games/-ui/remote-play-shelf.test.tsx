@@ -189,6 +189,16 @@ describe('RemotePlayShelf', () => {
     });
   });
 
+  it('every button in the player can be reached with a remote or a gamepad', async () => {
+    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST, PC_HOST] });
+    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
+    const { container } = renderShelf('player');
+    await screen.findByText('PS5-672');
+    const buttons = [...container.querySelectorAll('button')];
+    expect(buttons.length).toBeGreaterThan(3);
+    expect(buttons.filter((b) => !b.hasAttribute('data-nav'))).toEqual([]);
+  });
+
   it('shows Wake instead of Play when the bridge does not yet report chiaki capability', async () => {
     vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST] });
     vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue({

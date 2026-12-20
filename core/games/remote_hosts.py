@@ -86,6 +86,10 @@ class RemoteBridgeSession:
     upstream_connected: bool | None = None
     proc: subprocess.Popen[str] | None = None
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    # answers owed to requests that timed out: the bridge answers every command
+    # with one line, in order, so the next that many lines are theirs, not ours
+    _late_answers: int = field(default=0, repr=False)
+    _stats_at: float = field(default=0.0, repr=False)
     _answers: queue.Queue[str | None] = field(default_factory=queue.Queue, repr=False)
     _reader: threading.Thread | None = field(default=None, repr=False)
     _identity: dict[str, str] | None = field(default=None, repr=False)
@@ -108,7 +112,9 @@ class RemoteBridgeSession:
         self._reader = threading.Thread(target=_read, daemon=True, name=f"RemoteBridge-{self.session_id[:8]}")
         self._reader.start()
 
-    def send_rpc(self, cmd: str, timeout: float = 10.0, **payload: Any) -> dict[str, Any]:
+    def send_rpc(self, cmd: str, timeout: float = 10.0, *, wait_turn: bool = True, **payload: Any) -> dict[str, Any]:
+        """one command, its one answer line. wait_turn=False gives up at once
+        (busy: True) when another command is waiting on its answer"""
         if not self.native_bridge or self.proc is None or self.proc.stdin is None or self.proc.poll() is not None:
             return {
                 "ok": False,
@@ -116,18 +122,28 @@ class RemoteBridgeSession:
                 "error": self.unavailable_reason or NO_BRIDGE_REASON,
             }
         msg = json.dumps({"cmd": cmd, **payload}) + "\n"
-        with self._rpc_lock:
-            try:
-                self.proc.stdin.write(msg)
-                self.proc.stdin.flush()
-                raw = self._answers.get(timeout=timeout)
-                if raw:
-                    return json.loads(raw)
-                return {"ok": False, "error": "Remote bridge exited unexpectedly."}
-            except queue.Empty:
-                return {"ok": False, "error": "Remote bridge timed out.", "timed_out": True}
-            except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "error": str(exc)}
+        if not self._rpc_lock.acquire(blocking=wait_turn):
+            return {"ok": False, "busy": True, "error": "Remote bridge is busy."}
+        try:
+            deadline = time.monotonic() + timeout
+            self.proc.stdin.write(msg)
+            self.proc.stdin.flush()
+            while True:
+                raw = self._answers.get(timeout=max(0.0, deadline - time.monotonic()))
+                if raw is None:
+                    self._answers.put(None)  # the bridge is gone: every later read hears it too
+                    return {"ok": False, "error": "Remote bridge exited unexpectedly."}
+                if self._late_answers > 0:
+                    self._late_answers -= 1  # a timed-out command's answer, come late
+                    continue
+                return json.loads(raw) if raw else {"ok": False, "error": "Remote bridge sent an empty answer."}
+        except queue.Empty:
+            self._late_answers += 1
+            return {"ok": False, "error": "Remote bridge timed out.", "timed_out": True}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        finally:
+            self._rpc_lock.release()
 
     def stop(self, *, quit_app: bool = False) -> None:
         if self.proc is not None:
@@ -152,10 +168,19 @@ class RemoteBridgeSession:
                     server_cert_pem=self._server_cert_pem,
                 )
 
+    STATS_EVERY_S = 3.0
+
     def refresh_stats(self) -> dict[str, Any] | None:
+        """the bridge's connected state and quit reason for a status poll: asked
+        at most every few seconds, never behind another command (a poll answers
+        with what it last heard rather than wait)"""
         if not self.native_bridge or self.proc is None or self.proc.poll() is not None:
             return None
-        res = self.send_rpc("stats", timeout=1.0)
+        now = time.monotonic()
+        if now - self._stats_at < self.STATS_EVERY_S:
+            return None
+        self._stats_at = now
+        res = self.send_rpc("stats", timeout=0.5, wait_turn=False)
         if isinstance(res, dict) and res.get("ok"):
             if "upstream_connected" in res:
                 self.upstream_connected = bool(res["upstream_connected"])

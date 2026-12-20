@@ -24,6 +24,7 @@ import {
 } from '@/features/settings/tabs/remote-bridge.api';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
 
+import { CONSOLE_BRAND_RGB } from './console-logos';
 import styles from './remote-play-shelf.module.css';
 
 function browserSupportsWebRtcHevc(): boolean {
@@ -68,7 +69,7 @@ function PlayStationArtwork({ model }: { model: string }) {
           y1="10"
           x2="24"
           y2="38"
-          stroke="#38bdf8"
+          stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
         />
@@ -77,7 +78,7 @@ function PlayStationArtwork({ model }: { model: string }) {
           y1="10"
           x2="54"
           y2="38"
-          stroke="#38bdf8"
+          stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
         />
@@ -214,12 +215,15 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
           const canPlay = isPlayStation ? chiakiCanStream : true;
           const busy = launchingId === host.id;
           const apps = appsByHost[host.id] ?? [];
-          const brandRgb = isPlayStation ? '0, 112, 209' : '56, 189, 248';
+          const brandRgb = isPlayStation
+            ? CONSOLE_BRAND_RGB[model.toLowerCase()]
+            : CONSOLE_BRAND_RGB.ps2;
 
           return (
             <div key={host.id} className={styles.tile} data-remote-host={host.id}>
               <button
                 type="button"
+                data-nav
                 className={styles.tileMain}
                 disabled={busy || !canPlay}
                 onClick={() => void onLaunch(host)}
@@ -251,6 +255,7 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
                 {canPlay ? (
                   <button
                     type="button"
+                    data-nav
                     className={styles.btnPrimary}
                     disabled={busy}
                     onClick={() => void onLaunch(host)}
@@ -260,6 +265,7 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
                 ) : (
                   <button
                     type="button"
+                    data-nav
                     className={styles.btnGhost}
                     onClick={() => void onWake(host)}
                   >
@@ -269,6 +275,7 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
                 {!isPlayStation ? (
                   <button
                     type="button"
+                    data-nav
                     className={styles.btnGhost}
                     disabled={loadingAppsId === host.id || busy}
                     onClick={() => void onLoadApps(host)}
@@ -284,6 +291,7 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
                     <button
                       key={app.id}
                       type="button"
+                      data-nav
                       className={styles.appChip}
                       disabled={busy}
                       onClick={() => void onLaunch(host, app)}
