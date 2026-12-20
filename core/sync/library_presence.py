@@ -104,6 +104,7 @@ def refresh_history_library_presence(db: Any, entry: dict, server_source: str) -
     from core.library_scope import library_scope_for_profile
     from core.library2.sql_util import owner_clause, separated
     from core.downloads.atomic_album_publish import contains_staging_segment
+    from core.library2.title_match import sqlite_lower
     from core.text.normalize import artist_name_key
     from core.wishlist.library_match import _strict_identity_matches
 
@@ -118,13 +119,12 @@ def refresh_history_library_presence(db: Any, entry: dict, server_source: str) -
         for start in range(0, len(details), 100):
             chunk = details[start:start + 100]
             ids = sorted({str(t['source_track_id']) for t in chunk if t.get('source_track_id')})
-            # SQLite LOWER() folds only A-Z. A Python-lowered Сибирь is not in
-            # that index. ASCII titles stay on it; a Cyrillic title is read
-            # through its artist, and never by scanning the catalogue.
-            ascii_titles = sorted({
-                str(t['name']).lower() for t in chunk
-                if t.get('name') and str(t['name']).isascii()
-            })
+            # SQLite LOWER() folds only A-Z, so the title index is asked for
+            # its fold of each name as well as Python's lower: a stored
+            # Сибирь or сибирь is found, on any album. A non-ASCII title in
+            # yet another case is also read through its artist, by index.
+            titles = sorted({fold(str(t['name'])) for t in chunk if t.get('name')
+                             for fold in (str.lower, sqlite_lower)})
             artist_keys = sorted({
                 artist_name_key(str(t.get('artist') or ''))
                 for t in chunk
@@ -147,10 +147,10 @@ def refresh_history_library_presence(db: Any, entry: dict, server_source: str) -
                     expression = f"TRIM(CAST(json_extract(external_ids,'$.{provider}') AS TEXT))"
                     lookups.append(f"SELECT id FROM lib2_tracks WHERE {expression} IN ({marks})")
                     lookup_params.extend(ids)
-            if ascii_titles:
+            if titles:
                 lookups.append(f"SELECT id FROM lib2_tracks WHERE LOWER(title) IN "
-                               f"({','.join('?' for _ in ascii_titles)})")
-                lookup_params.extend(ascii_titles)
+                               f"({','.join('?' for _ in titles)})")
+                lookup_params.extend(titles)
             if artist_keys:
                 lookups.append(
                     "SELECT tk.id FROM lib2_tracks tk "
