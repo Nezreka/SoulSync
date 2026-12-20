@@ -2623,3 +2623,56 @@ export function playTimeText(seconds: number | null | undefined): string {
   const m = Math.floor((s % 3600) / 60);
   return h ? `${h} h${m ? ` ${m} m` : ''}` : `${m} m`;
 }
+
+// ── link a device by the code on its screen (DESIGN-CONNECT 11) ──
+
+export interface DeviceLinkStatus {
+  success: boolean;
+  /** the connect service is reachable and hands out short codes */
+  available: boolean;
+  /** this profile may claim a code */
+  allowed: boolean;
+  words: string | null;
+  /** the device joins as whoever approves it (the setting is on) */
+  binds_profile: boolean;
+  profile_name: string | null;
+  own_devices: boolean;
+  is_admin: boolean;
+}
+
+export interface DeviceLinkClaim {
+  claim_id: string;
+  code: string;
+  device_name: string;
+  app: string;
+  app_version: string;
+  binds_profile: boolean;
+  seconds_left: number;
+}
+
+export const deviceLinkQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'device-link'],
+    queryFn: () => apiClient.get('devices/link').json<DeviceLinkStatus>(),
+    staleTime: 15_000,
+  });
+
+export const claimDeviceCode = (code: string) =>
+  readJson<{ success: boolean; claim: DeviceLinkClaim; profile_name: string | null }>(
+    apiClient.post('devices/link/claim', { json: { code } }),
+  );
+
+export const approveDeviceLink = (claimId: string) =>
+  readJson<{ success: boolean; device_name: string; binds_profile: boolean }>(
+    apiClient.post(`devices/link/${encodeURIComponent(claimId)}/approve`),
+  );
+
+export const denyDeviceLink = (claimId: string) =>
+  readJson<{ success: boolean }>(
+    apiClient.post(`devices/link/${encodeURIComponent(claimId)}/deny`),
+  );
+
+export const setOwnDeviceLinking = (own_devices: boolean) =>
+  readJson<{ success: boolean; own_devices: boolean }>(
+    apiClient.put('devices/link/settings', { json: { own_devices } }),
+  );
