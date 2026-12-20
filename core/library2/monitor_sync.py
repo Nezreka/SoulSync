@@ -1347,6 +1347,15 @@ def reconcile_track_wishlist(
         # back on the Wishlist each hour and no upgrade ever came of it.
         queueable = _tracks_without_file(conn, wanted)
         adds = [t for t in wanted if t not in wishlisted_set and t in queueable]
+        # the wishlist's sweep already found these under another row: asking
+        # for them again only has it look each one up and drop it once more
+        from core.library2.owned_elsewhere import still_owned
+        have = still_owned(conn, adds, shared_intent_profiles(conn, profile_id))
+        if have:
+            adds = [t for t in adds if t not in have]
+            stats["owned_elsewhere"] = len(have)
+            logger.info("wishlist reconcile (profile %s): %d track(s) without a file are in "
+                        "the library under another row and not asked for", profile_id, len(have))
         # Upgrades are asked for a few at a time and remembered, so a track is
         # tried again only after a wait that grows while nothing better turns
         # up, and a try that found nothing steps aside (upgrade_attempts).

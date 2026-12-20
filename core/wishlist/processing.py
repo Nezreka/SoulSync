@@ -1620,6 +1620,9 @@ def _check_one_owned(wishlist_service, music_database, _mlm, profile_id, track, 
                    'final_path': getattr(db_track, 'file_path', '') or ''})
         if removed:
             logger.info(f"{log_prefix} Removed already-owned track: '{track_name}' by {matched_artist_name}")
+            from core.library2.owned_elsewhere import remember
+            remember(music_database, profile_id, track.get('source_info'),
+                     getattr(db_track, 'file_path', ''))
             return 'removed'
     except Exception as remove_error:
         logger.error(f"{log_prefix} Error removing track from wishlist: {remove_error}")
