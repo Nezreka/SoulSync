@@ -30,9 +30,21 @@ import {
   sendGameWebRtcIce,
   sendGameWebRtcOffer,
 } from '../-games.api';
-import { InputLatencyMeter, intervalBufferMs, intervalLossPct } from './input-latency';
+import {
+  DualSenseHidSession,
+  type DualSenseTriggerEffects,
+  isWebHidSupported,
+} from './dualsense-webhid';
+import {
+  FrameDisplayLatencyMeter,
+  InputLatencyMeter,
+  intervalBufferMs,
+  intervalLossPct,
+} from './input-latency';
 import { bindKeyRelease } from './key-release';
+import { type TouchpadEventPayload, buildTouchpadClickMessage } from './ps5-touchpad';
 import { rightStick } from './right-stick';
+import { RumbleController } from './rumble-controller';
 import { videoStart } from './video-start';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
@@ -50,6 +62,8 @@ export interface LiveTelemetry {
   /** press to screen (ms): the median and the slow end of the last 60 presses */
   inputLatencyMs?: number | null;
   inputLatencyP90Ms?: number | null;
+  /** frame arrival -> displayed time (ms) from requestVideoFrameCallback */
+  frameDisplayLatencyMs?: number | null;
   /** how long the sound and the picture wait in the receiver's buffers (ms) */
   audioBufferMs?: number | null;
   videoBufferMs?: number | null;
@@ -183,6 +197,7 @@ export function useGamesWebRtc({
   rumbleEnabled = true,
   keyOverrides,
   gamepadOverrides,
+  onInputPress,
   videoRef,
 }: {
   sessionId: string;
@@ -195,6 +210,8 @@ export function useGamesWebRtc({
   keyOverrides?: Record<string, number>;
   /** Custom W3C gamepad button index -> libretro bit overrides. */
   gamepadOverrides?: Record<string, number>;
+  /** Fired synchronously on any button rising edge (used by 240 fps Latency Test flash marker). */
+  onInputPress?: () => void;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
   const [retryVideo, setRetryVideo] = useState<(() => void) | undefined>();
@@ -203,7 +220,14 @@ export function useGamesWebRtc({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetry | null>(null);
+  const [dualSenseConnected, setDualSenseConnected] = useState(false);
+  const [dualSenseName, setDualSenseName] = useState<string | null>(null);
+  const dualSenseSupported = isWebHidSupported();
 
+  const dcRef = useRef<RTCDataChannel | null>(null);
+  const dualSenseRef = useRef<DualSenseHidSession | null>(null);
+  const onInputPressRef = useRef(onInputPress);
+  onInputPressRef.current = onInputPress;
   const epochRef = useRef(handoffEpoch);
   epochRef.current = handoffEpoch;
   const slotRef = useRef(slot);
@@ -253,6 +277,25 @@ export function useGamesWebRtc({
     let prevVideoIn: Record<string, number> | null = null;
     let prevAudioIn: Record<string, number> | null = null;
     const latency = new InputLatencyMeter();
+    const frameDisplay = new FrameDisplayLatencyMeter();
+
+    const resolveActiveGamepad = () => {
+      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+      const preferred =
+        padIndexRef.current !== null && padIndexRef.current !== undefined
+          ? pads[padIndexRef.current]
+          : null;
+      return preferred && preferred.connected
+        ? preferred
+        : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
+    };
+
+    const rumble = new RumbleController({
+      getGamepad: () =>
+        resolveActiveGamepad() as (Gamepad & { vibrationActuator?: DualRumbleActuator }) | null,
+      isEnabled: () => rumbleRef.current,
+    });
+    const unbindRumbleGuards = rumble.bindWindowGuards(window, document);
 
     // the current input out on the data channel. a change gets a new seq (timed
     // press to screen) and goes again, same seq, on the next tick: one lost
@@ -288,6 +331,10 @@ export function useGamesWebRtc({
       const axesKey = axes.join(',');
       const now = performance.now();
       if (mask !== lastMask || axesKey !== lastAxesKey) {
+        const prevMask = lastMask < 0 ? 0 : lastMask;
+        if ((mask & ~prevMask) !== 0) {
+          onInputPressRef.current?.();
+        }
         lastMask = mask;
         lastAxesKey = axesKey;
         sendInput(mask, axes, true);
@@ -360,28 +407,7 @@ export function useGamesWebRtc({
     };
 
     const triggerRumble = (strong: number, weak: number) => {
-      if (!rumbleRef.current) return;
-      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-      const preferred =
-        padIndexRef.current !== null && padIndexRef.current !== undefined
-          ? pads[padIndexRef.current]
-          : null;
-      const chosen =
-        preferred && preferred.connected
-          ? preferred
-          : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
-      if (!chosen) return;
-      const actuator = (chosen as Gamepad & { vibrationActuator?: DualRumbleActuator })
-        .vibrationActuator;
-      if (actuator?.playEffect) {
-        void actuator
-          .playEffect('dual-rumble', {
-            duration: 120,
-            strongMagnitude: Math.max(0, Math.min(1, strong)),
-            weakMagnitude: Math.max(0, Math.min(1, weak)),
-          })
-          .catch(() => {});
-      }
+      rumble.set(strong, weak);
     };
 
     async function connect() {
@@ -427,7 +453,11 @@ export function useGamesWebRtc({
           notConnected,
         );
         pc.addEventListener('iceconnectionstatechange', () => {
-          if (cancelled || pc?.iceConnectionState !== 'failed') return;
+          const st = pc?.iceConnectionState;
+          if (st === 'disconnected' || st === 'failed' || st === 'closed') {
+            rumble.stop();
+          }
+          if (cancelled || st !== 'failed') return;
           setStatusMessage(NETWORK_FAILED(networkHint));
           setStreamState('error');
         });
@@ -439,6 +469,7 @@ export function useGamesWebRtc({
           const onFrame: VideoFrameRequestCallback = (_now, meta) => {
             if (cancelled || watching !== video) return;
             startup?.presented();
+            frameDisplay.noteFrame(meta.receiveTime, meta.expectedDisplayTime);
             if (meta.rtpTimestamp !== undefined) {
               latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
             }
@@ -478,6 +509,10 @@ export function useGamesWebRtc({
           ordered: false,
           maxRetransmits: 0,
         });
+        dcRef.current = dc;
+        dc.onclose = () => {
+          rumble.stop();
+        };
         dc.onmessage = (ev) => {
           if (typeof ev.data !== 'string') return;
           try {
@@ -488,6 +523,10 @@ export function useGamesWebRtc({
               slot?: number;
               seq?: number;
               rtp?: number;
+              type_left?: number;
+              type_right?: number;
+              left?: number[];
+              right?: number[];
             };
             if (parsed.type === 'frame') {
               if (parsed.slot === slotRef.current && parsed.seq != null && parsed.rtp != null) {
@@ -495,6 +534,20 @@ export function useGamesWebRtc({
               }
             } else if (parsed.type === 'rumble') {
               triggerRumble(parsed.strong ?? 0, parsed.weak ?? 0);
+            } else if (
+              parsed.type === 'trigger_effects' &&
+              Array.isArray(parsed.left) &&
+              Array.isArray(parsed.right)
+            ) {
+              const eff: DualSenseTriggerEffects = {
+                type_left: Number(parsed.type_left ?? 0),
+                type_right: Number(parsed.type_right ?? 0),
+                left: parsed.left,
+                right: parsed.right,
+              };
+              void dualSenseRef.current?.applyTriggerEffects(eff);
+            } else if (parsed.type === 'motion_reset') {
+              dualSenseRef.current?.resetOrientation();
             }
           } catch {
             // Ignore malformed unreliable datagrams.
@@ -598,6 +651,7 @@ export function useGamesWebRtc({
             }
             const inputLatencyMs = latency.percentile(0.5);
             const inputLatencyP90Ms = latency.percentile(0.9);
+            const frameDisplayLatencyMs = frameDisplay.medianMs();
             const browser = {
               rttMs,
               decodeMs,
@@ -609,6 +663,7 @@ export function useGamesWebRtc({
               freezeCount,
               inputLatencyMs,
               inputLatencyP90Ms,
+              frameDisplayLatencyMs,
               audioBufferMs,
               videoBufferMs,
             };
@@ -659,8 +714,15 @@ export function useGamesWebRtc({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       unbindRelease();
+      unbindRumbleGuards();
+      rumble.dispose();
       if (pollTimer) window.clearInterval(pollTimer);
       if (statsTimer) window.clearInterval(statsTimer);
+      if (dcRef.current === dc) dcRef.current = null;
+      void dualSenseRef.current?.disconnect();
+      dualSenseRef.current = null;
+      setDualSenseConnected(false);
+      setDualSenseName(null);
       try {
         dc?.close();
         pc?.close();
@@ -670,5 +732,59 @@ export function useGamesWebRtc({
     };
   }, [sessionId, videoRef]);
 
-  return { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable };
+  const sendTouchpad = (msg: TouchpadEventPayload) => {
+    const ch = dcRef.current;
+    if (!ch || ch.readyState !== 'open') return;
+    try {
+      ch.send(JSON.stringify(msg));
+    } catch {
+      // Unreliable channel: drop silently if congested.
+    }
+  };
+
+  const sendTouchpadClick = (pressed: boolean) => {
+    if (pressed) onInputPressRef.current?.();
+    sendTouchpad(buildTouchpadClickMessage(pressed));
+  };
+
+  const connectDualSense = async (): Promise<boolean> => {
+    if (!isWebHidSupported()) return false;
+    if (!dualSenseRef.current) {
+      dualSenseRef.current = new DualSenseHidSession((motion) => {
+        const ch = dcRef.current;
+        if (!ch || ch.readyState !== 'open') return;
+        try {
+          ch.send(JSON.stringify(motion));
+        } catch {
+          // Unreliable channel: drop silently if congested.
+        }
+      });
+    }
+    const ok = await dualSenseRef.current.connect();
+    setDualSenseConnected(ok);
+    setDualSenseName(ok ? dualSenseRef.current.productName : null);
+    return ok;
+  };
+
+  const disconnectDualSense = async (): Promise<void> => {
+    await dualSenseRef.current?.disconnect();
+    setDualSenseConnected(false);
+    setDualSenseName(null);
+  };
+
+  return {
+    retryVideo,
+    streamState,
+    statusMessage,
+    gamepadConnected,
+    liveTelemetry,
+    unavailable,
+    sendTouchpad,
+    sendTouchpadClick,
+    dualSenseSupported,
+    dualSenseConnected,
+    dualSenseName,
+    connectDualSense,
+    disconnectDualSense,
+  };
 }

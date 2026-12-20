@@ -78,6 +78,7 @@ KEY_STREAM_ADVERTISE_ADDRESS = "stream_advertise_address"
 # start-up intro (PlayStation logo, PS2 towers) instead of skipping it
 KEY_HIGH_QUALITY_STREAM = "high_quality_stream"
 KEY_STREAM_RESOLUTION = "stream_resolution"
+KEY_REMOTE_PLAY_QUALITY = "remote_play_quality"
 KEY_ENHANCED_GRAPHICS = "enhanced_graphics"
 KEY_CONSOLE_INTRO = "console_intro"
 
@@ -89,6 +90,40 @@ DEFAULT_ACQUISITION_SOURCES = "torrent,usenet,soulseek"
 DEFAULT_MAX_CONCURRENT_SESSIONS = 2
 DEFAULT_STREAM_RESOLUTION = 1080
 VALID_STREAM_RESOLUTIONS = (720, 1080, 1440)
+DEFAULT_REMOTE_PLAY_QUALITY = "auto"
+VALID_REMOTE_PLAY_QUALITIES = ("auto", "standard", "high", "max")
+REMOTE_PLAY_QUALITY_KBPS = {
+    "standard": 15000,
+    "high": 30000,
+    "max": 50000,
+}
+DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS = 10000
+
+
+def resolve_remote_play_bitrate_kbps(
+    quality: str | None,
+    *,
+    client_is_lan: bool,
+    prefer_hevc: bool,
+    remote_cap_kbps: int | None = None,
+) -> int:
+    """Resolve target bitrate (kbps) for PS5/PS4/PC Remote Play.
+
+    - Auto picks High (30 Mbps) on LAN when HEVC is negotiated, else Standard (15 Mbps).
+    - Standard / High / Max pick 15 / 30 / 50 Mbps on LAN.
+    - Remote (WAN) sessions NEVER exceed the configured remote cap (or 10 Mbps default).
+    """
+    mode = str(quality or DEFAULT_REMOTE_PLAY_QUALITY).strip().lower()
+    if mode not in VALID_REMOTE_PLAY_QUALITIES:
+        mode = DEFAULT_REMOTE_PLAY_QUALITY
+    if mode == "auto":
+        kbps = REMOTE_PLAY_QUALITY_KBPS["high"] if (client_is_lan and prefer_hevc) else REMOTE_PLAY_QUALITY_KBPS["standard"]
+    else:
+        kbps = REMOTE_PLAY_QUALITY_KBPS[mode]
+    if not client_is_lan:
+        cap = int(remote_cap_kbps) if (remote_cap_kbps is not None and int(remote_cap_kbps) > 0) else DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS
+        kbps = min(kbps, cap)
+    return kbps
 # Content-aware stream bitrates (kbps):
 # - 2D retro games have flat color regions and stay razor-sharp at 8–12 Mbps
 #   at 1080p, avoiding extra Wi-Fi serialization delay from 35 Mbps frames.
@@ -185,6 +220,7 @@ _API_FIELDS = {
     "stream_udp_ports": KEY_STREAM_UDP_PORTS,
     "stream_advertise_address": KEY_STREAM_ADVERTISE_ADDRESS,
     "stream_resolution": KEY_STREAM_RESOLUTION,
+    "remote_play_quality": KEY_REMOTE_PLAY_QUALITY,
     "high_quality_stream": KEY_HIGH_QUALITY_STREAM,
     "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
     "console_intro": KEY_CONSOLE_INTRO,
@@ -340,6 +376,11 @@ class GamesSettings:
         return value if value in VALID_STREAM_RESOLUTIONS else DEFAULT_STREAM_RESOLUTION
 
     @property
+    def remote_play_quality(self) -> str:
+        raw = (self._get(KEY_REMOTE_PLAY_QUALITY) or DEFAULT_REMOTE_PLAY_QUALITY).strip().lower()
+        return raw if raw in VALID_REMOTE_PLAY_QUALITIES else DEFAULT_REMOTE_PLAY_QUALITY
+
+    @property
     def stream_bitrate_kbps(self) -> int:
         rates = HIGH_STREAM_KBPS if self.high_quality_stream else STREAM_BITRATE_KBPS
         return rates[self.stream_resolution]
@@ -426,6 +467,7 @@ class GamesSettings:
             "max_concurrent_sessions": self.max_concurrent_sessions,
             "default_run_ahead_tier1": self.default_run_ahead_tier1,
             "stream_resolution": self.stream_resolution,
+            "remote_play_quality": self.remote_play_quality,
             "high_quality_stream": self.high_quality_stream,
             "enhanced_graphics": self.enhanced_graphics,
             "console_intro": self.console_intro,
@@ -700,6 +742,9 @@ def _normalize_setting_value(field: str, raw) -> str:
         except (TypeError, ValueError):
             return str(DEFAULT_STREAM_RESOLUTION)
         return str(value if value in VALID_STREAM_RESOLUTIONS else DEFAULT_STREAM_RESOLUTION)
+    if field == "remote_play_quality":
+        val = str(raw or "").strip().lower()
+        return val if val in VALID_REMOTE_PLAY_QUALITIES else DEFAULT_REMOTE_PLAY_QUALITY
     if field == "max_concurrent_sessions":
         try:
             return str(max(1, min(16, int(float(raw or DEFAULT_MAX_CONCURRENT_SESSIONS)))))

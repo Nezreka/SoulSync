@@ -39,7 +39,8 @@ if [ "$SKIP_PACKAGES" != "1" ]; then
     protobuf-compiler \
     python3 \
     python3-protobuf \
-    zip
+    zip \
+    zlib1g-dev
 fi
 
 BUILD_ROOT="$HERE/build/$SLUG"

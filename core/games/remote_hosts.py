@@ -653,6 +653,8 @@ class RemoteHostManager:
             raise ValueError("Pair this remote host before starting a stream.")
 
         kind = str(row["kind"])
+        exe: Path | None = None
+        caps: dict[str, Any] = {}
         if kind == "chiaki":
             exe = bridge_install.resolve_bridge_binary()
             caps = bridge_install.probe_caps(exe) if exe is not None else {}
@@ -661,24 +663,46 @@ class RemoteHostManager:
                     "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
                     "(discovery, pairing, and standby wakeup are supported)."
                 )
+        else:
+            exe = bridge_install.resolve_bridge_binary()
+            caps = bridge_install.probe_caps(exe) if exe is not None else {}
 
         creds = json.loads(row.get("credentials_json") or "{}")
         meta = json.loads(row.get("metadata_json") or "{}")
+        is_ps5 = str(meta.get("host_type") or "PS5").upper() != "PS4"
         if kind == "chiaki" and login_pin is not None:
             creds["login_pin"] = self._save_login_pin(host_id, creds, login_pin)
         out_h = int(height or self.settings.stream_resolution or 1080)
-        out_h = max(480, min(2160, out_h))
+        if kind == "chiaki":
+            # This chiaki-ng version caps video profiles at 1080p60.
+            out_h = max(360, min(1080, out_h))
+        else:
+            out_h = max(480, min(2160, out_h))
         out_w = (out_h * 16 // 9) & ~1
         out_fps = 60 if int(fps or 60) >= 45 else 30
-        out_br = int(bitrate_kbps or self.settings.stream_bitrate_kbps or 15000)
+
+        remote_cap: int | None = None
         if not client_is_lan:
             from core.player import hwaccel
 
             remote_cap = hwaccel.remote_cap_kbps()
-            if remote_cap is not None and remote_cap > 0:
+
+        effective_hevc = bool(
+            prefer_hevc and caps.get("hevc") and (kind != "chiaki" or is_ps5)
+        )
+        if bitrate_kbps is not None:
+            out_br = int(bitrate_kbps)
+            if not client_is_lan and remote_cap is not None and remote_cap > 0:
                 out_br = min(out_br, remote_cap)
-            elif bitrate_kbps is None:
-                out_br = min(out_br, 10000)
+        else:
+            from core.games.settings import resolve_remote_play_bitrate_kbps
+
+            out_br = resolve_remote_play_bitrate_kbps(
+                self.settings.remote_play_quality,
+                client_is_lan=client_is_lan,
+                prefer_hevc=effective_hevc,
+                remote_cap_kbps=remote_cap,
+            )
         packet_size = 1392 if client_is_lan else 1024
 
         if wake and kind == "chiaki":
