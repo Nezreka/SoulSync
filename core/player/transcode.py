@@ -443,10 +443,38 @@ def can_tonemap(ffmpeg: str) -> bool:
     return has_filter(ffmpeg, "zscale") and has_filter(ffmpeg, "tonemap")
 
 
+_placebo_runs: Dict[str, bool] = {}
+
+
 def can_tonemap_dv5(ffmpeg: str) -> bool:
     """can this ffmpeg tone map Dolby Vision Profile 5 (IPTPQc2, no HDR10 base
-    layer) cleanly to SDR: requires libplacebo (zscale produces purple/green)."""
-    return has_filter(ffmpeg, "libplacebo")
+    layer) cleanly to SDR: requires libplacebo (zscale produces purple/green).
+    built with it isn't enough: libplacebo needs a vulkan device, which a
+    server without a gpu driver (most docker boxes) doesn't have, and there
+    the filter fails when the conversion starts. so one frame is tried, once:
+    a run that ended is kept either way, a timeout or a crash of the probe
+    isn't (tried again next time)"""
+    if not has_filter(ffmpeg, "libplacebo"):
+        return False
+    with _filters_lock:
+        if ffmpeg in _placebo_runs:
+            return _placebo_runs[ffmpeg]
+    try:
+        res = subprocess.run(  # noqa: S603
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1",
+             "-vf", "libplacebo=tonemapping=hable:colorspace=bt709:color_primaries=bt709:"
+                    "color_trc=bt709:format=yuv420p",
+             "-frames:v", "1", "-f", "null", "-"],
+            capture_output=True, text=True, errors="replace", timeout=30)
+    except Exception:  # noqa: BLE001 - can't tell: no for now, ask again later
+        return False
+    works = res.returncode == 0
+    with _filters_lock:
+        _placebo_runs[ffmpeg] = works
+    if not works:
+        logger.info("libplacebo is built into %s but doesn't run here (no vulkan device?): "
+                    "Dolby Vision Profile 5 plays without tone mapping", ffmpeg)
+    return works
 
 
 # HDR kept as HDR: the source's transfer, in bt2020 (the HDR10 and HLG

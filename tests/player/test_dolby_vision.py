@@ -177,3 +177,41 @@ def test_transcode_plan_and_build_use_libplacebo_for_dv_profile5(monkeypatch):
     vf_dv8 = job_dv8.cmd[job_dv8.cmd.index("-vf") + 1]
     assert "zscale=" in vf_dv8
     assert "libplacebo=" not in vf_dv8
+
+
+def test_libplacebo_built_in_but_unable_to_run_isnt_used(monkeypatch):
+    """a server with libplacebo but no vulkan device (most docker boxes): the
+    filter fails at the conversion's start, so profile 5 isn't sent to it"""
+    import subprocess as sp
+
+    from core.player import transcode as T
+
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: name == "libplacebo")
+    monkeypatch.setattr(T, "_placebo_runs", {})
+    runs = []
+
+    def fake_run(cmd, **kw):
+        runs.append(cmd)
+        return sp.CompletedProcess(cmd, 1, "", "Failed to create Vulkan device")
+    monkeypatch.setattr(T.subprocess, "run", fake_run)
+    assert T.can_tonemap_dv5("ffmpeg-novk") is False
+    assert T.can_tonemap_dv5("ffmpeg-novk") is False
+    assert len(runs) == 1                                      # tried once
+    monkeypatch.setattr(T.subprocess, "run", lambda cmd, **kw: sp.CompletedProcess(cmd, 0, "", ""))
+    assert T.can_tonemap_dv5("ffmpeg-vk") is True
+
+
+def test_a_probe_that_timed_out_is_asked_again(monkeypatch):
+    import subprocess as sp
+
+    from core.player import transcode as T
+
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: True)
+    monkeypatch.setattr(T, "_placebo_runs", {})
+
+    def slow(cmd, **kw):
+        raise sp.TimeoutExpired(cmd, 30)
+    monkeypatch.setattr(T.subprocess, "run", slow)
+    assert T.can_tonemap_dv5("ffmpeg-slow") is False
+    monkeypatch.setattr(T.subprocess, "run", lambda cmd, **kw: sp.CompletedProcess(cmd, 0, "", ""))
+    assert T.can_tonemap_dv5("ffmpeg-slow") is True
