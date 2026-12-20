@@ -57,6 +57,15 @@ _last_api_call_time = 0
 _api_call_lock = threading.Lock()
 _server_rate_states = {}
 _adaptive_inflight = threading.BoundedSemaphore(8)
+# The pools that finish a download a person is waiting for. Their requests
+# take the next slot before any background job's: one song needs several
+# lookups, and behind six background callers each of them took up to two
+# minutes while finished downloads queued for their import.
+_FIRST_IN_LINE_THREADS = ('PostProcessWorker', 'ImportSingleWorker', 'AlbumBundleWorker')
+# ...and a background request that waited this long takes its turn anyway
+_BACKGROUND_MAX_WAIT = 20.0
+_BACKGROUND_RECHECK = 0.1
+_first_in_line_waiting = 0
 MIN_API_INTERVAL = 1.05  # MusicBrainz allows about 1 req/sec per egress IP.
 ADAPTIVE_START_RPS = 10.0
 ADAPTIVE_MIN_RPS = 0.5
@@ -272,20 +281,32 @@ def is_public_musicbrainz_server(base_url):
 
 
 def _wait_for_musicbrainz_slot(interval: float = MIN_API_INTERVAL, base_url: str = '') -> None:
-    global _last_api_call_time
+    global _last_api_call_time, _first_in_line_waiting
 
-    while True:
+    first = threading.current_thread().name.startswith(_FIRST_IN_LINE_THREADS)
+    arrived = time.monotonic()
+    if first:
         with _api_call_lock:
-            current_time = time.monotonic()
-            state = _rate_state(base_url)
-            effective_interval = 1 / state['rate'] if interval == 0 else interval
-            ready_at = max(_last_api_call_time + effective_interval, state['cooldown_until'])
-            if ready_at <= current_time:
-                _last_api_call_time = current_time
-                break
-            sleep_time = ready_at - current_time
-        # A cooldown may be extended by another caller while we wait.
-        time.sleep(sleep_time)
+            _first_in_line_waiting += 1
+    try:
+        while True:
+            with _api_call_lock:
+                current_time = time.monotonic()
+                state = _rate_state(base_url)
+                effective_interval = 1 / state['rate'] if interval == 0 else interval
+                ready_at = max(_last_api_call_time + effective_interval, state['cooldown_until'])
+                my_turn = (first or not _first_in_line_waiting
+                           or current_time - arrived >= _BACKGROUND_MAX_WAIT)
+                if ready_at <= current_time and my_turn:
+                    _last_api_call_time = current_time
+                    break
+                sleep_time = max(ready_at - current_time, 0 if my_turn else _BACKGROUND_RECHECK)
+            # A cooldown may be extended by another caller while we wait.
+            time.sleep(sleep_time)
+    finally:
+        if first:
+            with _api_call_lock:
+                _first_in_line_waiting -= 1
 
     from core.api_call_tracker import api_call_tracker
     api_call_tracker.record_call('musicbrainz')
