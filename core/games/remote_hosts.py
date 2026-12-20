@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import queue
 import subprocess
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,6 +91,8 @@ class RemoteBridgeSession:
     # answers owed to requests that timed out: the bridge answers every command
     # with one line, in order, so the next that many lines are theirs, not ours
     _late_answers: int = field(default=0, repr=False)
+    # the bridge's last log lines, for a session that never showed a picture
+    log_tail: deque[str] = field(default_factory=lambda: deque(maxlen=200), repr=False)
     _stats_at: float = field(default=0.0, repr=False)
     _answers: queue.Queue[str | None] = field(default_factory=queue.Queue, repr=False)
     _reader: threading.Thread | None = field(default=None, repr=False)
@@ -111,6 +115,28 @@ class RemoteBridgeSession:
 
         self._reader = threading.Thread(target=_read, daemon=True, name=f"RemoteBridge-{self.session_id[:8]}")
         self._reader.start()
+        if self.proc.stderr is not None:
+            threading.Thread(target=self._drain_stderr, daemon=True,
+                             name=f"RemoteBridgeLog-{self.session_id[:8]}").start()
+
+    def _drain_stderr(self) -> None:
+        """the bridge's stderr (its own lines, chiaki-ng's and moonlight's) into
+        the log, kept moving: an unread pipe fills (4 KB on windows) and the
+        bridge stalls on its next log line, before a frame is sent"""
+        stream = self.proc.stderr if self.proc is not None else None
+        if stream is None:
+            return
+        try:
+            for line in stream:
+                text = line.rstrip()
+                if not text:
+                    continue
+                self.log_tail.append(text)
+                loud = text.startswith(("[chiaki][E]", "[chiaki][W]")) or "error" in text.lower()
+                logger.log(logging.WARNING if loud else logging.INFO,
+                           "remote bridge %s: %s", self.session_id[:8], text)
+        except (OSError, ValueError):
+            pass
 
     def send_rpc(self, cmd: str, timeout: float = 10.0, *, wait_turn: bool = True, **payload: Any) -> dict[str, Any]:
         """one command, its one answer line. wait_turn=False gives up at once
