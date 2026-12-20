@@ -226,6 +226,13 @@ def _job_from(prep_id: str, quality: str, item_type: str, item_id: str, p: Dict[
         job.input = source.path if source.mode == "file" else source.url
         if job.media == "video":
             job.video = dict(source.private)
+            if source.mode == "file":
+                try:
+                    from api.player_stream import _video_facts
+                    for k, v in _video_facts(source).items():
+                        job.video.setdefault(k, v)
+                except Exception:  # noqa: BLE001 - best-effort: DB fields still plan
+                    logger.debug("couldn't read offline video facts", exc_info=True)
             job.text_subs = _text_subs(source)
     return job
 
@@ -423,7 +430,8 @@ def _video_plan(job: Job):
     info = job.video
     return T.plan(info.get("video_codec"), info.get("audio_codec"), quality=VIDEO_TO_TRANSCODE[job.quality],
                   hdr=info.get("dynamic_range"), height=info.get("height"),
-                  codec_facts={k: info[k] for k in ("bit_depth", "profile", "bitrate_kbps") if info.get(k)})
+                  codec_facts={k: info[k] for k in ("bit_depth", "profile", "pix_fmt", "interlaced", "bitrate_kbps")
+                               if info.get(k)})
 
 
 def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None, cpu_decode: bool = False) -> List[str]:

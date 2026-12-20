@@ -116,14 +116,17 @@ def _fps(rate: Any) -> Optional[float]:
 
 
 def _bit_depth(st: Dict[str, Any]) -> Optional[int]:
-    """from the stream's own count, else its pixel format (yuv420p10le: 10)"""
+    """from the stream's own count, else its pixel format (yuv420p10le, p010le: 10)"""
     raw = _num(st.get("bits_per_raw_sample"))
     if raw:
         return raw
-    m = re.search(r"p(\d{2})(?:le|be)$", str(st.get("pix_fmt") or ""))
+    pix = str(st.get("pix_fmt") or "").lower()
+    if not pix:
+        return None
+    m = re.match(r"^p[024](\d{2})(?:le|be)?$", pix) or re.search(r"(?:p|gray)(\d{1,2})(?:le|be)?$", pix)
     if m:
         return int(m.group(1))
-    return 8 if st.get("pix_fmt") else None
+    return 8
 
 
 _LANG_IN_NAME = re.compile(r"\.([a-z]{2,3}(?:-[a-z]{2,4})?)(?:\.(forced|sdh|cc|hi))*$", re.I)

@@ -76,7 +76,7 @@ def test_the_converter_switches_audio_and_burns_in_pictures():
     assert burn.copy_video is False and "drawn in" in burn.reasons[0]
     bcmd = T.command("ffmpeg", "x", burn, 0, cpu)
     graph = bcmd[bcmd.index("-filter_complex") + 1]
-    assert graph.startswith("[0:v:0][0:s:1]overlay,") and graph.endswith("[v]")
+    assert graph.startswith("[0:v:0][0:s:1]overlay=eof_action=pass,") and graph.endswith("[v]")
     assert bcmd[bcmd.index("-map") + 1] == "[v]" and "-vf" not in bcmd
 
 
@@ -170,3 +170,16 @@ def test_the_probe_keeps_the_pixel_format():
     assert video("yuv420p10le")["pix_fmt"] == "yuv420p10le"
     assert video("yuv422p")["pix_fmt"] == "yuv422p"
     assert video(None)["pix_fmt"] is None
+
+
+def test_bit_depth_reads_semiplanar_and_endianless_pixel_formats():
+    for fmt, want in (
+        ("yuv420p", 8), ("nv12", 8), ("gbrp", 8), ("yuyv422", 8),
+        ("yuv420p9le", 9), ("yuv420p10le", 10), ("yuv420p10be", 10), ("yuv420p10", 10),
+        ("p010le", 10), ("p016le", 16), ("p210le", 10), ("p410le", 10),
+        ("gbrp10le", 10), ("yuv422p12le", 12), ("gray10le", 10), (None, None),
+    ):
+        st = {"codec_type": "video", "codec_name": "hevc"}
+        if fmt is not None:
+            st["pix_fmt"] = fmt
+        assert K._bit_depth(st) == want, fmt

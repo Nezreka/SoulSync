@@ -491,8 +491,13 @@ def test_the_token_converter_answers_as_a_vod_hls_playlist(route, monkeypatch):
 
 
 def test_each_segment_carries_the_picks_and_converts_with_them(route, monkeypatch):
+    import api.player_tracks as PT
     client, state, _ = route
     calls, segs, closed = _hls(monkeypatch, state)
+    subs = [{"external": False, "kind": "image", "codec": "hdmv_pgs_subtitle"} for _ in range(3)]
+    monkeypatch.setattr(PT, "source_tracks",
+                        lambda s: ({"audio": [{"codec": "ac3"}, {"codec": "aac"}], "subtitles": subs,
+                                    "chapters": []}, "/x", "ffmpeg", "k"))
     url = _hls_url(client) + "&audio=1&burn=2"
     text = client.get(url).get_data(as_text=True)
     seg = next(ln for ln in text.splitlines() if ln.startswith("seg/1.ts"))
@@ -502,9 +507,31 @@ def test_each_segment_carries_the_picks_and_converts_with_them(route, monkeypatc
     assert r.status_code == 200 and r.get_data() == b"TS1"
     assert r.headers["Content-Type"] == "video/mp2t"
     key, idx, plan = segs[-1]
+    assert plan.burn == 2
     assert idx == 1 and key.endswith(":1:2:0") and key.startswith("token-hls:1:movie:5:")
     assert closed[-1] == ("token-hls:1:movie:5:", key)
     assert calls == []  # never the fragmented mp4 converter
+
+
+def test_token_hls_keys_by_verified_token_part_and_effective_burn(route, monkeypatch):
+    """token-hls must key on the signed token's verified part (even if ?part= is
+    omitted or mismatched), on the effective burn (None when dropped), and on
+    the output codec/hdr so two clients on the same profile never collide"""
+    import api.player_tracks as PT
+    client, state, _ = route
+    _, segs, _ = _hls(monkeypatch, state)
+    monkeypatch.setattr(PT, "source_tracks",
+                        lambda s: ({"audio": [{"codec": "ac3"}],
+                                    "subtitles": [{"external": False, "kind": "text", "codec": "subrip"}],
+                                    "chapters": []}, "/x", "ffmpeg", "k"))
+    t1, t2 = _cast_token(client, part=1), _cast_token(client, part=2)
+    r1 = client.get(f"/api/player/token-transcode/movie/5/seg/0.ts?ct={t1}&burn=0")
+    r2 = client.get(f"/api/player/token-transcode/movie/5/seg/0.ts?ct={t2}&burn=0")
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert segs[0][2].burn is None
+    assert segs[0][0].endswith(":0:None:0")
+    assert segs[0][0] != segs[1][0]
+    assert ":1:" in segs[0][0] and ":2:" in segs[1][0]
 
 
 def test_a_new_pick_is_a_new_session_key(route, monkeypatch):

@@ -421,3 +421,67 @@ def test_a_learned_cast_probe_is_kept_until_the_file_changes(monkeypatch, tmp_pa
     os.utime(path, (st.st_atime, st.st_mtime + 5))
     assert PS._probe_cast_media(src) == ("hevc", "ac3", 95.5)
     assert len(calls) == 2
+
+
+def test_cast_probe_skips_attached_cover_art_and_reuses_tracks_cache(monkeypatch, tmp_path):
+    """embedded cover art (attached_pic=1) must not shadow the real video
+    stream, and a file already in tracks._probe_cache skips spawning a second
+    ffprobe subprocess"""
+    from core.player import tracks as K
+    PS, src, calls = _probe_setup(
+        monkeypatch, tmp_path,
+        lambda: '{"streams": ['
+                ' {"codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},'
+                ' {"codec_type": "video", "codec_name": "hevc", "disposition": {"attached_pic": 0}},'
+                ' {"codec_type": "audio", "codec_name": "eac3"}],'
+                ' "format": {"duration": "120.0"}}')
+    assert PS._probe_cast_media(src) == ("hevc", "eac3", 120.0)
+    assert len(calls) == 1
+    # a second file already cached by tracks.probe needs no cast ffprobe at all
+    media2 = tmp_path / "cached.mkv"
+    media2.write_bytes(b"z" * 32)
+    key2 = K.file_key(str(media2), None)
+    K._probe_cache[key2] = K.parse_probe({
+        "streams": [{"codec_type": "video", "codec_name": "h264"},
+                    {"codec_type": "audio", "codec_name": "aac"}],
+        "format": {"duration": "45.0"},
+    })
+    try:
+        assert PS._probe_cast_media(_cast_source(media2)) == ("h264", "aac", 45.0)
+        assert len(calls) == 1  # no new ffprobe call
+    finally:
+        K._probe_cache.pop(key2, None)
+
+
+def test_hls_command_applies_audio_sync_delay():
+    later = T.plan("hevc", "aac", delay_ms=350)
+    cmd_late = H.hls_command("ffmpeg", "in.mkv", later, 0, "/tmp/s", enc=hwaccel.CPU, end_seg=2)
+    assert cmd_late[cmd_late.index("-af") + 1] == "adelay=350:all=1"
+    assert cmd_late[cmd_late.index("-c:a") + 1] == "aac"
+    earlier = T.plan("hevc", "aac", delay_ms=-400)
+    cmd_early = H.hls_command("ffmpeg", "in.mkv", earlier, 0, "/tmp/s", enc=hwaccel.CPU, end_seg=2)
+    assert cmd_early[cmd_early.index("-af") + 1] == "atrim=start=0.400,asetpts=PTS-STARTPTS"
+
+
+def test_hls_fallback_from_copy_to_convert_keeps_hdr_tonemap(monkeypatch, tmp_path):
+    """an HDR picture planned as copy that can't be copied into HLS (AV1 or
+    long GOP) must turn tonemap on when converting instead of washing out"""
+    p = T.plan("av1", "opus", quality="original", height=2160, hdr="HDR10", copyable=ROKU)
+    assert p.copy_video is True and p.tonemap is False
+    seen = {}
+
+    class _Proc:
+        pid = 1
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(H.subprocess, "Popen", lambda cmd, **kw: seen.__setitem__("cmd", cmd) or _Proc())
+    monkeypatch.setattr(H, "copy_ok", lambda *a, **k: None)
+    monkeypatch.setattr(H.tempfile, "mkdtemp", lambda prefix="": str(tmp_path))
+    H._start("k-hdr-av1", 0, "ffmpeg", "in.mkv", p, hwaccel.CPU, True, 0.0)
+    assert "tonemap=hable" in seen["cmd"][seen["cmd"].index("-vf") + 1]
+    # and without tonemap support in ffmpeg, no tonemap filter is emitted
+    seen.clear()
+    H._start("k-hdr-av1-no-tm", 0, "ffmpeg", "in.mkv", p, hwaccel.CPU, False, 0.0)
+    assert "tonemap" not in seen["cmd"][seen["cmd"].index("-vf") + 1]

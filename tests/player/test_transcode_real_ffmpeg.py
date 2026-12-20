@@ -52,7 +52,7 @@ def _facts(path):
                 "stream=index,codec_type,codec_name,profile,pix_fmt,bits_per_raw_sample,bit_rate,height,width"
                 ":format=bit_rate,duration", "-of", "json", str(path)]).stdout
     v = K.parse_probe(json.loads(out))["video"][0]
-    return {"codec": v["codec"], "bit_depth": v["bit_depth"], "profile": v["profile"]}
+    return {"codec": v["codec"], "bit_depth": v["bit_depth"], "profile": v["profile"], "pix_fmt": v["pix_fmt"]}
 
 
 def _to_file(cmd, out):
@@ -74,8 +74,10 @@ def clips(tmp_path_factory):
         "gop10": _make(d / "gop10.mkv", "testsrc2=size=640x360:rate=24:duration=40", "-c:v", "libx264",
                        "-preset", "ultrafast", "-g", "240", "-keyint_min", "240", "-sc_threshold", "0",
                        "-c:a", "ac3"),
-        "mpeg2i": _make(d / "mpeg2i.mkv", "testsrc2=size=720x480:rate=25:duration=3", "-c:v", "mpeg2video",
-                        "-flags", "+ildct+ilme", "-top", "1", "-c:a", "mp2"),
+        "mpeg2i": _make(d / "mpeg2i.mkv", "testsrc2=size=720x480:rate=25:duration=3,setfield=tff",
+                        "-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-field_order", "tt", "-c:a", "mp2"),
+        "h264_422": _make(d / "h264_422.mkv", "testsrc2=size=640x360:rate=24:duration=2", "-c:v", "libx264",
+                          "-preset", "ultrafast", "-pix_fmt", "yuv422p", "-c:a", "aac"),
     }
 
 
@@ -121,6 +123,74 @@ def test_an_interlaced_broadcast_rip_is_deinterlaced_end_to_end(clips, tmp_path)
     assert "bwdif" in " ".join(cmd)
     out = tmp_path / "o.mp4"
     assert _run(_to_file(cmd, out)).returncode == 0
+    info = _run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,field_order",
+                 "-of", "json", str(out)]).stdout
+    assert _video(json.loads(info)).get("field_order") not in ("tt", "bb", "tb", "bt")
+
+
+def test_h264_422_pix_fmt_is_detected_and_converted_to_420_end_to_end(clips, tmp_path):
+    """§7: pix_fmt survives tracks.parse_probe -> _video_facts -> T.plan so
+    4:2:2 H.264 converts to 4:2:0 (and never requests GPU decode)"""
+    import api.player_stream as PS
+    from core.player.playable import Source
+    src = Source("file", "video/x-matroska", path=clips["h264_422"], duration=2.0,
+                 extra={}, private={"video_codec": "h264", "audio_codec": "aac", "height": 360})
+    p = PS._plan_for(src, "original")
+    assert p.src_pix_fmt == "yuv422p"
+    assert p.copy_video is False and p.deep is True
+    assert not hwaccel.can_decode("nvenc", p.src_codec, p.src_bit_depth, p.src_pix_fmt)
+    out = tmp_path / "o420.mp4"
+    assert _run(_to_file(T.command(FFMPEG, clips["h264_422"], p, 0, hwaccel.CPU), out)).returncode == 0
+    assert _video(_probe(out))["pix_fmt"] == "yuv420p"
+
+
+def _minimal_pgs_sup() -> bytes:
+    """a valid 1-event Blu-ray PGS (.sup) bitmap subtitle (4x4 white square at
+    t=0.1s), muxable with -c:s copy on any ffmpeg without a bitmap encoder"""
+    import struct
+
+    def seg(pts: int, kind: int, payload: bytes) -> bytes:
+        return b"PG" + struct.pack(">IIBH", pts, 0, kind, len(payload)) + payload
+
+    pcs = struct.pack(">HHBHBBBB", 720, 480, 0x10, 0, 0x80, 0, 0, 1) + struct.pack(">HBBHH", 0, 0, 0, 10, 10)
+    pcs_end = struct.pack(">HHBHBBBB", 720, 480, 0x10, 1, 0x00, 0, 0, 0)
+    wds = struct.pack(">BBHHHH", 1, 0, 10, 10, 4, 4)
+    pds = struct.pack(">BB", 0, 0) + struct.pack(">BBBBB", 1, 235, 128, 128, 255)
+    rle = bytes([1, 1, 1, 1, 0, 0]) * 4
+    ods = struct.pack(">HBB", 0, 0, 0xC0) + struct.pack(">I", len(rle) + 4)[1:] + struct.pack(">HH", 4, 4) + rle
+    return (
+        seg(9000, 0x16, pcs) + seg(9000, 0x17, wds) + seg(9000, 0x14, pds)
+        + seg(9000, 0x15, ods) + seg(9000, 0x80, b"")
+        + seg(90000, 0x16, pcs_end) + seg(90000, 0x80, b"")
+    )
+
+
+def test_interlaced_plus_burned_picture_subtitle_deinterlaces_before_overlay(clips, tmp_path):
+    """real-ffmpeg check that burn + deinterlace puts bwdif before overlay and
+    produces a valid progressive output stream"""
+    import api.player_stream as PS
+    from core.player.playable import Source
+    sup = tmp_path / "sub.sup"
+    sup.write_bytes(_minimal_pgs_sup())
+    sub_src = tmp_path / "mpeg2i_sub.mkv"
+    made = _run([
+        FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", clips["mpeg2i"], "-i", str(sup),
+        "-map", "0:v:0", "-map", "0:a:0", "-map", "1:s:0",
+        "-c:v", "copy", "-c:a", "copy", "-c:s", "copy",
+        str(sub_src),
+    ])
+    assert made.returncode == 0, made.stderr.decode("utf-8", "replace")[-400:]
+    src = Source("file", "video/x-matroska", path=str(sub_src), duration=3.0,
+                 extra={}, private={"video_codec": "mpeg2video", "audio_codec": "mp2", "height": 480})
+    p = PS._plan_for(src, "original", burn=0)
+    assert p.deinterlace is True and p.burn == 0
+    cmd = T.command(FFMPEG, str(sub_src), p, 0, hwaccel.CPU)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert graph.index("bwdif") < graph.index("overlay")
+    out = tmp_path / "o_burn.mp4"
+    res = _run(_to_file(cmd, out))
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")[-400:]
     info = _run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,field_order",
                  "-of", "json", str(out)]).stdout
     assert _video(json.loads(info)).get("field_order") not in ("tt", "bb", "tb", "bt")

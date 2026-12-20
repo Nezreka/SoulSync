@@ -125,6 +125,10 @@ class Plan:
     # False: decode on the CPU even where the GPU could (a GPU decode that
     # failed; the GPU still encodes, the plan is otherwise the same)
     gpu_decode: bool = True
+    # True: an H.264 stream only a PC decodes (10-bit Hi10P, 4:2:2, 4:4:4):
+    # browsers play it as a black screen without an error event, so playable
+    # routes it straight to the converter instead of direct-playing it
+    deep: bool = False
 
     @property
     def needed(self) -> bool:
@@ -170,17 +174,22 @@ class Plan:
         from dataclasses import replace
         return replace(self, gpu_decode=False)
 
-    def for_h264(self) -> "Plan":
-        """the same conversion as H.264 (1080p at most, HDR tone mapped): an
-        encoder without HEVC, the CPU retry of a GPU job"""
+    def for_h264(self, *, can_tonemap: bool = True) -> "Plan":
+        """the same conversion as H.264 (1080p at most, HDR tone mapped when
+        ffmpeg can): an encoder without HEVC, the CPU retry of a GPU job"""
         from dataclasses import replace
         if self.copy_video or self.out_codec == "h264":
             return self
         h = min(self.height, MAX_HEIGHT)
-        p = replace(self, out_codec="h264", keep_hdr=False, tonemap=bool(self.src_hdr), pace=None,
+        wants_tm = bool(self.src_hdr)
+        p = replace(self, out_codec="h264", keep_hdr=False, tonemap=wants_tm and can_tonemap, pace=None,
                     out_h=h, out_cap=QUALITIES["1080p"][1] if self.cap else None,
                     quality="1080p" if self.quality == "2160p" else self.quality)
-        return replace(p, reasons=_video_reason(p, h) + self.reasons[1:])
+        tail = list(self.reasons[1:])
+        unmapped = "HDR not tone mapped (this ffmpeg can't)"
+        if wants_tm and not can_tonemap and unmapped not in tail:
+            tail.append(unmapped)
+        return replace(p, reasons=_video_reason(p, h) + tail)
 
 
 # what a picked quality means: the tallest picture, and a ceiling on the
@@ -235,12 +244,12 @@ def _too_deep(codec: str, facts: Dict[str, Any]) -> Optional[str]:
         return None
     depth = facts.get("bit_depth") or 8
     profile = str(facts.get("profile") or "").lower()
-    pix = str(facts.get("pix_fmt") or "")
+    pix = str(facts.get("pix_fmt") or "").lower()
     if depth > 8 or "high 10" in profile:
         return f"{depth if depth > 8 else 10}-bit H.264 to 8-bit H.264"
-    if "422" in pix or "4:2:2" in profile:
+    if "422" in pix or "p210" in pix or "4:2:2" in profile:
         return "4:2:2 H.264 to 4:2:0 H.264"
-    if "444" in pix or "4:4:4" in profile:
+    if any(t in pix for t in ("444", "p410", "gbr", "rgb", "bgr")) or "4:4:4" in profile:
         return "4:4:4 H.264 to 4:2:0 H.264"
     return None
 
@@ -347,7 +356,7 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
                 deinterlace=interlaced and not copy_video, out_codec=out_codec,
                 out_h=max_h, out_cap=out_cap, keep_hdr=keep_hdr, src_hdr=str(hdr) if hdr else None,
                 pace=pace_key if (out_codec == "hevc" and max_h > 1080 and height and height > 1080) else None,
-                src_height=int(height) if height else None)
+                src_height=int(height) if height else None, deep=bool(deep))
 
 
 # ── the encoder: the GPU's when it works, else the CPU's ────────────────
@@ -367,19 +376,35 @@ def encoder(ffmpeg: str):
 
 
 _filters: dict = {}
+_filter_sets: Dict[str, set] = {}
+_filters_lock = threading.Lock()
 
 
 def has_filter(ffmpeg: str, name: str) -> bool:
-    """is this ffmpeg built with that filter (zscale needs libzimg), asked once"""
+    """is this ffmpeg built with that filter (zscale needs libzimg), asked once.
+    a failed or timed-out probe isn't cached, so one transient hiccup never
+    disables tone mapping until the server restarts"""
     key = (ffmpeg, name)
-    if key not in _filters:
+    with _filters_lock:
+        if key in _filters:
+            return _filters[key]
+        known = _filter_sets.get(ffmpeg)
+    if known is None:
         try:
-            out = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True,  # noqa: S603
-                                 text=True, errors="replace", timeout=20).stdout
-            _filters[key] = any(line.split()[1:2] == [name] for line in out.splitlines() if line.strip())
-        except Exception:  # noqa: BLE001 - can't tell: no
-            _filters[key] = False
-    return _filters[key]
+            res = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True,  # noqa: S603
+                                 text=True, errors="replace", timeout=20)
+            if res.returncode != 0 or not res.stdout:
+                return False
+            parsed = {line.split()[1] for line in res.stdout.splitlines() if len(line.split()) >= 2}
+        except Exception:  # noqa: BLE001 - can't tell: no, and don't poison the cache
+            return False
+        with _filters_lock:
+            _filter_sets[ffmpeg] = parsed
+            known = parsed
+    answer = name in known
+    with _filters_lock:
+        _filters[key] = answer
+    return answer
 
 
 def can_tonemap(ffmpeg: str) -> bool:
@@ -416,26 +441,38 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
     if gpu_frames:
         args = ["-vf", hwaccel.gpu_scale(enc, max_h, ten), "-c:v", enc.name]
     else:
-        chain: List[str] = []
+        pre_burn: List[str] = []
         if p.deinterlace:
             # a frame per field (25i -> 50p), like the tv's own deinterlacer;
             # frames already whole pass through untouched
-            chain.append("bwdif=mode=send_field:deint=interlaced")
+            pre_burn.append("bwdif=mode=send_field:deint=interlaced")
         if tonemap:
             # HDR to SDR: linearise, map the highlights down, back to bt709
-            chain.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
-                         "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
-        # never upscale; anything taller comes down to the quality's height
-        chain.append(f"scale=-2:'min({max_h},ih)'")
-        # HDR kept: 10-bit frames to an encoder that takes them as they are
-        chain.append("format=p010le" if ten else "format=yuv420p")
+            pre_burn.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                            "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
+        post_burn: List[str] = [
+            # never upscale; anything taller comes down to the quality's height
+            f"scale=-2:'min({max_h},ih)'",
+            # HDR kept: 10-bit frames to an encoder that takes them as they are
+            "format=p010le" if ten else "format=yuv420p",
+        ]
         tail = "" if ten else enc.tail
         if p.burn is not None:
-            # the subtitle's pictures over the video, then the same chain
-            graph = f"[0:v:0][0:s:{p.burn}]overlay," + ",".join(chain) + tail + "[v]"
+            # deinterlace and tone-map the picture BEFORE drawing progressive
+            # SDR subtitles over it: overlaying first runs bwdif across the
+            # subtitle text and feeds SDR subtitles into the HDR tone mapper.
+            # eof_action=pass: once the last subtitle cue ends (before end
+            # credits on every film), pass the remaining video through cleanly
+            # instead of repeating the last subtitle frame or emitting bad
+            # EOF timestamps that crash ffmpeg 8's fMP4 muxer
+            if pre_burn:
+                graph = (f"[0:v:0]{','.join(pre_burn)}[vpre];"
+                         f"[vpre][0:s:{p.burn}]overlay=eof_action=pass,{','.join(post_burn)}{tail}[v]")
+            else:
+                graph = f"[0:v:0][0:s:{p.burn}]overlay=eof_action=pass,{','.join(post_burn)}{tail}[v]"
             args = ["-filter_complex", graph, "-c:v", enc.name]
         else:
-            args = ["-vf", ",".join(chain) + tail, "-c:v", enc.name]
+            args = ["-vf", ",".join(pre_burn + post_burn) + tail, "-c:v", enc.name]
     args += hwaccel.rate_args(enc, cap, max_h, VIDEO_CRF, ten)
     args += hdr_tags(p)
     if keyframes:
@@ -494,7 +531,7 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
     from core.player import hwaccel
     enc = hwaccel.enc_for(enc)
     if p.out_codec == "hevc" and enc.key not in hwaccel.HEVC:
-        p = p.for_h264()  # the CPU (a retry, or no GPU): H.264 as always
+        p = p.for_h264(can_tonemap=can_tonemap)  # the CPU (a retry, or no GPU): H.264 as always
     tonemap = p.tonemap and can_tonemap
     pre, on_gpu, hw_decode = gpu_input(enc, p, tonemap)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]

@@ -39,6 +39,7 @@ through the podcast side's checked audio proxy.
 
 from __future__ import annotations
 
+import threading
 from urllib.parse import quote
 
 from flask import Blueprint, g, jsonify, make_response, request, send_file
@@ -91,11 +92,11 @@ def _transcode_url(item_type: str, item_id: str, part, quality: str) -> str:
 def _video_facts(source) -> dict:
     """the picture's codec, bit depth, profile, pixel format, bitrate and
     interlacing, from the file's header (probed once, shared with the
-    tracks route). {} when unknown"""
+    tracks route, without scanning the folder for sidecars). {} when unknown"""
     try:
-        from api.player_tracks import source_tracks
+        from api.player_tracks import source_probe
         from core.player import tracks as K
-        found = source_tracks(source)
+        found = source_probe(source)
         full = K.cached(found[3]) if found else None
     except Exception:  # noqa: BLE001 - no facts: the codec table alone decides
         logger.debug("couldn't read the picture's facts", exc_info=True)
@@ -285,7 +286,7 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
         from api.player_tracks import source_tracks
         found = source_tracks(source)
         tracks = found[0]["audio"] if found else []
-        if audio < len(tracks):
+        if 0 <= audio < len(tracks):
             audio_codec = tracks[audio]["codec"]
         if burn is not None and found is not None:
             # a burn names a subtitle by its number among the file's own
@@ -758,8 +759,8 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     url = _transcode_url(item_type, item_id, file_part, p.quality) + _declared_query(plays) + _out_query(p)
     if audio:
         url += f"&audio={int(audio)}"
-    if burn is not None:
-        url += f"&burn={int(burn)}"
+    if p.burn is not None:
+        url += f"&burn={int(p.burn)}"
     if p.delay_ms:
         url += f"&delay={p.delay_ms}"
     # the converter's address for this file, to switch audio track or burn in
@@ -768,10 +769,12 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
                             + _out_query(p))
     # only a file a browser can't play, or a smaller quality asked for, is
     # converted. a 'maybe' plays as it is, with the converted stream named as
-    # the fallback the player switches to if the browser can't after all
-    # another audio track, or pictures drawn in: always the converter (a
-    # browser plays a file's first audio track only)
-    if verdict != "no" and quality == "original" and not audio and burn is None and not p.delay_ms:
+    # the fallback the player switches to if the browser can't after all.
+    # another audio track, pictures drawn in, audio sync, or deep H.264
+    # (Hi10P/4:2:2/4:4:4, which browsers play as a black screen without an
+    # error event): always the converter
+    if (verdict != "no" and quality == "original" and not audio and p.burn is None
+            and not p.delay_ms and not p.deep):
         out["fallback_url"] = url
         return
     out["url"] = url
@@ -929,6 +932,7 @@ def _add_cast_cors(resp):
 
 _CAST_NATIVE_VIDEO_MIMES = {"video/mp4"}
 _CAST_PROBE_CACHE: dict = {}
+_CAST_PROBE_LOCK = threading.Lock()
 
 
 def _probe_cast_media(source) -> tuple[str, str, float | None]:
@@ -946,9 +950,24 @@ def _probe_cast_media(source) -> tuple[str, str, float | None]:
         return v, a, source.duration
     from core.player import tracks as K
     key = K.file_key(source.path, ("cast", source.path))
-    hit = _CAST_PROBE_CACHE.get(key)
+    with _CAST_PROBE_LOCK:
+        hit = _CAST_PROBE_CACHE.get(key)
     if hit is not None:
         return hit
+    # if tracks.probe already read this exact file, reuse it instead of
+    # spawning a second ffprobe subprocess
+    cached_full = K.cached(key)
+    if cached_full:
+        v_codec = str(((cached_full.get("video") or [{}])[0]).get("codec") or "").lower()
+        a_codec = str(((cached_full.get("audio") or [{}])[0]).get("codec") or "").lower()
+        fmt_dur = (cached_full.get("format") or {}).get("duration")
+        dur = float(fmt_dur) if fmt_dur and float(fmt_dur) > 0 else source.duration
+        if v_codec or a_codec or (fmt_dur and float(fmt_dur) > 0):
+            with _CAST_PROBE_LOCK:
+                if len(_CAST_PROBE_CACHE) > 500:
+                    _CAST_PROBE_CACHE.clear()
+                _CAST_PROBE_CACHE[key] = (v_codec, a_codec, dur)
+            return v_codec, a_codec, dur
     v_codec, a_codec = "", ""
     dur: float | None = source.duration
     learned = False
@@ -962,7 +981,8 @@ def _probe_cast_media(source) -> tuple[str, str, float | None]:
             out = subprocess.check_output(
                 [
                     fp, "-v", "error",
-                    "-show_entries", "format=duration:stream=codec_type,codec_name",
+                    "-show_entries",
+                    "format=duration:stream=codec_type,codec_name:stream_disposition=attached_pic",
                     "-of", "json",
                     source.path,
                 ],
@@ -982,7 +1002,7 @@ def _probe_cast_media(source) -> tuple[str, str, float | None]:
             for st in data.get("streams") or []:
                 ctype = str(st.get("codec_type") or "").lower()
                 cname = str(st.get("codec_name") or "").lower()
-                if ctype == "video" and not v_codec:
+                if ctype == "video" and not v_codec and not (st.get("disposition") or {}).get("attached_pic"):
                     v_codec = cname
                 elif ctype == "audio" and not a_codec:
                     a_codec = cname
@@ -990,9 +1010,10 @@ def _probe_cast_media(source) -> tuple[str, str, float | None]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("ffprobe cast media probe failed for %s: %s", source.path, exc)
     if learned:
-        if len(_CAST_PROBE_CACHE) > 500:
-            _CAST_PROBE_CACHE.clear()
-        _CAST_PROBE_CACHE[key] = (v_codec, a_codec, dur)
+        with _CAST_PROBE_LOCK:
+            if len(_CAST_PROBE_CACHE) > 500:
+                _CAST_PROBE_CACHE.clear()
+            _CAST_PROBE_CACHE[key] = (v_codec, a_codec, dur)
     return v_codec, a_codec, dur
 
 
@@ -1155,7 +1176,7 @@ def cast_hls_playlist(item_type, item_id):
     """Serve a deterministic VOD HLS playlist with exact duration for Chromecast."""
     if request.method == "OPTIONS":
         return _add_cast_cors(make_response("", 204))
-    pid, _part, source, err = _resolve_cast_source(item_type, item_id)
+    pid, part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     _, _, dur_sec = _probe_cast_media(source)
@@ -1293,7 +1314,7 @@ def token_stream(item_type, item_id):
     is resolved again under it. served exactly as /api/player/stream
     serves it — no cast plan, no conversion of the picture. playable
     mints the token into its stream_url (docs/roku-stream-urls.md)"""
-    pid, _part, source, err = _resolve_cast_source(item_type, item_id)
+    pid, part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     stopped = _admin_stopped(item_type, item_id)
@@ -1591,7 +1612,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
     if seg_idx < 0:
         return jsonify({"success": False, "error": "bad_segment"}), 400
-    pid, _part, source, err = _resolve_cast_source(item_type, item_id)
+    pid, part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
         return err
     stopped = _admin_stopped(item_type, item_id)
@@ -1629,8 +1650,10 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
         prefix = f"token-hls-preview:{pid}:"
     else:
         prefix = f"token-hls:{pid}:{item_type}:{item_id}:"
-    key = f"{prefix}{item_type}:{item_id}:{request.args.get('part') or ''}:{quality}:{audio}:{burn}:{delay}" \
-        if preview else f"{prefix}{request.args.get('part') or ''}:{quality}:{audio}:{burn}:{delay}"
+    part_key = part or request.args.get("part") or ""
+    out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
+    key = (f"{prefix}{item_type}:{item_id}:{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}"
+           if preview else f"{prefix}{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}")
     H.close_others(prefix, key)
     try:
         data = H.get_segment_bytes(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
@@ -1686,13 +1709,12 @@ def converting_settings_put():
     if not isinstance(body, dict) or not body:
         return jsonify({"success": False, "error": "bad_settings", "message": "expected one or more settings"}), 400
     try:
-        video = {k: body[k] for k in ("slots", "gpu", "device") if k in body}
+        video = {k: body[k] for k in ("slots", "gpu", "device", "four_k") if k in body}
         if "song_cache_gb" in body:
             from core.player import song_convert as SC
             SC.save_cap_gb(body["song_cache_gb"])
         if video:
             hwaccel.save_settings(video)
-        hwaccel.save_settings({k: body[k] for k in ("slots", "gpu", "device", "four_k") if k in body})
     except ValueError as e:
         return jsonify({"success": False, "error": "bad_settings", "message": str(e)}), 400
     return _converting_status()

@@ -51,7 +51,7 @@ def test_vaapi_caps_with_vbr_and_uses_cqp_uncapped():
                           "-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi",
                           "-i", "in.mkv", *MAP, "-vf", "scale_vaapi=w=-2:h='min(720,ih)':format=nv12",
                           "-c:v", "h264_vaapi", "-rc_mode", "VBR", "-b:v", "3000k", "-maxrate", "4000k",
-                          "-bufsize", "4000k", "-profile:v", "high", *GOP, *TAIL_COPY_AUDIO]
+                          "-bufsize", "8000k", "-profile:v", "high", *GOP, *TAIL_COPY_AUDIO]
     orig = T.command("ffmpeg", "in.mkv", hevc10("original"), 0, H.make("vaapi", "/dev/dri/renderD128"))
     assert orig[orig.index("-rc_mode"):orig.index("-profile:v")] == ["-rc_mode", "CQP", "-qp", "23"]
     # the low power encoder (N100 class Intel) says so
@@ -66,7 +66,7 @@ def test_qsv_on_linux_derives_from_vaapi(monkeypatch):
                           "-filter_hw_device", "qs", "-hwaccel", "qsv", "-hwaccel_device", "qs",
                           "-hwaccel_output_format", "qsv", "-i", "in.mkv", *MAP,
                           "-vf", "scale_qsv=w=-2:h='min(720,ih)':format=nv12", "-c:v", "h264_qsv",
-                          "-preset", "veryfast", "-b:v", "3000k", "-maxrate", "4000k", "-bufsize", "4000k",
+                          "-preset", "veryfast", "-b:v", "3000k", "-maxrate", "4000k", "-bufsize", "8000k",
                           "-profile:v", "high", *GOP, *TAIL_COPY_AUDIO]
     orig = T.command("ffmpeg", "in.mkv", hevc10("original"), 0, H.make("qsv", "/dev/dri/renderD128"))
     assert "-global_quality" in orig and "-maxrate" not in orig
@@ -87,7 +87,7 @@ def test_amf_and_the_pi():
     amf = T.command("ffmpeg", "in.mkv", hevc10(), 0, H.make("amf"))
     assert amf[amf.index("-c:v"):amf.index("-g")] == [
         "-c:v", "h264_amf", "-quality", "speed", "-rc", "vbr_peak", "-b:v", "3000k", "-maxrate", "4000k",
-        "-bufsize", "4000k", "-profile:v", "high"]
+        "-bufsize", "8000k", "-profile:v", "high"]
     pi = T.command("ffmpeg", "in.mkv", hevc10(), 0, H.make("v4l2m2m"))
     # the pi decodes on the CPU and hands the encoder plain yuv420p
     assert "-hwaccel" not in pi
@@ -105,9 +105,15 @@ def test_a_capped_rate_gets_twice_its_size_in_vbv_buffer():
     nv = H.rate_args(H.make("nvenc"), "20M", 2160)
     assert nv[nv.index("-maxrate") + 1] == "20M"
     assert nv[nv.index("-bufsize") + 1] == "40000k"
-    # videotoolbox unchanged: its buffer was already twice its rate
+    # videotoolbox, vaapi, qsv and amf all hold twice their maxrate too
     vt = H.rate_args(H.make("videotoolbox"), None, 1080)
     assert vt[vt.index("-bufsize") + 1] == "16000k"
+    for key in ("vaapi", "qsv", "amf"):
+        args = H.rate_args(H.make(key), "8M", 1080)
+        assert args[args.index("-maxrate") + 1] == "8000k"
+        assert args[args.index("-bufsize") + 1] == "16000k"
+    # a tiny suffix-less cap must never degrade into "0k"
+    assert H._bufsize("100") == "100"
     # uncapped, the cpu gets no rate words at all
     assert "-maxrate" not in H.rate_args(H.make("cpu"), None, 1080)
 
@@ -119,6 +125,13 @@ def test_what_each_gpu_decodes():
     # NVDEC has no 10-bit h264 (real GTX 1080: ffmpeg fails, writes nothing)
     assert not H.can_decode("nvenc", "h264", 10)
     assert not H.can_decode("vaapi", "h264", 8, "yuv422p")
+    assert not H.can_decode("nvenc", "h264", 8, "gbrp")
+    assert not H.can_decode("nvenc", "hevc", 8, "rgb24")
+    assert not H.can_decode("nvenc", "hevc", 10, "p210le")
+    # bit depth derived from pix_fmt when bit_depth is missing
+    assert not H.can_decode("nvenc", "h264", None, "yuv420p10le")
+    assert not H.can_decode("nvenc", "h264", None, "p010le")
+    assert H.can_decode("nvenc", "hevc", None, "p010le")
     assert not H.can_decode("v4l2m2m", "h264", 8)
     assert not H.can_decode("cpu", "h264", 8)
     assert not H.can_decode("nvenc", "mpeg4", 8)
@@ -433,3 +446,36 @@ def test_the_kept_failures_live_in_the_config(config, monkeypatch):
     assert not H.can_decode("nvenc", "av1", 10)
     H.forget()
     assert config.data[H.DECODE_CONFIG_KEY] == []
+
+
+def test_offline_video_job_carries_probed_facts_so_hi10p_and_interlaced_plan_honestly(monkeypatch, tmp_path):
+    """offline conversions read probed facts (bit_depth, pix_fmt, interlaced)
+    for local files: a 10-bit or 4:2:2 H.264 clip never asks NVDEC to decode it
+    as 8-bit (which would poison player.gpu_decode_cpu), and an interlaced rip
+    gets deinterlaced"""
+    import api.player_stream as PS
+    from core.player import offline_jobs as OJ
+    from core.player.playable import Source
+
+    monkeypatch.setattr(OJ, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(OJ, "_text_subs", lambda s: [])
+    monkeypatch.setattr(T, "can_tonemap", lambda ff: True)
+    src = Source("file", "video/x-matroska", path="/anime.mkv", duration=120.0, extra={},
+                 private={"video_codec": "h264", "audio_codec": "aac", "height": 1080})
+    monkeypatch.setattr(PS, "_video_facts",
+                        lambda s: {"codec": "h264", "bit_depth": 10, "pix_fmt": "yuv420p10le"})
+    job = OJ._job_from("p1", "phone", "movie", "1",
+                       {"kind": "convert", "media": "video", "file_key": "k", "ext": ".mp4",
+                        "duration": 120.0, "source": src})
+    cmd = OJ._video_cmd("ffmpeg", job, str(tmp_path / "out.mp4"), enc=H.make("nvenc"))
+    assert "-hwaccel" not in cmd  # 10-bit h264 decoded on CPU, never booked as 8-bit on NVDEC
+    # interlaced broadcast rip deinterlaces in offline copy too
+    monkeypatch.setattr(PS, "_video_facts",
+                        lambda s: {"codec": "mpeg2video", "bit_depth": 8, "pix_fmt": "yuv420p", "interlaced": True})
+    src_i = Source("file", "video/mp2t", path="/tv.mpg", duration=120.0, extra={},
+                   private={"video_codec": "mpeg2video", "audio_codec": "mp2", "height": 1080})
+    job_i = OJ._job_from("p2", "phone", "movie", "2",
+                         {"kind": "convert", "media": "video", "file_key": "k2", "ext": ".mp4",
+                          "duration": 120.0, "source": src_i})
+    cmd_i = OJ._video_cmd("ffmpeg", job_i, str(tmp_path / "out2.mp4"), enc=H.CPU)
+    assert "bwdif" in " ".join(cmd_i)
