@@ -70,7 +70,10 @@ if (-not $haveMoonlight) {
         "git submodule update --init --recursive --depth 1")
     Invoke-Msys ("cmake -S '$msrc' -B '$msrc/out' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
         "-DCMAKE_INSTALL_PREFIX=`$MINGW_PREFIX -DBUILD_SHARED_LIBS=ON && " +
-        "cmake --build '$msrc/out' && cmake --install '$msrc/out'")
+        "cmake --build '$msrc/out' && cmake --install '$msrc/out' && " +
+        "cp -f '$msrc/src/Limelight.h' `"`$MINGW_PREFIX/include/Limelight.h`" && " +
+        "cp -f '$msrc/out/libmoonlight-common-c.dll' `"`$MINGW_PREFIX/bin/`" && " +
+        "cp -f '$msrc/out/libmoonlight-common-c.dll.a' `"`$MINGW_PREFIX/lib/`"")
 }
 
 Invoke-Msys "cd '$posix' && make info && make clean && make -j`$(nproc)"

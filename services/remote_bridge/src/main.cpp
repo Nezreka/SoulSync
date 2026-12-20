@@ -216,7 +216,7 @@ public:
                     }
                 } else if (std::holds_alternative<std::string>(data)) {
                     try {
-                        auto msg = json::parse(std::get<std::string>(data));
+                        json msg = json::parse(std::get<std::string>(data));
                         if (msg.value("type", "") == "net") return;
                         buttons = msg.value("buttons_mask", 0u);
                         if (msg.contains("axes") && msg["axes"].is_array()) {

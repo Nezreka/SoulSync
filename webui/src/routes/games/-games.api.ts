@@ -7,6 +7,8 @@
 
 import { HTTPError } from 'ky';
 
+import type { RemotePlaySession } from '@/features/settings/tabs/remote-bridge.api';
+
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
