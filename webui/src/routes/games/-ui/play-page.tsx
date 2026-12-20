@@ -17,6 +17,7 @@ import { appURL } from '@/platform/url-base';
 
 import {
   endGameSession,
+  fetchControllerProfiles,
   fetchGameChat,
   fetchGameSession,
   joinGameCoop,
@@ -26,6 +27,7 @@ import {
   pauseGameSession,
   postGameChat,
   restoreGameInsurance,
+  saveControllerProfile,
   saveGameSessionState,
   swapGameDisc,
 } from '../-games.api';
@@ -33,13 +35,47 @@ import { GameHudLines } from './game-hud';
 import { GameStageMessage } from './game-stage-message';
 import styles from './games.module.css';
 import { useEndedElsewhere } from './use-ended-elsewhere';
-import { useGamesWebRtc } from './use-games-webrtc';
+import { buildKeyMap, useGamesWebRtc } from './use-games-webrtc';
+
+const SYSTEMS_3D = new Set([
+  'ps1',
+  'n64',
+  'saturn',
+  'dreamcast',
+  'ps2',
+  'gc',
+  'wii',
+  'psp',
+  'nds',
+  '3ds',
+  'ps3',
+  'xbox',
+  'xbox360',
+]);
+
+const REBINDABLE_BUTTONS: ReadonlyArray<readonly [string, number]> = [
+  ['B (South)', 0],
+  ['A (East)', 8],
+  ['Y (West)', 1],
+  ['X (North)', 9],
+  ['L', 10],
+  ['R', 11],
+  ['Start', 3],
+  ['Select', 2],
+  ['Up', 4],
+  ['Down', 5],
+  ['Left', 6],
+  ['Right', 7],
+];
 
 export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hudOpen, setHudOpen] = useState(true);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [bindingBit, setBindingBit] = useState<number | null>(null);
+  const [customKeys, setCustomKeys] = useState<Record<string, number>>({});
   const [chatInput, setChatInput] = useState('');
 
   const sessionQuery = useQuery({
@@ -47,18 +83,72 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     queryFn: () => fetchGameSession(sessionId),
     refetchInterval: 3000,
   });
+  const controllersQuery = useQuery({
+    queryKey: ['games', 'controllers'],
+    queryFn: fetchControllerProfiles,
+    staleTime: 60_000,
+  });
   const chatQuery = useQuery({
     queryKey: ['games', 'session', sessionId, 'chat'],
     queryFn: () => fetchGameChat(sessionId),
     refetchInterval: 3000,
   });
 
+  const activeSystemCode = sessionQuery.data?.session.system_code ?? '';
+  useEffect(() => {
+    const list = controllersQuery.data?.profiles ?? [];
+    const match =
+      list.find((p) => p.system_code === activeSystemCode) ??
+      list.find((p) => p.system_code === 'default');
+    if (match?.mapping?.keys) {
+      setCustomKeys(match.mapping.keys);
+    }
+  }, [controllersQuery.data, activeSystemCode]);
+
+  useEffect(() => {
+    if (bindingBit === null) return;
+    const onCapture = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === 'Escape') {
+        setBindingBit(null);
+        return;
+      }
+      setCustomKeys((prev) => {
+        const next: Record<string, number> = {};
+        for (const [k, b] of Object.entries(prev)) {
+          if (b !== bindingBit) next[k] = b;
+        }
+        next[event.code] = bindingBit;
+        return next;
+      });
+      setBindingBit(null);
+    };
+    window.addEventListener('keydown', onCapture, true);
+    return () => window.removeEventListener('keydown', onCapture, true);
+  }, [bindingBit]);
+
   const { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable } =
     useGamesWebRtc({
       sessionId,
       handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
+      keyOverrides: customKeys,
       videoRef,
     });
+
+  const saveControlsMut = useMutation({
+    mutationFn: () =>
+      saveControllerProfile({
+        name: `${activeSystemCode || 'default'} custom`,
+        system_code: activeSystemCode || 'default',
+        mapping: { keys: customKeys },
+        rumble_enabled: true,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'controllers'] });
+      window.showToast?.('Controller bindings saved.', 'success');
+    },
+  });
 
   // Hotkey F9 toggles the Telemetry HUD (§6).
   useEffect(() => {
@@ -190,6 +280,13 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             <button
               className={styles.buttonPlain}
               type="button"
+              onClick={() => setControlsOpen((prev) => !prev)}
+            >
+              {controlsOpen ? 'Hide controls' : 'Controls'}
+            </button>
+            <button
+              className={styles.buttonPlain}
+              type="button"
               onClick={() => saveStateMut.mutate()}
             >
               Save state
@@ -212,7 +309,12 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
           <div className={styles.viewportWrap} data-games-player-viewport>
             <video
               ref={videoRef}
-              className={styles.viewportVideo}
+              className={`${styles.viewportVideo} ${
+                (liveTelemetry?.host?.is_2d ??
+                !SYSTEMS_3D.has((sess.system_code || '').toLowerCase()))
+                  ? styles.viewportVideoPixelated
+                  : ''
+              }`}
               autoPlay
               playsInline
               muted={false}
@@ -254,6 +356,51 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               </div>
             ) : null}
           </div>
+
+          {controlsOpen ? (
+            <section className={styles.panelCard}>
+              <div className={styles.wishlistTitleRow}>
+                <strong>Custom keyboard bindings ({sess.system_code.toUpperCase()})</strong>
+                <div className={styles.actionRow}>
+                  <button
+                    className={styles.buttonPlain}
+                    type="button"
+                    onClick={() => setCustomKeys({})}
+                  >
+                    Reset defaults
+                  </button>
+                  <button
+                    className={styles.button}
+                    type="button"
+                    disabled={saveControlsMut.isPending}
+                    onClick={() => saveControlsMut.mutate()}
+                  >
+                    {saveControlsMut.isPending ? 'Saving…' : 'Save profile'}
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                {REBINDABLE_BUTTONS.map(([label, bit]) => {
+                  const merged = buildKeyMap(customKeys);
+                  const bound =
+                    Object.entries(merged)
+                      .filter(([, b]) => b === bit)
+                      .map(([code]) => code)
+                      .slice(-1)[0] ?? 'Unbound';
+                  return (
+                    <button
+                      key={bit}
+                      type="button"
+                      className={styles.buttonPlain}
+                      onClick={() => setBindingBit(bindingBit === bit ? null : bit)}
+                    >
+                      {label}: {bindingBit === bit ? 'Press a key…' : bound}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
 
           {sess.disc_count > 1 ? (
             <section className={styles.panelCard}>

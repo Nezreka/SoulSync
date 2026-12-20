@@ -706,6 +706,7 @@ class GamesSessionManager:
             except Exception:
                 logger.exception("Automatic Xbox sign-in unavailable, using original title settings")
 
+        target_bitrate_kbps = self.settings.stream_bitrate_for(system_code)
         session_id = uuid.uuid4().hex
         host = spawn_emu_host(
             session_id=session_id,
@@ -720,7 +721,7 @@ class GamesSessionManager:
             sram_path=sram_file,
             allow_native=self._allow_native_host,
             stream_height=stream_height,
-            bitrate_kbps=self.settings.stream_bitrate_kbps,
+            bitrate_kbps=target_bitrate_kbps,
             high_quality=self.settings.high_quality_stream,
             core_options=options,
             roster=roster,
@@ -763,7 +764,7 @@ class GamesSessionManager:
         cpu_est = 12.0 if spec.tier == "tier1" else 42.0
         if host.effective_run_ahead > 0:
             cpu_est += 6.0 * host.effective_run_ahead
-        init_bitrate_kbps = int(self.settings.stream_bitrate_kbps)
+        init_bitrate_kbps = int(target_bitrate_kbps)
         init_gpu_pct = 8.0 if host.is_native else 0.0
 
         with self._lock:
@@ -1603,11 +1604,17 @@ class GamesSessionManager:
             "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
             "frame_ms": st.get("frame_ms"),
             "readback_ms": st.get("readback_ms"),
+            "scale_ms": st.get("scale_ms"),
             "encode_ms": st.get("encode_ms"),
+            "emu_to_send_ms": st.get("emu_to_send_ms"),
             "frame_budget_ms": st.get("frame_budget_ms"),
             "frames_skipped": st.get("frames_skipped"),
+            "video_codec": st.get("video_codec"),
             "encoder": st.get("encoder"),
             "renderer": st.get("renderer"),
+            "stream_width": st.get("stream_width"),
+            "stream_height": st.get("stream_height"),
+            "is_2d": st.get("is_2d"),
             "paused": st.get("paused"),
             "waiting_for_viewer": st.get("waiting_for_viewer"),
             "webrtc_connected": st.get("webrtc_connected"),

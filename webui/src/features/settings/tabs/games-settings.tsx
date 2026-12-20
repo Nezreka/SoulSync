@@ -1047,9 +1047,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="High bitrate streaming"
+          label="Wired LAN max quality"
           htmlFor="games-high-quality"
-          help="Raise the video bitrate ceiling for new sessions on all devices. Best on a fast home network. NVIDIA GPUs use a higher quality preset. Turn off if frames drop."
+          help="Raises 3D bitrate ceilings to 35–55 Mbps (2D retro stays compact at 10–16 Mbps). Recommended for wired Ethernet only — larger frames can add delivery delay on Wi-Fi."
         >
           <Switch
             id="games-high-quality"

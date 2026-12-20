@@ -163,8 +163,8 @@ struct DynamicRateControl {
 };
 
 struct EncodeProfile {
-    std::string video_codec = "h264";
-    // The encoder thread selects a string literal, telemetry reads it concurrently.
+    // The encoder thread selects string literals, telemetry reads them concurrently.
+    std::atomic<const char *> video_codec{"h264"};
     std::atomic<const char *> encoder_name{"none"};
     int idr_interval_seconds = 2;
     int b_frames = 0;
@@ -377,7 +377,9 @@ public:
                                             const std::array<int16_t, 4> &axes,
                                             uint64_t seq, uint64_t epoch)>;
     // a receiver report off the data channel ({"type":"net",...})
-    using NetHandler = std::function<void(double loss_pct, double rtt_ms, double recv_kbps)>;
+    using NetHandler = std::function<void(double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms)>;
+    void set_allow_hevc(bool allow) { allow_hevc_.store(allow); }
+    bool negotiated_hevc() const { return negotiated_hevc_.load(); }
 
     void set_input_handler(InputHandler fn) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -510,6 +512,21 @@ public:
                 input_dc_ = dc;
             }
             dc->onMessage([this, source = std::weak_ptr<rtc::DataChannel>(dc)](auto data) {
+                // Fast path: 24-byte compact binary input snapshot (no JSON parsing)
+                if (std::holds_alternative<rtc::binary>(data)) {
+                    const auto &bin = std::get<rtc::binary>(data);
+                    BinaryInputPacket pkt{};
+                    if (parse_binary_input_packet(reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), pkt)) {
+                        InputHandler cb;
+                        {
+                            std::lock_guard<std::mutex> hlk(mu_);
+                            if (!input_dc_ || source.lock() != input_dc_) return;
+                            cb = input_handler_;
+                        }
+                        if (cb) cb(pkt.slot, pkt.buttons, pkt.axes, pkt.seq, pkt.epoch);
+                    }
+                    return;
+                }
                 if (!std::holds_alternative<std::string>(data)) return;
                 const auto &msg = std::get<std::string>(data);
                 try {
@@ -522,7 +539,7 @@ public:
                         }
                         if (nh)
                             nh(parsed.value("loss_pct", 0.0), parsed.value("rtt_ms", 0.0),
-                               parsed.value("recv_kbps", 0.0));
+                               parsed.value("recv_kbps", 0.0), parsed.value("jitter_ms", 0.0));
                         return;
                     }
                     int slot = parsed.value("slot", 1);
@@ -553,14 +570,21 @@ public:
         pc_->onTrack([this, native_sync](std::shared_ptr<rtc::Track> track) {
             auto desc = track->description();
             if (desc.type() == "video") {
-                int pt = 96;
+                int h264_pt = -1;
+                int h265_pt = -1;
                 for (int payload_type : desc.payloadTypes()) {
                     const auto *rm = desc.rtpMap(payload_type);
-                    if (rm && (rm->format == "H264" || rm->format == "h264")) {
-                        pt = payload_type;
-                        break;
+                    if (!rm) continue;
+                    if (h265_pt < 0 && (rm->format == "H265" || rm->format == "h265" || rm->format == "HEVC" || rm->format == "hevc")) {
+                        h265_pt = payload_type;
+                    } else if (h264_pt < 0 && (rm->format == "H264" || rm->format == "h264")) {
+                        h264_pt = payload_type;
                     }
                 }
+                if (h264_pt < 0) h264_pt = 96;
+                const bool use_hevc = allow_hevc_.load() && h265_pt >= 0;
+                negotiated_hevc_.store(use_hevc);
+                const int pt = use_hevc ? h265_pt : h264_pt;
                 constexpr uint32_t kVideoSsrc = 4201;
                 // one CNAME and one stream for picture and sound: a browser only
                 // lines up tracks that share both (with the sender reports below);
@@ -582,10 +606,16 @@ public:
                         cfg->playoutDelayMax = 0;
                     }
                 }
-                auto h264_pkt = std::make_shared<rtc::H264RtpPacketizer>(
-                    rtc::NalUnit::Separator::StartSequence, cfg);
+                std::shared_ptr<rtc::MediaHandler> video_pkt;
+                if (use_hevc) {
+                    video_pkt = std::make_shared<rtc::H265RtpPacketizer>(
+                        rtc::NalUnit::Separator::StartSequence, cfg);
+                } else {
+                    video_pkt = std::make_shared<rtc::H264RtpPacketizer>(
+                        rtc::NalUnit::Separator::StartSequence, cfg);
+                }
                 auto sr = std::make_shared<rtc::RtcpSrReporter>(cfg);
-                h264_pkt->addToChain(sr);
+                video_pkt->addToChain(sr);
                 // test hook: before the NACK responder, so a dropped packet is
                 // gone for good (a burst NACK can't repair) and the receiver
                 // asks for a keyframe and reports the loss
@@ -593,7 +623,7 @@ public:
                 if (test_hooks()) {
                     loss = std::make_shared<LossInjector>();
                     loss->drop_pct.store(test_drop_pct_.load());
-                    h264_pkt->addToChain(loss);
+                    video_pkt->addToChain(loss);
                 }
                 // test hook: a bandwidth with a queue, before the NACK responder: a
                 // packet dropped off a full queue is gone (on a real link its
@@ -602,9 +632,9 @@ public:
                 if (test_hooks()) {
                     shaper = std::make_shared<LinkEmulator>();
                     shaper->rate_kbps.store(test_link_kbps_.load());
-                    h264_pkt->addToChain(shaper);
+                    video_pkt->addToChain(shaper);
                 }
-                h264_pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
+                video_pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
                 // a receiver that lost what it can't recover asks for a keyframe
                 // (PLI / FIR): with intra refresh there's no periodic IDR to wait for
                 std::shared_ptr<LinkEmulator> link;
@@ -617,13 +647,13 @@ public:
                     }
                     if (kf) kf();
                 });
-                h264_pkt->addToChain(pli);
+                video_pkt->addToChain(pli);
                 if (test_hooks()) {
                     link = std::make_shared<LinkEmulator>();
                     link->loss_pct.store(test_link_loss_.load());
-                    h264_pkt->addToChain(link);
+                    video_pkt->addToChain(link);
                 }
-                track->setMediaHandler(h264_pkt);
+                track->setMediaHandler(video_pkt);
                 // a new viewer starts on a keyframe, not the next refresh wave
                 track->onOpen([this]() {
                     {
@@ -921,6 +951,7 @@ private:
         link_.reset();
         shaper_.reset();
         playout_delay_ext_ = false;
+        negotiated_hevc_.store(false);
 #endif
     }
 
@@ -937,6 +968,8 @@ private:
     std::atomic<int> test_drop_pct_{0};
     std::atomic<int> test_link_loss_{0};
     std::atomic<int> test_link_kbps_{0};
+    std::atomic<bool> allow_hevc_{false};
+    std::atomic<bool> negotiated_hevc_{false};
     bool playout_delay_ext_ = false;
     std::string audio_stream_id_ = kStreamId;
 #ifdef SOULSYNC_WITH_WEBRTC
@@ -1007,6 +1040,11 @@ public:
         if (owners_[slot-1].load()) players_[slot-1].send_rumble(slot, strong, weak);
         else WebRtcBridge::send_rumble(slot, strong, weak);
     }
+    void set_allow_hevc(bool allow) {
+        WebRtcBridge::set_allow_hevc(allow);
+        for (auto &p : players_) p.set_allow_hevc(allow);
+        for (auto &v : viewers_) v.bridge.set_allow_hevc(allow);
+    }
     void set_keyframe_handler(std::function<void()> fn) {
         WebRtcBridge::set_keyframe_handler(fn);
         for (auto &p : players_) p.set_keyframe_handler(fn);
@@ -1051,12 +1089,15 @@ public:
         } else free->bridge.close();
         return result;
     }
-    void send_h264(const uint8_t *data, size_t size, uint32_t pts) {
-        WebRtcBridge::send_h264(data, size, pts);
+    void send_h264(const uint8_t *data, size_t size, uint32_t pts, bool is_hevc = false) {
+        if (WebRtcBridge::negotiated_hevc() == is_hevc) WebRtcBridge::send_h264(data, size, pts);
         for (size_t i = 0; i < players_.size(); ++i)
-            if (owners_[i].load()) players_[i].send_h264(data, size, pts);
+            if (owners_[i].load() && players_[i].negotiated_hevc() == is_hevc)
+                players_[i].send_h264(data, size, pts);
         const auto t = now();
-        for (auto &v : viewers_) if (v.until.load() > t) v.bridge.send_h264(data, size, pts);
+        for (auto &v : viewers_)
+            if (v.until.load() > t && v.bridge.negotiated_hevc() == is_hevc)
+                v.bridge.send_h264(data, size, pts);
     }
     void send_opus(const uint8_t *data, size_t size, uint32_t pts) {
         WebRtcBridge::send_opus(data, size, pts);
@@ -1109,6 +1150,49 @@ public:
     }
 
     double encode_ms() const { return encode_ms_.load(); }
+    double scale_ms() const { return scale_ms_.load(); }
+    double emu_to_send_ms() const { return emu_to_send_ms_.load(); }
+    int stream_width() const { return stream_w_.load(); }
+    int stream_height_out() const { return stream_h_.load(); }
+    bool is_2d() const { return is_2d_.load(); }
+    static bool has_hevc_hw_encoder() {
+#ifdef SOULSYNC_WITH_FFMPEG
+        static std::once_flag once;
+        static bool available = false;
+        std::call_once(once, []() {
+            const char *names[] = {
+                "hevc_nvenc",
+#ifdef __APPLE__
+                "hevc_videotoolbox",
+#endif
+                "hevc_amf",
+                "hevc_qsv",
+            };
+            for (const char *name : names) {
+                const AVCodec *codec = avcodec_find_encoder_by_name(name);
+                if (!codec) continue;
+                AVCodecContext *ctx = avcodec_alloc_context3(codec);
+                if (!ctx) continue;
+                ctx->width = 256;
+                ctx->height = 256;
+                ctx->pix_fmt = (std::strcmp(name, "hevc_videotoolbox") == 0) ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+                ctx->time_base = AVRational{1, 60};
+                ctx->framerate = AVRational{60, 1};
+                ctx->bit_rate = 1000000;
+                ctx->max_b_frames = 0;
+                const bool ok = avcodec_open2(ctx, codec, nullptr) == 0;
+                avcodec_free_context(&ctx);
+                if (ok) {
+                    available = true;
+                    return;
+                }
+            }
+        });
+        return available;
+#else
+        return false;
+#endif
+    }
 
     // the core's display aspect (geometry.aspect_ratio), for a 3D picture's size
     void set_display_aspect(double aspect) {
@@ -1204,11 +1288,13 @@ public:
         return;
 #else
         if (!data || width == 0 || height == 0) return;
-        const double at = media_seconds(std::chrono::steady_clock::now());
+        const auto enqueued = std::chrono::steady_clock::now();
+        const double at = media_seconds(enqueued);
         size_t bpp = pix_fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
         size_t row = static_cast<size_t>(width) * bpp;
         {
             std::lock_guard<std::mutex> lk(box_mu_);
+            // Single-frame drop-oldest mailbox invariant: never queues >1 frame.
             if (box_pending_) box_dropped_++;
             box_.resize(row * height);
             const auto *src = static_cast<const uint8_t *>(data);
@@ -1224,6 +1310,7 @@ public:
             box_smooth_ = smooth;
             box_index_ = push_index_++;
             box_time_ = at;
+            box_enqueued_at_ = enqueued;
             box_seqs_ = seqs;
             box_pending_ = true;
             if (!encoder_thread_.joinable()) {
@@ -1247,6 +1334,7 @@ private:
             bool smooth = false;
             int64_t index = 0;
             double at = 0.0;
+            std::chrono::steady_clock::time_point enqueued_at{};
             std::array<uint64_t, 4> seqs{};
             {
                 std::unique_lock<std::mutex> lk(box_mu_);
@@ -1259,17 +1347,19 @@ private:
                 smooth = box_smooth_;
                 index = box_index_;
                 at = box_time_;
+                enqueued_at = box_enqueued_at_;
                 seqs = box_seqs_;
                 box_pending_ = false;
             }
             size_t bpp = fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
-            encode_video(frame.data(), w, h, static_cast<ptrdiff_t>(w * bpp), fmt, smooth, index, at, seqs);
+            encode_video(frame.data(), w, h, static_cast<ptrdiff_t>(w * bpp), fmt, smooth, index, at, enqueued_at, seqs);
         }
     }
 
     void encode_video(const void *data, unsigned width, unsigned height,
                       ptrdiff_t pitch, enum retro_pixel_format pix_fmt, bool smooth, int64_t index,
-                      double at, const std::array<uint64_t, 4> &seqs) {
+                      double at, std::chrono::steady_clock::time_point enqueued_at,
+                      const std::array<uint64_t, 4> &seqs) {
         std::lock_guard<std::mutex> lk(video_mu_);
 
         AVPixelFormat src_fmt = AV_PIX_FMT_0RGB;
@@ -1284,6 +1374,11 @@ private:
         auto t0 = std::chrono::steady_clock::now();
         const double now_s = std::chrono::duration<double>(t0.time_since_epoch()).count();
         smooth_ = smooth;
+        is_2d_.store(!smooth);
+        const bool want_hevc = webrtc_.negotiated_hevc() && !hls_aac_enabled_.load();
+        if (vcodec_ctx_ && want_hevc != using_hevc_) {
+            close_video_encoder_locked();
+        }
         // a link too thin for the stream's height: a step down in height (a new
         // encoder, which starts on a keyframe), and back up when it recovers.
         // not while a spectator's HLS is cut (its segments are one size)
@@ -1309,13 +1404,14 @@ private:
                 }
             }
         }
-        if (!ensure_video_encoder_locked(width, height)) return;
+        if (!ensure_video_encoder_locked(width, height, src_fmt, want_hevc)) return;
         // half rate at the lowest step: every other frame, by the frame's own time
         if (quality_level_.load() >= 2 && last_pts_90k_ >= 0 &&
             static_cast<int64_t>(std::llround(at * 90000.0)) - last_pts_90k_ < 90000 / stream_fps_locked() - 750)
             return;
 
         if (av_frame_make_writable(yuv_frame_) < 0) return;
+        auto t_scale0 = std::chrono::steady_clock::now();
         if (enc_pix_fmt_ == src_fmt && static_cast<int>(width) == out_w_ && static_cast<int>(height) == out_h_ &&
             pitch > 0) {
             // already the encoder's size and layout (a GPU-scaled 3D frame into
@@ -1337,6 +1433,10 @@ private:
             int src_strides[4] = {static_cast<int>(pitch)};
             if (sws_scale(sws_ctx_, src_slices, src_strides, 0, static_cast<int>(height),
                           yuv_frame_->data, yuv_frame_->linesize) != out_h_) return;
+        }
+        {
+            double sms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_scale0).count();
+            scale_ms_.store(scale_ms_.load() * 0.95 + sms * 0.05);
         }
 
         // the frame's time is when it was emulated, on the media clock the
@@ -1403,9 +1503,13 @@ private:
                 key_gate_.on_key(now_s);
             }
             note_frame_size(vpkt_->size, (vpkt_->flags & AV_PKT_FLAG_KEY) != 0);
-            // Consumer 1: WebRTC RTP H.264 track (Annex-B start codes)
+            // Consumer 1: WebRTC RTP video track (Annex-B H.264 or H.265)
             webrtc_.send_h264(vpkt_->data, static_cast<size_t>(vpkt_->size),
-                              static_cast<uint32_t>(pts_90k));
+                              static_cast<uint32_t>(pts_90k), using_hevc_);
+            if (enqueued_at.time_since_epoch().count() > 0) {
+                double pms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - enqueued_at).count();
+                emu_to_send_ms_.store(emu_to_send_ms_.load() * 0.95 + pms * 0.05);
+            }
             // each slot's input this frame read, against the frame's timestamp:
             // only when it moved on, so ~a message per input change (and heartbeat)
             for (int i = 0; i < 4; ++i) {
@@ -1614,7 +1718,8 @@ public:
 
 private:
 #ifdef SOULSYNC_WITH_FFMPEG
-    bool ensure_video_encoder_locked(unsigned src_w, unsigned src_h) {
+    bool ensure_video_encoder_locked(unsigned src_w, unsigned src_h, AVPixelFormat src_fmt = AV_PIX_FMT_YUV420P,
+                                     bool want_hevc = false) {
         if (vcodec_ctx_) return true;
 
         if (smooth_) {
@@ -1625,42 +1730,51 @@ private:
             out_h_ = stream_height_locked() & ~1;
             out_w_ = static_cast<int>(std::lround(out_h_ * aspect)) & ~1;
         } else {
-            // Integer pixel-art upscale keeping aspect ratio, even dimensions for YUV420P.
-            int factor = std::max(1, stream_height_locked() / std::max(1, static_cast<int>(src_h)));
+            // Cap 2D integer pixel-art upscale at 3x (e.g. SNES 256x224 -> 768x672):
+            // 3x preserves crisp 4:2:0 chroma edges while encoding 2-4x fewer pixels;
+            // the client upscales cleanly to display resolution via image-rendering: pixelated.
+            int factor = std::clamp(stream_height_locked() / std::max(1, static_cast<int>(src_h)), 1, 3);
             out_w_ = (static_cast<int>(src_w) * factor) & ~1;
             out_h_ = (static_cast<int>(src_h) * factor) & ~1;
         }
         if (out_w_ < 64) out_w_ = 640;
         if (out_h_ < 64) out_h_ = 480;
+        stream_w_.store(out_w_);
+        stream_h_.store(out_h_);
 
-        // Probe hardware H.264 encoders first (NVIDIA, AMD, Intel), then
-        // libx264 software fallback (§6). One that won't open on this machine
-        // (no such GPU, an old driver) just falls through to the next.
-        //
-        // intra refresh where the encoder has it (NVENC, x264): a wave of intra
-        // blocks across each second in place of a whole IDR every 2 s, so no
-        // frame is many times the size of the rest. IDRs only when asked for
-        // (a receiver's PLI, a new viewer, a spectator's HLS segments). NVENC
-        // without it (an old GPU) is tried plainly before moving on. AMF and
-        // QSV have options for it too, but untested here: they keep the IDRs
+        // Probe hardware encoders first (HEVC when negotiated & offered, then
+        // H.264 NVENC -> VideoToolbox -> AMF -> QSV -> VAAPI -> libx264).
         struct Attempt {
             const char *name;
             bool intra_refresh;
+            bool hevc;
         };
-        const Attempt candidates[] = {
-            {"h264_nvenc", true},
-            {"h264_nvenc", false},
+        std::vector<Attempt> candidates;
+        if (want_hevc) {
+            candidates.push_back({"hevc_nvenc", true, true});
+            candidates.push_back({"hevc_nvenc", false, true});
 #ifdef __APPLE__
-            {"h264_videotoolbox", false},
+            candidates.push_back({"hevc_videotoolbox", false, true});
 #endif
-            {"h264_amf", false},
-            {"h264_qsv", false},
+            candidates.push_back({"hevc_amf", false, true});
+            candidates.push_back({"hevc_qsv", false, true});
 #ifdef __linux__
-            {"h264_vaapi", false},
+            candidates.push_back({"hevc_vaapi", false, true});
 #endif
-            {"libx264", true},
-            {"libx264", false},
-        };
+        }
+        candidates.push_back({"h264_nvenc", true, false});
+        candidates.push_back({"h264_nvenc", false, false});
+#ifdef __APPLE__
+        candidates.push_back({"h264_videotoolbox", false, false});
+#endif
+        candidates.push_back({"h264_amf", false, false});
+        candidates.push_back({"h264_qsv", false, false});
+#ifdef __linux__
+        candidates.push_back({"h264_vaapi", false, false});
+#endif
+        candidates.push_back({"libx264", true, false});
+        candidates.push_back({"libx264", false, false});
+
         const int fps = stream_fps_locked();
         const int kbps = applied_kbps_.load() > 0 ? applied_kbps_.load() : profile_.bitrate_kbps;
         for (const auto &attempt : candidates) {
@@ -1671,12 +1785,14 @@ private:
             if (!ctx) continue;
             ctx->width = out_w_;
             ctx->height = out_h_;
-            // NVENC takes a 3D frame as it comes off the GPU (BGR0) and makes
-            // the YUV itself, on the GPU; VAAPI and VideoToolbox take NV12;
-            // everything else gets YUV 4:2:0.
-            bool rgb_in = smooth_ && std::strcmp(name, "h264_nvenc") == 0;
-            bool is_vaapi = std::strcmp(name, "h264_vaapi") == 0;
-            bool is_vt = std::strcmp(name, "h264_videotoolbox") == 0;
+            // NVENC accepts BGR0 directly for BOTH 3D frames and 2D XRGB8888 frames,
+            // offloading RGB->YUV color conversion onto the GPU instead of CPU sws_scale.
+            bool is_nvenc = std::strcmp(name, "h264_nvenc") == 0 || std::strcmp(name, "hevc_nvenc") == 0;
+            bool rgb_in = is_nvenc && (smooth_ || src_fmt == AV_PIX_FMT_BGR0);
+            bool is_vaapi = std::strcmp(name, "h264_vaapi") == 0 || std::strcmp(name, "hevc_vaapi") == 0;
+            bool is_vt = std::strcmp(name, "h264_videotoolbox") == 0 || std::strcmp(name, "hevc_videotoolbox") == 0;
+            bool is_amf = std::strcmp(name, "h264_amf") == 0 || std::strcmp(name, "hevc_amf") == 0;
+            bool is_qsv = std::strcmp(name, "h264_qsv") == 0 || std::strcmp(name, "hevc_qsv") == 0;
             AVBufferRef *vaapi_dev = nullptr;
             AVBufferRef *vaapi_frames = nullptr;
             if (is_vaapi) {
@@ -1715,23 +1831,18 @@ private:
             ctx->time_base = AVRational{1, 90000};  // pts are the frame's own time
             ctx->framerate = AVRational{fps, 1};
             ctx->bit_rate = static_cast<int64_t>(kbps) * 1000LL;
-            // a one-frame buffer: no frame (a keyframe included) much past
-            // bitrate/fps. NVENC's default was 2 s of it: a keyframe 4x the
-            // others, queued on the wire ahead of the frames behind it
             ctx->rc_max_rate = ctx->bit_rate;
             ctx->rc_buffer_size = static_cast<int>(vbv_bits(kbps, fps));
-            // intra refresh: the wave's length (1 s); else the IDR interval
             ctx->gop_size = attempt.intra_refresh ? fps : std::max(1, fps * profile_.idr_interval_seconds);
             ctx->max_b_frames = 0;  // Zero B-frames (§6)
             ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
 
             AVDictionary *opts = nullptr;
-            if (std::strcmp(name, "h264_nvenc") == 0) {
+            if (is_nvenc) {
                 av_dict_set(&opts, "preset", profile_.high_quality ? "p3" : "p1", 0);
                 av_dict_set(&opts, "tune", "ull", 0);
                 av_dict_set(&opts, "zerolatency", "1", 0);
                 av_dict_set(&opts, "forced-idr", "1", 0);
-                // constant bitrate, no lookahead: a live stream's frames never wait
                 av_dict_set(&opts, "rc", "cbr", 0);
                 av_dict_set(&opts, "rc-lookahead", "0", 0);
                 av_dict_set(&opts, "delay", "0", 0);
@@ -1739,12 +1850,12 @@ private:
             } else if (is_vt) {
                 av_dict_set(&opts, "realtime", "1", 0);
                 av_dict_set(&opts, "allow_sw", "0", 0);
-            } else if (std::strcmp(name, "h264_amf") == 0) {
+            } else if (is_amf) {
                 av_dict_set(&opts, "usage", "ultralowlatency", 0);
                 av_dict_set(&opts, "quality", "speed", 0);
                 av_dict_set(&opts, "rc", "cbr", 0);
                 av_dict_set(&opts, "forced_idr", "1", 0);
-            } else if (std::strcmp(name, "h264_qsv") == 0) {
+            } else if (is_qsv) {
                 av_dict_set(&opts, "preset", "veryfast", 0);
                 av_dict_set(&opts, "look_ahead", "0", 0);
                 av_dict_set(&opts, "async_depth", "1", 0);
@@ -1767,20 +1878,17 @@ private:
                 hw_device_ctx_ = vaapi_dev;
                 vcodec_ctx_ = ctx;
                 enc_pix_fmt_ = is_vaapi ? AV_PIX_FMT_NV12 : ctx->pix_fmt;
+                using_hevc_ = attempt.hevc;
+                profile_.video_codec = attempt.hevc ? "hevc" : "h264";
                 profile_.encoder_name = name;
                 intra_refresh_ = attempt.intra_refresh;
                 applied_kbps_.store(kbps);
-                // NVENC and x264 update bitrate in-place; AMF, QSV, VAAPI, and
-                // VideoToolbox require a close+reopen (causing an IDR hitch),
-                // so keep them fixed by default unless explicitly opted in via
-                // SOULSYNC_EMU_DYNAMIC_HW_REOPEN=1.
-                bool nvenc = std::strcmp(name, "h264_nvenc") == 0;
                 bool x264 = std::strcmp(name, "libx264") == 0;
                 const char *reopen_env = std::getenv("SOULSYNC_EMU_DYNAMIC_HW_REOPEN");
                 bool allow_reopen = reopen_env && std::strcmp(reopen_env, "1") == 0;
-                bitrate_in_place_ = (nvenc || x264);
+                bitrate_in_place_ = (is_nvenc || x264);
                 bitrate_dynamic_.store(bitrate_in_place_ || allow_reopen);
-                double step_interval = x264 ? 0.0 : (nvenc ? 2.0 : 4.0);
+                double step_interval = x264 ? 0.0 : (is_nvenc ? 2.0 : 4.0);
                 if (!plan_) plan_.emplace(profile_.bitrate_kbps, RateController::kFloorKbps, step_interval);
                 break;
             }
@@ -2122,6 +2230,8 @@ private:
     std::thread encoder_thread_;
     int64_t last_pts_90k_ = -1;
     double box_time_ = 0.0;
+    std::chrono::steady_clock::time_point box_enqueued_at_{};
+    bool using_hevc_ = false;
     std::array<uint64_t, 4> box_seqs_{};
     std::array<uint64_t, 4> acked_seq_{};
     int64_t audio_next_pos_ = 0;
@@ -2139,6 +2249,11 @@ private:
     mutable std::mutex video_mu_;
     double display_aspect_ = 0.0;
     std::atomic<double> encode_ms_{0.0};
+    std::atomic<double> scale_ms_{0.0};
+    std::atomic<double> emu_to_send_ms_{0.0};
+    std::atomic<int> stream_w_{0};
+    std::atomic<int> stream_h_{0};
+    std::atomic<bool> is_2d_{false};
     std::atomic<uint64_t> box_dropped_{0};
     uint64_t hls_silence_samples_ = 0;
     uint64_t hls_restarts_ = 0;
@@ -2195,8 +2310,8 @@ public:
                     const std::array<int16_t, 4> &axes, uint64_t seq, uint64_t epoch) {
                 if (slot == seat) apply_input(slot, buttons, axes, seq, epoch, seat);
             });
-            webrtc_.set_player_net_handler(seat, [this, seat](double loss_pct, double rtt_ms, double recv_kbps) {
-                on_net_report(loss_pct, rtt_ms, recv_kbps, static_cast<size_t>(seat));
+            webrtc_.set_player_net_handler(seat, [this, seat](double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms) {
+                on_net_report(loss_pct, rtt_ms, recv_kbps, static_cast<size_t>(seat), jitter_ms);
             });
             webrtc_.set_player_open_handler(seat, [this, seat]() {
                 std::lock_guard<std::mutex> lk(rate_mu_);
@@ -2204,23 +2319,29 @@ public:
             });
         }
         webrtc_.set_keyframe_handler([this]() { media_.request_keyframe(); });
-        webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps) {
-            on_net_report(loss_pct, rtt_ms, recv_kbps, 0);
+        webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms) {
+            on_net_report(loss_pct, rtt_ms, recv_kbps, 0, jitter_ms);
         });
         webrtc_.set_open_handler([this]() {
             std::lock_guard<std::mutex> lk(rate_mu_);
             rate_.reset_peer(0);
         });
+        const char *hevc_env = std::getenv("SOULSYNC_EMU_PREFER_HEVC");
+        if (hevc_env && std::strcmp(hevc_env, "1") == 0 && MediaPipeline::has_hevc_hw_encoder()) {
+            webrtc_.set_allow_hevc(true);
+        }
     }
 
     // the client's once-a-second report: the bitrate follows the conservative
     // minimum across active peers (host + remote drivers/co-op), under ceiling
-    void on_net_report(double loss_pct, double rtt_ms, double recv_kbps = 0.0, size_t peer_idx = 0) {
+    void on_net_report(double loss_pct, double rtt_ms, double recv_kbps = 0.0, size_t peer_idx = 0,
+                       double jitter_ms = 0.0) {
         // a client's numbers: anything not a finite number is unknown (0)
         auto finite_or_0 = [](double v) { return std::isfinite(v) ? v : 0.0; };
         loss_pct = std::clamp(finite_or_0(loss_pct), 0.0, 100.0);
         rtt_ms = std::clamp(finite_or_0(rtt_ms), 0.0, 60000.0);
         recv_kbps = std::clamp(finite_or_0(recv_kbps), 0.0, 100000.0);
+        jitter_ms = std::clamp(finite_or_0(jitter_ms), 0.0, 60000.0);
         std::lock_guard<std::mutex> lk(rate_mu_);
         double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (WebRtcBridge::test_hooks()) {
@@ -2232,7 +2353,7 @@ public:
         }
         net_loss_pct_ = loss_pct;
         net_rtt_ms_ = rtt_ms;
-        int next = rate_.on_report(peer_idx, loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps());
+        int next = rate_.on_report(peer_idx, loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps(), jitter_ms);
         if (next > 0) media_.set_target_bitrate(next);
         media_.set_audio_loss_pct(rate_.opus_fec_loss_pct(now));
     }
@@ -2589,7 +2710,7 @@ public:
             {"ok", true},
             {"native", true},
             {"core_loaded", game_loaded_.load()},
-            {"video_codec", encode_.video_codec},
+            {"video_codec", encode_.video_codec.load()},
             {"encoder", encode_.encoder_name.load()},
             {"renderer", hw_active_ ? renderer_name_ : std::string("software")},
             {"idr_interval_s", encode_.idr_interval_seconds},
@@ -2625,7 +2746,12 @@ public:
             // and can overlap the next frame.
             {"frame_ms", std::round(frame_ms_.load() * 100) / 100},
             {"readback_ms", std::round(readback_ms_.load() * 100) / 100},
+            {"scale_ms", std::round(media_.scale_ms() * 100) / 100},
             {"encode_ms", std::round(media_.encode_ms() * 100) / 100},
+            {"emu_to_send_ms", std::round(media_.emu_to_send_ms() * 100) / 100},
+            {"stream_width", media_.stream_width()},
+            {"stream_height", media_.stream_height_out()},
+            {"is_2d", media_.is_2d()},
             {"frame_budget_ms", std::round(frame_period_us_.load() / 10.0) / 100},
         };
     }

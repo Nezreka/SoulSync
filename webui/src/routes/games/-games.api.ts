@@ -1193,11 +1193,17 @@ export interface GameHostStats {
   target_fps: number | null;
   frame_ms: number | null;
   readback_ms: number | null;
+  scale_ms?: number | null;
   encode_ms: number | null;
+  emu_to_send_ms?: number | null;
   frame_budget_ms: number | null;
   frames_skipped: number | null;
+  video_codec?: string | null;
   encoder: string | null;
   renderer: string | null;
+  stream_width?: number | null;
+  stream_height?: number | null;
+  is_2d?: boolean | null;
   paused?: boolean;
   waiting_for_viewer?: boolean;
   webrtc_connected?: boolean;
@@ -1212,6 +1218,31 @@ export interface GameHostStats {
   intra_refresh?: boolean | null;
   /** gaps the host left in the sound so it never fell behind the picture */
   audio_gaps?: number | null;
+}
+
+export interface ControllerProfile {
+  id?: number;
+  profile_id?: number;
+  name: string;
+  system_code: string;
+  mapping: {
+    keys?: Record<string, number>;
+    gamepad?: Record<string, number>;
+  };
+  rumble_enabled: boolean;
+}
+
+export function fetchControllerProfiles(): Promise<{ profiles: ControllerProfile[] }> {
+  return readJson(apiClient.get('games/controllers'));
+}
+
+export function saveControllerProfile(body: {
+  name: string;
+  system_code?: string;
+  mapping: { keys?: Record<string, number>; gamepad?: Record<string, number> };
+  rumble_enabled?: boolean;
+}): Promise<{ profile: ControllerProfile }> {
+  return readJson(apiClient.post('games/controllers', { json: body }));
 }
 
 export async function postGameTelemetry(

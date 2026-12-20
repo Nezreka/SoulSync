@@ -31,14 +31,21 @@ export function GameHudLines({
           </span>
           <span data-hud="frame">
             Frame {ms(host.frame_ms)} of {ms(host.frame_budget_ms)} · readback{' '}
-            {ms(host.readback_ms)} · encode {ms(host.encode_ms)}
+            {ms(host.readback_ms)}
+            {host.scale_ms != null ? ` · scale ${ms(host.scale_ms)}` : ''} · encode{' '}
+            {ms(host.encode_ms)}
+            {host.emu_to_send_ms != null ? ` · pipeline ${ms(host.emu_to_send_ms)}` : ''}
           </span>
           <span data-hud="sent">
             Sent {fps(host.sent_fps)} fps
+            {host.stream_width && host.stream_height
+              ? ` · ${host.stream_width}×${host.stream_height}`
+              : ''}
             {host.frames_skipped ? ` · ${host.frames_skipped} skipped` : ''}
           </span>
           <span data-hud="gpu">
-            {(host.encoder || '–').replace('h264_', '').toUpperCase()} ·{' '}
+            {(host.video_codec || 'h264').toUpperCase()} ·{' '}
+            {(host.encoder || '–').replace(/^(?:h264|hevc)_/, '').toUpperCase()} ·{' '}
             {(host.renderer || '–').split(' / ')[0].replace('/PCIe/SSE2', '')}
           </span>
           {host.bitrate_kbps != null ? (
