@@ -191,17 +191,36 @@ _TOUCH_FLUSH_SECONDS = 15.0
 # delete held it for 15s+ while every enrichment worker queued (Nov 1 2026).
 _MAINTENANCE_CHUNK = 500
 
+# a commit alone lets nobody in: a writer that waits for the lock sleeps up to
+# 100 ms between tries, and the next chunk had it again by then. on a slow disk
+# (14 indexes per row) the chunks held it for minutes and other writers ran out
+# of their 30 s. so a rest follows each chunk, as long as the chunk took, and a
+# slow chunk makes the next ones smaller.
+_CHUNK_TARGET_SECONDS = 0.5
+_CHUNK_MIN_ROWS = 25
+_REST_MIN_SECONDS = 0.15
+_REST_MAX_SECONDS = 5.0
 
-def _delete_ids_in_chunks(conn, table: str, ids) -> int:
+
+def _delete_ids_in_chunks(conn, table: str, ids, *, clock=time.monotonic, sleep=time.sleep) -> int:
     cursor = conn.cursor()
-    removed = 0
-    for i in range(0, len(ids), _MAINTENANCE_CHUNK):
-        chunk = list(ids[i:i + _MAINTENANCE_CHUNK])
+    removed = start = 0
+    size = _MAINTENANCE_CHUNK
+    while start < len(ids):
+        chunk = list(ids[start:start + size])
+        began = clock()
         cursor.execute(f"DELETE FROM {table} WHERE id IN ({','.join('?' * len(chunk))})", chunk)
         removed += max(cursor.rowcount, 0)
         conn.commit()
+        took = clock() - began
+        start += len(chunk)
+        if took > _CHUNK_TARGET_SECONDS:
+            size = max(_CHUNK_MIN_ROWS, size // 2)
+        elif took < _CHUNK_TARGET_SECONDS / 4:
+            size = min(_MAINTENANCE_CHUNK, size * 2)
+        if start < len(ids):
+            sleep(min(_REST_MAX_SECONDS, max(_REST_MIN_SECONDS, took)))
     return removed
-
 
 
 # rows written per transaction by store_entities_bulk

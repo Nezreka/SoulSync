@@ -146,6 +146,42 @@ def wishlist_rows(conn, track_ids, *, key=None):
             WHERE {named} IN ({",".join("?" for _ in ids)}) OR spotify_track_id=? ORDER BY id""", (*ids, key))]
 
 
+def _flat_sources(entry):
+    """one recorded source and every one nested in it, oldest first, each
+    without the copies it carried of the others"""
+    if not isinstance(entry, dict):
+        return []
+    info = entry.get("source_info")
+    info = dict(info) if isinstance(info, dict) else {}
+    nested = info.pop("merged_wishlist_sources", None)
+    out = []
+    for older in nested if isinstance(nested, list) else []:
+        out.extend(_flat_sources(older))
+    state = entry.get("queue_state")
+    state = {k: v for k, v in state.items() if k not in ("source_info", "spotify_data")} \
+        if isinstance(state, dict) else {}
+    return [*out, {**entry, "source_info": info, "queue_state": state}]
+
+
+def _merged_sources(originals):
+    """the requests behind one row, each once, as they first came in.
+
+    a row used to keep its whole former self, former selves included, twice
+    (parsed, and as escaped text in ``queue_state``): it grew 2.5 times a
+    merge. a compilation filed under dozens of artists and folded into one
+    album took 12 merges to turn a 3 KB row into 38 MB, each merge three
+    times slower than the last, in one write transaction."""
+    out, seen = [], set()
+    for entry in originals:
+        for source in _flat_sources(entry):
+            key = source.get("wishlist_id")
+            if key is not None and key in seen:
+                continue
+            seen.add(key)
+            out.append(source)
+    return out
+
+
 def consolidate_merged_wishlist(conn, track_pairs, old_album_id, new_album_id):
     """Collapse confirmed equivalents per profile and retain original contexts."""
     from core.wishlist.identity import wishlist_row_key
@@ -185,7 +221,7 @@ def consolidate_merged_wishlist(conn, track_pairs, old_album_id, new_album_id):
         entries.sort(key=lambda e: (e[0].get("request_status") != "approved",
                                    e[0].get("source_type") != "manual", e[0]["id"]))
         row, data, info, _, key = entries[0]
-        info["merged_wishlist_sources"] = [e[3] for e in entries]
+        info["merged_wishlist_sources"] = _merged_sources(e[3] for e in entries)
         for duplicate, *_ in entries[1:]:
             conn.execute("DELETE FROM wishlist_tracks WHERE id=?", (duplicate["id"],))
         conn.execute("UPDATE wishlist_tracks SET spotify_track_id=?,spotify_data=?,source_info=? WHERE id=?",
