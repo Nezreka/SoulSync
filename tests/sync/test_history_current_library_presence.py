@@ -82,6 +82,48 @@ def test_history_endpoint_refreshes_one_species_without_persisting_history(tmp_p
     assert historic['tracks_found'] == 0
 
 
+def test_cyrillic_title_is_present_only_for_its_artist(tmp_path):
+    """Python lower is not SQLite LOWER() for Сибирь, so the title index missed it."""
+    from core.sync.library_presence import refresh_history_library_presence
+
+    db = MusicDatabase(str(tmp_path / 'cyrillic.db'))
+    with db._get_connection() as conn:
+        owned = seed_library_track(
+            conn, artist='ПилОт', album='Синглы', title='Сибирь',
+            server_source='plex', file_path='/music/sibir.flac')
+        other = seed_library_track(
+            conn, artist='Земфира', album='Синглы', title='Сибирь',
+            artist_server_id='ar2', album_server_id='al2', track_server_id='tr2',
+            server_source='plex', file_path='/music/other.flac')
+    entry = {'profile_id': 1, 'track_results': [
+        {'name': 'сибирь', 'artist': 'пилот', 'status': 'not_found'},
+        {'name': 'СИБИРЬ', 'artist': 'Земфира', 'status': 'not_found'},
+        {'name': 'Сибирь', 'status': 'not_found'},
+    ]}
+    refresh_history_library_presence(db, entry, 'plex')
+    assert entry['track_results'][0]['current_library_match']['catalogue_id'] == owned
+    assert entry['track_results'][1]['current_library_match']['catalogue_id'] == other
+    assert entry['track_results'][2]['current_library_match'] is None
+    assert entry['current_tracks_in_library'] == 2
+
+
+
+def test_cyrillic_title_on_a_compilation_is_present(tmp_path):
+    """the title index finds a stored Сибирь on a Various Artists album,
+    which the album artist's name_key never reaches."""
+    from core.sync.library_presence import refresh_history_library_presence
+
+    db = MusicDatabase(str(tmp_path / 'cyrillic_va.db'))
+    with db._get_connection() as conn:
+        owned = seed_library_track(
+            conn, artist='Various Artists', album='Сборник', title='Сибирь',
+            track_artist='ПилОт', server_source='plex', file_path='/music/va.flac')
+    entry = {'profile_id': 1, 'track_results': [
+        {'name': 'Сибирь', 'artist': 'ПилОт', 'status': 'not_found'},
+    ]}
+    refresh_history_library_presence(db, entry, 'plex')
+    assert entry['track_results'][0]['current_library_match']['catalogue_id'] == owned
+
 def test_provider_ids_do_not_collide_between_services(tmp_path):
     from core.sync.library_presence import refresh_history_library_presence
     db = MusicDatabase(str(tmp_path / 'providers.db'))
