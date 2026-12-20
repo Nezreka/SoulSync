@@ -71,3 +71,12 @@ def test_the_monitor_parses_a_sidecar_again_only_when_it_changes(tmp_path, monke
 
 def test_a_missing_folder_has_no_reduced_contexts(tmp_path):
     assert quarantine.list_reduced_contexts(str(tmp_path / "nowhere"), dict) == []
+
+
+def test_an_id_with_a_path_in_it_reads_nothing(tmp_path):
+    """the id comes from a url: it names a file in the folder, never a path"""
+    folder = tmp_path / "quarantine"
+    folder.mkdir()
+    (tmp_path / "secret.json").write_text(json.dumps({"context": {"token": "x"}}))
+    for entry in ("../secret", "..", ".", str(tmp_path / "secret")):
+        assert quarantine.get_quarantine_entry_context(str(folder), entry) == {}

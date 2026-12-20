@@ -437,7 +437,8 @@ def list_quarantine_entries(
 def get_quarantine_entry_context(quarantine_dir: str, entry_id: str) -> Dict[str, Any]:
     """The sidecar's embedded pipeline ``context`` dict for one entry.
     Returns {} for thin/legacy sidecars, missing entries or read errors."""
-    if not entry_id:
+    # an id is a file name in the folder, never a path (it comes from a url)
+    if not entry_id or os.path.basename(entry_id) != entry_id or entry_id in ('.', '..'):
         return {}
     # the sidecar's name is the id. looking the audio file up as well lists
     # the whole folder, and the usenet monitor asks for every entry in it:
