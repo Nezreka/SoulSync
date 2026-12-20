@@ -26,6 +26,18 @@ def _name_key(name) -> str:
     return normalize_name(str(name or ''))
 
 
+def _fold(text) -> str:
+    """Python casefold. SQLite LOWER() folds A-Z only, so it is not a key."""
+    return str(text or '').casefold()
+
+
+def _sqlite_fold(text) -> str:
+    """What SQLite LOWER() returns, so the LOWER() index can still be used."""
+    from core.library2.title_match import sqlite_lower
+
+    return sqlite_lower(text)
+
+
 def enrich_stats_items(db, cache):
     """Add image URLs, IDs, and Last.fm data to cached stats items.
 
@@ -93,10 +105,15 @@ def enrich_stats_items(db, cache):
                     artist['global_playcount'] = r[4]
                     artist['soul_id'] = r[5]
 
-        # ---- top_albums: match by LOWER(title) ----
+        # ---- top_albums: indexed LOWER() probe, then casefold ----
+        # SQLite LOWER() folds A-Z only. The probe uses that fold so the
+        # index still answers an ASCII title and a Cyrillic title whose case
+        # already matches the row. The result is keyed by Python casefold,
+        # and a Cyrillic title the probe missed is read back through the
+        # artist's name_key.
         if top_albums:
             titles = [a.get('name') or '' for a in top_albums]
-            unique_titles = {t.lower() for t in titles if t}
+            unique_titles = {_sqlite_fold(t) for t in titles if t}
             album_rows = {}
             if unique_titles:
                 title_list = list(unique_titles)
@@ -106,7 +123,7 @@ def enrich_stats_items(db, cache):
                     placeholders = ','.join(['?'] * len(sub))
                     cursor.execute(
                         f"""
-                        SELECT LOWER(al.title), al.image_url, al.id,
+                        SELECT al.title, al.image_url, al.id,
                                COALESCE(ar.canonical_artist_id, ar.id)
                         FROM lib2_albums al
                         JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -115,21 +132,41 @@ def enrich_stats_items(db, cache):
                         sub,
                     )
                     for row in cursor.fetchall():
-                        album_rows.setdefault(row[0], row)
+                        album_rows.setdefault(_fold(row[0]), row)
+            missing_album_artists = sorted({
+                _name_key(a.get('artist') or a.get('artist_name'))
+                for a in top_albums
+                if a.get('name') and not str(a.get('name')).isascii()
+                and _fold(a.get('name')) not in album_rows
+                and (a.get('artist') or a.get('artist_name'))
+            })
+            if missing_album_artists:
+                placeholders = ','.join(['?'] * len(missing_album_artists))
+                cursor.execute(
+                    f"""
+                    SELECT al.title, al.image_url, al.id,
+                           COALESCE(ar.canonical_artist_id, ar.id)
+                    FROM lib2_albums al
+                    JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+                    WHERE ar.name_key IN ({placeholders})
+                    """,
+                    missing_album_artists,
+                )
+                for row in cursor.fetchall():
+                    album_rows.setdefault(_fold(row[0]), row)
 
             for album in top_albums:
-                key = (album.get('name') or '').lower()
-                r = album_rows.get(key)
+                r = album_rows.get(_fold(album.get('name')))
                 if r:
                     album['image_url'] = _fix_image(r[1]) or None
                     album['id'] = r[2]
                     album['artist_id'] = r[3]
 
-        # ---- top_tracks: match by (LOWER(title), LOWER(artist name)) ----
+        # ---- top_tracks: (sqlite title fold, artist name_key) ----
         if top_tracks:
             pairs = set()
             for t in top_tracks:
-                name = (t.get('name') or '').lower()
+                name = _sqlite_fold(t.get('name') or '')
                 artist = _name_key(t.get('artist'))
                 if name:
                     pairs.add((name, artist))
@@ -143,7 +180,7 @@ def enrich_stats_items(db, cache):
                     flat = [v for pair in sub for v in pair]
                     cursor.execute(
                         f"""
-                        SELECT LOWER(t.title), ar.name_key,
+                        SELECT t.title, ar.name_key,
                                al.image_url, t.id,
                                COALESCE(ar.canonical_artist_id, ar.id)
                         FROM lib2_tracks t
@@ -154,11 +191,33 @@ def enrich_stats_items(db, cache):
                         flat,
                     )
                     for row in cursor.fetchall():
-                        track_rows.setdefault((row[0], row[1]), row)
+                        track_rows.setdefault((_fold(row[0]), row[1]), row)
+            missing_track_artists = sorted({
+                _name_key(t.get('artist'))
+                for t in top_tracks
+                if t.get('name') and not str(t.get('name')).isascii()
+                and (_fold(t.get('name')), _name_key(t.get('artist'))) not in track_rows
+                and t.get('artist')
+            })
+            if missing_track_artists:
+                placeholders = ','.join(['?'] * len(missing_track_artists))
+                cursor.execute(
+                    f"""
+                    SELECT t.title, ar.name_key,
+                           al.image_url, t.id,
+                           COALESCE(ar.canonical_artist_id, ar.id)
+                    FROM lib2_tracks t
+                    JOIN lib2_albums al ON al.id = t.album_id
+                    JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+                    WHERE ar.name_key IN ({placeholders})
+                    """,
+                    missing_track_artists,
+                )
+                for row in cursor.fetchall():
+                    track_rows.setdefault((_fold(row[0]), row[1]), row)
 
             for track in top_tracks:
-                key = ((track.get('name') or '').lower(),
-                       _name_key(track.get('artist')))
+                key = (_fold(track.get('name')), _name_key(track.get('artist')))
                 r = track_rows.get(key)
                 if r:
                     track['image_url'] = _fix_image(r[2]) or None
