@@ -209,29 +209,51 @@ export function computeDualSenseBtCrc32(reportId: number, bodyBeforeCrc: Uint8Ar
 
 /**
  * Build a DualSense HID output report payload (excluding leading reportId, as
- * required by `HIDDevice.sendReport(reportId, data)`) applying adaptive trigger
- * effects from `CHIAKI_EVENT_TRIGGER_EFFECTS`.
+ * required by `HIDDevice.sendReport(reportId, data)`) combining adaptive trigger
+ * effects (`CHIAKI_EVENT_TRIGGER_EFFECTS`) and/or voice-coil rumble emulation
+ * (matching chiaki-ng's `DS5EffectsState_t` layout and modern firmware >= 0x0224).
  */
-export function buildDualSenseTriggerReport(
-  effect: DualSenseTriggerEffects,
+export function buildDualSenseOutputReport(
+  opts: {
+    triggers?: DualSenseTriggerEffects | null;
+    rumble?: { left: number; right: number } | null;
+  },
   isBluetooth: boolean,
 ): { reportId: number; data: Uint8Array<ArrayBuffer> } {
-  // Common 47-byte USB payload (offsets match hid-playstation.c dualsense_output_report_common):
-  //   byte 0: valid_flag0 (0x04 = right trigger, 0x08 = left trigger)
-  //   byte 1: valid_flag1
+  // Common 47-byte USB payload (offsets match chiaki-ng DS5EffectsState_t / hid-playstation.c):
+  //   byte 0: ucEnableBits1 (0x02 = haptics/rumble select, 0x04 = right trigger, 0x08 = left trigger)
+  //   byte 1: ucEnableBits2 (0x40 = apply trigger/rumble intensity at byte 36)
+  //   byte 2: ucRumbleRight (high-freq / weak, 0..255)
+  //   byte 3: ucRumbleLeft  (low-freq / strong, 0..255)
   //   bytes 10..20: right trigger effect (mode + 10 params)
   //   bytes 21..31: left trigger effect (mode + 10 params)
+  //   byte 36: DualSense effect intensity (0x00 = Strong / 100%)
+  //   byte 38: ucEnableBits3 (0x04 = improved rumble emulation on firmware >= 0x0224)
   const common = new Uint8Array(47);
-  common[0] = 0x04 | 0x08;
-  common[1] = 0x00;
 
-  common[10] = effect.type_right & 0xff;
-  for (let i = 0; i < 10; i++) {
-    common[11 + i] = (effect.right[i] ?? 0) & 0xff;
+  if (opts.rumble) {
+    const left = Math.max(0, Math.min(255, Math.round(opts.rumble.left)));
+    const right = Math.max(0, Math.min(255, Math.round(opts.rumble.right)));
+    common[0] |= 0x02;
+    common[1] |= 0x40;
+    common[2] = right;
+    common[3] = left;
+    common[36] = 0x00;
+    common[38] |= 0x04;
   }
-  common[21] = effect.type_left & 0xff;
-  for (let i = 0; i < 10; i++) {
-    common[22 + i] = (effect.left[i] ?? 0) & 0xff;
+
+  if (opts.triggers) {
+    common[0] |= 0x04 | 0x08;
+    common[1] |= 0x40;
+    common[10] = opts.triggers.type_right & 0xff;
+    for (let i = 0; i < 10; i++) {
+      common[11 + i] = (opts.triggers.right[i] ?? 0) & 0xff;
+    }
+    common[21] = opts.triggers.type_left & 0xff;
+    for (let i = 0; i < 10; i++) {
+      common[22 + i] = (opts.triggers.left[i] ?? 0) & 0xff;
+    }
+    common[36] = 0x00;
   }
 
   if (!isBluetooth) {
@@ -253,6 +275,16 @@ export function buildDualSenseTriggerReport(
   return { reportId: DUALSENSE_BT_OUTPUT_REPORT_ID, data: bt };
 }
 
+/**
+ * Convenience wrapper building a DualSense HID output report for adaptive triggers.
+ */
+export function buildDualSenseTriggerReport(
+  effect: DualSenseTriggerEffects,
+  isBluetooth: boolean,
+): { reportId: number; data: Uint8Array<ArrayBuffer> } {
+  return buildDualSenseOutputReport({ triggers: effect }, isBluetooth);
+}
+
 export function detectDualSenseBluetooth(device: HidDeviceLike): boolean {
   const cols = device.collections ?? [];
   for (const col of cols) {
@@ -268,6 +300,8 @@ export class DualSenseHidSession {
   private isBluetooth = false;
   private readonly orient = new DualSenseOrientationFilter();
   private lastMotionSentMs = 0;
+  private lastTriggers: DualSenseTriggerEffects | null = null;
+  private lastRumble: { left: number; right: number } = { left: 0, right: 0 };
   private onMotion: (payload: {
     type: 'motion';
     gyro: [number, number, number];
@@ -331,6 +365,8 @@ export class DualSenseHidSession {
     this.isBluetooth = detectDualSenseBluetooth(picked);
     this.orient.reset();
     this.lastMotionSentMs = 0;
+    this.lastTriggers = null;
+    this.lastRumble = { left: 0, right: 0 };
     picked.addEventListener('inputreport', this.inputHandler);
     return true;
   }
@@ -340,8 +376,35 @@ export class DualSenseHidSession {
   }
 
   async applyTriggerEffects(effect: DualSenseTriggerEffects): Promise<void> {
+    this.lastTriggers = effect;
     if (!this.device?.opened) return;
-    const { reportId, data } = buildDualSenseTriggerReport(effect, this.isBluetooth);
+    const { reportId, data } = buildDualSenseOutputReport(
+      { triggers: this.lastTriggers, rumble: this.lastRumble },
+      this.isBluetooth,
+    );
+    try {
+      await this.device.sendReport(reportId, data);
+    } catch {
+      // Ignore transient USB/BT HID write errors.
+    }
+  }
+
+  async setRumble(strong01: number, weak01: number): Promise<void> {
+    const left = Math.max(
+      0,
+      Math.min(255, Math.round((Number.isFinite(strong01) ? strong01 : 0) * 255)),
+    );
+    const right = Math.max(
+      0,
+      Math.min(255, Math.round((Number.isFinite(weak01) ? weak01 : 0) * 255)),
+    );
+    if (left === this.lastRumble.left && right === this.lastRumble.right) return;
+    this.lastRumble = { left, right };
+    if (!this.device?.opened) return;
+    const { reportId, data } = buildDualSenseOutputReport(
+      { triggers: this.lastTriggers, rumble: this.lastRumble },
+      this.isBluetooth,
+    );
     try {
       await this.device.sendReport(reportId, data);
     } catch {
@@ -352,9 +415,11 @@ export class DualSenseHidSession {
   async disconnect(): Promise<void> {
     const dev = this.device;
     this.device = null;
+    this.lastTriggers = null;
+    this.lastRumble = { left: 0, right: 0 };
     if (!dev) return;
     dev.removeEventListener('inputreport', this.inputHandler);
-    // Reset adaptive triggers back to off (mode 0x05 = Off) before closing.
+    // Reset both rumble motors and adaptive triggers back to off (mode 0x05) before closing.
     if (dev.opened) {
       const off: DualSenseTriggerEffects = {
         type_left: 0x05,
@@ -362,7 +427,10 @@ export class DualSenseHidSession {
         left: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         right: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       };
-      const { reportId, data } = buildDualSenseTriggerReport(off, this.isBluetooth);
+      const { reportId, data } = buildDualSenseOutputReport(
+        { triggers: off, rumble: { left: 0, right: 0 } },
+        this.isBluetooth,
+      );
       try {
         await dev.sendReport(reportId, data);
       } catch {

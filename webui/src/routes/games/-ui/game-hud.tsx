@@ -101,6 +101,7 @@ export function GameHudLines({
         <button
           type="button"
           data-hud="latency-test-toggle"
+          title="Show a corner marker that flashes white on button press so you can film at 240 fps to measure true input-to-screen latency"
           onClick={onToggleLatencyTest}
           style={{
             pointerEvents: 'auto',

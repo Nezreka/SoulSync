@@ -18,6 +18,8 @@ import {
   DUALSENSE_USB_OUTPUT_REPORT_ID,
   DualSenseHidSession,
   DualSenseOrientationFilter,
+  type HidDeviceLike,
+  buildDualSenseOutputReport,
   buildDualSenseTriggerReport,
   computeDualSenseBtCrc32,
   isWebHidSupported,
@@ -33,6 +35,7 @@ import {
   mapPointerToTouchpad,
 } from './ps5-touchpad';
 import { RumbleController } from './rumble-controller';
+import { encodeBinaryInputPacket, encodeBinaryInputPacketV2 } from './use-games-webrtc';
 import { useStagePs5Tools } from './use-stage-ps5-tools';
 
 afterEach(() => {
@@ -240,16 +243,19 @@ describe('3. DualSense WebHID (gyro/accel/orient + USB/BT adaptive triggers)', (
     expect(usb.reportId).toBe(DUALSENSE_USB_OUTPUT_REPORT_ID);
     expect(usb.data.length).toBe(47);
     expect(usb.data[0]).toBe(0x0c); // right (0x04) | left (0x08)
+    expect(usb.data[1]).toBe(0x40); // apply intensity at byte 36 (0x00 = Strong/100%)
     expect(usb.data[10]).toBe(0x06);
     expect(Array.from(usb.data.slice(11, 21))).toEqual(eff.right);
     expect(usb.data[21]).toBe(0x02);
     expect(Array.from(usb.data.slice(22, 32))).toEqual(eff.left);
+    expect(usb.data[36]).toBe(0x00);
 
     const bt = buildDualSenseTriggerReport(eff, true);
     expect(bt.reportId).toBe(DUALSENSE_BT_OUTPUT_REPORT_ID);
     expect(bt.data.length).toBe(77);
     expect(bt.data[0]).toBe(0x02);
     expect(bt.data[1]).toBe(0x0c);
+    expect(bt.data[2]).toBe(0x40);
     expect(bt.data[11]).toBe(0x06);
     expect(bt.data[22]).toBe(0x02);
     const expectedCrc = computeDualSenseBtCrc32(
@@ -259,8 +265,103 @@ describe('3. DualSense WebHID (gyro/accel/orient + USB/BT adaptive triggers)', (
     const gotCrc =
       (bt.data[73] | (bt.data[74] << 8) | (bt.data[75] << 16) | (bt.data[76] << 24)) >>> 0;
     // Independent golden vector verified via Python zlib.crc32([0xA2, 0x31, ...body])
-    expect(expectedCrc).toBe(0xf6163294);
-    expect(gotCrc).toBe(0xf6163294);
+    expect(expectedCrc).toBe(0x7b2b7e3e);
+    expect(gotCrc).toBe(0x7b2b7e3e);
+  });
+
+  it('combines DualSense voice-coil rumble and adaptive triggers without clobbering either', async () => {
+    const eff = {
+      type_left: 0x02,
+      type_right: 0x06,
+      left: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      right: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+    };
+
+    const combined = buildDualSenseOutputReport(
+      { triggers: eff, rumble: { left: 200, right: 90 } },
+      false,
+    );
+    expect(combined.reportId).toBe(DUALSENSE_USB_OUTPUT_REPORT_ID);
+    expect(combined.data[0]).toBe(0x02 | 0x04 | 0x08);
+    expect(combined.data[1]).toBe(0x40);
+    expect(combined.data[2]).toBe(90); // weak/right motor
+    expect(combined.data[3]).toBe(200); // strong/left motor
+    expect(combined.data[10]).toBe(0x06);
+    expect(combined.data[21]).toBe(0x02);
+    expect(combined.data[36]).toBe(0x00); // Strong/100% intensity
+    expect(combined.data[38]).toBe(0x04); // firmware >= 0x0224 voice-coil rumble
+
+    const sent: Array<{ reportId: number; data: Uint8Array }> = [];
+    const fakeDev: HidDeviceLike = {
+      opened: false,
+      productName: 'DualSense Wireless Controller',
+      vendorId: 0x054c,
+      productId: 0x0ce6,
+      collections: [],
+      open: vi.fn(async () => {
+        fakeDev.opened = true;
+      }),
+      close: vi.fn(async () => {
+        fakeDev.opened = false;
+      }),
+      sendReport: vi.fn(async (reportId: number, data: BufferSource) => {
+        const bytes =
+          data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array(data as ArrayBuffer);
+        sent.push({ reportId, data: bytes });
+      }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+
+    const session = new DualSenseHidSession(() => {});
+    const ok = await session.connect({
+      hid: { requestDevice: vi.fn(async () => [fakeDev]) },
+    });
+    expect(ok).toBe(true);
+
+    // 1) Set adaptive triggers first.
+    await session.applyTriggerEffects(eff);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].data[10]).toBe(0x06);
+    expect(sent[0].data[21]).toBe(0x02);
+
+    // 2) Subsequent rumble update MUST keep the active adaptive triggers intact.
+    await session.setRumble(0.8, 0.4);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].data[0]).toBe(0x0e);
+    expect(sent[1].data[2]).toBe(Math.round(0.4 * 255));
+    expect(sent[1].data[3]).toBe(Math.round(0.8 * 255));
+    expect(sent[1].data[10]).toBe(0x06);
+    expect(sent[1].data[21]).toBe(0x02);
+    expect(sent[1].data[38]).toBe(0x04);
+
+    // 3) Disconnect resets both rumble (0, 0) and adaptive triggers (mode 0x05 Off).
+    await session.disconnect();
+    expect(sent).toHaveLength(3);
+    expect(sent[2].data[2]).toBe(0);
+    expect(sent[2].data[3]).toBe(0);
+    expect(sent[2].data[10]).toBe(0x05);
+    expect(sent[2].data[21]).toBe(0x05);
+  });
+
+  it('encodes 26-byte v2 binary input packets with exact 0..255 analog L2/R2 trigger travel', () => {
+    const v1 = new Uint8Array(encodeBinaryInputPacket(0, 0x1000, [100, -200, 300, -400], 7, 2));
+    const v2 = new Uint8Array(
+      encodeBinaryInputPacketV2(0, 0x1000, [100, -200, 300, -400], 7, 2, 64, 140),
+    );
+    expect(v1.byteLength).toBe(24);
+    expect(v2.byteLength).toBe(26);
+    expect(v2[0]).toBe(0x53);
+    expect(v2[1]).toBe(0x02);
+    // Bytes 2..23 match v1 exactly; bytes 24..25 carry true analog L2/R2 travel.
+    expect(Array.from(v2.slice(2, 24))).toEqual(Array.from(v1.slice(2, 24)));
+    expect(v2[24]).toBe(64);
+    expect(v2[25]).toBe(140);
+
+    // Out-of-range values clamp cleanly into 0..255.
+    const clamped = new Uint8Array(encodeBinaryInputPacketV2(0, 0, [0, 0, 0, 0], 8, 2, -10, 999));
+    expect(clamped[24]).toBe(0);
+    expect(clamped[25]).toBe(255);
   });
 
   it('degrades cleanly when WebHID is unavailable', async () => {
