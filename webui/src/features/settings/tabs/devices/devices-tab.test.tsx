@@ -247,7 +247,7 @@ describe('Settings > Devices', () => {
     );
     expect(warned).toHaveLength(1);
     expect(warned[0].textContent).toContain('Remote address');
-    expect(document.body.textContent).toContain('ae03 96a6 68c3');
+    expect(document.body.textContent).toContain('AE03-96A6-68C3');
   });
 
   it('adding a device shows the code and its QR', async () => {
@@ -510,7 +510,7 @@ describe('the top of the page', () => {
   it('keeps the technical details and the music app settings behind a disclosure', async () => {
     const { findByText, findByLabelText } = tab();
     await findByText('Car');
-    const fp = (await findByText('ae03 96a6 68c3')).closest('[data-more-body]') as HTMLElement;
+    const fp = (await findByText('AE03-96A6-68C3')).closest('[data-more-body]') as HTMLElement;
     expect(fp.hidden).toBe(true);
     const slots = await findByLabelText('Songs converted at once');
     expect((slots.closest('[data-more-body]') as HTMLElement).hidden).toBe(true);

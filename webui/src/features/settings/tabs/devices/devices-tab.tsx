@@ -620,8 +620,8 @@ function ShownCode({
               {code.code}
             </div>
             <div className={itemClass.dim}>
-              The app should show the fingerprint{' '}
-              <span className={css.mono}>{groupFingerprint(fp)}</span>.
+              Server fingerprint <span className={css.mono}>{groupFingerprint(fp)}</span>. The app
+              shows it after the code: only go on there if the two match.
             </div>
           </div>
           <FieldLine>
