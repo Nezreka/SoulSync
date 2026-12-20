@@ -1083,6 +1083,8 @@ class RepairWorker:
         self._force_run_queue: List[str] = []
         # job id -> runs in a row that failed on a locked database
         self._lock_retries: Dict[str, int] = {}
+        # {job id: {release pair: finding ids}} while a job runs
+        self._release_pairs: Optional[Dict[str, Dict[str, list]]] = None
         self._force_run_lock = threading.Lock()
         # Optional per-run scope for user-triggered runs (job_id -> scope dict,
         # e.g. {'artist_name': ...}); consumed by _run_job, never persisted.
@@ -2136,6 +2138,7 @@ class RepairWorker:
                 with library_scope((run_scope or {}).get('library')), \
                         locks.automation(), \
                         locks.doing(job.display_name, scope=getattr(job, 'lock_scope', None)):
+                    self._release_pairs = {}
                     result = job.scan(context)
         except Exception as e:
             logger.error("Job %s failed: %s", job_id, e, exc_info=True)
@@ -2145,6 +2148,7 @@ class RepairWorker:
             self._requeue_after_lock(job_id, e, context, run_scope)
         else:
             self._lock_retries.pop(job_id, None)
+        self._release_pairs = None
 
         # A user-requested stop is not a failure — record it as its own state
         # so history can say "you stopped this" instead of implying a crash.
@@ -2599,6 +2603,28 @@ class RepairWorker:
             logger.debug("lock check for a finding skipped: %s", e)
             return False
 
+    def _known_release_pairs(self, cursor, job_id: str) -> Optional[Dict[str, list]]:
+        """{pair: finding ids} of the release pairs ``job_id`` filed before,
+        read once per run; None outside a run. The pair is inside the details,
+        so looking for one read every other pair's details too (112 MB for 2,500
+        pairs), again for each pair of the run. Only ids are kept: what became
+        of a finding is still read when its pair comes up."""
+        pairs = getattr(self, '_release_pairs', None)
+        if pairs is None:
+            return None
+        if job_id not in pairs:
+            known: Dict[str, list] = {}
+            for finding_id, pair in cursor.execute("""
+                    SELECT id, CASE WHEN json_valid(details_json)
+                                    THEN json_extract(details_json,'$.pair_key') END
+                    FROM repair_findings
+                    WHERE +job_id=? AND finding_type='native_duplicate_releases'
+                """, (job_id,)).fetchall():
+                if pair is not None:
+                    known.setdefault(pair, []).append(finding_id)
+            pairs[job_id] = known
+        return pairs[job_id]
+
     def _create_finding(self, job_id: str, finding_type: str, severity: str,
                         entity_type: str, entity_id: str, file_path: str,
                         title: str, description: str, details: dict = None,
@@ -2782,6 +2808,11 @@ class RepairWorker:
                     # file changes which member is recommended as the survivor.
                     subject_clause = " AND entity_type=? AND CASE WHEN json_valid(details_json) THEN json_extract(details_json,'$.pair_key') END=?"
                     subject_params = (entity_type, enriched_details['pair_key'])
+                    known = self._known_release_pairs(cursor, job_id)
+                    if known is not None:
+                        ids = known.get(enriched_details['pair_key'], [])
+                        subject_clause = f" AND entity_type=? AND id IN ({','.join('?' * len(ids))})"
+                        subject_params = (entity_type, *ids)
                 elif finding_type == 'comma_artist_split' and enriched_details.get('combined_name'):
                     # One combined credit is one finding. Two of them can share
                     # the first artist id ("A, B" and "A, C" on A's tracks), and
@@ -2789,12 +2820,15 @@ class RepairWorker:
                     subject_clause = (" AND entity_type=? AND entity_id=? AND CASE WHEN json_valid(details_json)"
                                       " THEN json_extract(details_json,'$.combined_name') END=?")
                     subject_params = (entity_type, entity_id, enriched_details['combined_name'])
+                # + keeps sqlite off the path and status indexes: "no path" and
+                # "pending" are hundreds of thousands of rows on a big library,
+                # and it read every one of them for each finding
                 cursor.execute(f"""
                     SELECT id, status, resolved_at, details_json, entity_id
                     FROM repair_findings
                     WHERE job_id=? AND finding_type=?
-                      AND status IN ('pending','resolved','dismissed')
-                      AND file_path IS NULL{subject_clause}
+                      AND +status IN ('pending','resolved','dismissed')
+                      AND +file_path IS NULL{subject_clause}
                     ORDER BY CASE status WHEN 'pending' THEN 0
                                          WHEN 'dismissed' THEN 1 ELSE 2 END,
                              id DESC
@@ -2887,6 +2921,10 @@ class RepairWorker:
                 json.dumps(enriched_details) if enriched_details else '{}'
             ))
             conn.commit()
+            if finding_type == 'native_duplicate_releases' and enriched_details.get('pair_key'):
+                known = (getattr(self, '_release_pairs', None) or {}).get(job_id)
+                if known is not None:
+                    known.setdefault(enriched_details['pair_key'], []).append(cursor.lastrowid)
             # getattr, not attribute access: tests build workers via __new__
             from core.library2.validation import notify_changes
             notify_changes()
@@ -3855,31 +3893,45 @@ class RepairWorker:
             download_folder = None
             if self._config_manager:
                 download_folder = self._config_manager.get('soulseek.download_path', '')
+            # how a stored root maps to the disk is learned once and tried first
+            # (as Re-tag itself does): each finding went through the resolver's
+            # whole walk, 3+ hours for 940k of them after a Re-tag pass. a
+            # remembered root only ever proves that a file is there; one it
+            # does not find still gets the full search
+            from core.library2.paths import _remember, _remembered, remembered_roots
             gone = []
-            for row in rows:
-                raw = row['file_path'] if not isinstance(row, tuple) else row[1]
-                finding_id = row['id'] if not isinstance(row, tuple) else row[0]
-                resolved = _resolve_file_path(
-                    raw, self.transfer_folder, download_folder,
-                    config_manager=self._config_manager) or raw
-                if os.path.exists(resolved):
-                    # exists(), not isfile(): a finding may legitimately name a
-                    # DIRECTORY, and isfile() of one is False.
-                    continue
-                parent = os.path.dirname(resolved)
-                if not parent or not os.path.isdir(parent):
-                    continue      # the library itself is out of reach from here
-                gone.append(finding_id)
-            for finding_id in gone:
-                conn.execute(
+            with remembered_roots():
+                for row in rows:
+                    if getattr(self, 'should_stop', False):
+                        break      # each finding is judged alone: what is known so far holds
+                    raw = row['file_path'] if not isinstance(row, tuple) else row[1]
+                    finding_id = row['id'] if not isinstance(row, tuple) else row[0]
+                    if _remembered(raw):
+                        continue
+                    found = _resolve_file_path(
+                        raw, self.transfer_folder, download_folder,
+                        config_manager=self._config_manager)
+                    resolved = found or raw
+                    if os.path.exists(resolved):
+                        # exists(), not isfile(): a finding may legitimately name a
+                        # DIRECTORY, and isfile() of one is False.
+                        if found:
+                            _remember(raw, found)
+                        continue
+                    parent = os.path.dirname(resolved)
+                    if not parent or not os.path.isdir(parent):
+                        continue      # the library itself is out of reach from here
+                    gone.append(finding_id)
+            for start in range(0, len(gone), 500):
+                part = gone[start:start + 500]
+                conn.executemany(
                     "UPDATE repair_findings SET status = 'resolved', "
                     "user_action = 'obsolete', resolved_at = CURRENT_TIMESTAMP, "
                     "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (finding_id,),
-                )
-                retired += 1
-            if retired:
+                    [(finding_id,) for finding_id in part])
                 conn.commit()
+                retired += len(part)
+            if retired:
                 logger.info("[%s] Retired %d finding(s) whose file is gone",
                             job_id, retired)
         except Exception as e:
@@ -3897,11 +3949,11 @@ class RepairWorker:
         that finds zero orphans can retire its stale pending rows.
         """
         from core.repair_jobs.orphan_file_detector import (
-            is_tracked_path, known_file_suffixes,
+            ALBUM_AND_NAME, is_tracked_path, known_file_suffixes,
         )
 
         try:
-            suffixes = known_file_suffixes(self.db)
+            suffixes = known_file_suffixes(self.db, ALBUM_AND_NAME)
             conn = self.db._get_connection()
             try:
                 rows = conn.execute(

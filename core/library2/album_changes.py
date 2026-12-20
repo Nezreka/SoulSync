@@ -260,6 +260,26 @@ def settings_key(settings: Any) -> str:
         return repr(settings)
 
 
+def _without_defaults(settings: Any, defaults: Optional[Dict[str, Any]]) -> Any:
+    """``settings`` less the values that are the job's own defaults: saving
+    the settings form sends every field, and a field written out with the
+    value it already had is no change."""
+    if not defaults or not isinstance(settings, dict):
+        return settings
+    return {k: v for k, v in settings.items()
+            if k not in defaults or type(v) is not type(defaults[k]) or v != defaults[k]}
+
+
+def _same_settings(stored: Any, current: str, defaults: Optional[Dict[str, Any]]) -> bool:
+    if stored == current:
+        return True
+    try:
+        # a pass recorded before default values were left out
+        return settings_key(_without_defaults(json.loads(stored), defaults)) == current
+    except (TypeError, ValueError):
+        return False
+
+
 class AlbumChanges:
     """One run's view: the albums to judge, and what to remember.
 
@@ -275,12 +295,12 @@ class AlbumChanges:
 
     def __init__(self, database: Any, job_id: str, settings: Any = None, *,
                  include_missing: bool = False, full_pass_days: float = FULL_PASS_DAYS,
-                 now: Optional[float] = None):
+                 now: Optional[float] = None, defaults: Optional[Dict[str, Any]] = None):
         self.database = database
         self.job_id = job_id
         self.full = True
         self.reason = "first pass"
-        self._settings = settings_key(settings)
+        self._settings = settings_key(_without_defaults(settings, defaults))
         self._signatures: Dict[int, bytes] = {}
         self._unread: Set[int] = set()
         self._wanted: Optional[Set[int]] = None
@@ -298,7 +318,7 @@ class AlbumChanges:
                 self.total_albums = len(self._signatures)
                 row = conn.execute("SELECT settings, last_full_at, pass_started_at"
                                    " FROM lib2_job_passes WHERE job_id=?", (job_id,)).fetchone()
-                same = row is not None and row[0] == self._settings
+                same = row is not None and _same_settings(row[0], self._settings, defaults)
                 last_full = float(row[1]) if same and row[1] is not None else None
                 pass_started = float(row[2]) if same and row[2] is not None else None
                 in_pass = pass_started is not None and (last_full is None or pass_started > last_full)
@@ -566,8 +586,11 @@ def changes_for_run(database: Any, config_manager: Any, job_id: str,
         return None
     if not _big_enough(database, config_manager):
         return None
+    from core.repair_jobs import JOB_REGISTRY
+    defaults = getattr(JOB_REGISTRY.get(job_id), "default_settings", None)
     return AlbumChanges(database, job_id, settings,
-                        include_missing=CHANGED_ONLY_JOBS[job_id], full_pass_days=days)
+                        include_missing=CHANGED_ONLY_JOBS[job_id], full_pass_days=days,
+                        defaults=defaults)
 
 
 __all__ = ["AlbumChanges", "CHANGED_ONLY_JOBS", "CHANGED_ONLY_MIN_FILES", "album_signatures", "changes_for_run",

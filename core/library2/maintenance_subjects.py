@@ -97,6 +97,29 @@ _SHARED_TEXT = frozenset((
 ))
 
 
+# files one read may hold at once. Every subject with its metadata contexts is
+# about 12 KB, so 1.2M files came to 14 GB and the process was killed before
+# the job that asked got to its first file
+MAX_WHOLE_READ_FILES = 400_000
+
+
+class LibraryTooLarge(RuntimeError):
+    """A read of every file at once that would not fit in memory."""
+
+
+def _refuse_oversized_read(conn: Any, state_clause: str) -> None:
+    limit = MAX_WHOLE_READ_FILES
+    # the ids alone first (a small index): most libraries end here
+    if conn.execute("SELECT 1 FROM lib2_track_files LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
+        return
+    if conn.execute("SELECT 1 FROM lib2_track_files f WHERE f.path IS NOT NULL AND f.path<>'' "
+                    f"AND {state_clause} LIMIT 1 OFFSET ?", (limit,)).fetchone() is None:
+        return
+    raise LibraryTooLarge(
+        f"The library has more than {limit:,} files, too many for this job to load at once. "
+        "Nothing was checked or changed.")
+
+
 def active_file_subjects(
     database: Any,
     config_manager: Any,
@@ -137,6 +160,8 @@ def active_file_subjects(
         from core.library2.sql_util import owner_clause
         state_clause += owner_clause(column="f.owner_profile_id")
         params: List[Any] = []
+        if wanted_ids is None:
+            _refuse_oversized_read(conn, state_clause)
         if wanted_ids is not None:
             state_clause += " AND f.id IN (SELECT value FROM json_each(?))"
             params.append(json.dumps(wanted_ids))
@@ -593,9 +618,26 @@ def count_active_files(database: Any, config_manager: Any) -> int:
         return int(row[0]) if row else 0
 
 
+def indexed_file_paths(database: Any):
+    """Every stored path that is not deleted, read row by row: for a caller
+    that only asks which files the library knows."""
+    from core.library2.sql_util import owner_clause
+    with closing(database._get_connection()) as conn:
+        if not _table_exists(conn, "lib2_track_files"):
+            return
+        for row in conn.execute(
+                "SELECT f.path FROM lib2_track_files f WHERE f.path IS NOT NULL AND f.path<>'' "
+                "AND COALESCE(f.file_state,'active')<>'deleted'"
+                + owner_clause(column="f.owner_profile_id")):
+            if not is_deleted_quarantine_path(row[0]):
+                yield row[0]
+
+
 __all__ = [
+    "LibraryTooLarge",
     "active_album_subjects",
     "active_file_subjects",
     "count_active_files",
+    "indexed_file_paths",
     "subject_details",
 ]

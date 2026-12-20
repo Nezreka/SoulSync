@@ -322,7 +322,7 @@ class DeadFileCleanerJob(RepairJob):
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
         try:
-            from core.library2.maintenance_subjects import active_file_subjects
+            from core.library2.maintenance_subjects import LibraryTooLarge, active_file_subjects
             from core.library2.scan import rescan_files
 
             before = scoped_file_subjects(context, active_file_subjects(
@@ -373,6 +373,11 @@ class DeadFileCleanerJob(RepairJob):
             after = scoped_file_subjects(context, active_file_subjects(
                 context.db, context.config_manager, include_missing=True,
             ))
+        except LibraryTooLarge as exc:
+            # not done, and not a crash: nothing was looked at
+            logger.warning("Dead file scan not started: %s", exc)
+            result.stopped_early = str(exc)
+            return result
         except Exception as exc:  # noqa: BLE001
             logger.error("Native dead-file scan failed: %s", exc, exc_info=True)
             result.errors += 1
