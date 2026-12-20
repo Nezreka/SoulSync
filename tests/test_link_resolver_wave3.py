@@ -479,3 +479,27 @@ def test_a_profile_that_may_download_is_offered_both(tmp_path, monkeypatch):
     offered = c.post("/api/links/resolve", json={"url": "https://tidal.com/browse/album/99"}).get_json()
     assert offered["actions"]["wishlist"] is True and offered["actions"]["download_now"] is True
     assert c.post("/api/links/action", json={"action": "download", "item": item}).status_code == 200
+
+
+def test_accented_title_keeps_the_title_probe(tmp_path):
+    """a non-ASCII title the LOWER() probe finds stays owned: the name_key
+    fallback adds a path, it does not replace the title match when the
+    link has no artist or credits the album artist as part of a group."""
+    from core.text.normalize import artist_name_key
+
+    db = MusicDatabase(str(tmp_path / "own_accent.db"))
+    with db._get_connection() as conn:
+        conn.execute(
+            "INSERT INTO lib2_artists (id, name, sort_name, name_key) VALUES (1, 'Energy 52 & Friends', 'Energy 52 & Friends', ?)",
+            (artist_name_key("Energy 52 & Friends"),),
+        )
+        conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (10, 'Café Classics', 1)")
+        conn.execute(
+            "INSERT INTO lib2_tracks (id, album_id, title, duration) VALUES (201, 10, 'Café del Mar', 200000)"
+        )
+        conn.commit()
+
+    for item in ({"kind": "track", "title": "Café del Mar"},
+                 {"kind": "track", "title": "Café del Mar", "artist": "Energy 52"},
+                 {"kind": "album", "title": "Café Classics", "artist": "Energy 52"}):
+        assert link_resolver.check_library_ownership(db, item)["in_library"] is True, item
