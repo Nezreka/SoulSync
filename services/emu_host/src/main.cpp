@@ -659,6 +659,11 @@ public:
                 const bool start_hevc = allow_hevc_.load() && h265_pt >= 0;
                 if (start_hevc) {
                     std::tie(h265_pkt, h265_cfg, h265_sr) = make_chain(h265_pt, true, false);
+                    if (h264_cfg && h265_cfg) {
+                        h265_cfg->sequenceNumber = h264_cfg->sequenceNumber;
+                        h265_cfg->startTimestamp = h264_cfg->startTimestamp;
+                        h265_cfg->timestamp = h264_cfg->timestamp;
+                    }
                 }
                 track->setMediaHandler(start_hevc ? h265_pkt : h264_pkt);
                 // a new viewer starts on a keyframe, not the next refresh wave
@@ -770,19 +775,32 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (!video_track_ || !video_track_->isOpen()) return;
         if (is_hevc != active_hevc_) {
+            std::shared_ptr<rtc::MediaHandler> next_pkt;
+            std::shared_ptr<rtc::RtpPacketizationConfig> next_cfg;
+            std::shared_ptr<rtc::RtcpSrReporter> next_sr;
             if (is_hevc && h265_pkt_ && h265_cfg_) {
-                video_track_->setMediaHandler(h265_pkt_);
-                video_rtp_cfg_ = h265_cfg_;
-                video_sr_ = h265_sr_;
-                active_hevc_ = true;
+                next_pkt = h265_pkt_;
+                next_cfg = h265_cfg_;
+                next_sr = h265_sr_;
             } else if (!is_hevc && h264_pkt_ && h264_cfg_) {
-                video_track_->setMediaHandler(h264_pkt_);
-                video_rtp_cfg_ = h264_cfg_;
-                video_sr_ = h264_sr_;
-                active_hevc_ = false;
+                next_pkt = h264_pkt_;
+                next_cfg = h264_cfg_;
+                next_sr = h264_sr_;
             } else {
                 return;
             }
+            if (video_rtp_cfg_) {
+                // Keep RTP sequence number and timestamp base continuous across
+                // H.264 <-> H.265 swaps on the shared SSRC so decoders don't
+                // mistake the swap for packet loss.
+                next_cfg->sequenceNumber = video_rtp_cfg_->sequenceNumber;
+                next_cfg->startTimestamp = video_rtp_cfg_->startTimestamp;
+                next_cfg->timestamp = video_rtp_cfg_->timestamp;
+            }
+            video_track_->setMediaHandler(next_pkt);
+            video_rtp_cfg_ = next_cfg;
+            video_sr_ = next_sr;
+            active_hevc_ = is_hevc;
         }
         if (!video_rtp_cfg_) return;
         video_rtp_cfg_->timestamp = pts_90khz;
