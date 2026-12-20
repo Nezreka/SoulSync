@@ -302,6 +302,7 @@ export class DualSenseHidSession {
   private lastMotionSentMs = 0;
   private lastTriggers: DualSenseTriggerEffects | null = null;
   private lastRumble: { left: number; right: number } = { left: 0, right: 0 };
+  private rumbleWatchdog: ReturnType<typeof setTimeout> | null = null;
   private onMotion: (payload: {
     type: 'motion';
     gyro: [number, number, number];
@@ -389,7 +390,7 @@ export class DualSenseHidSession {
     }
   }
 
-  async setRumble(strong01: number, weak01: number): Promise<void> {
+  async setRumble(strong01: number, weak01: number, watchdogMs = 200): Promise<void> {
     const left = Math.max(
       0,
       Math.min(255, Math.round((Number.isFinite(strong01) ? strong01 : 0) * 255)),
@@ -398,6 +399,18 @@ export class DualSenseHidSession {
       0,
       Math.min(255, Math.round((Number.isFinite(weak01) ? weak01 : 0) * 255)),
     );
+    if (this.rumbleWatchdog !== null) {
+      clearTimeout(this.rumbleWatchdog);
+      this.rumbleWatchdog = null;
+    }
+    if ((left > 0 || right > 0) && watchdogMs > 0) {
+      // USB/BT DualSense rumble latches until a 0,0 report is sent; auto-stop if
+      // the stream goes quiet or a stop packet is lost on the unreliable channel.
+      this.rumbleWatchdog = setTimeout(() => {
+        this.rumbleWatchdog = null;
+        void this.setRumble(0, 0, 0);
+      }, watchdogMs);
+    }
     if (left === this.lastRumble.left && right === this.lastRumble.right) return;
     this.lastRumble = { left, right };
     if (!this.device?.opened) return;
@@ -413,6 +426,10 @@ export class DualSenseHidSession {
   }
 
   async disconnect(): Promise<void> {
+    if (this.rumbleWatchdog !== null) {
+      clearTimeout(this.rumbleWatchdog);
+      this.rumbleWatchdog = null;
+    }
     const dev = this.device;
     this.device = null;
     this.lastTriggers = null;

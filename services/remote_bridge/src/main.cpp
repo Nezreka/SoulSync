@@ -1123,11 +1123,16 @@ public:
 
         if (ci.enable_dualsense) {
             // Native PS5 games send controller vibrations as 3 kHz stereo 16-bit PCM
-            // haptic audio frames instead of CHIAKI_EVENT_RUMBLE. Convert envelope
-            // amplitude to dual-rumble events (mirroring chiaki-ng's PushHapticsFrame).
+            // haptic audio frames instead of CHIAKI_EVENT_RUMBLE. Smooth over 30 ms
+            // (3 packets), split low/high frequency bands, and shape perceptually into
+            // proportional dual-rumble events.
             haptics_rumble_active_.store(false);
-            last_haptics_send_ms_.store(0);
-            last_haptics_nonzero_ms_.store(0);
+            haptics_lp_l_ = 0.0f;
+            haptics_lp_r_ = 0.0f;
+            haptics_acc_lp_sq_ = 0.0;
+            haptics_acc_hp_sq_ = 0.0;
+            haptics_acc_samples_ = 0;
+            haptics_acc_packets_ = 0;
             ChiakiAudioSink hsink{};
             hsink.user = this;
             hsink.header_cb = &UpstreamSession::chiaki_haptics_header_trampoline;
@@ -1374,43 +1379,62 @@ private:
         static_cast<UpstreamSession *>(user)->on_chiaki_haptics_frame(buf, buf_size);
     }
 
-    // Convert PS5 DualSense 3 kHz 16-bit stereo PCM haptic frames into dual-rumble
-    // events over the WebRTC DataChannel (mirrors chiaki-ng's PushHapticsFrame).
+    // Convert PS5 DualSense 3 kHz 16-bit stereo PCM haptic frames into proportional,
+    // frequency-split dual-rumble events over the WebRTC DataChannel:
+    //  - 1st-order ~90 Hz LPF separates heavy low-frequency thumps (left/strong motor)
+    //    from subtle high-frequency road/click texture (right/weak motor).
+    //  - Averages over 3 packets (~30 ms, matching chiaki-ng's RUMBLE_HAPTICS_PACKETS_PER_RUMBLE)
+    //    using true RMS + a perceptual gamma curve (no 3x over-boost, no hard floor, no
+    //    50 ms tail hold) so delicate haptics stay subtle and only big impacts hit hard.
     void on_chiaki_haptics_frame(const uint8_t *buf, size_t buf_size) {
         const size_t frames = buf_size / 4;
         if (frames == 0) return;
-        uint64_t sum_l = 0;
-        uint64_t sum_r = 0;
+
+        // 1st-order IIR low-pass at ~90 Hz for fs = 3000 Hz: alpha = w / (1 + w) ~= 0.16.
+        static constexpr float kLpAlpha = 0.16f;
+        static constexpr float kInvScale = 1.0f / 32768.0f;
         for (size_t i = 0; i < frames; ++i) {
             int16_t sl = 0, sr = 0;
             std::memcpy(&sl, buf + i * 4, sizeof(int16_t));
             std::memcpy(&sr, buf + i * 4 + 2, sizeof(int16_t));
-            sum_l += static_cast<uint64_t>(std::abs(static_cast<int32_t>(sl))) * 2ULL;
-            sum_r += static_cast<uint64_t>(std::abs(static_cast<int32_t>(sr))) * 2ULL;
+            const float fl = static_cast<float>(sl) * kInvScale;
+            const float fr = static_cast<float>(sr) * kInvScale;
+            haptics_lp_l_ += kLpAlpha * (fl - haptics_lp_l_);
+            haptics_lp_r_ += kLpAlpha * (fr - haptics_lp_r_);
+            const float hp_l = fl - haptics_lp_l_;
+            const float hp_r = fr - haptics_lp_r_;
+            haptics_acc_lp_sq_ += 0.5 * (static_cast<double>(haptics_lp_l_) * haptics_lp_l_ +
+                                         static_cast<double>(haptics_lp_r_) * haptics_lp_r_);
+            haptics_acc_hp_sq_ += 0.5 * (static_cast<double>(hp_l) * hp_l +
+                                         static_cast<double>(hp_r) * hp_r);
         }
-        uint64_t avg_l = sum_l / frames;
-        uint64_t avg_r = sum_r / frames;
-        static constexpr uint64_t kNoiseFloor = 256ULL;
-        if (avg_l <= kNoiseFloor) avg_l = 0;
-        if (avg_r <= kNoiseFloor) avg_r = 0;
+        haptics_acc_samples_ += frames;
+        haptics_acc_packets_ += 1;
 
-        // Boost 1.5x into 0..255 so road texture & impacts translate cleanly onto rumble motors.
-        auto to_u8 = [](uint64_t v) -> uint8_t {
-            if (v == 0) return 0u;
-            const uint64_t scaled = (v * 3ULL) / (2ULL * 256ULL);
-            return static_cast<uint8_t>(std::min<uint64_t>(255ULL, std::max<uint64_t>(12ULL, scaled)));
+        // Flush every 3 packets (~30 ms at 3 kHz) or >= 90 stereo frames.
+        if (haptics_acc_packets_ < 3 && haptics_acc_samples_ < 90) return;
+
+        const double denom = static_cast<double>(haptics_acc_samples_);
+        const double rms_lp = std::sqrt(haptics_acc_lp_sq_ / denom);
+        const double rms_hp = std::sqrt(haptics_acc_hp_sq_ / denom);
+        haptics_acc_lp_sq_ = 0.0;
+        haptics_acc_hp_sq_ = 0.0;
+        haptics_acc_samples_ = 0;
+        haptics_acc_packets_ = 0;
+
+        // Noise floor ~0.8% (~260/32768), perceptual gamma 1.45, ceiling 0.85 so DualSense
+        // voice-coil v2 rumble preserves subtle dynamic range without saturating at max.
+        auto shape_motor = [](double rms, double gain) -> uint8_t {
+            if (rms < 0.008) return 0u;
+            const double norm = std::clamp(rms * 1.15, 0.0, 1.0);
+            const double shaped = std::pow(norm, 1.45) * gain;
+            const int v = static_cast<int>(std::lround(shaped * 255.0));
+            return static_cast<uint8_t>(std::clamp(v, 0, 255));
         };
-        const uint8_t left = to_u8(avg_l);
-        const uint8_t right = to_u8(avg_r);
-
-        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const uint8_t left = shape_motor(rms_lp, 0.80);   // low-freq heavy thump
+        const uint8_t right = shape_motor(rms_hp, 0.85);  // high-freq crisp texture
 
         if (left > 0 || right > 0) {
-            last_haptics_nonzero_ms_.store(now_ms);
-            const int64_t prev_send = last_haptics_send_ms_.load();
-            if (now_ms - prev_send < 25) return;
-            last_haptics_send_ms_.store(now_ms);
             haptics_rumble_active_.store(true);
             stats_.rumble_events++;
             out_.send_driver_json({
@@ -1421,11 +1445,7 @@ private:
                 {"right", right},
                 {"source", "haptics"},
             });
-        } else if (haptics_rumble_active_.load()) {
-            // Brief 50 ms hold prevents stutter during zero-crossings between haptic pulses.
-            if (now_ms - last_haptics_nonzero_ms_.load() < 50) return;
-            if (!haptics_rumble_active_.exchange(false)) return;
-            last_haptics_send_ms_.store(now_ms);
+        } else if (haptics_rumble_active_.exchange(false)) {
             out_.send_driver_json({
                 {"type", "rumble"},
                 {"strong", 0.0},
@@ -1611,8 +1631,12 @@ private:
     std::chrono::steady_clock::time_point video_clock_origin_{};
     std::atomic<uint32_t> last_video_pts_90k_{0};
     std::atomic<bool> haptics_rumble_active_{false};
-    std::atomic<int64_t> last_haptics_send_ms_{0};
-    std::atomic<int64_t> last_haptics_nonzero_ms_{0};
+    float haptics_lp_l_ = 0.0f;
+    float haptics_lp_r_ = 0.0f;
+    double haptics_acc_lp_sq_ = 0.0;
+    double haptics_acc_hp_sq_ = 0.0;
+    size_t haptics_acc_samples_ = 0;
+    size_t haptics_acc_packets_ = 0;
 #endif
     static inline UpstreamSession *s_active_ = nullptr;
 };

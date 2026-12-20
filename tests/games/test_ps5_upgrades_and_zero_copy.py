@@ -228,7 +228,8 @@ class TestBridgeSourceAndLinuxBuild:
         assert "hsink.header_cb = &UpstreamSession::chiaki_haptics_header_trampoline;" in src
         assert "hsink.frame_cb = &UpstreamSession::chiaki_haptics_frame_trampoline;" in src
 
-        # Verify on_chiaki_haptics_frame converts PCM to rumble JSON and never calls chiaki_session_*.
+        # Verify on_chiaki_haptics_frame converts PCM to calibrated, frequency-split
+        # rumble JSON over 3-packet (~30 ms) RMS windows and never calls chiaki_session_*.
         mh = re.search(
             r"void on_chiaki_haptics_frame\(const uint8_t \*buf, size_t buf_size\) \{(.*?)\n    \}\n\n    void on_chiaki_event",
             src,
@@ -237,6 +238,10 @@ class TestBridgeSourceAndLinuxBuild:
         assert mh is not None
         hbody = re.sub(r"//.*", "", mh.group(1))
         assert '"haptics"' in hbody
+        assert "haptics_acc_packets_ < 3" in hbody
+        assert "haptics_lp_l_" in hbody
+        assert "std::pow(norm, 1.45)" in hbody
+        assert "std::max<uint64_t>(12ULL" not in hbody
         assert "chiaki_session_" not in hbody
 
 
