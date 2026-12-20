@@ -876,11 +876,45 @@ export async function startGameSession(body: {
   return readJson(apiClient.post('games/sessions/start', { json: body }));
 }
 
+export function isRemoteGameSession(sessionId: string): boolean {
+  return sessionId.startsWith('remote-');
+}
+
 export function fetchGameSession(sessionId: string): Promise<{
   current_profile_id?: number;
   session: GamesSession;
   quick_actions: Array<{ id: string; label: string }>;
 }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson<{ session: RemotePlaySession }>(
+      apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
+    ).then(({ session: r }) => ({
+      session: {
+        id: r.session_id,
+        game_id: 0,
+        game_title: r.app_title || r.host_name,
+        system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
+        core_id: r.kind,
+        state: 'playing',
+        handoff_state: 'host_driving',
+        handoff_epoch: 1,
+        host_profile_id: r.host_profile_id,
+        driver_profile_id: r.host_profile_id,
+        active_disc_index: 0,
+        disc_count: 1,
+        run_ahead_active: 0,
+        slots: {},
+        viewers: [],
+        viewer_count: 0,
+        max_players: 1,
+        coop_available: false,
+        telemetry: {},
+        hls_url: '',
+        insurance_checkpoints: [],
+      } as unknown as GamesSession,
+      quick_actions: [],
+    }));
+  }
   return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
 }
 
@@ -897,6 +931,11 @@ export async function parkGameSession(sessionId: string): Promise<{ session: Gam
 }
 
 export async function endGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+    );
+  }
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
   );
@@ -1038,6 +1077,13 @@ export async function joinGameWatch(
   can_request_control: boolean;
   can_join_coop: boolean;
 }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
+        json: { client_kind: clientKind, prefer_rtc: preferRtc },
+      }),
+    );
+  }
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
       json: { client_kind: clientKind, prefer_rtc: preferRtc },
@@ -1052,8 +1098,9 @@ export function signalGameWatcher(
   sdp?: string,
   ice?: { candidate: string; sdpMid?: string | null },
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/rtc`, {
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/watch/rtc`, {
       json: {
         token,
         action,
@@ -1128,9 +1175,8 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
 }> {
   // an empty id would ask for games/sessions//webrtc/ice-config (#2852)
   if (!sessionId) return Promise.reject(new Error('No game session yet.'));
-  return readJson(
-    apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice-config`),
-  );
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
+  return readJson(apiClient.get(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice-config`));
 }
 
 /** why a session can't stream: no game host on this server, the system's
@@ -1153,9 +1199,10 @@ export async function sendGameWebRtcOffer(
   sdp: string,
   type = 'offer',
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   try {
     return await readJson<GameWebRtcAnswer>(
-      apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
+      apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/offer`, {
         json: { sdp, type },
       }),
     );
@@ -1179,9 +1226,143 @@ export async function sendGameWebRtcIce(
   candidate: string,
   sdpMid: string,
 ): Promise<{ ok: boolean }> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice`, {
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice`, {
       json: { candidate, sdpMid },
+    }),
+  );
+}
+
+/* ── Remote Play Bridges: PC/Steam (Moonlight) & PS5/PS4 (Chiaki) ─────────── */
+
+export type RemoteHostKind = 'moonlight' | 'chiaki';
+
+export interface RemoteBridgeStatus {
+  installed: boolean;
+  path: string | null;
+  fingerprint: string;
+  installed_fingerprint: string | null;
+  outdated: boolean;
+  can_install: boolean;
+  platform: string | null;
+  caps: { webrtc: boolean; moonlight: boolean; chiaki: boolean };
+  download_url: string;
+}
+
+export interface RemoteGameHost {
+  id: string;
+  kind: RemoteHostKind;
+  name: string;
+  host: string;
+  port: number;
+  mac_address: string;
+  paired: boolean;
+  metadata: Record<string, unknown>;
+  last_seen_at?: string | null;
+}
+
+export interface RemoteDiscoveredHost {
+  kind: RemoteHostKind;
+  name: string;
+  host: string;
+  port: number;
+  mac_address?: string;
+  host_type?: string;
+  status?: string;
+  paired?: boolean;
+  saved_id?: string;
+}
+
+export interface RemoteApp {
+  id: string;
+  title: string;
+  hdr_supported?: boolean;
+}
+
+export interface RemotePlaySession {
+  session_id: string;
+  host_id: string;
+  kind: RemoteHostKind;
+  host_name: string;
+  app_id: string | null;
+  app_title: string;
+  host_profile_id: number;
+  width: number;
+  height: number;
+  fps: number;
+  bitrate_kbps: number;
+  native_bridge: boolean;
+  unavailable_reason?: string | null;
+  can_request_control: boolean;
+  can_join_coop: boolean;
+  created_at: string;
+}
+
+export function fetchRemoteBridgeStatus(): Promise<RemoteBridgeStatus> {
+  return readJson(apiClient.get('games/remote/bridge'));
+}
+
+export function installRemoteBridge(): Promise<RemoteBridgeStatus> {
+  return readJson(apiClient.post('games/remote/bridge/install', { timeout: 300_000 }));
+}
+
+export function fetchRemoteHosts(): Promise<{ hosts: RemoteGameHost[] }> {
+  return readJson(apiClient.get('games/remote/hosts'));
+}
+
+export function addRemoteHost(body: {
+  kind: RemoteHostKind;
+  host: string;
+  name?: string;
+  port?: number;
+  mac_address?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<{ host: RemoteGameHost }> {
+  return readJson(apiClient.post('games/remote/hosts', { json: body }));
+}
+
+export function deleteRemoteHost(hostId: string): Promise<{ deleted: boolean; id: string }> {
+  return readJson(apiClient.delete(`games/remote/hosts/${encodeURIComponent(hostId)}`));
+}
+
+export function discoverRemoteHosts(
+  kind: 'all' | RemoteHostKind = 'all',
+  timeout = 1.5,
+): Promise<{ discovered: RemoteDiscoveredHost[] }> {
+  return readJson(apiClient.post('games/remote/discover', { json: { kind, timeout } }));
+}
+
+export function pairRemoteHost(
+  hostId: string,
+  body: { pin: string; psn_account_id?: string; host_type?: string },
+): Promise<{ host: RemoteGameHost }> {
+  return readJson(
+    apiClient.post(`games/remote/hosts/${encodeURIComponent(hostId)}/pair`, {
+      json: body,
+      timeout: 30_000,
+    }),
+  );
+}
+
+export function wakeRemoteHost(hostId: string): Promise<{ ok: boolean; method: string }> {
+  return readJson(
+    apiClient.post(`games/remote/hosts/${encodeURIComponent(hostId)}/wake`, { json: {} }),
+  );
+}
+
+export function fetchRemoteHostApps(hostId: string): Promise<{ apps: RemoteApp[] }> {
+  return readJson(apiClient.get(`games/remote/hosts/${encodeURIComponent(hostId)}/apps`));
+}
+
+export function startRemoteSession(
+  hostId: string,
+  body: { app_id?: string; app_title?: string; wake?: boolean; height?: number; fps?: number } = {},
+): Promise<{ session: RemotePlaySession }> {
+  return readJson(
+    apiClient.post(`games/remote/hosts/${encodeURIComponent(hostId)}/sessions`, {
+      json: body,
+      timeout: 30_000,
     }),
   );
 }

@@ -100,6 +100,7 @@ class GamesLibrary:
         self._cores: GamesCoreManager | None = None
         self._saves: GamesSaveManager | None = None
         self._sessions: GamesSessionManager | None = None
+        self._remote_hosts = None
         self._file_candidate_cache: dict[str, dict] = {}
         self._download_meta_attempted: set[int] = set()
         self._auto_enrich_queued: set[int] = set()
@@ -108,6 +109,15 @@ class GamesLibrary:
     @property
     def settings(self) -> GamesSettings:
         return GamesSettings(self.db)
+
+    @property
+    def remote_hosts(self):
+        """PC/Steam (Moonlight/Sunshine) and PS5/PS4 (Chiaki) remote host manager."""
+        if self._remote_hosts is None:
+            from core.games.remote_hosts import RemoteHostManager
+
+            self._remote_hosts = RemoteHostManager(self.db, self.settings)
+        return self._remote_hosts
 
     def setup_state(self) -> dict:
         """The finish-setup verdict (required IGDB + ScreenScraper setup)."""

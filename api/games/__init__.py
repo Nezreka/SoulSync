@@ -187,7 +187,8 @@ def game_rating_allowed(age_rating: str | None, cap: int | None) -> bool:
 
 
 _WATCH_PATHS = re.compile(
-    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave|rtc)|hls/[^/]+|chat)|art/.+)$"
+    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave|rtc)|hls/[^/]+|chat)"
+    r"|remote/sessions/?|remote/sessions/[^/]+/watch/(?:join|rtc)|art/.+)$"
 )
 
 
@@ -240,6 +241,7 @@ def create_games_blueprint() -> Blueprint:
     from .jobs import register_routes as reg_jobs
     from .library import register_routes as reg_library
     from .metadata import register_routes as reg_metadata
+    from .remote import register_routes as reg_remote
     from .saves import register_routes as reg_saves
     from .sessions import register_routes as reg_sessions
     from .setup import register_routes as reg_setup
@@ -263,6 +265,7 @@ def create_games_blueprint() -> Blueprint:
     reg_issues(bp)
     reg_jobs(bp)
     reg_metadata(bp)
+    reg_remote(bp)
 
     @bp.errorhandler(sqlite3.OperationalError)
     def _games_db_unavailable(err):

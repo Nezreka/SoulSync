@@ -485,3 +485,24 @@ CREATE TABLE IF NOT EXISTS game_import_links (
 
 CREATE INDEX IF NOT EXISTS idx_game_import_links_game ON game_import_links (game_id);
 CREATE INDEX IF NOT EXISTS idx_game_art_local_path ON game_art (local_path);
+
+-- v21: Remote streaming hosts — PC/Steam (Sunshine/Apollo via Moonlight) and
+-- PlayStation 5/4 (Remote Play via Chiaki). Credentials (TLS client cert/key,
+-- PlayStation RP-Key / Regist-Key / PSN Account ID) live strictly in
+-- credentials_json and are never exposed in public API responses.
+CREATE TABLE IF NOT EXISTS game_remote_hosts (
+    id               TEXT PRIMARY KEY,
+    kind             TEXT NOT NULL CHECK (kind IN ('moonlight', 'chiaki')),
+    name             TEXT NOT NULL,
+    host             TEXT NOT NULL,
+    port             INTEGER NOT NULL DEFAULT 0,
+    mac_address      TEXT,
+    paired           INTEGER NOT NULL DEFAULT 0,
+    credentials_json TEXT NOT NULL DEFAULT '{}',
+    metadata_json    TEXT NOT NULL DEFAULT '{}',
+    last_seen_at     TEXT,
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_remote_hosts_kind ON game_remote_hosts (kind);
