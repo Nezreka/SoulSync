@@ -518,6 +518,40 @@ def _norm_key(s: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(s or "").casefold()).strip()
 
 
+def _non_ascii_title_row(conn, kind: str, item: Dict[str, Any]):
+    """``(id, album_id | primary_artist_id)`` for a non-ASCII title the title
+    probe missed. ``_norm_key`` drops every Cyrillic letter and SQLite
+    LOWER() does not fold them, so Сибирь never matched. The artist's rows
+    are read through the indexed name_key and the title compared with
+    casefold."""
+    from core.text.normalize import artist_name_key
+
+    title = str(item.get("title") or "").strip()
+    key = artist_name_key(str(item.get("artist") or ""))
+    if title.isascii() or not key:
+        return None
+    if kind == "track":
+        sql = (
+            "SELECT t.id, t.album_id, t.title "
+            "FROM lib2_tracks t "
+            "JOIN lib2_albums al ON al.id = t.album_id "
+            "JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+            "WHERE ar.name_key = ?"
+        )
+    else:
+        sql = (
+            "SELECT al.id, al.primary_artist_id, al.title "
+            "FROM lib2_albums al "
+            "JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+            "WHERE ar.name_key = ?"
+        )
+    folded = title.casefold()
+    for r in conn.execute(sql, (key,)):
+        if str(r[2] or "").casefold() == folded:
+            return (r[0], r[1])
+    return None
+
+
 def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
     """Check whether a resolved track, album, or artist already lives in SoulSync's library."""
     empty = {
@@ -566,6 +600,8 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
                         if not artist_norm or _norm_key(r[3]) == artist_norm or artist_norm in _norm_key(r[3]):
                             row = (r[0], r[1])
                             break
+                if row is None:
+                    row = _non_ascii_title_row(conn, "track", item)
                 if row is not None:
                     return {
                         **empty,
@@ -605,6 +641,8 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
                         if not artist_norm or _norm_key(r[3]) == artist_norm or artist_norm in _norm_key(r[3]):
                             row = (r[0], r[1])
                             break
+                if row is None:
+                    row = _non_ascii_title_row(conn, "album", item)
                 if row is not None:
                     alb_id = int(row[0])
                     owned = int(
@@ -621,11 +659,15 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
                     }
                 return empty
 
-            if kind == "artist" and title_norm:
+            if kind == "artist":
+                # the catalogue's name_key: SQLite LOWER() leaves Земфира as
+                # stored, so a pasted "земфира" never matched
+                from core.text.normalize import artist_name_key
+                key = artist_name_key(str(item.get("title") or ""))
                 row = conn.execute(
-                    "SELECT id FROM lib2_artists WHERE LOWER(name) = ? LIMIT 1",
-                    (str(item.get("title") or "").casefold(),),
-                ).fetchone()
+                    "SELECT id FROM lib2_artists WHERE name_key = ? LIMIT 1",
+                    (key,),
+                ).fetchone() if key else None
                 if row is not None:
                     return {
                         **empty,
