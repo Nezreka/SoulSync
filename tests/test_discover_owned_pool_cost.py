@@ -34,4 +34,5 @@ def test_the_cost_of_a_build_is_recorded(db, monkeypatch):  # noqa: F811
     import time
     monkeypatch.setattr(pp, "_build_owned_pool_ids", lambda conn: time.sleep(0.05) or real(conn))
     _names(pp.PersonalizedPlaylistsService(db))
-    assert pp._owned_pool_cost[db.path] >= 0.05
+    # windows' clock ticks every ~16 ms: a 50 ms sleep can read as 47
+    assert pp._owned_pool_cost[db.path] >= 0.04

@@ -11,8 +11,9 @@ from database.music_database import MusicDatabase
 
 
 @pytest.mark.parametrize("finding_type, details, index", [
-    ("native_duplicate_releases", {"pair_key": "1:2"}, "idx_rf_type"),
-    ("incomplete_album", {"owned": 3}, "idx_rf_entity"),
+    # the pair has its own index and an id list: sqlite versions pick either
+    ("native_duplicate_releases", {"pair_key": "1:2"}, ("idx_rf_type", "idx_rf_entity", "PRIMARY KEY")),
+    ("incomplete_album", {"owned": 3}, ("idx_rf_entity",)),
 ])
 def test_it_is_looked_up_by_its_subject(tmp_path, monkeypatch, finding_type, details, index):
     db = MusicDatabase(str(tmp_path / "music.db"))
@@ -56,7 +57,8 @@ def test_it_is_looked_up_by_its_subject(tmp_path, monkeypatch, finding_type, det
         entity_id="lib2:1", file_path=None, title="t", description="d", details=dict(details))
     assert make() is True and make() is False      # the second refreshes the first
     used = [p for p in plans if "repair_findings" in p]
-    assert used and all(index in p for p in used), used
+    assert used and all(any(i in p for i in index) for p in used), used
+    assert not any("idx_rf_path" in p or "status" in p for p in used), used
 
 
 def test_the_release_pairs_are_read_once_a_run(tmp_path, monkeypatch):
