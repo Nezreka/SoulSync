@@ -305,6 +305,7 @@ class AlbumChanges:
         self._unread: Set[int] = set()
         self._wanted: Optional[Set[int]] = None
         self._include_missing = include_missing
+        self.created = time.monotonic()
         self.total_albums = 0
         now = time.time() if now is None else now
         started = time.monotonic()
@@ -362,6 +363,23 @@ class AlbumChanges:
                     "all" if self._wanted is None else len(self._wanted), self.total_albums,
                     time.monotonic() - started)
 
+    def only(self, album_ids: Iterable[Any]) -> None:
+        """leave out of this run the albums the job has no say about now; they
+        are not remembered, so one that qualifies later is judged then"""
+        if not self._signatures:
+            return
+        keep = {int(a) for a in album_ids}
+        wanted = set(self._signatures) if self._wanted is None else self._wanted
+        self._wanted = wanted & keep
+
+    def left(self) -> "AlbumChanges":
+        """this same pass without the albums it already went through: the next
+        turn of a run that stopped halfway, with no signatures to read again"""
+        if self._signatures:
+            wanted = set(self._signatures) if self._wanted is None else self._wanted
+            self._wanted = wanted - self.__dict__.get("_done", set())
+        return self
+
     def wanted(self, album_id: Any) -> bool:
         """whether this run judges the album"""
         if self._wanted is None:
@@ -390,8 +408,10 @@ class AlbumChanges:
         meanwhile keeps the first one, so that file is judged next time."""
         if not self._signatures:
             return
+        album_ids = list(album_ids)
         at = time.time() if now is None else now
         fresh, fresh_unread = self._judged_signatures(judged_files)
+        done = self.__dict__.setdefault("_done", set())
         rows, unread = [], []
         for album_id in album_ids:
             try:
@@ -401,6 +421,7 @@ class AlbumChanges:
             signature = self._signatures.get(key)
             if signature is None or not self.wanted(key):
                 continue
+            done.add(key)
             if key in fresh:
                 signature = self._signatures[key] = fresh[key]
                 if key in fresh_unread:
@@ -517,6 +538,7 @@ CHANGED_ONLY_JOBS = {
     "mbid_mismatch_detector": False,
     "library_retag": False,
     "album_completeness": True,
+    "album_edition_review": False,
     "missing_cover_art": False,
 }
 
