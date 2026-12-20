@@ -234,13 +234,17 @@ def _expand_fmp4_video(names) -> set:
 
 def _browser_copyable():
     """(video codecs, audio codecs) a browser declared it plays in fMP4, or
-    None when nothing was declared or the browser_remux kill switch is off"""
+    None when nothing was declared or the browser_remux kill switch is off.
+
+    Prefers ``mp4_codecs`` (explicit MP4-carriage probe, so WebM-only VP9
+    browsers keep direct-playing .webm without getting broken VP9-in-fMP4
+    remuxes), falling back to ``codecs`` for callers that send one list."""
     from flask import has_request_context
     if not has_request_context() or not _browser_remux_enabled():
         return None
     if request.args.get("vcopy") == "0":
         return None
-    raw_v = request.args.get("codecs")
+    raw_v = request.args.get("mp4_codecs") or request.args.get("codecs")
     raw_a = request.args.get("acodecs")
     if not raw_v and not raw_a:
         return None
@@ -267,11 +271,13 @@ def _browser_caps_query(plays) -> str:
     from core.player.auto_quality import _norm as _aq_norm
     from core.video.direct_play import _norm
     parts = []
-    raw_v = request.args.get("codecs")
+    raw_mp4 = request.args.get("mp4_codecs")
+    raw_v = raw_mp4 or request.args.get("codecs")
     if raw_v:
         v = sorted(({_aq_norm(c) for c in _split_csv(raw_v)} | {"h264"}) & FMP4_VIDEO)
         if v:
-            parts.append("codecs=" + quote(",".join(v), safe=","))
+            param = "mp4_codecs" if raw_mp4 else "codecs"
+            parts.append(f"{param}=" + quote(",".join(v), safe=","))
     raw_a = request.args.get("acodecs")
     if raw_a:
         a = sorted(({_norm(c) for c in _split_csv(raw_a)} | {"aac"}) & FMP4_AUDIO)
@@ -1497,18 +1503,9 @@ def cast_hls_segment(item_type, item_id, seg_idx):
         enc=T.encoder(ffmpeg),
         can_tonemap=T.can_tonemap(ffmpeg),
     )
-    if H.get_segment_bytes is H._ORIG_GET_SEGMENT_BYTES:
-        seg_path = H.get_segment_path(**kw)
-        if seg_path is None:
-            return _add_cast_cors(jsonify({"success": False, "error": "segment_unavailable"})), 504
-        resp = send_file(seg_path, mimetype="video/mp2t", conditional=False, as_attachment=False)
-    else:
-        data = H.get_segment_bytes(**kw)
-        if not data:
-            return _add_cast_cors(jsonify({"success": False, "error": "segment_unavailable"})), 504
-        resp = make_response(data, 200)
-        resp.headers["Content-Type"] = "video/mp2t"
-    resp.headers["Cache-Control"] = "public, max-age=300"
+    resp = _send_hls_segment(H, kw, cache_control="public, max-age=300")
+    if resp is None:
+        return _add_cast_cors(jsonify({"success": False, "error": "segment_unavailable"})), 504
     return _add_cast_cors(resp)
 
 
@@ -1868,10 +1865,12 @@ def _hls_text_subtitles(source) -> list:
 @bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/index.m3u8", methods=["GET"])
 @public
 def token_transcode_hls(item_type, item_id):
-    """the converter's VOD HLS playlist: when text subtitles exist (and not a
-    hero preview or explicit ?media=1), emits a master playlist with toggleable
-    segmented WebVTT subtitle renditions (G1) referencing media.m3u8; otherwise
-    emits the VOD media playlist directly."""
+    """the converter's VOD HLS playlist.
+
+    Returns the plain VOD media playlist by default so existing TV/Roku
+    clients keep exact behavior. Opt in to the G1 master playlist with
+    segmented WebVTT subtitle renditions via ``?subs=1`` (or ``/master.m3u8``).
+    Never emits subtitle renditions when ``burn`` is set or on hero previews."""
     if item_type not in VIDEO_TYPES:
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
     _pid, _part, source, err = _resolve_cast_source(item_type, item_id)
@@ -1885,19 +1884,69 @@ def token_transcode_hls(item_type, item_id):
         refused = _preview_refused()
         if refused is not None:
             return refused
-    refused = _four_k_refused(source, *_hls_picks())
+    quality, audio, burn, delay = _hls_picks()
+    refused = _four_k_refused(source, quality, audio, burn, delay)
     if refused is not None:
         return refused
     _, _, dur_sec = _probe_cast_media(source)
     if not dur_sec or dur_sec <= 0:
         return jsonify({"success": False, "error": "unknown_duration"}), 404
     from core.player.hls_cast import render_master_playlist, render_vod_playlist
-    want_media = _is_preview() or _truthy(request.args.get("media"))
-    text_subs = [] if want_media else _hls_text_subtitles(source)
+    want_master = (
+        _truthy(request.args.get("subs"))
+        and not _is_preview()
+        and not _truthy(request.args.get("media"))
+        and burn is None
+    )
+    text_subs = _hls_text_subtitles(source) if want_master else []
     if text_subs:
-        body = render_master_playlist(dur_sec, query_string=_hls_query(), subtitles=text_subs)
+        body = render_master_playlist(
+            dur_sec,
+            query_string=_hls_query(),
+            subtitles=text_subs,
+            autoselect=_truthy(request.args.get("autoselect")),
+        )
     else:
         body = render_vod_playlist(dur_sec, query_string=_hls_query())
+    resp = make_response(body, 200)
+    resp.headers["Content-Type"] = "application/x-mpegURL"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/master.m3u8", methods=["GET"])
+@public
+def token_transcode_hls_master(item_type, item_id):
+    """opt-in HLS master playlist with segmented WebVTT subtitle renditions (G1).
+    Omits subtitle renditions when ``burn`` is set or on hero previews."""
+    if item_type not in VIDEO_TYPES:
+        return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
+    _pid, _part, source, err = _resolve_cast_source(item_type, item_id)
+    if err is not None:
+        return err
+    stopped = _admin_stopped(item_type, item_id)
+    if stopped:
+        return stopped
+    _mark_ts_segments()
+    if _is_preview():
+        refused = _preview_refused()
+        if refused is not None:
+            return refused
+    quality, audio, burn, delay = _hls_picks()
+    refused = _four_k_refused(source, quality, audio, burn, delay)
+    if refused is not None:
+        return refused
+    _, _, dur_sec = _probe_cast_media(source)
+    if not dur_sec or dur_sec <= 0:
+        return jsonify({"success": False, "error": "unknown_duration"}), 404
+    from core.player.hls_cast import render_master_playlist
+    text_subs = [] if (_is_preview() or burn is not None) else _hls_text_subtitles(source)
+    body = render_master_playlist(
+        dur_sec,
+        query_string=_hls_query(),
+        subtitles=text_subs,
+        autoselect=_truthy(request.args.get("autoselect")),
+    )
     resp = make_response(body, 200)
     resp.headers["Content-Type"] = "application/x-mpegURL"
     resp.headers["Cache-Control"] = "no-store"
@@ -2046,26 +2095,40 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
               plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.can_tonemap(ffmpeg),
               **({"preview_end_seg": preview_end_seg} if preview else {}))
     try:
-        if H.get_segment_bytes is H._ORIG_GET_SEGMENT_BYTES:
-            seg_path = H.get_segment_path(**kw)
-            data = None
-        else:
-            seg_path = None
-            data = H.get_segment_bytes(**kw)
+        resp = _send_hls_segment(H, kw, cache_control="no-store")
     except H.Busy:
         return jsonify({"success": False, "error": "busy", "preview": True,
                         "message": "No preview now: every converter slot is in use."}), 503
+    if resp is None:
+        return jsonify({"success": False, "error": "segment_unavailable"}), 504
     if not preview:
         _note_served(pid, item_type, item_id, plan=p, quality=quality)
-    if seg_path is not None:
-        resp = send_file(seg_path, mimetype="video/mp2t", conditional=False, as_attachment=False)
-    elif data:
-        resp = make_response(data, 200)
-        resp.headers["Content-Type"] = "video/mp2t"
-    else:
-        return jsonify({"success": False, "error": "segment_unavailable"}), 504
-    resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def _send_hls_segment(H, kw: dict, *, cache_control: str):
+    """Fetch a ready segment Path, open it immediately (retrying once if a
+    concurrent cache eviction unlinked it between lookup and open), stream the
+    open handle via send_file, and release the session's serving pin on close."""
+    session_key = kw["session_key"]
+    seg_idx = kw["seg_idx"]
+    for _try in range(2):
+        seg_path = H.get_segment_path(**kw)
+        if seg_path is None:
+            return None
+        try:
+            fp = open(seg_path, "rb")  # noqa: SIM115 - handed to send_file which closes it
+        except FileNotFoundError:
+            H.release_serving(session_key, seg_idx)
+            continue
+        except OSError:
+            H.release_serving(session_key, seg_idx)
+            return None
+        resp = send_file(fp, mimetype="video/mp2t", conditional=False, as_attachment=False)
+        resp.call_on_close(lambda sk=session_key, si=seg_idx: H.release_serving(sk, si))
+        resp.headers["Cache-Control"] = cache_control
+        return resp
+    return None
 
 
 # ── converting: the admin's settings and the GPU test ──────────────────

@@ -752,9 +752,16 @@ def detect(ffmpeg: str, tester=None) -> Enc:
         conf = settings()
         found: Optional[Enc] = None
         results: Dict[str, Dict[str, Any]] = {}
-        # fast path: verify the persisted backend with one test encode first
+        cands = candidates(conf["gpu"], conf["device"])
+        # fast path: verify the persisted backend with one test encode ONLY when
+        # it is the highest-priority candidate in candidates() order; if a lower-
+        # priority backend won during a transient boot failure, re-run the full
+        # battery so a higher-priority GPU (e.g. NVENC) can recover on restart.
         saved = _detect_store_load() if conf["gpu"] != "off" else None
-        if (saved and saved.get("key") in BACKENDS
+        top_key = cands[0].key if cands else None
+        if (saved and top_key is not None
+                and saved.get("key") == top_key
+                and saved.get("key") in BACKENDS
                 and saved.get("ffmpeg") == ffmpeg
                 and saved.get("gpu") == conf["gpu"]
                 and saved.get("dev_setting") == conf["device"]):
@@ -770,7 +777,7 @@ def detect(ffmpeg: str, tester=None) -> Enc:
                 if ok:
                     found = s_enc
         if found is None:
-            for enc in candidates(conf["gpu"], conf["device"]):
+            for enc in cands:
                 with _lock:
                     if enc.key in _broken:
                         results.setdefault(enc.key, {"label": enc.label, "works": False, "reason": _broken[enc.key]})

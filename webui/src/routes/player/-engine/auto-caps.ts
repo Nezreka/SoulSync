@@ -14,7 +14,17 @@ const SPEED_KEY = 'ss.player.kbps';
 const SPEED_TTL_MS = 10 * 60_000;
 const PROBE_BYTES = 2 * 1024 * 1024;
 
+// Direct-play video probes (WebM VP9 kept here so browsers that direct-play
+// .webm VP9 without MP4 VP9 carriage don't unnecessarily convert .webm files).
 const CODEC_PROBES: [string, string][] = [
+  ['hevc', 'video/mp4; codecs="hvc1.1.6.L120.90"'],
+  ['av1', 'video/mp4; codecs="av01.0.08M.08"'],
+  ['vp9', 'video/webm; codecs="vp9"'],
+];
+
+// Remux-to-fMP4 video probes: proves exact MP4 carriage before the converter
+// copies the stream into fragmented MP4 (e.g. Safari/older Firefox VP9-in-MP4).
+const MP4_CODEC_PROBES: [string, string][] = [
   ['hevc', 'video/mp4; codecs="hvc1.1.6.L120.90"'],
   ['av1', 'video/mp4; codecs="av01.0.08M.08"'],
   ['vp9', 'video/mp4; codecs="vp09.00.10.08"'],
@@ -31,6 +41,7 @@ const AUDIO_PROBES: [string, string][] = [
 export interface DeviceCaps {
   max_h: number;
   codecs: string;
+  mp4_codecs?: string;
   acodecs?: string;
   hdr: 0 | 1;
 }
@@ -53,7 +64,10 @@ export function deviceCaps(): DeviceCaps {
   const ratio = typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
   // the picture's height on this screen held sideways: its shorter side
   const maxH = Math.round(Math.min(w, h) * ratio);
-  const codecs = ['h264', ...CODEC_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)];
+  const mp4Codecs = ['h264', ...MP4_CODEC_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)];
+  const codecs = Array.from(
+    new Set([...mp4Codecs, ...CODEC_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)]),
+  );
   const acodecs = ['aac', ...AUDIO_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)];
   let hdr: 0 | 1 = 0;
   try {
@@ -61,7 +75,13 @@ export function deviceCaps(): DeviceCaps {
   } catch {
     hdr = 0;
   }
-  return { max_h: maxH, codecs: codecs.join(','), acodecs: acodecs.join(','), hdr };
+  return {
+    max_h: maxH,
+    codecs: codecs.join(','),
+    mp4_codecs: mp4Codecs.join(','),
+    acodecs: acodecs.join(','),
+    hdr,
+  };
 }
 
 function remembered(): number | null {

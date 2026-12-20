@@ -288,9 +288,9 @@ def test_every_session_cuts_the_same_frames(clips, tmp_path, copy):
         # the same frame starts segment k in both (mpegts adds the same delay to both;
         # a session from 0 differs by a constant under a frame for copies, 0.13s converted)
         assert abs(a[k] - b[k]) < 0.2, (k, a, b)
-    # and each starts inside its own 6 seconds (plus mpegts' 1.4s delay)
+    # and each starts inside its own 6 seconds (muxdelay=0 keeps PTS aligned with VTT X-TIMESTAMP-MAP=MPEGTS:0)
     for k, pts in b.items():
-        assert 6 * k <= pts - 1.4 < 6 * k + 2.1, (k, pts)
+        assert 6 * k <= pts < 6 * k + 2.1, (k, pts)
 
 
 def test_a_long_gap_between_keyframes_is_converted_not_copied(clips, tmp_path, monkeypatch):
@@ -305,7 +305,7 @@ def test_a_long_gap_between_keyframes_is_converted_not_copied(clips, tmp_path, m
         assert seg3 and seg3[0] == 0x47  # an mpegts packet
         sess = HLS._sessions["real:gop10"]
         assert sess.copy is False
-        assert 18 <= _first_pts(sess.seg_path(3)) - 1.4 < 18.2
+        assert 18 <= _first_pts(sess.seg_path(3)) < 18.2
     finally:
         HLS.close_all()
 

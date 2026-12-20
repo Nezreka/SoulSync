@@ -455,10 +455,16 @@ def _hls(monkeypatch, state, dur=120.0):
     monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("hevc", "ac3", dur))
     segs, closed = [], []
 
+    import tempfile
+    from pathlib import Path
+    td = Path(tempfile.mkdtemp(prefix="ss_test_ts_"))
+
     def fake_segment(session_key, seg_idx, ffmpeg, source_origin, plan, enc=None, can_tonemap=False, t0=0.0):
         segs.append((session_key, seg_idx, plan))
-        return b"TS%d" % seg_idx
-    monkeypatch.setattr(H, "get_segment_bytes", fake_segment)
+        p = td / f"seg_{seg_idx}.ts"
+        p.write_bytes(b"TS%d" % seg_idx)
+        return p
+    monkeypatch.setattr(H, "get_segment_path", fake_segment)
     monkeypatch.setattr(H, "close_others", lambda prefix, keep: closed.append((prefix, keep)))
     import core.player.playable as P_
     src = P_.resolve("movie", "5")
@@ -547,13 +553,18 @@ def test_g1_token_hls_master_playlist_and_webvtt_subtitles(route, monkeypatch):
     monkeypatch.setattr(K, "to_vtt",
                         lambda *a, **k: "WEBVTT\n\n00:00:01.000 --> 00:00:03.500\nHello Roku\n\n00:00:10.000 --> 00:00:12.000\nLater cue\n")
     url = _hls_url(client)
-    master = client.get(url).get_data(as_text=True)
+    # Default /index.m3u8 stays a plain VOD media playlist (safe for Roku/TV apps)
+    plain = client.get(url).get_data(as_text=True)
+    assert "#EXT-X-PLAYLIST-TYPE:VOD" in plain and "seg/0.ts" in plain
+    assert "#EXT-X-MEDIA:TYPE=SUBTITLES" not in plain
+    # Opt-in ?subs=1 (or /master.m3u8) returns the G1 master playlist with AUTOSELECT=NO
+    master = client.get(url + "&subs=1").get_data(as_text=True)
     assert '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs"' in master
+    assert "AUTOSELECT=NO" in master
     assert 'URI="sub/s0/index.m3u8?' in master
     assert "media.m3u8?" in master
-    # ?media=1 fallback returns the plain media playlist directly
-    plain = client.get(url + "&media=1").get_data(as_text=True)
-    assert "#EXT-X-PLAYLIST-TYPE:VOD" in plain and "seg/0.ts" in plain
+    master2 = client.get(url.replace("/index.m3u8", "/master.m3u8")).get_data(as_text=True)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs"' in master2
     # /media.m3u8 serves the VOD video media playlist
     media = client.get(url.replace("/index.m3u8", "/media.m3u8")).get_data(as_text=True)
     assert "#EXT-X-PLAYLIST-TYPE:VOD" in media and "seg/0.ts" in media
@@ -620,10 +631,16 @@ def _cast_hls(monkeypatch, state):
     monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("hevc", "ac3", 120.0))
     segs = []
 
+    import tempfile
+    from pathlib import Path
+    td = Path(tempfile.mkdtemp(prefix="ss_test_cs_"))
+
     def fake_segment(session_key, seg_idx, ffmpeg, source_origin, plan, enc=None, can_tonemap=False):
         segs.append((session_key, seg_idx))
-        return b"TS%d" % seg_idx
-    monkeypatch.setattr(H, "get_segment_bytes", fake_segment)
+        p = td / f"seg_{seg_idx}.ts"
+        p.write_bytes(b"TS%d" % seg_idx)
+        return p
+    monkeypatch.setattr(H, "get_segment_path", fake_segment)
     return segs
 
 

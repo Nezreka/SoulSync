@@ -16,7 +16,13 @@ vi.mock('@/app/api-client', () => ({
   },
 }));
 vi.mock('./auto-caps', () => ({
-  deviceCaps: () => ({ max_h: 1080, codecs: 'h264,vp9', acodecs: 'aac,opus', hdr: 0 }),
+  deviceCaps: () => ({
+    max_h: 1080,
+    codecs: 'h264,vp9',
+    mp4_codecs: 'h264',
+    acodecs: 'aac,opus',
+    hdr: 0,
+  }),
   measuredKbps: async () => 25000,
   rememberedFourK: () => null,
 }));
@@ -41,6 +47,7 @@ describe('auto quality from the browser', () => {
       q: 'auto',
       max_h: 1080,
       codecs: 'h264,vp9',
+      mp4_codecs: 'h264',
       acodecs: 'aac,opus',
       hdr: 0,
       kbps: 25000,
@@ -72,6 +79,7 @@ describe('auto quality from the browser', () => {
       q: '720p',
       max_h: 1080,
       codecs: 'h264,vp9',
+      mp4_codecs: 'h264',
       acodecs: 'aac,opus',
       hdr: 0,
     });
@@ -83,6 +91,7 @@ describe('auto quality from the browser', () => {
       q: '720p',
       max_h: 1080,
       codecs: 'h264,vp9',
+      mp4_codecs: 'h264',
       acodecs: 'aac,opus',
       hdr: 0,
     });

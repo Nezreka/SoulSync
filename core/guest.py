@@ -187,7 +187,7 @@ def follow_login_mode(db: Any, *, before: bool, after: bool) -> dict:
 # is refused (or, for the record-keeping ones below, answered and dropped)
 _PLAY_WRITES = (
     "/api/player/presence", "/api/player/progress/lookup", "/api/player/cast-token",
-    "/api/live/tune/", "/api/live/leave/", "/api/live/heartbeat/",
+    "/api/player/hls/", "/api/live/tune/", "/api/live/leave/", "/api/live/heartbeat/",
     "/api/player/parties/", "/api/devices/me/", "/api/devices/local/lookup",
     "/api/devices/reachability", "/api/profiles/select", "/api/profiles/logout",
     "/api/profiles/verify-launch-pin", "/api/auth/",

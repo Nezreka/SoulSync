@@ -508,7 +508,7 @@ def test_detect_is_single_flight_and_persists_with_single_verify_on_restart(monk
     calls = []
     started = threading.Event()
     release = threading.Event()
-    cands = [H.make("qsv"), H.make("vaapi")]
+    cands = [H.make("nvenc"), H.make("qsv"), H.make("vaapi")]
     monkeypatch.setattr(H, "candidates", lambda mode, device="auto": list(cands))
 
     def slow_tester(ff, enc, ten_bit=False):
@@ -528,24 +528,31 @@ def test_detect_is_single_flight_and_persists_with_single_verify_on_restart(monk
     t1.join(timeout=5)
     t2.join(timeout=5)
     assert out == ["vaapi", "vaapi"]
-    # Battery ran ONCE across both concurrent callers (qsv -> fail, vaapi -> ok)
-    assert calls == ["qsv", "vaapi"]
+    # Battery ran ONCE across both concurrent callers (nvenc -> fail, qsv -> fail, vaapi -> ok)
+    assert calls == ["nvenc", "qsv", "vaapi"]
 
-    # Simulate process restart (in-memory flags cleared, persisted entry kept):
-    # detect() verifies persisted vaapi with ONE encode and skips qsv!
+    # Lower-priority saved backend (vaapi) does NOT lock out higher-priority nvenc on restart:
+    # full battery runs so a recovered NVENC driver wins!
+    H._checked = False
+    H._chosen = None
+    recover_calls = []
+    enc_rec = H.detect("ffmpeg", tester=lambda ff, e, ten=False: (recover_calls.append(e.key) or True, ""))
+    assert enc_rec.key == "nvenc" and recover_calls == ["nvenc"]
+
+    # Now nvenc IS the top candidate in candidates() order -> restart verifies it in ONE encode!
     H._checked = False
     H._chosen = None
     verify_calls = []
     enc2 = H.detect("ffmpeg", tester=lambda ff, e, ten=False: (verify_calls.append(e.key) or True, ""))
-    assert enc2.key == "vaapi" and verify_calls == ["vaapi"]
+    assert enc2.key == "nvenc" and verify_calls == ["nvenc"]
 
-    # Simulate GPU removed (persisted vaapi now fails verify -> runs full battery)
+    # Simulate top GPU removed (persisted nvenc now fails verify -> falls through full battery)
     H._checked = False
     H._chosen = None
     stale_calls = []
     enc3 = H.detect("ffmpeg", tester=lambda ff, e, ten=False: (
         stale_calls.append(e.key) or (e.key == "qsv"), "" if e.key == "qsv" else "gone"))
-    assert enc3.key == "qsv" and stale_calls == ["vaapi", "qsv"]
+    assert enc3.key == "qsv" and stale_calls == ["nvenc", "nvenc", "qsv"]
 
 
 def test_lower_priority_swallows_process_lookup_error(monkeypatch):

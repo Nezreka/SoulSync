@@ -157,19 +157,22 @@ class Meter:
         self.slow = False
 
     def feed(self, out_s: Optional[float], waited: Optional[float] = None,
-             now: Optional[float] = None) -> Optional[bool]:
+             now: Optional[float] = None, paused_s: float = 0.0) -> Optional[bool]:
         """out_s: seconds of video made so far. waited: for a piped stream,
         the seconds the reader has spent waiting on ffmpeg since its first
-        frame (None: nothing holds it back, an HLS session)"""
+        frame (None: nothing holds it back, an HLS session). paused_s: cumulative
+        seconds the producer was SIGSTOP-throttled so paused time never skews speed."""
         if self.done or out_s is None:
             return None
         now = self.clock() if now is None else now
+        paused = max(0.0, float(paused_s or 0.0))
         if self.first is None:
             if out_s > 0:
-                self.first = (now, out_s, waited or 0.0)
+                self.first = (now, out_s, waited or 0.0, paused)
             return None
-        t0, o0, w0 = self.first
-        took = now - t0
+        t0, o0, w0 = self.first[:3]
+        p0 = self.first[3] if len(self.first) > 3 else 0.0
+        took = (now - t0) - max(0.0, paused - p0)
         if took < WINDOW_SECONDS:
             return None
         self.done = True

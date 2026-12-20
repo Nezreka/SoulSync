@@ -240,8 +240,23 @@ def clear_cache() -> None:
 
 
 def trailer_cache_dir() -> Path:
-    from database.player_database import default_path
-    return Path(default_path()).parent / "player-cache" / "trailers"
+    """Location for cached trailer files (§11).
+
+    Defaults to the temp/cache working folder so 512 MB of regenerable trailers
+    stay off the database disk. Overridable via ``SOULSYNC_TRAILER_CACHE_DIR``
+    or ``player.trailer_cache_dir``."""
+    env = os.environ.get("SOULSYNC_TRAILER_CACHE_DIR", "").strip()
+    if env:
+        return Path(env)
+    try:
+        from config.settings import config_manager
+        cfg = str(config_manager.get("player.trailer_cache_dir", "") or "").strip()
+        if cfg:
+            return Path(cfg)
+    except Exception:  # noqa: BLE001
+        logger.debug("trailer_cache_dir config lookup failed; using temp dir", exc_info=True)
+    import tempfile
+    return Path(tempfile.gettempdir()) / "soulsync-trailers"
 
 
 def cached_file(key: str) -> Path | None:

@@ -47,6 +47,7 @@ def test_a_converted_session_forces_a_keyframe_at_every_cut():
                    "-preset", "veryfast", "-crf", "21", "-profile:v", "high",
                    "-force_key_frames", times, "-g", "48", "-sc_threshold", "0",
                    "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-output_ts_offset", "24.000",
+                   "-muxdelay", "0", "-muxpreload", "0",
                    "-f", "segment", "-segment_format", "mpegts", "-segment_times", times,
                    "-segment_list", os.path.join("/tmp/s", "list.csv"), "-segment_list_type", "csv",
                    "-reset_timestamps", "0", os.path.join("/tmp/s", "seg_%d.ts")]
@@ -593,11 +594,17 @@ def test_g1_master_playlist_and_segmented_webvtt_slicing():
         {"id": "s0", "kind": "text", "language": "eng", "label": "English", "default": True, "forced": False},
         {"id": "s1", "kind": "image", "language": "eng", "label": "PGS"},
     ]
+    # Default: AUTOSELECT=NO, DEFAULT=NO so clients never turn subs on unsolicited
     master = H.render_master_playlist(18.0, query_string="ct=tok", subtitles=subs)
     assert '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="eng"' in master
+    assert 'DEFAULT=NO,AUTOSELECT=NO' in master
     assert 'URI="sub/s0/index.m3u8?ct=tok"' in master
     assert 's1' not in master  # image subtitles stay burn-in only
     assert 'SUBTITLES="subs"' in master and "media.m3u8?ct=tok" in master
+
+    # Opt-in autoselect restores DEFAULT=YES,AUTOSELECT=YES
+    master_auto = H.render_master_playlist(18.0, query_string="ct=tok", subtitles=subs, autoselect=True)
+    assert 'DEFAULT=YES,AUTOSELECT=YES' in master_auto
 
     sub_pl = H.render_subtitle_playlist(18.0, query_string="ct=tok", seg_sec=6)
     assert "seg/0.vtt?ct=tok" in sub_pl and "seg/2.vtt?ct=tok" in sub_pl and "#EXT-X-ENDLIST" in sub_pl
@@ -619,7 +626,7 @@ def test_g1_master_playlist_and_segmented_webvtt_slicing():
     assert empty.startswith("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n")
 
 
-def test_cast_receiver_declarations_and_picks_parity(monkeypatch):
+def test_cast_receiver_declarations_and_picks_parity(monkeypatch, tmp_path):
     """§5 fixes 3-4: cast-token accepts receiver declarations (gated by
     cast_declarations kill switch) and cast-hls routes honor audio/burn/delay"""
     pytest.importorskip("flask")
@@ -672,8 +679,10 @@ def test_cast_receiver_declarations_and_picks_parity(monkeypatch):
          "subtitles": [{"external": False, "kind": "text", "codec": "subrip"}], "chapters": []},
         "/m/uhd.mkv", "ffmpeg", ("k",),
     ))
-    monkeypatch.setattr(H, "get_segment_bytes",
-                        lambda **kw: captured.append((kw["session_key"], kw["plan"])) or b"TS")
+    seg_file = tmp_path / "cast_seg.ts"
+    seg_file.write_bytes(b"TS")
+    monkeypatch.setattr(H, "get_segment_path",
+                        lambda **kw: captured.append((kw["session_key"], kw["plan"])) or seg_file)
     client = app.test_client()
     pl = client.get(f"/api/player/cast-hls/movie/5/index.m3u8?ct={tok}&audio=1&burn=0&delay=250").get_data(as_text=True)
     assert "audio=1" in pl and "burn=0" in pl and "delay=250" in pl
@@ -682,3 +691,146 @@ def test_cast_receiver_declarations_and_picks_parity(monkeypatch):
     skey, splan = captured[-1]
     assert splan.audio == 1 and splan.burn is None and splan.delay_ms == 250  # text burn dropped!
     assert skey.endswith(":1:None:250") and skey.startswith("cast-hls:1:movie:5:10:")
+
+
+def test_review_fixes_token_hls_opt_in_master_burn_eviction_retry_pace_and_remote_throttle(monkeypatch, tmp_path):
+    """Verify PR #2873 review fixes:
+    - token-HLS /index.m3u8 stays a plain media playlist unless ?subs=1; /master.m3u8 is opt-in
+    - burn suppresses subtitle renditions in master playlist
+    - _send_hls_segment retries once on FileNotFoundError (cache eviction race)
+    - pace.Meter subtracts paused_s so SIGSTOP time never marks 4K slow
+    - remote_source (:// URL) never SIGSTOPs
+    - transcoding_sessions excludes copy-only casts
+    - mp4_codecs separates WebM VP9 direct-play from fMP4 VP9 remux"""
+    pytest.importorskip("flask")
+    import signal
+    from flask import Flask
+    import api.player_stream as PS
+    import api.player_tracks as PT
+    from core.player import pace
+    from core.player.playable import Source
+
+    app = Flask(__name__)
+    app.secret_key = "review-fixes"
+    app.register_blueprint(PS.create_blueprint())
+    src = Source("file", "video/x-matroska", path="/m/uhd.mkv", duration=60.0,
+                 verdict={"verdict": "no", "container": ".mkv", "video": "hevc", "audio": "ac3"},
+                 private={"video_codec": "hevc", "audio_codec": "ac3", "height": 1080})
+    monkeypatch.setattr(PS, "_resolve_cast_source", lambda t, i: (1, None, src, None))
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda s: ("hevc", "ac3", 60.0))
+    monkeypatch.setattr(PS, "_four_k_refused", lambda *a, **k: None)
+    monkeypatch.setattr(PS, "_admin_stopped", lambda *a, **k: None)
+    monkeypatch.setattr(PT, "source_tracks", lambda s: (
+        {"audio": [], "subtitles": [
+            {"id": "s0", "external": False, "kind": "text", "language": "eng", "label": "English", "default": True},
+        ], "chapters": []},
+        "/m/uhd.mkv", "ffmpeg", ("k",),
+    ))
+    client = app.test_client()
+    # Default /index.m3u8 stays plain VOD media playlist (Roku-safe)
+    plain = client.get("/api/player/token-transcode/movie/5/index.m3u8?t=tok").get_data(as_text=True)
+    assert "#EXT-X-MEDIA:TYPE=SUBTITLES" not in plain and "seg/0.ts" in plain
+    # Opt-in ?subs=1 and /master.m3u8 include AUTOSELECT=NO subtitle renditions
+    opt_in = client.get("/api/player/token-transcode/movie/5/index.m3u8?t=tok&subs=1").get_data(as_text=True)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES' in opt_in and "AUTOSELECT=NO" in opt_in
+    master = client.get("/api/player/token-transcode/movie/5/master.m3u8?t=tok").get_data(as_text=True)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES' in master and "AUTOSELECT=NO" in master
+    # Burn-in suppresses subtitle renditions
+    burned = client.get("/api/player/token-transcode/movie/5/master.m3u8?t=tok&burn=0").get_data(as_text=True)
+    assert "#EXT-X-MEDIA:TYPE=SUBTITLES" not in burned
+
+    # Eviction race retry: first path vanished before open(), second succeeds
+    real_seg = tmp_path / "good.ts"
+    real_seg.write_bytes(b"GOOD_TS")
+    calls = {"n": 0}
+    def flaky_path(**kw):
+        calls["n"] += 1
+        return (tmp_path / "evicted.ts") if calls["n"] == 1 else real_seg
+    monkeypatch.setattr(H, "get_segment_path", flaky_path)
+    with app.test_request_context("/x"):
+        resp = PS._send_hls_segment(H, {"session_key": "k", "seg_idx": 0}, cache_control="no-store")
+        assert resp is not None and resp.status_code == 200
+        resp.direct_passthrough = False
+        assert resp.get_data() == b"GOOD_TS"
+        resp.close()
+    assert calls["n"] == 2
+
+    # pace.Meter subtracts paused_s so SIGSTOP time never triggers false slow-4K
+    recorded = []
+    monkeypatch.setattr(pace, "record", lambda k, spd: recorded.append(spd) or False)
+    m = pace.Meter("file:4k", clock=lambda: 0.0)
+    assert m.feed(1.0, now=0.0, paused_s=0.0) is None
+    # 20s wall clock passed, 15s of it was SIGSTOP paused -> only 5s active (< 10s window)
+    assert m.feed(6.0, now=20.0, paused_s=15.0) is None
+    # 30s wall clock passed, 15s paused -> 15s active, produced 15s -> 1.0x speed!
+    m.feed(16.0, now=30.0, paused_s=15.0)
+    assert m.done and recorded == [pytest.approx(1.0)]
+
+    # Remote source (://) never SIGSTOPs
+    sigs = []
+    class _P:
+        def poll(self): return None
+        def send_signal(self, s): sigs.append(s)
+    monkeypatch.setattr(signal, "SIGSTOP", 19, raising=False)
+    monkeypatch.setattr(signal, "SIGCONT", 18, raising=False)
+    monkeypatch.setattr(H.os, "name", "posix")
+    rs = H._HlsSession("r:1", 0, str(tmp_path), _P(), tmp_path / "e.log",
+                       highest_written=0, highest_produced=20, remote_source=True)
+    rs.sync_throttle()
+    assert sigs == [] and not rs.throttled
+
+    # transcoding_sessions excludes copy-only casts
+    H.close_all()
+    copy_s = H._HlsSession("c:1", 0, str(tmp_path), _P(), tmp_path / "e1.log", copy=True, enc=None)
+    enc_s = H._HlsSession("c:2", 0, str(tmp_path), _P(), tmp_path / "e2.log", copy=False, enc=hwaccel.CPU)
+    with H._lock:
+        H._sessions["c:1"] = copy_s
+        H._sessions["c:2"] = enc_s
+    assert H.watching_sessions() == 2
+    assert H.transcoding_sessions() == 1
+    assert H.cpu_transcoding_sessions() == 1
+    with H._lock:
+        H._sessions.clear()
+
+    # mp4_codecs splits WebM VP9 direct play from fMP4 VP9 copyable
+    with app.test_request_context("/x?codecs=h264,vp9&mp4_codecs=h264&acodecs=aac"):
+        vids, auds = PS._browser_copyable()
+        assert "vp9" not in vids and "h264" in vids
+        from core.player.auto_quality import Caps
+        caps = Caps.from_args(PS.request.args)
+        assert "vp9" in caps.codecs  # .webm VP9 direct play still preserved!
+
+
+def test_media_files_sync_preserves_probed_facts_when_size_unchanged(tmp_path):
+    """_set_media_file carries over persisted transcoder facts across library syncs
+    when size_bytes matches, and clears them when the file is replaced."""
+    from database.video_database import VideoDatabase
+    db = VideoDatabase(str(tmp_path / "v.db"))
+    with db.connect() as conn:
+        conn.execute("INSERT INTO movies (id, title, sort_title) VALUES (1, 'Dune', 'dune')")
+        VideoDatabase._set_media_file(conn, "movie_id", 1, {
+            "relative_path": "/m/dune.mkv", "size_bytes": 5000, "video_codec": "hevc",
+        })
+        conn.execute(
+            "UPDATE media_files SET bit_depth = 10, pix_fmt = 'yuv420p10le', "
+            "interlaced = 1, video_bitrate_kbps = 14500 WHERE movie_id = 1"
+        )
+        conn.commit()
+    # Rescan with same size preserves all 4 facts
+    with db.connect() as conn:
+        VideoDatabase._set_media_file(conn, "movie_id", 1, {
+            "relative_path": "/m/dune.mkv", "size_bytes": 5000, "video_codec": "hevc",
+        })
+        row = conn.execute(
+            "SELECT bit_depth, pix_fmt, interlaced, video_bitrate_kbps FROM media_files WHERE movie_id = 1"
+        ).fetchone()
+    assert tuple(row) == (10, "yuv420p10le", 1, 14500)
+    # Replaced file (different size) clears stale facts to NULL
+    with db.connect() as conn:
+        VideoDatabase._set_media_file(conn, "movie_id", 1, {
+            "relative_path": "/m/dune.mkv", "size_bytes": 9999, "video_codec": "h264",
+        })
+        row2 = conn.execute(
+            "SELECT bit_depth, pix_fmt, interlaced, video_bitrate_kbps FROM media_files WHERE movie_id = 1"
+        ).fetchone()
+    assert tuple(row2) == (None, None, None, None)

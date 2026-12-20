@@ -120,9 +120,14 @@ def render_master_playlist(
     *,
     bandwidth: int = 8_000_000,
     resolution: Optional[str] = None,
+    autoselect: bool = False,
 ) -> str:
     """Build an HLS master playlist referencing the video media playlist plus
-    toggleable segmented WebVTT subtitle renditions (G1)."""
+    toggleable segmented WebVTT subtitle renditions (G1).
+
+    Uses ``AUTOSELECT=NO`` by default so clients never turn subtitles on
+    unsolicited (opt in via ``autoselect=True`` when the client asked for
+    default subtitle selection)."""
     if segment_count(duration_sec) <= 0:
         return ""
     suffix = f"?{query_string}" if query_string else ""
@@ -133,11 +138,12 @@ def render_master_playlist(
             sid = str(sub["id"])
             lang = _m3u8_quote(sub.get("language") or "und")
             name = _m3u8_quote(sub.get("label") or sub.get("title") or sub.get("language") or f"Subtitle {idx + 1}")
-            default = "YES" if sub.get("default") else "NO"
+            default = "YES" if (autoselect and sub.get("default")) else "NO"
+            auto_str = "YES" if autoselect else "NO"
             forced = "YES" if sub.get("forced") else "NO"
             lines.append(
                 f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="{name}",'
-                f'LANGUAGE="{lang}",DEFAULT={default},AUTOSELECT=YES,FORCED={forced},'
+                f'LANGUAGE="{lang}",DEFAULT={default},AUTOSELECT={auto_str},FORCED={forced},'
                 f'URI="sub/{sid}/index.m3u8{suffix}"'
             )
     attrs = [f"BANDWIDTH={max(500_000, int(bandwidth))}"]
@@ -377,6 +383,8 @@ def hls_command(
         cmd += T.audio_args(plan)
     cmd += [
         "-output_ts_offset", f"{ss:.3f}",
+        "-muxdelay", "0",
+        "-muxpreload", "0",
         "-f", "segment",
         "-segment_format", "mpegts",
         "-segment_times", times,
@@ -416,9 +424,20 @@ class _HlsSession:
     # producer throttle bookkeeping (§3a) and active-serve protection (§3b)
     highest_produced: int = -1
     throttled: bool = False
+    remote_source: bool = False
+    paused_at: Optional[float] = None
+    paused_total_s: float = 0.0
+    throttle_lock: threading.Lock = field(default_factory=threading.Lock)
     serving: set = field(default_factory=set)
     # shared segment store signature (§3c), None when store disabled/preview
     cache_sig: Optional[str] = None
+
+    def paused_seconds(self) -> float:
+        """cumulative wall seconds this producer spent SIGSTOP-throttled"""
+        with self.throttle_lock:
+            extra = (max(0.0, time.monotonic() - self.paused_at)
+                     if self.throttled and self.paused_at is not None else 0.0)
+            return self.paused_total_s + extra
 
     def produced_frontier(self) -> int:
         """highest segment index complete on disk for this session"""
@@ -440,23 +459,25 @@ class _HlsSession:
             self.highest_produced = hi
         return self.highest_produced
 
-    def pause_producer(self) -> bool:
-        """SIGSTOP ffmpeg on POSIX when far ahead of the viewer"""
+    def _pause_locked(self) -> bool:
         sigstop = getattr(signal, "SIGSTOP", None)
-        if sigstop is None or os.name == "nt" or self.throttled or self.proc.poll() is not None:
+        if sigstop is None or os.name == "nt" or self.remote_source or self.throttled or self.proc.poll() is not None:
             return False
         try:
             self.proc.send_signal(sigstop)
             self.throttled = True
+            self.paused_at = time.monotonic()
             return True
         except Exception:  # noqa: BLE001
             return False
 
-    def resume_producer(self) -> bool:
-        """SIGCONT ffmpeg on POSIX when the viewer catches up or seeks ahead"""
+    def _resume_locked(self) -> bool:
         sigcont = getattr(signal, "SIGCONT", None)
         if not self.throttled:
             return False
+        if self.paused_at is not None:
+            self.paused_total_s += max(0.0, time.monotonic() - self.paused_at)
+            self.paused_at = None
         if sigcont is None or os.name == "nt" or self.proc.poll() is not None:
             self.throttled = False
             return False
@@ -468,27 +489,41 @@ class _HlsSession:
             self.throttled = False
             return False
 
+    def pause_producer(self) -> bool:
+        """SIGSTOP ffmpeg on POSIX when far ahead of the viewer"""
+        with self.throttle_lock:
+            return self._pause_locked()
+
+    def resume_producer(self) -> bool:
+        """SIGCONT ffmpeg on POSIX when the viewer catches up or seeks ahead"""
+        with self.throttle_lock:
+            return self._resume_locked()
+
     def sync_throttle(self, requested_seg: Optional[int] = None) -> None:
         """pause ffmpeg when produced - served >= AHEAD_SEGMENTS; resume
         immediately when a serve request asks past the produced frontier or
-        when the gap closes to <= RESUME_AHEAD_SEGMENTS"""
-        if not _throttle_enabled() or getattr(signal, "SIGSTOP", None) is None or os.name == "nt":
-            if self.throttled:
-                self.resume_producer()
-            return
-        if self.proc.poll() is not None:
-            self.throttled = False
-            return
-        produced = self.produced_frontier()
-        if requested_seg is not None and requested_seg > produced:
-            self.resume_producer()
-            return
-        served = max(self.highest_written, requested_seg if requested_seg is not None else self.highest_written)
-        gap = produced - served
-        if not self.throttled and gap >= AHEAD_SEGMENTS:
-            self.pause_producer()
-        elif self.throttled and gap <= RESUME_AHEAD_SEGMENTS:
-            self.resume_producer()
+        when the gap closes to <= RESUME_AHEAD_SEGMENTS. Never throttles
+        remote/HTTP inputs (SIGSTOP can time out upstream sockets)."""
+        with self.throttle_lock:
+            if (self.remote_source or not _throttle_enabled()
+                    or getattr(signal, "SIGSTOP", None) is None or os.name == "nt"):
+                if self.throttled:
+                    self._resume_locked()
+                return
+            if self.proc.poll() is not None:
+                if self.throttled:
+                    self._resume_locked()
+                return
+            produced = self.produced_frontier()
+            if requested_seg is not None and requested_seg > produced:
+                self._resume_locked()
+                return
+            served = max(self.highest_written, requested_seg if requested_seg is not None else self.highest_written)
+            gap = produced - served
+            if not self.throttled and gap >= AHEAD_SEGMENTS:
+                self._pause_locked()
+            elif self.throttled and gap <= RESUME_AHEAD_SEGMENTS:
+                self._resume_locked()
 
     def seg_path(self, idx: int) -> Path:
         # files are numbered from 0 in each session
@@ -546,7 +581,7 @@ class _HlsSession:
                 text = f.read().decode("utf-8", "replace")
         except OSError:
             return False
-        return bool(meter.feed(pace.out_seconds(text)))
+        return bool(meter.feed(pace.out_seconds(text), paused_s=self.paused_seconds()))
 
     def read_stderr_tail(self, max_chars: int = 300) -> str:
         try:
@@ -627,9 +662,34 @@ def _make_room_locked(preview: bool = False) -> None:
 
 
 def watching_sessions() -> int:
-    """sessions converting for someone watching (hero previews left out)"""
+    """sessions serving someone watching (hero previews left out)"""
     with _lock:
         return sum(1 for s in _sessions.values() if not s.preview)
+
+
+def transcoding_sessions() -> int:
+    """watching sessions actually encoding video (copy-only remuxes excluded,
+    so remuxing casts don't pause background work in the governor)"""
+    with _lock:
+        return sum(1 for s in _sessions.values() if not s.preview and not getattr(s, "copy", False))
+
+
+def cpu_transcoding_sessions() -> int:
+    """watching sessions encoding video on the CPU"""
+    with _lock:
+        return sum(
+            1 for s in _sessions.values()
+            if not s.preview and not getattr(s, "copy", False)
+            and getattr(s.enc, "key", "cpu") == "cpu"
+        )
+
+
+def release_serving(session_key: str, seg_idx: int) -> None:
+    """unmark ``seg_idx`` as actively being read by send_file"""
+    with _lock:
+        sess = _sessions.get(session_key)
+        if sess is not None and hasattr(sess, "serving"):
+            sess.serving.discard(seg_idx)
 
 
 def _trim_locked() -> None:
@@ -806,7 +866,8 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
         err_file=err_file, last_access=time.monotonic(), highest_written=seg_idx - 1,
         first=(seek[1] if seek else t0 + seg_idx * SEGMENT_SECONDS), t0=t0,
         copy=p.copy_video, enc=None if p.copy_video else _job_enc(enc, p),
-        hw_decode=hw_decode, end_seg=end_seg, meter=_meter(p), preview=preview_end_seg is not None)
+        hw_decode=hw_decode, end_seg=end_seg, meter=_meter(p), preview=preview_end_seg is not None,
+        remote_source="://" in str(source))
 
 
 def _job_enc(enc, p):
@@ -882,11 +943,27 @@ def _remember(bucket: set, key: str) -> None:
 _build_ids: Dict[str, str] = {}
 _build_id_lock = threading.Lock()
 _store_lock = threading.Lock()
+_store_total_bytes: Optional[int] = None
+_store_root_tracked: Optional[Path] = None
 
 
 def segment_cache_dir() -> Path:
-    from database.player_database import default_path
-    return Path(default_path()).parent / "player-cache" / "hls-segments"
+    """Location for the shared HLS segment cache (§3c).
+
+    Defaults to the temp/transcode working folder so 2 GB of regenerable
+    segments stay off the database disk. Overridable via
+    ``SOULSYNC_SEGMENT_CACHE_DIR`` or ``player.transcode.segment_cache_dir``."""
+    env = os.environ.get("SOULSYNC_SEGMENT_CACHE_DIR", "").strip()
+    if env:
+        return Path(env)
+    try:
+        from config.settings import config_manager
+        cfg = str(config_manager.get("player.transcode.segment_cache_dir", "") or "").strip()
+        if cfg:
+            return Path(cfg)
+    except Exception:  # noqa: BLE001
+        logger.debug("segment_cache_dir config lookup failed; using temp dir", exc_info=True)
+    return Path(tempfile.gettempdir()) / "soulsync-hls-segments"
 
 
 def _segment_cache_cap_bytes() -> int:
@@ -978,9 +1055,30 @@ def _store_get(sig: Optional[str], seg_idx: int) -> Optional[Path]:
     return None
 
 
-def _store_evict_locked(cap: int) -> None:
-    root = segment_cache_dir()
+def _store_rebuild_total_locked(root: Path) -> int:
+    global _store_total_bytes, _store_root_tracked
+    total = 0
+    if root.exists():
+        for path in root.rglob("*.ts"):
+            try:
+                total += path.stat().st_size
+            except OSError:
+                continue
+    _store_total_bytes = total
+    _store_root_tracked = root
+    return total
+
+
+def _store_evict_locked(cap: int, root: Optional[Path] = None) -> None:
+    global _store_total_bytes, _store_root_tracked
+    root = root or segment_cache_dir()
     if not root.exists():
+        _store_total_bytes = 0
+        _store_root_tracked = root
+        return
+    if _store_total_bytes is None or _store_root_tracked != root:
+        _store_rebuild_total_locked(root)
+    if (_store_total_bytes or 0) <= cap:
         return
     files: List[Tuple[float, int, Path]] = []
     total = 0
@@ -992,6 +1090,7 @@ def _store_evict_locked(cap: int) -> None:
         total += st.st_size
         files.append((st.st_mtime, st.st_size, path))
     if total <= cap:
+        _store_total_bytes = total
         return
     files.sort(key=lambda x: x[0])
     for _mtime, sz, path in files:
@@ -1002,20 +1101,32 @@ def _store_evict_locked(cap: int) -> None:
             total -= sz
         except OSError:
             pass
+    _store_total_bytes = max(0, total)
 
 
 def _store_put(sig: Optional[str], seg_idx: int, src: Path) -> Optional[Path]:
+    global _store_total_bytes, _store_root_tracked
     cap = _segment_cache_cap_bytes()
     if not sig or cap <= 0 or not src.is_file():
         return None
-    dest = _store_path(sig, seg_idx)
+    root = segment_cache_dir()
+    dest = root / sig[:2] / sig / f"{seg_idx}.ts"
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         shutil.copyfile(src, tmp)
-        os.replace(tmp, dest)
+        new_sz = tmp.stat().st_size
         with _store_lock:
-            _store_evict_locked(cap)
+            if _store_total_bytes is None or _store_root_tracked != root:
+                _store_rebuild_total_locked(root)
+            try:
+                old_sz = dest.stat().st_size if dest.exists() else 0
+            except OSError:
+                old_sz = 0
+            os.replace(tmp, dest)
+            _store_total_bytes = max(0, (_store_total_bytes or 0) - old_sz + new_sz)
+            if _store_total_bytes > cap:
+                _store_evict_locked(cap, root)
         return dest
     except OSError:
         return None
@@ -1041,6 +1152,7 @@ def segment_cache_usage() -> Dict[str, Any]:
 
 
 def clear_segment_cache() -> int:
+    global _store_total_bytes, _store_root_tracked
     root = segment_cache_dir()
     gone = 0
     with _store_lock:
@@ -1051,6 +1163,8 @@ def clear_segment_cache() -> int:
                     gone += 1
                 except OSError:
                     pass
+        _store_total_bytes = 0
+        _store_root_tracked = root
     return gone
 
 
@@ -1121,12 +1235,17 @@ def get_segment_path(
                         sess.last_access = time.monotonic()
                         if seg_idx > sess.highest_written:
                             sess.highest_written = seg_idx
+                        if hasattr(sess, "serving"):
+                            sess.serving.add(seg_idx)
                     if hasattr(sess, "sync_throttle"):
                         sess.sync_throttle(requested_seg=seg_idx)
                     if pending_mark is not None:
                         hwaccel.mark_failed(ffmpeg, *pending_mark)
                     cached = _store_put(getattr(sess, "cache_sig", None), seg_idx, target)
-                    return cached or target
+                    if cached is not None:
+                        release_serving(session_key, seg_idx)
+                        return cached
+                    return target
             if time.monotonic() - checked_at >= 1.0:
                 checked_at = time.monotonic()
                 if hasattr(sess, "sync_throttle"):
@@ -1208,6 +1327,5 @@ def get_segment_bytes(
         return data or None
     except OSError:
         return None
-
-
-_ORIG_GET_SEGMENT_BYTES = get_segment_bytes
+    finally:
+        release_serving(session_key, seg_idx)

@@ -236,14 +236,19 @@ def test_the_game_check_is_the_governors_count(monkeypatch):
 # ── the HLS converter (roku) ─────────────────────────────────────────────
 
 def _hls_preview(monkeypatch, state):
+    import tempfile
+    from pathlib import Path
     calls, segs, closed = _hls(monkeypatch, state, dur=3600.0)
     asked = []
+    td = Path(tempfile.mkdtemp(prefix="ss_test_hp_"))
 
     def fake_segment(session_key, seg_idx, ffmpeg, source_origin, plan, enc=None, can_tonemap=False, t0=0.0,
                      preview_end_seg=None):
         asked.append((session_key, seg_idx, plan, preview_end_seg))
-        return b"TS%d" % seg_idx
-    monkeypatch.setattr(H, "get_segment_bytes", fake_segment)
+        p = td / f"seg_{seg_idx}.ts"
+        p.write_bytes(b"TS%d" % seg_idx)
+        return p
+    monkeypatch.setattr(H, "get_segment_path", fake_segment)
     noted = []
     monkeypatch.setattr(PS, "_note_served", lambda *a, **k: noted.append(a))
     return asked, closed, noted
@@ -313,7 +318,7 @@ def test_a_busy_session_store_is_a_503_not_a_504(route, monkeypatch, calm):
 
     def busy(*a, **k):
         raise H.Busy()
-    monkeypatch.setattr(H, "get_segment_bytes", busy)
+    monkeypatch.setattr(H, "get_segment_path", busy)
     url = _hls_url(client) + "&preview=1&end=60"
     base, query = url.split("/index.m3u8", 1)
     r = client.get(f"{base}/seg/5.ts{query}")

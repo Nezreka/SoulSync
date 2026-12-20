@@ -390,6 +390,94 @@ def test_mp3_becomes_ready_progressively_while_m4a_waits_for_completion(tmp_path
     assert state_m4a["status"] == "ready" and state_m4a["progress"] == 100
 
 
+def test_unknown_expected_size_never_goes_progressive(tmp_path, monkeypatch):
+    """When total size is unknown (0), don't go progressive or browsers cap the track at ~64 KB."""
+    monkeypatch.setattr(sp, "POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(sp, "PROGRESSIVE_MIN_BYTES", 1024)
+    monkeypatch.setattr(sp, "NO_PROGRESS_TIMEOUT", 2.0)
+
+    mp3_file = tmp_path / "dl" / "nosize.mp3"
+    mp3_file.parent.mkdir(exist_ok=True)
+    state = {}
+    observed_mid = []
+
+    def s1():
+        mp3_file.write_bytes(b"A" * 2048)
+        return [{"state": "InProgress", "percentComplete": 25, "size": 0,
+                 "bytesTransferred": 2048, "file_path": str(mp3_file)}]
+
+    def s2():
+        observed_mid.append((state.get("status"), state.get("progressive")))
+        mp3_file.write_bytes(b"A" * 8192)
+        return [{"state": "Completed, Succeeded", "percentComplete": 100, "size": 0,
+                 "bytesTransferred": 8192, "file_path": str(mp3_file)}]
+
+    sp.prepare_stream_task({"username": "u", "filename": "nosize.mp3", "size": 0},
+                           _prog_deps(tmp_path, _SeqOrch([s1, s2]), state))
+    assert observed_mid == [("loading", None)]
+    assert state["status"] == "ready" and state["progressive"] is False
+
+
+def test_finalize_falls_back_to_copy_when_move_locked(tmp_path, monkeypatch):
+    """On Windows, a live Range reader can hold the source open; copy instead of failing."""
+    src = tmp_path / "growing.mp3"
+    dst = tmp_path / "Stream" / "growing.mp3"
+    dst.parent.mkdir()
+    src.write_bytes(b"hello-audio")
+
+    def locked_move(a, b):
+        raise PermissionError("file in use by reader")
+
+    monkeypatch.setattr(sp.shutil, "move", locked_move)
+    monkeypatch.setattr(sp.time, "sleep", lambda _s: None)
+    sp._finalize_stream_file(str(src), str(dst))
+    assert dst.read_bytes() == b"hello-audio"
+
+
+def test_progressive_range_waits_for_bytes_instead_of_416(tmp_path):
+    """A Range request past current disk size waits for bytes instead of failing with 416."""
+    import threading
+    import time
+    import web_server as ws
+
+    growing = tmp_path / "live.mp3"
+    growing.write_bytes(b"A" * 100)
+
+    class _FakeSess(dict):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.lock = threading.Lock()
+
+    sess = _FakeSess(status="ready", progressive=True, file_path=str(growing), expected_size=500)
+
+    def writer():
+        time.sleep(0.15)
+        growing.write_bytes(b"A" * 300)
+
+    t = threading.Thread(target=writer, daemon=True)
+    t.start()
+    with ws.app.test_request_context("/stream/audio", headers={"Range": "bytes=150-249"}):
+        resp = ws._serve_audio_file_with_range(
+            str(growing), for_browser=True, progressive=True, expected_size=500,
+            progressive_state=sess, progressive_wait_s=2.0,
+        )
+    t.join(timeout=2.0)
+    assert resp.status_code == 206
+    assert resp.headers["Content-Range"] == "bytes 150-249/500"
+    assert len(b"".join(resp.iter_encoded())) == 100
+    resp.close()
+
+    # Once download finishes, requesting past EOF returns 416 immediately.
+    with sess.lock:
+        sess["progressive"] = False
+    with ws.app.test_request_context("/stream/audio", headers={"Range": "bytes=400-499"}):
+        resp2 = ws._serve_audio_file_with_range(
+            str(growing), for_browser=True, progressive=True, expected_size=500,
+            progressive_state=sess, progressive_wait_s=2.0,
+        )
+    assert resp2.status_code == 416
+
+
 def test_slow_progressing_download_survives_past_no_progress_window(tmp_path, monkeypatch):
     monkeypatch.setattr(sp, "POLL_INTERVAL", 0.01)
     monkeypatch.setattr(sp, "NO_PROGRESS_TIMEOUT", 0.15)

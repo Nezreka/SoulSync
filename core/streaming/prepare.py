@@ -59,6 +59,39 @@ def is_progressive_format(filename: str | None) -> bool:
     return ext in PROGRESSIVE_EXTS
 
 
+def _finalize_stream_file(found_file: str, stream_path: str) -> None:
+    """Move ``found_file`` into ``stream_path``; on Windows a live progressive
+    Range reader may still hold ``found_file`` open, so retry briefly and fall
+    back to an atomic copy + replace instead of erroring the active stream."""
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            shutil.move(found_file, stream_path)
+            return
+        except (PermissionError, OSError) as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(0.2)
+    # Source is still open (e.g. Windows reader): copy atomically into Stream/.
+    tmp = f"{stream_path}.{os.getpid()}.tmp"
+    try:
+        shutil.copy2(found_file, tmp)
+        os.replace(tmp, stream_path)
+    except Exception as copy_exc:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+        if last_exc is not None:
+            raise last_exc from copy_exc
+        raise
+    try:
+        os.unlink(found_file)
+    except OSError:
+        logger.debug("Progressive source still open after copy; leaving for later cleanup: %s", found_file)
+
+
 @dataclass
 class PrepareStreamDeps:
     """Bundle of cross-cutting deps the stream-prep worker needs."""
@@ -229,9 +262,10 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                                 last_progress_sent = api_progress
 
                         # Progressive playback on growing streamable files (.mp3/.flac/.ogg/.opus):
-                        # mark 'ready' as soon as PROGRESSIVE_MIN_BYTES are on disk so first-byte
-                        # latency drops from a full download to a couple of seconds (§12d)
-                        if can_progressive and not is_completed and not progressive_ready:
+                        # only when total expected_size is known and positive (unknown size would
+                        # advertise ~64 KB as Content-Range total and cut playback short) (§12d).
+                        _known_expected = int(_stream_expected or track_data.get('size') or 0)
+                        if can_progressive and _known_expected > 0 and not is_completed and not progressive_ready:
                             cand = download_status.get('file_path')
                             growing = (cand if (cand and os.path.exists(cand))
                                        else deps.find_downloaded_file(download_path, track_data))
@@ -250,9 +284,10 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                                             "status": "ready",
                                             "file_path": growing,
                                             "progressive": True,
-                                            "expected_size": int(_stream_expected or 0),
+                                            "expected_size": _known_expected,
                                         })
-                                    logger.info("Progressive stream ready at %d bytes: %s", cur_sz, growing)
+                                    logger.info("Progressive stream ready at %d/%d bytes: %s",
+                                                cur_sz, _known_expected, growing)
                         
                         # Check if download is complete
                         if is_completed:
@@ -306,12 +341,12 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                                 stream_path = os.path.join(stream_folder, original_filename)
                                 
                                 try:
-                                    shutil.move(found_file, stream_path)
-                                    logger.debug(f"Moved file to stream folder: {stream_path}")
-                                    
+                                    _finalize_stream_file(found_file, stream_path)
+                                    logger.debug(f"Staged file to stream folder: {stream_path}")
+
                                     # Clean up empty directories (matching GUI)
                                     deps.cleanup_empty_directories(download_path, found_file)
-                                    
+
                                     # Update state to ready (finalized on disk)
                                     with deps.stream_lock:
                                         deps.stream_state.update({
@@ -352,6 +387,7 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                                     with deps.stream_lock:
                                         deps.stream_state.update({
                                             "status": "error",
+                                            "progressive": False,
                                             "error_message": f"Failed to prepare stream file: {e}"
                                         })
                                     return
@@ -360,6 +396,7 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
                                 with deps.stream_lock:
                                     deps.stream_state.update({
                                         "status": "error",
+                                        "progressive": False,
                                         "error_message": "Download completed but file not found"
                                     })
                                 return
@@ -378,15 +415,17 @@ def prepare_stream_task(track_data, deps: PrepareStreamDeps):
             logger.warning(f"Download stalled with no progress for {no_progress_timeout}s")
             with deps.stream_lock:
                 deps.stream_state.update({
-                    "status": "error", 
+                    "status": "error",
+                    "progressive": False,
                     "error_message": "Download timed out - try a different source"
                 })
-                
+
         except asyncio.CancelledError:
             logger.warning("Stream task cancelled")
             with deps.stream_lock:
                 deps.stream_state.update({
                     "status": "stopped",
+                    "progressive": False,
                     "error_message": None
                 })
         finally:

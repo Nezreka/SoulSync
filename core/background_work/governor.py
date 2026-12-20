@@ -139,10 +139,17 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
         pass
     try:
-        from core.player import hls_cast
-        n = hls_cast.watching_sessions()
+        from core.player import hls_vod
+        n = hls_vod.get_hls_manager().active_count()
         p.transcodes += n
-        p.cpu_transcodes += n  # conservative until hls_cast reports per-session encoder
+        p.cpu_transcodes += n  # hls_vod is libx264 CPU
+    except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
+        pass
+    try:
+        from core.player import hls_cast
+        # copy-only remux casts use negligible CPU and don't need to pause background work
+        p.transcodes += hls_cast.transcoding_sessions()
+        p.cpu_transcodes += hls_cast.cpu_transcoding_sessions()
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
         pass
     p.games = _streaming_games()

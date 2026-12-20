@@ -13925,15 +13925,22 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
 
 
 def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False,
-                                 progressive=False, expected_size=0):
+                                 progressive=False, expected_size=0,
+                                 progressive_state=None, progressive_wait_s=15.0):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
     crossfade pre-loader, which plays the NEXT track on a second <audio>).
 
+    ``mimetype_override`` lets callers supply the Content-Type explicitly when
+    the on-disk extension isn't the audio extension — e.g. the quarantine
+    streamer, whose files end in ``.quarantined`` (real type recovered from the
+    sidecar). When None, the type is inferred from the file extension as before.
+
     ``progressive``: file is still growing on disk (§12d); skips song_convert
-    probe, guards byte_start >= file_size with 416, and announces expected_size
-    as the Content-Range total so the browser keeps requesting newer ranges."""
+    probe, waits up to ``progressive_wait_s`` for requested bytes to arrive
+    before returning 416, and announces ``expected_size`` as the Content-Range
+    total so the browser keeps requesting newer ranges."""
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
 
@@ -13957,7 +13964,7 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     range_header = request.headers.get('Range', None)
     if range_header:
         byte_start = 0
-        byte_end = file_size - 1
+        byte_end = None
         try:
             range_match = re.match(r'bytes=(\d*)-(\d*)', range_header)
             if range_match:
@@ -13966,10 +13973,39 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     byte_start = int(start_str)
                 if end_str:
                     byte_end = int(end_str)
-                else:
-                    byte_end = file_size - 1
         except (ValueError, AttributeError):
             pass
+
+        if progressive and (file_size <= 0 or byte_start >= file_size):
+            # Slow progressive download: wait up to progressive_wait_s for the
+            # requested offset to land on disk instead of answering 416 immediately
+            # (which browsers treat as a fatal media error).
+            deadline = time.monotonic() + max(0.0, float(progressive_wait_s or 0.0))
+            while time.monotonic() < deadline:
+                if progressive_state is not None:
+                    try:
+                        with progressive_state.lock:
+                            still_prog = bool(progressive_state.get("progressive"))
+                            st = progressive_state.get("status")
+                            cur_fp = progressive_state.get("file_path")
+                        if cur_fp and cur_fp != file_path and os.path.exists(cur_fp):
+                            file_path = cur_fp
+                        if not still_prog or st != "ready":
+                            progressive = False
+                            if os.path.exists(file_path):
+                                file_size = os.path.getsize(file_path)
+                                total_size = file_size
+                            break
+                    except Exception:  # noqa: BLE001
+                        logger.debug("progressive range state check failed", exc_info=True)
+                try:
+                    file_size = os.path.getsize(file_path)
+                except OSError:
+                    file_size = 0
+                if file_size > byte_start:
+                    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
+                    break
+                time.sleep(0.1)
 
         if file_size <= 0 or byte_start >= file_size:
             resp = Response(b'', status=416, mimetype=mimetype)
@@ -13977,7 +14013,7 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
             return resp
 
         byte_start = max(0, byte_start)
-        byte_end = min(file_size - 1, byte_end)
+        byte_end = min(file_size - 1, byte_end if byte_end is not None else file_size - 1)
         content_length = byte_end - byte_start + 1
 
         def generate():
@@ -14066,6 +14102,7 @@ def stream_audio():
         return _serve_audio_file_with_range(
             file_path, mimetype_override=mimetype_override, for_browser=True,
             progressive=progressive, expected_size=expected_size,
+            progressive_state=sess if progressive else None,
         )
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
@@ -26794,6 +26831,8 @@ from api.background_work import bp as _bp_background_work
 app.register_blueprint(_bp_background_work)
 from api.subtitle_tools import bp as _bp_subtitle_tools
 app.register_blueprint(_bp_subtitle_tools)
+from api.hls_vod import bp as _bp_hls_vod
+app.register_blueprint(_bp_hls_vod)
 from api.player_playlists import bp as _bp_player_video_playlists
 app.register_blueprint(_bp_player_video_playlists)
 # ...and its home videos (core/video/home_videos.py)
