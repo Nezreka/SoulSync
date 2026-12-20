@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 
 import { appURL } from '@/platform/url-base';
 import { CONSOLE_BRAND_RGB, ConsoleLogo, ConsoleWordmark } from '@/routes/games/-ui/console-logos';
+import { RemotePlayShelf } from '@/routes/games/-ui/remote-play-shelf';
 
 import type { PlayerGame } from '../-player.api';
 
@@ -606,6 +607,7 @@ function PlayerGamesPage() {
           {continueCards.length > 0 ? (
             <CardRail title="Continue playing" cards={continueCards} />
           ) : null}
+          <RemotePlayShelf variant="player" />
           {favoriteCards.length > 0 ? <CardRail title="Favorites" cards={favoriteCards} /> : null}
 
           {systems.length > 0 ? (

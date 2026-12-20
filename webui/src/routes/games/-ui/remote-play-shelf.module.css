@@ -1,0 +1,220 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+  overflow: hidden;
+  transition:
+    border-color 140ms ease,
+    transform 140ms ease,
+    background 140ms ease;
+}
+
+.tile:hover {
+  border-color: var(--line-a18);
+  background: var(--elev-a06);
+}
+
+.tileMain {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tileMain:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  background: radial-gradient(
+    ellipse at 50% 35%,
+    rgba(var(--brand-rgb), 0.34),
+    rgba(var(--brand-rgb), 0.08) 65%,
+    var(--elev-a03) 100%
+  );
+  border-bottom: 1px solid var(--line-a08);
+}
+
+.artIcon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-bright);
+  padding: 14px;
+}
+
+.artLabel {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg-a55);
+}
+
+.badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a18);
+  background: var(--elev-a12);
+  color: var(--text-bright);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px 10px;
+}
+
+.title {
+  color: var(--text-bright);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.sub {
+  color: var(--fg-a55);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+.btnPrimary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 12px;
+  border: 1px solid rgba(var(--accent-rgb), 0.55);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.2);
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: rgba(var(--accent-rgb), 0.34);
+}
+
+.btnPrimary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btnGhost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 11px;
+  border: 1px solid var(--line-a18);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btnGhost:hover:not(:disabled) {
+  background: var(--elev-a06);
+}
+
+.btnGhost:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.appsList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 12px;
+}
+
+.appChip {
+  padding: 4px 10px;
+  border: 1px solid var(--line-a18);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--text-bright);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.appChip:hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.18);
+}
+
+.errorBanner {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid rgba(var(--danger-rgb), 0.45);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--danger-rgb), 0.12);
+  color: var(--text-bright);
+  font-size: 12.5px;
+}
+
+.playerSection {
+  margin: 0 var(--pl-gutter) calc(var(--u) * 1.4);
+}
+
+.playerHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.playerTitle {
+  margin: 0;
+  font-size: calc(var(--u) * 1.2);
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+.playerSub {
+  color: var(--fg-a55);
+  font-size: calc(var(--u) * 0.82);
+}
