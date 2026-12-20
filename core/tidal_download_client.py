@@ -425,12 +425,28 @@ class TidalDownloadClient(DownloadSourcePlugin):
         next attempt can retry. Never raises."""
         try:
             expiry_dt = datetime.fromtimestamp(expiry_time, tz=timezone.utc) if expiry_time else None
-            restored = self.session.load_oauth_session(
-                token_type=token_type,
-                access_token=access_token,
-                refresh_token=refresh_token,
-                expiry_time=expiry_dt,
-            )
+            try:
+                restored = self.session.load_oauth_session(
+                    token_type=token_type,
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                    expiry_time=expiry_dt,
+                )
+            except Exception as e:
+                # tidal can answer the load itself with a 401 (tidalapi only
+                # refreshes by itself on its "token has expired" message).
+                # that says the access token is dead, not the refresh token
+                if not refresh_token or self._is_transient_error(e):
+                    raise
+                logger.info("Tidal rejected the saved access token, refreshing it")
+                if not self.session.token_refresh(refresh_token):
+                    raise
+                restored = self.session.load_oauth_session(
+                    token_type=self.session.token_type,
+                    access_token=self.session.access_token,
+                    refresh_token=refresh_token,
+                    expiry_time=self.session.expiry_time,
+                )
             if not restored:
                 logger.warning("Saved Tidal session tokens are invalid/expired")
                 return False
@@ -492,6 +508,12 @@ class TidalDownloadClient(DownloadSourcePlugin):
             self._next_restore_retry_at = now + 60.0
             return True
         self._boot_session_tokens = None
+        if not result and self.session:
+            # the rejected token stays on the session with an expiry still
+            # ahead, which is_authenticated() reads as logged in: every search
+            # then went out without a session and came back 400. the saved
+            # config keeps its tokens for the next start
+            self.session.access_token = None
         return result
 
     def _save_session(self):
