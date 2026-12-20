@@ -1316,6 +1316,28 @@ def turn_candidates(tracks: list, automation_id, release_filter=None) -> list:
         return tracks
 
 
+_held_retry_turns: Dict[str, int] = {}
+
+
+def hold_retries_behind_fresh(category: str, tracks: list, *,
+                              held: Optional[Dict[str, int]] = None,
+                              limit: int = RETRY_ONLY_TURNS_DEFERRED) -> list:
+    """the tracks a scheduled turn plays: when it mixes never-tried tracks
+    with retries, only the never-tried ones, at most ``limit`` turns in a
+    row; the next turn plays everything, so the retries still come round.
+
+    pick_wishlist_turn only skips a turn made of nothing but retries: one
+    new single among a hundred failed ones made the turn play all of them,
+    two to three hours of retries for the sake of one new track."""
+    held = _held_retry_turns if held is None else held
+    fresh = [t for t in tracks if _never_tried(t)]
+    if fresh and len(fresh) < len(tracks) and held.get(category, 0) < limit:
+        held[category] = held.get(category, 0) + 1
+        return fresh
+    held[category] = 0
+    return tracks
+
+
 def cap_cycle_tracks(tracks: list, cap: int) -> list:
     """the ``cap`` least-tried tracks (ties keep their order); all of them
     when ``cap`` is 0 or they fit"""
@@ -2271,6 +2293,14 @@ def process_wishlist_automatically(
                         logger.info(f"[Auto-Wishlist] Release types this run skips: {_said}")
                         runtime.update_automation_progress(
                             automation_id, log_line=f'Skipped by release type: {_said}', log_type='info')
+                if not scoped and not fixed_category and _backoff:
+                    _all = len(filtered_tracks)
+                    filtered_tracks = hold_retries_behind_fresh(current_cycle, filtered_tracks)
+                    if len(filtered_tracks) < _all:
+                        logger.info(
+                            f"[Auto-Wishlist] {current_cycle} turn: {len(filtered_tracks)} never-tried "
+                            f"track(s) play, {_all - len(filtered_tracks)} retries wait "
+                            f"({_held_retry_turns.get(current_cycle, 0)}/{RETRY_ONLY_TURNS_DEFERRED} turns held)")
 
                 logger.info(f"[Auto-Wishlist] Current cycle: {current_cycle}")
                 logger.info(f"[Auto-Wishlist] Filtered {len(filtered_tracks)}/{len(wishlist_tracks)} tracks for '{current_cycle}' category")
