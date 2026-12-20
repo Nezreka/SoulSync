@@ -47,6 +47,7 @@ export function stripSecrets(d: Draft): Draft {
     account: { ...d.account, pin: '', password: '' },
     server: { ...d.server, token: '', apiKey: '', password: '', connected: false },
     slskd: { ...d.slskd, apiKey: '', connected: false },
+    qobuz: undefined,
     deezerArl: '',
     spotify: { clientId: d.spotify.clientId, clientSecret: '' },
     listenbrainz: { token: '', user: '' },
@@ -129,6 +130,11 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
   session: 0,
   begin: (options) => {
     const preview = !!options.preview;
+    // A second open must not replace the live inputs with the redacted copy.
+    if (!preview && get().open && !get().preview) {
+      if (options.startAt) get().go(options.startAt);
+      return;
+    }
     const saved = preview ? null : loadSaved();
     const draft = saved?.draft ?? emptyDraft();
     // the preview can start on movies and tv, which only shows when it's picked
@@ -149,7 +155,7 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
     });
   },
   close: () => {
-    set({ open: false });
+    set({ open: false, draft: stripSecrets(get().draft) });
   },
   go: (step) => {
     set({ step });
