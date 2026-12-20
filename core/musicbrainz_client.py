@@ -1110,6 +1110,22 @@ class MusicBrainzClient:
             logger.error(f"Error fetching recording {clean_mbid}: {e}")
             return None
 
+    def get_recordings(self, mbids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """``{mbid: recording}`` for up to 100 ids in one request, from the
+        search index. An id missing from the answer says nothing: it may be
+        merged into another recording, or newer than the index. Raises when
+        the request fails."""
+        wanted = {m for m in (self._sanitize_mbid(mbid) for mbid in mbids[:100]) if m}
+        if not wanted:
+            return {}
+        response = self._get("/recording", params={
+            'query': ' OR '.join(f'rid:{mbid}' for mbid in sorted(wanted)),
+            'fmt': 'json', 'limit': 100})
+        found = (response.json() or {}).get('recordings') or []
+        return {str(r['id']).lower(): r for r in found
+                if isinstance(r, dict) and str(r.get('id') or '').lower() in
+                {m.lower() for m in wanted}}
+
     def track_artist_credits(self, recording_id: str) -> Optional[List[Dict[str, str]]]:
         """The artists a recording credits, in order, as ``[{"id", "name"}]``
         (the name as the release prints it). None when MusicBrainz can't say."""

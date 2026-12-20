@@ -268,7 +268,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
          delay_ms: int = 0, codec_facts: Optional[Dict[str, Any]] = None,
          copyable: Optional[tuple] = None, hevc: bool = False, ten_bit: bool = False,
          show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None,
-         can_tonemap: bool = True, audio_channels: Optional[int] = None,
+         can_tonemap: bool = True, can_tonemap_dv5: Optional[bool] = None,
+         audio_channels: Optional[int] = None,
          max_audio_channels: int = 2) -> Plan:
     """copy what a browser plays, convert the rest. unknown counts as
     convert: a guess that fails is a silent picture. a quality below the
@@ -306,7 +307,11 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
         if _norm(audio_codec) == "mp3":
             v = {**v, "audio": "no"}
     quality = quality if quality in QUALITIES else "original"
-    from core.player.auto_quality import hdr_keeps
+    from core.player.auto_quality import hdr_keeps, is_dv_only
+    dv5 = is_dv_only(hdr) or facts.get("dv_profile") == 5
+    eff_hdr = "DV" if dv5 else hdr
+    client_declares_dv = bool(copyable is not None and (set(copyable[0]) & {"dv", "dovi"}))
+    dv5_blocks_copy = bool(dv5 and not client_declares_dv)
     four_k_out = hevc and uhd
     if quality == "2160p" and not four_k_out:
         quality = "1080p"  # H.264 stops at 1080p, and so does a 4K that can't keep up
@@ -330,15 +335,18 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     # fine): it's converted and deinterlaced instead
     interlaced = bool(facts.get("interlaced"))
     copy_video = (v["video"] == "yes" and not shrink and burn is None and not deep and not over
-                  and not interlaced)
+                  and not interlaced and not dv5_blocks_copy)
     copy_audio = v["audio"] == "yes"
-    keep_hdr = bool(hevc and ten_bit and show_hdr and hdr and hdr_keeps(hdr) and not copy_video)
+    keep_hdr = bool(hevc and ten_bit and show_hdr and eff_hdr and hdr_keeps(eff_hdr) and not copy_video)
     to = "HEVC" if hevc else "H.264"
     # a source taller than what comes out says so ("at 1080p"), whatever the quality
     smaller = shrink or bool(height and height > max_h + 40)
     reasons = []
     if not copy_video:
-        if interlaced and v["video"] == "yes" and not (shrink or over or deep or burn is not None):
+        if dv5_blocks_copy and v["video"] == "yes" and not (shrink or over or deep or interlaced or burn is not None):
+            reasons.append(f"Dolby Vision Profile 5 to {to}"
+                           + (f" at {qlabel}" if smaller else ""))
+        elif interlaced and v["video"] == "yes" and not (shrink or over or deep or burn is not None):
             reasons.append("interlaced video deinterlaced")
         elif deep and v["video"] == "yes" and not hevc:
             reasons.append(deep + (f" at {qlabel}" if smaller else "")
@@ -360,18 +368,21 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
         reasons.append(f"sound moved {'later' if delay_ms > 0 else 'earlier'} by {abs(delay_ms)} ms")
     # the plan's tonemap means it will really happen: an HDR picture this
     # ffmpeg can't map still converts (it plays, washed out), but the plan
-    # says so rather than reporting a mapping that never runs
-    wants_tonemap = bool(hdr) and not copy_video and not keep_hdr
-    if wants_tonemap and not can_tonemap:
-        reasons.append("HDR not tone mapped (this ffmpeg can't)")
+    # says so rather than reporting a mapping that never runs. Dolby Vision
+    # Profile 5 uses IPTPQc2 and requires libplacebo rather than zscale.
+    wants_tonemap = bool(eff_hdr) and not copy_video and not keep_hdr
+    tm_ok = (can_tonemap_dv5 if can_tonemap_dv5 is not None else can_tonemap) if dv5 else can_tonemap
+    if wants_tonemap and not tm_ok:
+        reasons.append("Dolby Vision Profile 5 not tone mapped (this ffmpeg lacks libplacebo)"
+                       if dv5 else "HDR not tone mapped (this ffmpeg can't)")
     out_codec = "hevc" if hevc and not copy_video else "h264"
     src_codec = _norm(facts.get("codec") or video_codec) or None
     return Plan(copy_video, copy_audio, reasons, quality=quality,
-                tonemap=wants_tonemap and can_tonemap, audio=max(0, int(audio or 0)), burn=burn,
+                tonemap=wants_tonemap and tm_ok, audio=max(0, int(audio or 0)), burn=burn,
                 delay_ms=delay_ms, src_codec=src_codec,
                 src_bit_depth=facts.get("bit_depth"), src_pix_fmt=facts.get("pix_fmt"),
                 deinterlace=interlaced and not copy_video, out_codec=out_codec,
-                out_h=max_h, out_cap=out_cap, keep_hdr=keep_hdr, src_hdr=str(hdr) if hdr else None,
+                out_h=max_h, out_cap=out_cap, keep_hdr=keep_hdr, src_hdr=str(eff_hdr) if eff_hdr else None,
                 pace=pace_key if (out_codec == "hevc" and max_h > 1080 and height and height > 1080) else None,
                 src_height=int(height) if height else None, deep=bool(deep),
                 out_channels=out_channels)
@@ -432,6 +443,40 @@ def can_tonemap(ffmpeg: str) -> bool:
     return has_filter(ffmpeg, "zscale") and has_filter(ffmpeg, "tonemap")
 
 
+_placebo_runs: Dict[str, bool] = {}
+
+
+def can_tonemap_dv5(ffmpeg: str) -> bool:
+    """can this ffmpeg tone map Dolby Vision Profile 5 (IPTPQc2, no HDR10 base
+    layer) cleanly to SDR: requires libplacebo (zscale produces purple/green).
+    built with it isn't enough: libplacebo needs a vulkan device, which a
+    server without a gpu driver (most docker boxes) doesn't have, and there
+    the filter fails when the conversion starts. so one frame is tried, once:
+    a run that ended is kept either way, a timeout or a crash of the probe
+    isn't (tried again next time)"""
+    if not has_filter(ffmpeg, "libplacebo"):
+        return False
+    with _filters_lock:
+        if ffmpeg in _placebo_runs:
+            return _placebo_runs[ffmpeg]
+    try:
+        res = subprocess.run(  # noqa: S603
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1",
+             "-vf", "libplacebo=tonemapping=hable:colorspace=bt709:color_primaries=bt709:"
+                    "color_trc=bt709:format=yuv420p",
+             "-frames:v", "1", "-f", "null", "-"],
+            capture_output=True, text=True, errors="replace", timeout=30)
+    except Exception:  # noqa: BLE001 - can't tell: no for now, ask again later
+        return False
+    works = res.returncode == 0
+    with _filters_lock:
+        _placebo_runs[ffmpeg] = works
+    if not works:
+        logger.info("libplacebo is built into %s but doesn't run here (no vulkan device?): "
+                    "Dolby Vision Profile 5 plays without tone mapping", ffmpeg)
+    return works
+
+
 # HDR kept as HDR: the source's transfer, in bt2020 (the HDR10 and HLG
 # metadata on the frames goes through to the encoder: checked with ffmpeg 8
 # and hevc_nvenc, mastering display and light level came out intact)
@@ -447,7 +492,7 @@ def hdr_tags(p: Plan) -> List[str]:
 
 def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
                 keyframes: Optional[List[str]] = None, threads: Optional[int] = None,
-                gpu_tonemap: bool = False) -> List[str]:
+                gpu_tonemap: bool = False, use_libplacebo: bool = False) -> List[str]:
     """the video encode. gpu_frames: the decoder left the frames on the GPU,
     so the GPU's own scaler (and GPU tone mapper when gpu_tonemap is True) is
     used and nothing comes back to the CPU.
@@ -470,9 +515,17 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
             # frames already whole pass through untouched
             pre_burn.append("bwdif=mode=send_field:deint=interlaced")
         if tonemap:
-            # HDR to SDR: linearise, map the highlights down, back to bt709
-            pre_burn.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
-                            "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
+            if use_libplacebo:
+                # Dolby Vision Profile 5 (IPTPQc2): libplacebo decodes the DV
+                # reshaping/color space cleanly to BT.709 SDR without purple/green tint.
+                pre_burn.append(
+                    "libplacebo=tonemapping=hable:colorspace=bt709:color_primaries=bt709:"
+                    "color_trc=bt709:format=yuv420p"
+                )
+            else:
+                # HDR to SDR: linearise, map the highlights down, back to bt709
+                pre_burn.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                                "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
         post_burn: List[str] = [
             # never upscale; anything taller comes down to the quality's height
             f"scale=-2:'min({max_h},ih)'",
@@ -565,11 +618,14 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
     ``duration``: stop after this many seconds (the hero preview's clip),
     None for the whole rest"""
     from core.player import hwaccel
+    from core.player.auto_quality import is_dv_only
     enc = hwaccel.enc_for(enc)
     if p.out_codec == "hevc" and enc.key not in hwaccel.HEVC:
         p = p.for_h264(can_tonemap=can_tonemap)  # the CPU (a retry, or no GPU): H.264 as always
-    tonemap = p.tonemap and can_tonemap
-    gpu_tm = bool(tonemap and not p.copy_video and hwaccel.tonemap_support(ffmpeg, enc))
+    dv5 = is_dv_only(p.src_hdr)
+    use_libplacebo = bool(p.tonemap and dv5 and can_tonemap_dv5(ffmpeg))
+    tonemap = use_libplacebo if dv5 else (p.tonemap and can_tonemap)
+    gpu_tm = bool(tonemap and not dv5 and not p.copy_video and hwaccel.tonemap_support(ffmpeg, enc))
     pre, on_gpu, hw_decode = gpu_input(enc, p, tonemap, gpu_tonemap=gpu_tm)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if p.pace and not p.copy_video:
@@ -591,7 +647,8 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
     else:
         live_n = _live_transcode_count() if enc.key == "cpu" else None
         cpu_t = hwaccel.cpu_threads(live_n) if live_n else None
-        cmd += _video_args(enc, p, tonemap, on_gpu, threads=cpu_t, gpu_tonemap=gpu_tm)
+        cmd += _video_args(enc, p, tonemap, on_gpu, threads=cpu_t, gpu_tonemap=gpu_tm,
+                           use_libplacebo=use_libplacebo)
     if (p.out_codec == "hevc" and not p.copy_video) or (p.copy_video and p.src_codec in ("hevc", "h265", "x265")):
         cmd += ["-tag:v", "hvc1"]  # what Apple's players and most TVs look for in mp4 (encoded OR copied)
     if p.copy_audio and not p.delay_ms:

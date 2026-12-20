@@ -54,8 +54,8 @@ jobs:
             "exists=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
-          gh release view "${{ steps.fp.outputs.tag }}" --repo "${{ github.repository }}" *> $null
-          $exists = if ($LASTEXITCODE -eq 0) { "true" } else { "false" }
+          $assets = gh release view "${{ steps.fp.outputs.tag }}" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' 2>$null
+          $exists = if ($LASTEXITCODE -eq 0 -and ($assets -contains "soulsync-remote-bridge-windows-x86_64.zip")) { "true" } else { "false" }
           "exists=$exists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           exit 0
 
@@ -77,7 +77,7 @@ jobs:
         run: |
           $out = .\services\remote_bridge\bin\windows-x86_64\soulsync-remote-bridge.exe --caps
           Write-Host "Bridge caps: $out"
-          if (-not ($out -match '"moonlight":true') -or -not ($out -match '"webrtc":true')) {
+          if (-not ($out -match '"moonlight":true') -or -not ($out -match '"chiaki":true') -or -not ($out -match '"webrtc":true')) {
             throw "Unexpected remote bridge caps output: $out"
           }
 
@@ -93,4 +93,12 @@ jobs:
           $sum = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "$sum  $zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
           $notes = "SoulSync remote game streaming bridge (Moonlight/Sunshine + Chiaki/PS5) for Windows, built from ${{ steps.fp.outputs.tag }} (commit ${{ github.sha }}). sha256 $sum"
-          gh release create "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --title "Remote bridge ${{ steps.fp.outputs.tag }}" --notes $notes --prerelease --target "${{ github.sha }}"
+          gh release view "${{ steps.fp.outputs.tag }}" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --clobber
+          } else {
+            gh release create "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --title "Remote bridge ${{ steps.fp.outputs.tag }}" --notes $notes --prerelease --target "${{ github.sha }}"
+            if ($LASTEXITCODE -ne 0) {
+              gh release upload "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --clobber
+            }
+          }

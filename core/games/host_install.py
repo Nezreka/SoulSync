@@ -32,6 +32,7 @@ SOURCE_FILES = (
     "src/main.cpp",
     "src/stream_control.hpp",
     "src/hw_gl.hpp",
+    "src/cuda_gl_interop.hpp",
     "src/hw_vulkan.hpp",
     "include/libretro_vulkan.h",
     "src/core_options.hpp",

@@ -1083,9 +1083,15 @@ class RepairWorker:
         self._force_run_queue: List[str] = []
         # job id -> runs in a row that failed on a locked database
         self._lock_retries: Dict[str, int] = {}
+        # passes cut by the end of their turn: {job_id: (monotonic time to go
+        # on from, the pass's AlbumChanges or None)}
+        self._unfinished: Dict[str, Tuple[float, Any]] = {}
+        self._unfinished_loaded = False
         # {job id: {release pair: finding ids}} while a job runs
         self._release_pairs: Optional[Dict[str, Dict[str, list]]] = None
         self._force_run_lock = threading.Lock()
+        # the jobs that can run next to the others (core/repair_side_lane)
+        self._side_lane = None
         # Optional per-run scope for user-triggered runs (job_id -> scope dict,
         # e.g. {'artist_name': ...}); consumed by _run_job, never persisted.
         self._force_run_scopes: Dict[str, dict] = {}
@@ -1427,6 +1433,11 @@ class RepairWorker:
             self._cancel_current_job.set()
             was_running = True
             logger.info("Stop requested for running job %s", job_id)
+        lane = getattr(self, '_side_lane', None)
+        if lane is not None and lane._current_job_id == job_id:
+            lane._cancel_current_job.set()
+            was_running = True
+            logger.info("Stop requested for running job %s", job_id)
         with self._force_run_lock:
             if job_id in self._force_run_queue:
                 self._force_run_queue = [j for j in self._force_run_queue if j != job_id]
@@ -1528,6 +1539,7 @@ class RepairWorker:
         auto_by_job = self._get_system_automations_by_job()
 
         jobs_info = []
+        running = {lane._current_job_id for lane in self._running_now()}
         for job_id, job in self._jobs.items():
             config = self.get_job_config(job_id)
             last_run = self._get_last_run(job_id)
@@ -1575,7 +1587,7 @@ class RepairWorker:
                 'writes_library_files': bool(getattr(job, 'writes_library_files', False)),
                 'last_run': last_run,
                 'next_run': next_run,
-                'is_running': self._current_job_id == job_id,
+                'is_running': job_id in running,
                 'pending_findings_count': pending_by_job.get(job_id, 0),
                 # #1289 item 12: the system automation row driving this job's
                 # schedule (if the migration has run). The Tools UI edits the
@@ -1639,6 +1651,9 @@ class RepairWorker:
         self._heal_stuck_runs()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
+        from core.repair_side_lane import SideLane
+        self._side_lane = SideLane(self)
+        self._side_lane.start()
         logger.info("Repair worker started")
 
     def _prune_retired_job_findings(self):
@@ -1726,7 +1741,37 @@ class RepairWorker:
         self._bulk_fix_stop_event.set()  # halt a background Fix All too
         if self.thread:
             self.thread.join(timeout=2)
+        lane = getattr(self, '_side_lane', None)
+        if lane is not None and lane.thread:
+            lane.thread.join(timeout=2)
         logger.info("Repair worker stopped")
+
+    def runs_beside(self, job_id: str) -> bool:
+        """whether this job runs in the side lane, with the settings it has"""
+        job = self._jobs.get(job_id)
+        try:
+            return bool(job and job.runs_beside((self.get_job_config(job_id) or {}).get('settings') or {}))
+        except Exception as exc:  # noqa: BLE001 - one at a time, as ever
+            logger.debug("side lane check for %s skipped: %s", job_id, exc)
+            return False
+
+    def _mine(self, job_id: str) -> bool:
+        """whether this lane runs the job"""
+        return getattr(self, '_side_lane', None) is None or not self.runs_beside(job_id)
+
+    def _take_queued(self) -> Optional[tuple]:
+        """``(job id, background, scope)`` of this lane's next queued run"""
+        with self._force_run_lock:
+            # a run another job asked for waits while maintenance
+            # is paused; a Run Now click does not
+            for job_id in list(self._force_run_queue):
+                background = job_id in self._background_runs
+                if (background and not self.enabled) or not self._mine(job_id):
+                    continue
+                self._force_run_queue.remove(job_id)
+                self._background_runs.discard(job_id)
+                return job_id, background, self._force_run_scopes.pop(job_id, None)
+        return None
 
     def _sync_master(self) -> bool:
         """the switch the automation engine gates scheduled jobs on, which is
@@ -1791,13 +1836,18 @@ class RepairWorker:
     # ------------------------------------------------------------------
     @property
     def current_item(self):
-        if self._current_job_id:
+        for lane in self._running_now():
             return {
                 'type': 'job',
-                'name': self._current_job_name or self._current_job_id,
-                'job_id': self._current_job_id,
+                'name': lane._current_job_name or lane._current_job_id,
+                'job_id': lane._current_job_id,
             }
         return None
+
+    def _running_now(self) -> list:
+        """the lanes with a job running, the main one first"""
+        return [lane for lane in (self, getattr(self, '_side_lane', None))
+                if lane is not None and lane._current_job_id]
 
     @current_item.setter
     def current_item(self, value):
@@ -1813,7 +1863,7 @@ class RepairWorker:
         is_idle = (
             is_actually_running
             and self.enabled
-            and self._current_job_id is None
+            and not self._running_now()
         )
 
         # Get pending findings count
@@ -1831,14 +1881,17 @@ class RepairWorker:
             'progress': self._get_progress(),
         }
 
-        if self._current_job_id:
-            job_progress = self._current_progress.copy()
-            result['current_job'] = {
-                'job_id': self._current_job_id,
-                'display_name': self._current_job_name,
-                'progress': job_progress,
-                'started_at': getattr(self, '_current_job_started', None),
-            }
+        jobs = [{
+            'job_id': lane._current_job_id,
+            'display_name': lane._current_job_name,
+            'progress': lane._current_progress.copy(),
+            'started_at': getattr(lane, '_current_job_started', None),
+        } for lane in self._running_now()]
+        # every running job; current_job is the first, for whoever shows one
+        result['running_jobs'] = jobs
+        if jobs:
+            result['current_job'] = jobs[0]
+            job_progress = jobs[0]['progress']
             # Include per-job progress in the overall progress for tooltip display
             if job_progress.get('total', 0) > 0:
                 result['progress']['current_job'] = {
@@ -1883,23 +1936,9 @@ class RepairWorker:
                     continue
 
                 # Check force-run queue even when disabled (user explicitly requested)
-                forced_job = None
-                run_scope = None
-                background = False
-                with self._force_run_lock:
-                    # a run another job asked for waits while maintenance
-                    # is paused; a Run Now click does not
-                    for queued_job in list(self._force_run_queue):
-                        is_background = queued_job in self._background_runs
-                        if is_background and not self.enabled:
-                            continue
-                        self._force_run_queue.remove(queued_job)
-                        self._background_runs.discard(queued_job)
-                        run_scope = self._force_run_scopes.pop(queued_job, None)
-                        forced_job, background = queued_job, is_background
-                        break
-
-                if forced_job:
+                queued = self._take_queued()
+                if queued:
+                    forced_job, background, run_scope = queued
                     self._run_job(forced_job, forced=True, background=background,
                                   run_scope=run_scope)
                     with self._force_run_lock:
@@ -1920,6 +1959,8 @@ class RepairWorker:
                 # a small batch every few minutes (core/library2/tag_fill)
                 self._maybe_fill_tags()
                 self._maybe_queue_findings_followups()
+                if self._maybe_continue_pass():
+                    continue
                 if self._sleep_or_stop(5):
                     break
 
@@ -2096,7 +2137,16 @@ class RepairWorker:
         # every full_pass_days (30): hours less per run on a big library
         try:
             from core.library2.album_changes import changes_for_run
-            context.album_changes = changes_for_run(self.db, self._config_manager, job_id, run_scope)
+            kept = None
+            if not any(k != 'library' for k in (run_scope or {})):
+                kept = self._unfinished.pop(job_id, (0.0, None))[1]
+            if kept is not None and time.monotonic() - kept.created < self.KEEP_PASS_SECONDS:
+                context.album_changes = kept.left()
+            else:
+                context.album_changes = changes_for_run(
+                    self.db, self._config_manager, job_id, run_scope)
+            if context.album_changes is not None and getattr(job, 'runs_in_slices', False):
+                context.slice_ends = time.monotonic() + self.SLICE_SECONDS
         except Exception as exc:  # noqa: BLE001 - a whole pass, as before
             logger.warning("change check for %s skipped: %s", job_id, exc)
             context.album_changes = None
@@ -2166,6 +2216,10 @@ class RepairWorker:
         if run_status == 'completed' and getattr(result, 'stopped_early', ''):
             run_status = 'stopped'
             run_error = str(result.stopped_early)[:500]
+            if context.slice_ends is not None:
+                # a service that stopped answering is asked again later
+                wait = 0.0 if getattr(result, 'unfinished', False) else self.RETRY_PASS_SECONDS
+                self._unfinished[job_id] = (time.monotonic() + wait, context.album_changes)
 
         # Optional Library-v2 interoperability pass. The callee repeats the
         # strict feature gate; failures are counted because the underlying
@@ -2236,6 +2290,48 @@ class RepairWorker:
         self._current_job_id = None
         self._current_job_name = None
         self._current_progress = {'scanned': 0, 'total': 0, 'percent': 0}
+
+    # a long pass works this long, then lets whatever is queued run first
+    SLICE_SECONDS = 45 * 60
+    RETRY_PASS_SECONDS = 30 * 60
+    # the library's signatures a pass goes on with, before they are read again
+    KEEP_PASS_SECONDS = 24 * 3600
+
+    def _load_unfinished_passes(self) -> None:
+        """the passes a restart cut short, from what they recorded"""
+        conn = self.db._get_connection()
+        try:
+            rows = conn.execute("SELECT job_id FROM lib2_job_passes WHERE pass_started_at IS NOT NULL"
+                                " AND (last_full_at IS NULL OR pass_started_at > last_full_at)").fetchall()
+        except sqlite3.OperationalError:
+            rows = []   # no pass was ever recorded
+        finally:
+            conn.close()
+        for (job_id,) in (tuple(r) for r in rows):
+            if getattr(self._jobs.get(job_id), 'runs_in_slices', False):
+                self._unfinished.setdefault(job_id, (time.monotonic() + 300, None))
+
+    def _maybe_continue_pass(self) -> bool:
+        """Give the next unfinished long pass another turn. Runs on the worker
+        thread when nothing is queued; the passes take turns. Never raises."""
+        try:
+            if not self.enabled or self._held or self.db is None:
+                return False
+            if not self._unfinished_loaded:
+                self._unfinished_loaded = True
+                self._load_unfinished_passes()
+            now = time.monotonic()
+            for job_id, (when, _changes) in list(self._unfinished.items()):
+                if when > now or not self._mine(job_id):
+                    continue
+                if not self.get_job_config(job_id).get('enabled', False):
+                    self._unfinished.pop(job_id, None)
+                    continue
+                self._run_job(job_id, forced=True, background=True)
+                return True
+        except Exception as exc:  # noqa: BLE001 - the next tick tries again
+            logger.warning("Going on with a long pass failed: %s", exc, exc_info=True)
+        return False
 
     def _maybe_fill_tags(self, *, force: bool = False) -> Optional[dict]:
         """One pass of the blank-tag fill queue, when it is due.

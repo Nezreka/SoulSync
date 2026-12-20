@@ -46,7 +46,10 @@ class EmptyLookupMemory:
         self._forgotten = []
 
     @classmethod
-    def open(cls, db, job_id: str, max_age_days: float) -> Optional['EmptyLookupMemory']:
+    def open(cls, db, job_id: str, max_age_days: float,
+             keys: Optional[Iterable[str]] = None) -> Optional['EmptyLookupMemory']:
+        """``keys``: read only these (a job that keeps hundreds of thousands
+        of answers opens the memory a few hundred at a time)"""
         try:
             conn = db._get_connection()
             conn.execute("""
@@ -60,6 +63,15 @@ class EmptyLookupMemory:
             """)
             conn.commit()
             memory = cls(conn, job_id, max_age_days)
+            if keys is not None:
+                keys = list(keys)
+                for start in range(0, len(keys), 500):
+                    part = keys[start:start + 500]
+                    memory._rows.update((row[0], (row[1], row[2])) for row in conn.execute(
+                        "SELECT key, signature, checked_at FROM repair_empty_lookups "
+                        f"WHERE job_id = ? AND key IN ({','.join('?' * len(part))})",
+                        (job_id, *part)))
+                return memory
             memory._rows = {row[0]: (row[1], row[2]) for row in conn.execute(
                 "SELECT key, signature, checked_at FROM repair_empty_lookups "
                 "WHERE job_id = ?", (job_id,))}

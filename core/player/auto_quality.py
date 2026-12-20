@@ -94,7 +94,12 @@ def video_plays_as_is(version: Dict[str, Any], caps: Caps) -> bool:
         return False
     if caps.decode_height and (version.get("height") or 0) > caps.decode_height + 40:
         return False
-    if version.get("dynamic_range") and not caps.hdr:
+    dr = version.get("dynamic_range")
+    if is_dv_only(dr) and not (caps.codecs & {"dv", "dovi"}):
+        # Dolby Vision Profile 5 (no HDR10/HLG base layer) renders purple/green
+        # on plain HDR10 or SDR screens unless the client explicitly decodes DV.
+        return False
+    if dr and not caps.hdr:
         return False  # hdr on an sdr screen looks washed out: tone mapped instead
     return True
 
@@ -159,6 +164,17 @@ def hdr_keeps(dynamic_range: Any) -> bool:
     plain HDR screen reads, so it's tone mapped"""
     s = str(dynamic_range or "").upper()
     return "HDR10" in s or "HLG" in s or s.strip() == "HDR"
+
+
+def is_dv_only(dynamic_range: Any) -> bool:
+    """True for Dolby Vision streams with no HDR10/HLG fallback base layer
+    (e.g. Profile 5 IPTPQc2), which turn purple/green if copied or tone-mapped
+    with plain BT.2020/PQ zscale."""
+    s = str(dynamic_range or "").upper()
+    if not s or hdr_keeps(s):
+        return False
+    tokens = set(s.replace("/", " ").replace("-", " ").split())
+    return "DV" in tokens or "DOVI" in tokens or "DOLBY VISION" in s
 
 
 def keeps_hdr(version: Dict[str, Any], caps: Caps) -> bool:

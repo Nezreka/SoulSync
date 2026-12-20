@@ -567,3 +567,134 @@ def test_moonlight_spawn_args_lan_vs_wan_and_hevc(tmp_path, monkeypatch):
     assert "--remote" in wan_argv
     assert "--prefer-hevc" not in wan_argv
     lib.remote_hosts.end_session(s_wan["session_id"])
+
+
+def test_chiaki_spawn_args_psn_id_ps4_hevc_and_quit_reason(tmp_path, monkeypatch):
+    """Verify Chiaki PS5/PS4 spawn flags (--rp-key, --regist-key, --psn-account-id,
+    --ps4, --prefer-hevc), caps gating, and quit_reason / 0x80108b10 propagation."""
+    client, lib, _, who = _app(tmp_path, monkeypatch)
+    who["profile"] = 1
+    who["admin"] = True
+
+    ps5 = lib.remote_hosts.add_host(kind="chiaki", host="192.168.86.22", name="PS5-672")
+    ps4 = lib.remote_hosts.add_host(kind="chiaki", host="192.168.86.23", name="PS4-Pro")
+    psn_b64 = CH.normalize_psn_account_id("1234567890123456789")
+
+    def fake_pair(host_addr, pin, psn_id, *, is_ps5=True, **kw):
+        return {
+            "paired": True,
+            "host_type": "PS5" if is_ps5 else "PS4",
+            "rp_key": "aa" * 16,
+            "regist_key": "a1b2c3d4",
+            "psn_account_id": psn_id,
+            "host_id": "PS5HOST" if is_ps5 else "PS4HOST",
+            "host_name": "PS5-672" if is_ps5 else "PS4-Pro",
+            "mac_address": "112233445566",
+        }
+
+    monkeypatch.setattr(CH, "pair_playstation_host", fake_pair)
+    lib.remote_hosts.pair_host(ps5["id"], pin="12345678", psn_account_id=psn_b64, host_type="PS5")
+    lib.remote_hosts.pair_host(ps4["id"], pin="87654321", psn_account_id=psn_b64, host_type="PS4")
+
+    fake_bin = tmp_path / "soulsync-remote-bridge.exe"
+    fake_bin.write_bytes(b"stub")
+    monkeypatch.setattr(BI, "resolve_bridge_binary", lambda: fake_bin)
+    monkeypatch.setattr(
+        BI,
+        "probe_caps",
+        lambda exe=None: {"webrtc": True, "moonlight": True, "chiaki": True, "hevc": True},
+    )
+
+    captured: list[list[str]] = []
+    next_stdout_lines: list[str] = []
+
+    class _FakeChiakiProc:
+        def __init__(self, argv):
+            captured.append(list(argv))
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO("".join(next_stdout_lines))
+            self.stderr = io.StringIO()
+            self._rc = None
+
+        def poll(self):
+            return self._rc
+
+        def terminate(self):
+            self._rc = 0
+
+        def wait(self, timeout=None):
+            self._rc = 0
+
+        def kill(self):
+            self._rc = -9
+
+    import core.games.remote_hosts as RH
+
+    monkeypatch.setattr(RH.subprocess, "Popen", lambda argv, **kw: _FakeChiakiProc(argv))
+
+    # 1. PS5 with HEVC enabled -> --rp-key, --regist-key, --psn-account-id, --prefer-hevc, NO --ps4
+    next_stdout_lines[:] = [
+        '{"ready": true, "kind": "chiaki", "video_codec": "hevc", "error": "", "quit_reason": "", "quit_reason_code": ""}\n',
+        '{"ok": true, "kind": "chiaki", "upstream_connected": false, "quit_reason": "Remote has disconnected from Stream Connection", "quit_reason_detail": "User closed", "quit_reason_code": "remote_disconnected"}\n',
+    ]
+    s_ps5 = lib.remote_hosts.start_session(
+        ps5["id"],
+        host_profile_id=1,
+        height=1080,
+        fps=60,
+        bitrate_kbps=15000,
+        client_is_lan=True,
+        prefer_hevc=True,
+    )
+    assert s_ps5["native_bridge"] is True
+    ps5_argv = captured[-1]
+    assert ps5_argv[ps5_argv.index("--kind") + 1] == "chiaki"
+    assert ps5_argv[ps5_argv.index("--host") + 1] == "192.168.86.22"
+    assert ps5_argv[ps5_argv.index("--rp-key") + 1] == "aa" * 16
+    assert ps5_argv[ps5_argv.index("--regist-key") + 1] == "a1b2c3d4"
+    assert ps5_argv[ps5_argv.index("--psn-account-id") + 1] == psn_b64
+    assert "--prefer-hevc" in ps5_argv
+    assert "--ps4" not in ps5_argv
+
+    # GET /api/games/remote/sessions/<sid> refreshes stats and surfaces quit_reason
+    detail = client.get(f"/api/games/remote/sessions/{s_ps5['session_id']}")
+    assert detail.status_code == 200
+    ds = detail.get_json()["session"]
+    assert ds["upstream_connected"] is False
+    assert ds["quit_reason_code"] == "remote_disconnected"
+    assert "User closed" in ds["quit_reason"]
+    lib.remote_hosts.end_session(s_ps5["session_id"])
+
+    # 2. PS4 -> passes --ps4 and does NOT pass --prefer-hevc even when requested
+    next_stdout_lines[:] = [
+        '{"ready": true, "kind": "chiaki", "video_codec": "h264", "error": "", "quit_reason": "", "quit_reason_code": ""}\n',
+    ]
+    s_ps4 = lib.remote_hosts.start_session(
+        ps4["id"],
+        host_profile_id=1,
+        height=720,
+        fps=60,
+        bitrate_kbps=10000,
+        client_is_lan=True,
+        prefer_hevc=True,
+    )
+    ps4_argv = captured[-1]
+    assert "--ps4" in ps4_argv
+    assert "--prefer-hevc" not in ps4_argv
+    assert ps4_argv[ps4_argv.index("--psn-account-id") + 1] == psn_b64
+    lib.remote_hosts.end_session(s_ps4["session_id"])
+
+    # 3. Early console rejection (0x80108b10 in-use) -> surfaces error + quit_reason + quit_reason_code
+    next_stdout_lines[:] = [
+        '{"ready": false, "kind": "chiaki", "video_codec": "h264", "error": "Remote Play on Console is already in use [0x80108b10]", "quit_reason": "Remote Play on Console is already in use", "quit_reason_code": "0x80108b10"}\n',
+    ]
+    s_in_use = lib.remote_hosts.start_session(ps5["id"], host_profile_id=1)
+    assert s_in_use["native_bridge"] is False
+    assert s_in_use["quit_reason_code"] == "0x80108b10"
+    assert "already in use" in (s_in_use["quit_reason"] or "")
+    assert "0x80108b10" in (s_in_use["unavailable_reason"] or "")
+    lib.remote_hosts.end_session(s_in_use["session_id"])
+
+    # 4. AGPL-3.0-only-OpenSSL license and third-party notice exist alongside bridge source
+    assert (BI.BRIDGE_DIR / "LICENSE-AGPL-3.0-OpenSSL.txt").is_file()
+    assert (BI.BRIDGE_DIR / "NOTICE.md").is_file()

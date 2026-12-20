@@ -1,0 +1,132 @@
+# Builds the Remote Game Streaming Bridge (services/remote_bridge) for Linux
+# x86_64 and arm64 servers (including Docker python:3.11-slim / Debian 12+)
+# and uploads SHA-256 verified zips onto the source-fingerprinted GitHub release
+# tagged by core/games/bridge_install.py.
+name: Remote game bridge (Linux)
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "services/remote_bridge/**"
+      - "core/games/bridge_install.py"
+      - ".github/workflows/remote-bridge-linux.yml"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "services/remote_bridge/**"
+      - "core/games/bridge_install.py"
+      - ".github/workflows/remote-bridge-linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: remote-bridge-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slug: linux-x86_64
+            runner: ubuntu-latest
+          - slug: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Build inside Debian Bookworm (glibc 2.36) so the binary runs inside
+    # SoulSync's python:3.11-slim Docker container as well as modern distros.
+    container:
+      image: debian:bookworm-slim
+    timeout-minutes: 60
+
+    steps:
+      - name: Install checkout and GitHub CLI prerequisites
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl git python3
+
+      - uses: actions/checkout@v4
+
+      - name: Fingerprint the bridge source
+        id: fp
+        run: |
+          fp="$(python3 -c "from core.games.bridge_install import source_fingerprint, release_tag; print(release_tag(source_fingerprint()))")"
+          echo "tag=$fp" >> "$GITHUB_OUTPUT"
+          echo "release tag: $fp"
+
+      - name: Already published for ${{ matrix.slug }}?
+        id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          asset="soulsync-remote-bridge-${{ matrix.slug }}.zip"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ steps.fp.outputs.tag }}")"
+          if [ "$code" = "200" ]; then
+            has="$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ steps.fp.outputs.tag }}" \
+              | python3 -c "import json,sys; d=json.load(sys.stdin); print('true' if any(a.get('name')=='$asset' for a in d.get('assets',[])) else 'false')")"
+            echo "exists=$has" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build ${{ matrix.slug }}
+        if: steps.have.outputs.exists != 'true'
+        run: bash services/remote_bridge/build-linux.sh
+
+      - name: Verify standalone --caps smoke test
+        if: steps.have.outputs.exists != 'true'
+        run: |
+          # Remove /usr/local/lib copies first to prove the bundled $ORIGIN/lib
+          # runs completely standalone without system-installed libraries.
+          rm -f /usr/local/lib/libdatachannel* /usr/local/lib/libmoonlight-common-c* /usr/local/lib/libchiaki*
+          ldconfig
+          out="$(./services/remote_bridge/bin/${{ matrix.slug }}/soulsync-remote-bridge --caps)"
+          echo "Bridge caps (${{ matrix.slug }}): $out"
+          echo "$out" | grep -q '"moonlight":true'
+          echo "$out" | grep -q '"chiaki":true'
+          echo "$out" | grep -q '"webrtc":true'
+          echo "$out" | grep -q '"hevc":true'
+
+      - name: Package and publish ${{ matrix.slug }}
+        if: steps.have.outputs.exists != 'true' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y -qq --no-install-recommends gh || {
+            # Fallback: install official gh deb if not in bookworm repo
+            curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+              -o /usr/share/keyrings/githubcli-archive-keyring.gpg
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+              > /etc/apt/sources.list.d/github-cli.list
+            apt-get update -qq && apt-get install -y -qq gh
+          }
+          out="services/remote_bridge/bin/${{ matrix.slug }}"
+          zip_name="soulsync-remote-bridge-${{ matrix.slug }}.zip"
+          (cd "$out" && zip -qr "$GITHUB_WORKSPACE/$zip_name" .)
+          sum="$(sha256sum "$zip_name" | awk '{print $1}')"
+          printf '%s  %s' "$sum" "$zip_name" > "${zip_name}.sha256"
+          tag="${{ steps.fp.outputs.tag }}"
+          notes="SoulSync remote game streaming bridge (Moonlight/Sunshine + Chiaki/PS5) for ${{ matrix.slug }}, built from $tag (commit ${{ github.sha }}). sha256 $sum"
+          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$tag" "$zip_name" "${zip_name}.sha256" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$tag" "$zip_name" "${zip_name}.sha256" \
+              --repo "${{ github.repository }}" \
+              --title "Remote bridge $tag" \
+              --notes "$notes" \
+              --prerelease \
+              --target "${{ github.sha }}" || \
+            gh release upload "$tag" "$zip_name" "${zip_name}.sha256" --repo "${{ github.repository }}" --clobber
+          fi

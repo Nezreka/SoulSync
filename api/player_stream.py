@@ -116,7 +116,7 @@ def _video_facts(source) -> dict:
     if not full:
         return {}
     video = (full.get("video") or [{}])[0]
-    out = {k: video.get(k) for k in ("codec", "bit_depth", "profile", "pix_fmt")}
+    out = {k: video.get(k) for k in ("codec", "bit_depth", "profile", "pix_fmt", "dv_profile", "dv_bl_compat")}
     if video.get("interlaced"):
         out["interlaced"] = True
     fmt = full.get("format") or {}
@@ -462,6 +462,7 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
                delay_ms=delay_ms, codec_facts=facts, copyable=copyable,
                hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key,
                can_tonemap=T.can_tonemap(ffmpeg) if ffmpeg else True,
+               can_tonemap_dv5=T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
                audio_channels=audio_channels, max_audio_channels=max_ch)
     if burn_dropped:
         from dataclasses import replace

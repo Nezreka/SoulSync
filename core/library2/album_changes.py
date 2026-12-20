@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Set
 
@@ -184,7 +185,16 @@ def _album_signatures(conn, include_missing: bool, unread: Optional[Set[int]],
 SIGNATURE_REUSE_S = 6 * 3600.0
 
 
-def shared_album_signatures(conn, *, include_missing: bool = False,
+# two jobs that start together read the library once
+_READING = threading.Lock()
+
+
+def shared_album_signatures(conn, **kw) -> Dict[int, bytes]:
+    with _READING:
+        return _shared_album_signatures(conn, **kw)
+
+
+def _shared_album_signatures(conn, *, include_missing: bool = False,
                             unread: Optional[Set[int]] = None,
                             now: Optional[float] = None,
                             reuse_s: Optional[float] = None) -> Dict[int, bytes]:
@@ -305,6 +315,7 @@ class AlbumChanges:
         self._unread: Set[int] = set()
         self._wanted: Optional[Set[int]] = None
         self._include_missing = include_missing
+        self.created = time.monotonic()
         self.total_albums = 0
         now = time.time() if now is None else now
         started = time.monotonic()
@@ -362,6 +373,23 @@ class AlbumChanges:
                     "all" if self._wanted is None else len(self._wanted), self.total_albums,
                     time.monotonic() - started)
 
+    def only(self, album_ids: Iterable[Any]) -> None:
+        """leave out of this run the albums the job has no say about now; they
+        are not remembered, so one that qualifies later is judged then"""
+        if not self._signatures:
+            return
+        keep = {int(a) for a in album_ids}
+        wanted = set(self._signatures) if self._wanted is None else self._wanted
+        self._wanted = wanted & keep
+
+    def left(self) -> "AlbumChanges":
+        """this same pass without the albums it already went through: the next
+        turn of a run that stopped halfway, with no signatures to read again"""
+        if self._signatures:
+            wanted = set(self._signatures) if self._wanted is None else self._wanted
+            self._wanted = wanted - self.__dict__.get("_done", set())
+        return self
+
     def wanted(self, album_id: Any) -> bool:
         """whether this run judges the album"""
         if self._wanted is None:
@@ -390,8 +418,10 @@ class AlbumChanges:
         meanwhile keeps the first one, so that file is judged next time."""
         if not self._signatures:
             return
+        album_ids = list(album_ids)
         at = time.time() if now is None else now
         fresh, fresh_unread = self._judged_signatures(judged_files)
+        done = self.__dict__.setdefault("_done", set())
         rows, unread = [], []
         for album_id in album_ids:
             try:
@@ -401,6 +431,7 @@ class AlbumChanges:
             signature = self._signatures.get(key)
             if signature is None or not self.wanted(key):
                 continue
+            done.add(key)
             if key in fresh:
                 signature = self._signatures[key] = fresh[key]
                 if key in fresh_unread:
@@ -517,8 +548,12 @@ CHANGED_ONLY_JOBS = {
     "mbid_mismatch_detector": False,
     "library_retag": False,
     "album_completeness": True,
+    "album_edition_review": False,
     "missing_cover_art": False,
+    "missing_lyrics": False,
 }
+# these judge album by album only with this setting on
+_ONLY_WITH_SETTING = {"missing_lyrics": "save_directly"}
 
 
 PASS_NEUTRAL_SETTINGS = ("remember_empty_lookups", "recheck_after_days")
@@ -573,6 +608,8 @@ def changes_for_run(database: Any, config_manager: Any, job_id: str,
             settings = dict(raw)
     except Exception:  # noqa: BLE001
         settings = {}
+    if job_id in _ONLY_WITH_SETTING and settings.get(_ONLY_WITH_SETTING[job_id]) is not True:
+        return None
     # settings that only decide whether a source is asked again, never what
     # an album's verdict is: switching on "remember empty lookups" threw away a
     # whole pass 65k albums in (dec 11), as if every verdict had changed

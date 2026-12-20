@@ -4,10 +4,10 @@
  * cards explain each file.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GamesEmulationAndBios } from './games-settings';
+import { GamesEmulationAndBios, GamesQualityView } from './games-settings';
 
 const core = (core_id: string, display_name: string, system: string, extra = {}) => ({
   core_id,
@@ -137,5 +137,36 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     expect(screen.getByText(/xbox_hdd.qcow2 \(optional\)/)).toBeTruthy();
     expect(screen.getByText(/Xbox 360 \(Xenia Edge\) needs no BIOS/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /MD5/ })).toBeNull();
+  });
+
+  it('offers Remote Play LAN quality tiers capped at 1080p60 and saves selection', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch);
+    render(<GamesQualityView open />);
+    const select = (await screen.findByLabelText('Remote Play quality (LAN)')) as HTMLSelectElement;
+    const optionValues = Array.from(select.options).map((o) => o.value);
+    const optionLabels = Array.from(select.options).map((o) => o.textContent || '');
+    expect(optionValues).toEqual(['auto', 'standard', 'high', 'max']);
+    expect(optionLabels.some((l) => l.includes('15 Mbps'))).toBe(true);
+    expect(optionLabels.some((l) => l.includes('30 Mbps'))).toBe(true);
+    expect(optionLabels.some((l) => l.includes('50 Mbps'))).toBe(true);
+    // Never offers above 1080p60 (chiaki-ng ceiling)
+    expect(optionLabels.some((l) => /1440p|2160p|4K/i.test(l))).toBe(false);
+
+    fireEvent.change(select, { target: { value: 'high' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Games quality settings' }));
+    await waitFor(() => {
+      const postCall = fetchMock.mock.calls.find(([input, init]) => {
+        const href =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        return href.includes('/api/games/settings') && init?.method === 'POST';
+      });
+      expect(postCall).toBeTruthy();
+      const rawBody = postCall?.[1]?.body;
+      const body = JSON.parse(typeof rawBody === 'string' ? rawBody : '{}') as Record<
+        string,
+        unknown
+      >;
+      expect(body.remote_play_quality).toBe('high');
+    });
   });
 });

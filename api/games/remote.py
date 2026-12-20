@@ -195,6 +195,7 @@ def register_routes(bp):
                 wake=bool(body.get("wake", False)),
                 client_is_lan=client_is_lan,
                 prefer_hevc=bool(body.get("prefer_hevc", False)),
+                login_pin=str(body["login_pin"]) if body.get("login_pin") is not None else None,
             )
         except NotImplementedError as exc:
             return jsonify({"error": str(exc), "code": "streaming_not_implemented"}), 501
@@ -301,6 +302,7 @@ def register_routes(bp):
             return denied
         sess = lib.remote_hosts.get_session(session_id)
         assert sess is not None
+        sess.refresh_stats()
         return jsonify({"session": sess.public()})
 
     @bp.route("/remote/sessions/<session_id>/webrtc/ice-config", methods=["GET"])

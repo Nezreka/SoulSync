@@ -1,0 +1,101 @@
+"""starting a PS5 stream: a console whose user has a sign-in passcode gets it
+from the pairing (asked for once, kept with it), and a console in rest mode is
+awake before the session asks for it."""
+
+from __future__ import annotations
+
+import io
+import json
+
+import pytest
+
+from core.games import bridge_install as BI
+from core.games import chiaki_protocol as CH
+from tests.games.test_games_session_control import _app
+
+
+def _paired_ps5(tmp_path, monkeypatch):
+    client, lib, _, who = _app(tmp_path, monkeypatch)
+    who["profile"], who["admin"] = 1, True
+    ps5 = lib.remote_hosts.add_host(kind="chiaki", host="192.168.86.22", name="PS5-672")
+    monkeypatch.setattr(CH, "pair_playstation_host", lambda host, pin, psn, **kw: {
+        "paired": True, "host_type": "PS5", "rp_key": "aa" * 16, "regist_key": "a1b2c3d4",
+        "psn_account_id": psn, "host_id": "PS5HOST", "host_name": "PS5-672", "mac_address": "112233445566"})
+    lib.remote_hosts.pair_host(ps5["id"], pin="12345678",
+                               psn_account_id=CH.normalize_psn_account_id("1234567890123456789"), host_type="PS5")
+    fake_bin = tmp_path / "soulsync-remote-bridge.exe"
+    fake_bin.write_bytes(b"stub")
+    monkeypatch.setattr(BI, "resolve_bridge_binary", lambda: fake_bin)
+    monkeypatch.setattr(BI, "probe_caps", lambda exe=None: {"webrtc": True, "chiaki": True, "hevc": True})
+    argvs: list[list[str]] = []
+
+    class _Proc:
+        def __init__(self, argv):
+            argvs.append(list(argv))
+            self.stdin, self.stderr = io.StringIO(), io.StringIO()
+            self.stdout = io.StringIO('{"ready": true, "kind": "chiaki"}\n')
+            self._rc = None
+
+        def poll(self):
+            return self._rc
+
+        def terminate(self):
+            self._rc = 0
+
+        def wait(self, timeout=None):
+            self._rc = 0
+
+        def kill(self):
+            self._rc = -9
+
+    import core.games.remote_hosts as RH
+    monkeypatch.setattr(RH.subprocess, "Popen", lambda argv, **kw: _Proc(argv))
+    monkeypatch.setattr(RH.time, "sleep", lambda s: None)
+    return client, lib, ps5, argvs
+
+
+def _flag(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+def test_the_passcode_is_kept_with_the_pairing_and_given_to_the_bridge(tmp_path, monkeypatch):
+    client, lib, ps5, argvs = _paired_ps5(tmp_path, monkeypatch)
+    monkeypatch.setattr(lib.remote_hosts, "_playstation_status", lambda addr: "awake")
+    lib.remote_hosts.start_session(ps5["id"], host_profile_id=1)
+    assert _flag(argvs[-1], "--login-pin") is None              # none yet
+    r = client.post(f"/api/games/remote/hosts/{ps5['id']}/sessions", json={"login_pin": "4321"})
+    assert r.status_code == 201
+    assert _flag(argvs[-1], "--login-pin") == "4321"
+    lib.remote_hosts.start_session(ps5["id"], host_profile_id=1)
+    assert _flag(argvs[-1], "--login-pin") == "4321"            # kept for next time
+    listed = client.get("/api/games/remote/hosts").get_data(as_text=True)
+    assert "4321" not in listed                                 # never sent back out
+    lib.remote_hosts.start_session(ps5["id"], host_profile_id=1, login_pin="")
+    assert _flag(argvs[-1], "--login-pin") is None              # cleared
+
+
+@pytest.mark.parametrize("bad", ["12", "abcd", "123456789"])
+def test_a_passcode_that_isnt_one_is_refused(tmp_path, monkeypatch, bad):
+    client, lib, ps5, argvs = _paired_ps5(tmp_path, monkeypatch)
+    r = client.post(f"/api/games/remote/hosts/{ps5['id']}/sessions", json={"login_pin": bad})
+    assert r.status_code == 400 and not argvs
+
+
+def test_a_console_in_rest_mode_is_awake_before_the_session_starts(tmp_path, monkeypatch):
+    client, lib, ps5, argvs = _paired_ps5(tmp_path, monkeypatch)
+    said = iter(["standby", None, "standby", "awake"])
+    events: list[str] = []
+    monkeypatch.setattr(lib.remote_hosts, "_playstation_status",
+                        lambda addr: (events.append("asked"), next(said))[1])
+    monkeypatch.setattr(lib.remote_hosts, "wake_host", lambda host_id: events.append("woke"))
+    lib.remote_hosts.start_session(ps5["id"], host_profile_id=1, wake=True)
+    assert events == ["asked", "woke", "asked", "asked", "asked"]
+    assert len(argvs) == 1                                       # and only then the bridge
+
+
+def test_an_awake_console_isnt_woken(tmp_path, monkeypatch):
+    client, lib, ps5, argvs = _paired_ps5(tmp_path, monkeypatch)
+    monkeypatch.setattr(lib.remote_hosts, "_playstation_status", lambda addr: "awake")
+    monkeypatch.setattr(lib.remote_hosts, "wake_host", lambda host_id: pytest.fail("woke an awake console"))
+    lib.remote_hosts.start_session(ps5["id"], host_profile_id=1, wake=True)
+    assert len(argvs) == 1
