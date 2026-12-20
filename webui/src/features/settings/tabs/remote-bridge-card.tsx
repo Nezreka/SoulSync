@@ -189,7 +189,11 @@ export default function RemoteBridgeCard() {
   return (
     <Card
       title="Remote play bridges (PC / Steam & PS5 / PS4)"
-      hint="Stream games from your Sunshine/Apollo PC through SoulSync's WebRTC player with zero re-encoding. PlayStation 5/4 currently supports LAN discovery, PIN pairing, and standby wakeup (live PS5 streaming is coming in a follow-up). Admin-only to configure and drive."
+      hint={
+        chiakiLiveSupported
+          ? "Stream games from your Sunshine/Apollo PC or paired PlayStation 5/4 through SoulSync's WebRTC player with zero re-encoding. Admin-only to configure and drive."
+          : "Stream games from your Sunshine/Apollo PC through SoulSync's WebRTC player with zero re-encoding. PlayStation 5/4 currently supports LAN discovery, PIN pairing, and standby wakeup — update the remote bridge to enable live PS5/PS4 streaming. Admin-only to configure and drive."
+      }
       actions={
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <Tag accent={ready}>

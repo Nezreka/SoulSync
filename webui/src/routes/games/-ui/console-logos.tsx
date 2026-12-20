@@ -29,6 +29,8 @@ export const CONSOLE_BRAND_RGB: Record<string, string> = {
   ps1: '59, 130, 246',
   ps2: '56, 189, 248',
   ps3: '125, 211, 252',
+  ps4: '0, 112, 209',
+  ps5: '0, 112, 209',
   xbox: '34, 197, 94',
   xbox360: '132, 204, 22',
   x360: '132, 204, 22',
