@@ -89,7 +89,19 @@ DEFAULT_ACQUISITION_SOURCES = "torrent,usenet,soulseek"
 DEFAULT_MAX_CONCURRENT_SESSIONS = 2
 DEFAULT_STREAM_RESOLUTION = 1080
 VALID_STREAM_RESOLUTIONS = (720, 1080, 1440)
-# the stream's bitrate for each height: GeForce NOW-class at 1080p60
+# Content-aware stream bitrates (kbps):
+# - 2D retro games have flat color regions and stay razor-sharp at 8–12 Mbps
+#   at 1080p, avoiding extra Wi-Fi serialization delay from 35 Mbps frames.
+# - 3D native / enhanced scale up smoothly; HIGH_STREAM_KBPS is the explicit
+#   wired-LAN max quality ceiling for 3D games.
+SYSTEMS_3D = frozenset({
+    "ps1", "n64", "saturn", "dreamcast", "ps2", "gc", "wii",
+    "psp", "3ds", "ps3", "xbox", "xbox360",
+})
+RETRO_2D_BITRATE_KBPS = {720: 6000, 1080: 10000, 1440: 14000}
+RETRO_2D_HIGH_KBPS = {720: 10000, 1080: 16000, 1440: 22000}
+NATIVE_3D_BITRATE_KBPS = {720: 8000, 1080: 14000, 1440: 20000}
+ENHANCED_3D_BITRATE_KBPS = {720: 10000, 1080: 18000, 1440: 24000}
 HIGH_STREAM_KBPS = {720: 16000, 1080: 35000, 1440: 55000}
 STREAM_BITRATE_KBPS = {720: 8000, 1080: 15000, 1440: 25000}
 VALID_ACQUISITION_SOURCES = ("torrent", "usenet", "soulseek")
@@ -331,6 +343,19 @@ class GamesSettings:
     def stream_bitrate_kbps(self) -> int:
         rates = HIGH_STREAM_KBPS if self.high_quality_stream else STREAM_BITRATE_KBPS
         return rates[self.stream_resolution]
+
+    def stream_bitrate_for(self, system_code: str | None) -> int:
+        """Content-aware bitrate ceiling (kbps) for ``system_code``."""
+        res = self.stream_resolution
+        code = str(system_code or "").strip().lower()
+        is_3d = code in SYSTEMS_3D
+        if not is_3d:
+            rates = RETRO_2D_HIGH_KBPS if self.high_quality_stream else RETRO_2D_BITRATE_KBPS
+            return rates[res]
+        if self.high_quality_stream:
+            return HIGH_STREAM_KBPS[res]
+        rates = ENHANCED_3D_BITRATE_KBPS if self.enhanced_graphics else NATIVE_3D_BITRATE_KBPS
+        return rates[res]
 
     @property
     def high_quality_stream(self) -> bool:

@@ -14929,8 +14929,10 @@ class MusicDatabase:
         ownership = owner_clause(ambient_scope(), column='f.owner_profile_id')
         with self._get_connection() as conn:
             rows = conn.cursor().execute(
-                "SELECT DISTINCT d.id, d.file_path, d.track_title, d.track_artist, d.track_album "
+                "SELECT DISTINCT d.id, d.file_path, d.track_title, d.track_artist, d.track_album, "
+                "f.id AS file_id, t.title AS now_title "
                 "FROM track_downloads d LEFT JOIN lib2_track_files f ON f.path = d.file_path "
+                "LEFT JOIN lib2_tracks t ON t.id = f.track_id "
                 "WHERE d.status = 'completed' AND d.file_path IS NOT NULL "
                 f"AND d.track_artist IS NOT NULL AND LOWER(TRIM(d.track_title)) IN ({marks}) "
                 "AND (f.id IS NULL OR COALESCE(f.file_state, 'active') <> 'deleted')"
@@ -14938,6 +14940,16 @@ class MusicDatabase:
         want = self._normalize_for_comparison(prefer_album) if prefer_album else ''
         best, best_confidence = None, 0.0
         for row in rows:
+            # the library knows this file: it's the song the library says it
+            # is now, not the one it was downloaded as. a Retag re-homes the
+            # file as another song and leaves the download row behind, and
+            # the wishlist then added and removed the displaced song every
+            # hour (#2890)
+            if row['file_id'] is not None and row['now_title'] is not None and \
+                    str(row['now_title']).strip().lower() not in variations and \
+                    self._normalize_for_comparison(row['now_title']) != \
+                    self._normalize_for_comparison(row['track_title'] or ''):
+                continue
             candidate = DatabaseTrack(
                 id=f"download:{row['id']}", album_id=None, artist_id=None,
                 title=row['track_title'] or '', file_path=row['file_path'])
@@ -29244,27 +29256,61 @@ class MusicDatabase:
                     out.setdefault(value, row)
         return out
 
+    def _api_owned_track_by_folded_name(self, conn, title: str, artist: str, *,
+                                        exact_first: bool, profile_id: Optional[int] = None):
+        """A non-ASCII title or artist in another case than stored. SQLite
+        LOWER() folds only A-Z, so СИБИРЬ never equals Сибирь in SQL. The
+        artist name_key is indexed; the title is compared here."""
+        from core.text.normalize import artist_name_key
+        key = artist_name_key(artist)
+        if not key:
+            return None
+        rows = self._api_owned_tracks(
+            conn, "a.name_key = ?", [key], profile_id=profile_id)
+        folded = title.casefold()
+        if exact_first:
+            for row in rows:
+                if str(row.get("title") or "").casefold() == folded:
+                    return row
+        for row in rows:
+            if folded in str(row.get("title") or "").casefold():
+                return row
+        return None
+
     def _api_owned_track_by_name(self, conn, title: str, artist: str = "", *,
                                  exact_first: bool, profile_id: Optional[int] = None):
         """Exact title + artist, fuzzy title + artist, then title alone."""
         title = str(title or '')
         if not title:
             return None
+        # LIKE already ignores ASCII case. The pattern is not lowered:
+        # LOWER(t.title) keeps Сибирь as stored, so '%сибирь%' missed it.
+        like = f"%{title}%"
         attempts = []
         if artist:
             if exact_first:
                 attempts.append((f"LOWER(t.title) = LOWER(?) AND LOWER({self._API_TRACK_ARTIST}) = LOWER(?)",
                                  [title, artist]))
             attempts.append((f"LOWER(t.title) LIKE ? AND LOWER({self._API_TRACK_ARTIST}) = LOWER(?)",
-                             [f"%{title.lower()}%", artist]))
+                             [like, artist]))
+            if not (title.isascii() and str(artist).isascii()):
+                # in another case than stored, a non-ASCII title or artist
+                # only matches folded in Python, through the artist name_key.
+                # Before title alone, which would take any artist's track.
+                attempts.append((None, None))
         if exact_first or not artist:
             if exact_first:
                 attempts.append(("LOWER(t.title) = LOWER(?)", [title]))
-            attempts.append(("LOWER(t.title) LIKE ?", [f"%{title.lower()}%"]))
+            attempts.append(("LOWER(t.title) LIKE ?", [like]))
         for where, params in attempts:
-            rows = self._api_owned_tracks(conn, where, params, limit=1, profile_id=profile_id)
-            if rows:
-                return rows[0]
+            if where is None:
+                row = self._api_owned_track_by_folded_name(
+                    conn, title, str(artist), exact_first=exact_first, profile_id=profile_id)
+            else:
+                rows = self._api_owned_tracks(conn, where, params, limit=1, profile_id=profile_id)
+                row = rows[0] if rows else None
+            if row:
+                return row
         return None
 
     def update_mirrored_playlist_source_ref(
@@ -30399,27 +30445,28 @@ class MusicDatabase:
         The per-track resolver runs LOWER(title) = ? per call — an unindexed
         full scan of the tracks table EACH time, which turned a 50-track
         playlist into minutes on a 300k-track library. This collects every
-        wanted title into one IN() query (one scan total) and matches the
-        artist in Python. Returns {(title_lower, artist_lower): row}; pairs
-        whose track isn't on disk are simply absent."""
+        wanted title into one IN() probe of the LOWER(title) index and matches
+        the artist in Python. SQLite LOWER() folds only A-Z, so the probe asks
+        for its fold of each title as well as Python's lower(): a stored
+        "Сибирь" or "сибирь" is found. A non-ascii title stored in yet another
+        case is read from its artist's tracks. Returns {(title_lower,
+        artist_lower): row}; pairs whose track isn't on disk are simply absent."""
+        from core.library2.title_match import sqlite_lower
+        from core.text.normalize import artist_name_key
+
         wants = set()
+        probes = set()
         for t, a in pairs or []:
-            t2 = str(t or '').strip().lower()
+            raw = str(t or '').strip()
+            t2 = raw.lower()
             a2 = str(a or '').strip().lower()
             if t2:
                 wants.add((t2, a2))
+                probes.update((t2, sqlite_lower(raw)))
         if not wants:
             return {}
-        titles = sorted({k[0] for k in wants})
         out: Dict[tuple, Dict[str, Any]] = {}
-        try:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                _CHUNK = 400   # stay far under SQLite's placeholder limit
-                for i in range(0, len(titles), _CHUNK):
-                    chunk = titles[i:i + _CHUNK]
-                    ph = ','.join('?' * len(chunk))
-                    cursor.execute(f"""
+        select = """
                         SELECT t.id, t.title, f.path AS file_path, f.bitrate, t.duration,
                                ar.name AS artist_name, al.title AS album_title,
                                al.image_url AS thumb_url, ar.id AS artist_id, t.album_id
@@ -30436,16 +30483,46 @@ class MusicDatabase:
                              LIMIT 1),
                             al.primary_artist_id
                         )
-                        WHERE LOWER(t.title) IN ({ph})
+                        WHERE {where}
                           AND f.path IS NOT NULL AND f.path != ''
                         ORDER BY f.id
-                    """, chunk)
-                    for row in cursor.fetchall():
-                        r = dict(row)
-                        key = (str(r['title'] or '').lower(),
-                               str(r['artist_name'] or '').lower())
-                        if key in wants and key not in out:
-                            out[key] = r
+        """
+
+        def _take(rows) -> None:
+            for row in rows:
+                r = dict(row)
+                key = (str(r['title'] or '').lower(),
+                       str(r['artist_name'] or '').lower())
+                if key in wants and key not in out:
+                    out[key] = r
+
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                _CHUNK = 400   # stay far under SQLite's placeholder limit
+
+                def _run(where, values, repeat=1) -> None:
+                    for i in range(0, len(values), _CHUNK):
+                        chunk = values[i:i + _CHUNK]
+                        ph = ','.join('?' * len(chunk))
+                        cursor.execute(select.format(where=where.format(ph=ph)),
+                                       chunk * repeat)
+                        _take(cursor.fetchall())
+
+                _run("LOWER(t.title) IN ({ph})", sorted(probes))
+                # what neither fold found: the artist's own tracks, reached
+                # through indexes (name_key, then album artist or credit).
+                # ar.name_key in the WHERE would scan every file instead,
+                # because the credited-artist join cannot drive the query.
+                missing = sorted({artist_name_key(a) for t, a in wants
+                                  if (t, a) not in out and not t.isascii()} - {''})
+                _run("t.id IN (SELECT t2.id FROM lib2_artists a"
+                     " JOIN lib2_albums al2 ON al2.primary_artist_id = a.id"
+                     " JOIN lib2_tracks t2 ON t2.album_id = al2.id"
+                     " WHERE a.name_key IN ({ph})"
+                     " UNION SELECT ta.track_id FROM lib2_artists a"
+                     " JOIN lib2_track_artists ta ON ta.artist_id = a.id"
+                     " WHERE a.name_key IN ({ph}))", missing, repeat=2)
             return out
         except Exception as e:
             logger.error("Error batch-resolving library tracks: %s", e)

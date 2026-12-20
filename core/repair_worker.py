@@ -127,6 +127,12 @@ def _retag_difference_flags(settings) -> tuple:
 # a tag-scan finding a bulk run has something to do with: at least one tag
 # blank in the file. (a re-tag job's own finding carries a reviewed diff or
 # its options and is not judged here.) see RepairWorker._fix_library_retag
+# a photo found by name alone can be a namesake's: never applied by a run
+# nobody looks at (#2888)
+_NOT_A_NAME_ONLY_PHOTO = (
+    "NOT (finding_type = 'missing_artist_art'"
+    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)")
+
 _RETAG_HAS_A_BLANK = (
     "NOT (finding_type = 'library_retag' AND json_valid(COALESCE(details_json, '')) "
     "AND json_extract(details_json, '$.retag_options') IS NULL "
@@ -7467,6 +7473,9 @@ class RepairWorker:
             cands = details.get('candidates') or []
             return {
                 'success': False,
+                # needs a person's pick, not a failure: Fix All counted 27 of
+                # these as failed every run (#2890)
+                'skipped_by_design': True,
                 'error': (
                     'This fingerprint matches several different recordings, so there '
                     'is no single correct title to apply'
@@ -7570,19 +7579,32 @@ class RepairWorker:
             credited = _split_acoustid_credit(actual_artist)
             lead_artist = _acoustid_lead_artist(conn, actual_artist, credited)
             artist_id = find_or_create_artist(conn, lead_artist, source='acoustid')
-            album_id = find_or_create_album(
-                conn,
-                artist_id,
-                details.get('actual_album_title') or actual_title,
-                album_type='single',
-                source='acoustid',
-            )
+            # the file stays on the album it's in (#2890): a single named
+            # after the song had no cover anywhere, gathered unrelated
+            # tracklists, and Path Mismatch then moved the file out of its
+            # album folder. the album's own track when it lists the song
+            # ("Jacob and the Stone" is Minari's track 2), else the song joins
+            # the album at the file's place
+            current = conn.execute(
+                "SELECT album_id, track_number FROM lib2_tracks WHERE id=?",
+                (native_track_id,)).fetchone() if native_track_id else None
+            if current is not None and current[0] is not None:
+                album_id = int(current[0])
+            else:
+                album_id = find_or_create_album(
+                    conn,
+                    artist_id,
+                    details.get('actual_album_title') or actual_title,
+                    album_type='single',
+                    source='acoustid',
+                )
             actual_track_id = find_or_create_track(
                 conn,
                 album_id,
                 artist_id,
                 actual_title,
-                track_number=details.get('track_number') or 1,
+                track_number=(details.get('track_number')
+                              or (current[1] if current is not None else None) or 1),
             )
             if len(credited) > 1:
                 # the track keeps the whole credit the fingerprint named
@@ -7935,10 +7957,20 @@ class RepairWorker:
                 "canonical_artist_id FROM lib2_artists WHERE id=?", (i,)).fetchone() for i in ids]
             if any(row is None for row in rows):
                 raise MergeUndoError('One of the two artists no longer exists')
-            # the one with more albums keeps its name and page
+            # the one with more albums keeps its name and page; on a tie the
+            # better known one: a name from the primary source, with ids, over
+            # the catalogue's romanised one that came with a heart (#2868)
             count = lambda row: conn.execute(  # noqa: E731
                 "SELECT COUNT(*) FROM lib2_albums WHERE primary_artist_id=?", (row['id'],)).fetchone()[0]
-            survivor, duplicate = sorted(rows, key=lambda row: (-count(row), row['id']))
+
+            def known(row) -> int:
+                try:
+                    ext = json.loads(row['external_ids'] or '{}') or {}
+                except (TypeError, ValueError):
+                    ext = {}
+                extra = sum(1 for v in ext.values() if v) if isinstance(ext, dict) else 0
+                return bool(row['spotify_id']) + bool(row['musicbrainz_id']) + extra
+            survivor, duplicate = sorted(rows, key=lambda row: (-count(row), -known(row), row['id']))
             dedup_repair._merge_artist(conn.cursor(), survivor, duplicate, 'by hand')
             return {'success': True, 'action': 'artists_merged',
                     'message': f"{duplicate['name']} merged into {survivor['name']}"}
@@ -8977,6 +9009,8 @@ class RepairWorker:
                 where_parts.append(library)
             if not replace_tags:
                 where_parts.append(_RETAG_HAS_A_BLANK)
+            if safe_only:
+                where_parts.append(_NOT_A_NAME_ONLY_PHOTO)
 
             where = f"WHERE {' AND '.join(where_parts)}"
             cursor.execute(f"SELECT id FROM repair_findings {where}", params)
@@ -9190,6 +9224,7 @@ class RepairWorker:
                 auto = sorted(self.auto_fix_types())
                 where.append(f"finding_type IN ({','.join('?' for _ in auto) or 'NULL'})")
                 params.extend(auto)
+                where.append(_NOT_A_NAME_ONLY_PHOTO)
             library = _findings_library_clause()
             if library:
                 where.append(library)

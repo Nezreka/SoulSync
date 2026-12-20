@@ -836,6 +836,12 @@ def _pipeline_result_json(context: Dict[str, Any]) -> str:
     mbids = context.get("_acoustid_recording_mbids")
     if mbids:
         result["acoustid_recording_mbids"] = [str(m) for m in mbids if m]
+        # and what the import concluded about them: a later scan may only
+        # take "same recording" as confirmation of a file the import passed,
+        # never of one it couldn't confirm either (#2886)
+        verdict = str(context.get("_acoustid_result") or "").strip().lower()
+        if verdict:
+            result["acoustid_result"] = verdict
     version = context.get("_version_mismatch_fallback")
     if version:
         result["version_mismatch_fallback"] = str(version)

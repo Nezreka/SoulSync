@@ -57,3 +57,15 @@ def test_only_the_archives_own_no_drops_the_link(monkeypatch):
     assert probe("release", "x") is False
     monkeypatch.setattr(urllib.request, "urlopen", answer(body=b'{"images": [{"front": true}]}'))
     assert probe("release", "x") is True
+
+
+def test_the_fallback_lookup_doesnt_hand_back_a_dead_archive_link_2890(monkeypatch):
+    """#2890: the walk skipped the archive, then select_preferred_art's
+    fallback built the same link unchecked and it was saved as the cover"""
+    from core.metadata.art_lookup import _caa_art
+    asked = []
+    monkeypatch.setattr(pa, "_caa_has_front", lambda scope, mbid: asked.append((scope, mbid)) or False)
+    assert _caa_art("Nas", "Illmatic", {"musicbrainz_release_id": "4942be68"}) is None
+    assert asked == [("release", "4942be68")]
+    monkeypatch.setattr(pa, "_caa_has_front", lambda scope, mbid: True)
+    assert _caa_art("Nas", "Illmatic", {"musicbrainz_release_id": "4942be68"}).endswith("/4942be68/front-1200")

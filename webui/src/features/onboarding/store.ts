@@ -47,6 +47,7 @@ export function stripSecrets(d: Draft): Draft {
     account: { ...d.account, pin: '', password: '' },
     server: { ...d.server, token: '', apiKey: '', password: '', connected: false },
     slskd: { ...d.slskd, apiKey: '', connected: false },
+    qobuz: undefined,
     deezerArl: '',
     spotify: { clientId: d.spotify.clientId, clientSecret: '' },
     listenbrainz: { token: '', user: '' },
@@ -82,6 +83,8 @@ export function keepSecrets(saved: Draft, live: Draft | null): Draft {
         const i = into[key];
         if (i && typeof i === 'object' && b && typeof b === 'object')
           walk(i as Loose, f as Loose, b as Loose);
+        // a group the saved copy drops whole (a Qobuz sign-in not sent yet)
+        else if (b === undefined && i === undefined) into[key] = structuredClone(f);
       } else if (f !== b && into[key] === b) {
         into[key] = f;
       }
@@ -160,6 +163,11 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
   session: 0,
   begin: (options) => {
     const preview = !!options.preview;
+    // A second open must not replace the live inputs with the redacted copy.
+    if (!preview && get().open && !get().preview) {
+      if (options.startAt) get().go(options.startAt);
+      return;
+    }
     const saved = preview ? null : loadSaved();
     const draft = saved ? keepSecrets(saved.draft, liveDraft) : emptyDraft();
     // the preview can start on movies and tv, which only shows when it's picked
@@ -181,7 +189,9 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
     if (!preview) liveDraft = draft;
   },
   close: () => {
-    set({ open: false });
+    // the open store keeps no secret once closed; a reopen in this page gets
+    // them back from liveDraft (#2859)
+    set({ open: false, draft: stripSecrets(get().draft) });
   },
   go: (step) => {
     set({ step });

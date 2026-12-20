@@ -129,6 +129,18 @@ def _album_title_similarity(expected: str, artist: str, year: str,
 
 def _album_search_queries(artist: str, album: str, year: str) -> list[str]:
     """Avoid repeating the same term for a self-titled Soulseek album."""
+    queries = _album_search_queries_raw(artist, album, year)
+    # "-Live-" in a title is a word to exclude on Soulseek (#2885)
+    from core.downloads.search_queries import strip_exclusion_dashes
+    out: list[str] = []
+    for query in queries:
+        query = strip_exclusion_dashes(query)
+        if query and query not in out:
+            out.append(query)
+    return out
+
+
+def _album_search_queries_raw(artist: str, album: str, year: str) -> list[str]:
     clean_artist = re.sub(r'\s*\(.*?\)', '', artist).strip()
     clean_artist = re.sub(
         r'\s*(feat\.?|ft\.?|featuring)\s+.*$', '', clean_artist,

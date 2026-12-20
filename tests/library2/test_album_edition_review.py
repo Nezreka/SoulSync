@@ -168,6 +168,24 @@ def test_changed_owned_tracks_require_new_edition_review(imported_conn, legacy_d
     imported_conn.commit()
     result = apply_edition_proposal(legacy_db, f'lib2:{album}', proposal)
     assert not result['success']
+    assert not result.get('stale')  # a rescan files the album again
+    assert imported_conn.execute('SELECT canonical_album_id FROM lib2_albums WHERE id=?', (album,)).fetchone()[0] is None
+
+
+def test_an_album_with_no_files_left_retires_its_review_2890(imported_conn, legacy_db):
+    """#2890: album 725 had no files, no scan filed it again, and its review
+    failed every Fix All with 'Owned tracks changed'"""
+    from core.library2.edition_review import propose_album_edition, apply_edition_proposal
+
+    album = album_and_files(imported_conn)
+    proposal = propose_album_edition(legacy_db, Config(), album, mode='best_fit',
+                                    source_order=('spotify', 'deezer'), fetch_tracklist=catalogue,
+                                    fetch_alternates=lambda *a, **kw: [])
+    imported_conn.execute("UPDATE lib2_track_files SET file_state='deleted'")
+    imported_conn.commit()
+    result = apply_edition_proposal(legacy_db, f'lib2:{album}', proposal)
+    assert result['success'] is False and result['stale'] is True
+    assert 'no files left' in result['error']
     assert imported_conn.execute('SELECT canonical_album_id FROM lib2_albums WHERE id=?', (album,)).fetchone()[0] is None
 
 

@@ -111,6 +111,35 @@ def audiodb_images(name: str, mbid: str) -> Dict[str, List[str]]:
     return {'photos': [u for u in photos if u], 'backgrounds': [u for u in backgrounds if u]}
 
 
+def deezer_placeholder(url: str) -> bool:
+    """deezer's stand-in for "no photo": the empty-hash path, or an ordinary
+    looking picture id whose url answers 302 to the empty-hash image (#2888).
+    one HEAD, no redirect followed. unknown (no network) is not a placeholder:
+    the photo stays a candidate, as before."""
+    from core.metadata.artwork import is_placeholder_image_url
+    text = str(url or '')
+    if not text or '/artist//' in text or is_placeholder_image_url(text):
+        return True
+    return deezer_redirect_placeholder(text) is True
+
+
+def deezer_redirect_placeholder(url: str) -> Optional[bool]:
+    """True when a deezer picture url redirects to the empty-hash stand-in,
+    False when it doesn't (or isn't deezer's), None when it couldn't be
+    asked: a caller that remembers the answer keeps only the first two."""
+    from core.metadata.artwork import is_placeholder_image_url
+    text = str(url or '')
+    if 'dzcdn.net' not in text and 'deezer.com' not in text:
+        return False
+    try:
+        response = requests.head(text, allow_redirects=False, timeout=TIMEOUT)
+    except Exception as e:  # noqa: BLE001 - unknown, not "no"
+        logger.debug("Deezer picture check failed for %s: %s", text, e)
+        return None
+    return (300 <= response.status_code < 400
+            and is_placeholder_image_url(response.headers.get('Location') or ''))
+
+
 def deezer_photo(deezer_id: str) -> List[str]:
     if not deezer_id:
         return []
@@ -122,8 +151,7 @@ def deezer_photo(deezer_id: str) -> List[str]:
         logger.debug("Deezer artist lookup failed for %s: %s", deezer_id, e)
         return []
     url = data.get('picture_xl') or data.get('picture_big')
-    # deezer's stand-in for "no photo" is an empty-hash image path
-    return [url] if url and '/artist//' not in url else []
+    return [url] if url and not deezer_placeholder(url) else []
 
 
 def _deezer_artist_albums(deezer_id: Any) -> List[str]:
@@ -181,7 +209,7 @@ def deezer_photo_by_name(name: str, *, expected_albums: Sequence[str] = ()) -> L
         return []
 
     url = chosen.get('picture_xl') or chosen.get('picture_big')
-    return [url] if url and '/artist//' not in url else []
+    return [url] if url and not deezer_placeholder(url) else []
 
 
 def candidates(name: str, *, mbid: str = '', deezer_id: str = '',

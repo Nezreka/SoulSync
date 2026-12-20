@@ -92,6 +92,77 @@ def _file_snapshot(subject: dict) -> dict:
     }
 
 
+class StaleReview(ValueError):
+    """the review no longer describes the library: a copy is gone, or a copy
+    is another recording now. no retry can apply it; the next scan files the
+    group as it is (#2890)"""
+
+
+# what makes a copy the recording the review was about. the file's inode,
+# size and mtime are not in it: every tag write and enrichment pass changed
+# them, and 26 of 44 reviews went stale on SoulSync's own writes (#2890)
+_IDENTITY_FIELDS = ("track_id", "path", "owner_profile_id", "title", "artist", "album_id")
+# a value that was empty at review time and was filled in since (enrichment
+# found the MusicBrainz ID) is the same recording
+_FILLABLE_FIELDS = ("isrc", "musicbrainz_id", "canonical_track_id", "content_hash")
+
+
+def _identity_change(reviewed: dict, now: dict):
+    """the field that says ``now`` is not the copy ``reviewed`` saw, or None"""
+    for key in _IDENTITY_FIELDS:
+        if (reviewed.get(key) or None) != (now.get(key) or None):
+            return key
+    for key in _FILLABLE_FIELDS:
+        was, is_ = reviewed.get(key) or None, now.get(key) or None
+        if was is not None and was != is_:
+            return key
+    was, is_ = reviewed.get("duration"), now.get("duration")
+    try:
+        if was and is_ and abs(float(was) - float(is_)) > 2000:
+            return "duration"
+    except (TypeError, ValueError):
+        pass
+    if (reviewed.get("disk") or None) != (now.get("disk") or None):
+        return _audio_change(reviewed, now)
+    return None
+
+
+def _stream_facts(path: str):
+    """(length in seconds, bitrate in kbps) of the file's audio, or None when
+    it doesn't read as audio. a tag write never changes these"""
+    try:
+        from mutagen import File as MutagenFile
+        info = getattr(MutagenFile(path), "info", None)
+    except Exception:  # noqa: BLE001 - unreadable is the answer
+        return None
+    if info is None:
+        return None
+    bitrate = getattr(info, "bitrate", None) or None
+    return float(getattr(info, "length", 0) or 0), (bitrate / 1000 if bitrate else None)
+
+
+def _audio_change(reviewed: dict, now: dict):
+    """the file changed on disk since the review: a tag write (SoulSync's
+    own, enrichment) leaves the audio as it was; a replacement doesn't"""
+    if not now.get("disk"):
+        return "file"
+    facts = _stream_facts(now["resolved_path"])
+    if facts is None:
+        return "audio"
+    length, kbps = facts
+    duration = reviewed.get("duration")
+    try:
+        if length and duration and abs(length * 1000 - float(duration)) > 2000:
+            return "audio length"
+        was = float(reviewed.get("bitrate") or 0)
+        was = was / 1000 if was > 5000 else was
+        if kbps and was and abs(kbps - was) > max(8.0, was * 0.03):
+            return "audio bitrate"
+    except (TypeError, ValueError):
+        return "audio"
+    return None
+
+
 def _playlist_context(playlist_membership, server_source):
     if playlist_membership is not None:
         return playlist_membership, server_source
@@ -795,11 +866,21 @@ def _keep_best_plan(database, review: dict, *, config_manager, keep_file_id, con
         return by_id
 
     by_id = load()
+    if any(fid not in by_id for fid in ids):
+        # Keep Best failed with just the missing file id as its error (#2890)
+        raise StaleReview("One of the copies is no longer in the library; "
+                          "the next duplicate scan reviews what's left")
     files = [by_id[fid] for fid in ids]
     snapshots = [f["snapshot"] for f in files]
     token = hashlib.sha256(json.dumps(snapshots, sort_keys=True).encode()).hexdigest()
     if token != review["review_token"]:
-        raise ValueError("Files or recording identity changed; refresh this review")
+        # the review is rebuilt from the files as they are now, and only a
+        # copy that's another recording stops it
+        for fid in ids:
+            changed = _identity_change(seen_by_id[fid], by_id[fid]["snapshot"])
+            if changed:
+                raise StaleReview(f"A copy changed since the review ({changed}); "
+                                  "the next duplicate scan reviews it again")
     keeper = by_id[int(keep_file_id)] if keep_file_id is not None else _recommended(files)
     if keeper["file_id"] not in ids or "file_unavailable" in keeper["protected_reasons"]:
         raise ValueError("The selected keeper is not an available copy on this review")
@@ -951,6 +1032,8 @@ def apply_keep_best(database, review: dict, *, config_manager=None, transfer_fol
             playlist_membership=playlist_membership, server_source=server_source)
     except NeedsRecordingConfirmation as exc:
         return {"success": False, "error": str(exc), "needs_you": NEEDS_SAME_RECORDING}
+    except StaleReview as exc:
+        return {"success": False, "stale": True, "error": str(exc)}
     except (KeyError, TypeError, ValueError, DuplicateRelationshipError) as exc:
         return {"success": False, "error": str(exc)}
     files, keeper, load = plan["files"], plan["keeper"], plan["load"]

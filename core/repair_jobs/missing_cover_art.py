@@ -587,7 +587,8 @@ class MissingCoverArtJob(RepairJob):
         """Scan artists missing a picture (including non-MBID artists) via verified
         artist artwork lookups (Phase 12)."""
         from core.metadata import artist_artwork
-        from core.metadata.artist_image import is_placeholder_artist_image
+        from core.metadata.artist_image import (
+            checked_photo_urls, is_placeholder_artist_image, remember_photo_checks)
 
         try:
             conn = context.db._get_connection()
@@ -605,11 +606,37 @@ class MissingCoverArtJob(RepairJob):
             }
             if "name" not in cols or "image_url" not in cols:
                 return
-            mbid_col = "musicbrainz_id" if "musicbrainz_id" in cols else "NULL"
-            dz_col = "deezer_id" if "deezer_id" in cols else "NULL"
+            mbid_col = "a.musicbrainz_id" if "musicbrainz_id" in cols else "NULL"
+            # the deezer id lives in external_ids; there's no deezer_id column,
+            # so every artist without an mbid went by name (#2888)
+            if "deezer_id" in cols:
+                dz_col = "a.deezer_id"
+            elif "external_ids" in cols:
+                dz_col = "json_extract(a.external_ids, '$.deezer')"
+            else:
+                dz_col = "NULL"
+            tables = {
+                str(r[0]) for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            # only artists with music on disk: an artist credited on a song
+            # with no file shows nowhere, and a photo lookup for them only
+            # fills Findings with strangers (#2888)
+            owned = ""
+            if {"lib2_albums", "lib2_tracks", "lib2_track_files", "lib2_track_artists"} <= tables:
+                owned = (
+                    " WHERE EXISTS (SELECT 1 FROM lib2_albums oal"
+                    "   JOIN lib2_tracks ot ON ot.album_id = oal.id"
+                    "   JOIN lib2_track_files ofl ON ofl.track_id = ot.id"
+                    "  WHERE oal.primary_artist_id = a.id)"
+                    " OR EXISTS (SELECT 1 FROM lib2_track_artists ota"
+                    "   JOIN lib2_track_files ofl2 ON ofl2.track_id = ota.track_id"
+                    "  WHERE ota.artist_id = a.id)"
+                )
             rows = conn.execute(
-                f"SELECT id, name, image_url, {mbid_col}, {dz_col} FROM lib2_artists"
+                f"SELECT a.id, a.name, a.image_url, {mbid_col}, {dz_col} FROM lib2_artists a{owned}"
             ).fetchall()
+            photo_checks = checked_photo_urls(conn)
             has_albums = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_albums'"
             ).fetchone() is not None
@@ -636,46 +663,86 @@ class MissingCoverArtJob(RepairJob):
         finally:
             conn.close()
 
-        for artist_id, name, image_url, mbid, deezer_id in rows:
-            if context.check_stop():
-                return
-            if image_url and str(image_url).strip() and not is_placeholder_artist_image(image_url):
-                continue
-            if not name or not str(name).strip():
-                continue
-            cand = artist_artwork.candidates(
-                str(name).strip(),
-                mbid=str(mbid or "").strip(),
-                deezer_id=str(deezer_id or "").strip(),
-                allow_name_lookup=True,
-                expected_albums=albums_by_artist.get(int(artist_id), ()),
+        new_checks: dict = {}
+        try:
+            for artist_id, name, image_url, mbid, deezer_id in rows:
+                if context.check_stop():
+                    return
+                stored = str(image_url or "").strip()
+                if stored and not is_placeholder_artist_image(stored):
+                    # a stored deezer photo can be its stand-in behind a
+                    # redirect (#2888): asked once per address, remembered
+                    deezer = "dzcdn.net" in stored or "deezer.com" in stored
+                    known = photo_checks.get(stored, new_checks.get(stored)) if deezer else False
+                    if known is None and len(new_checks) < self._PHOTO_CHECKS_PER_RUN:
+                        known = artist_artwork.deezer_redirect_placeholder(stored)
+                        if known is not None:
+                            new_checks[stored] = known
+                    if not known:
+                        continue
+                if not name or not str(name).strip():
+                    continue
+                self._artist_photo_finding(
+                    context, result, artist_artwork, artist_id, name, mbid, deezer_id,
+                    tuple(albums_by_artist.get(int(artist_id), ())))
+        finally:
+            if new_checks:
+                try:
+                    from contextlib import closing
+                    with closing(context.db._get_connection()) as wconn:
+                        remember_photo_checks(wconn, new_checks)
+                        wconn.commit()
+                except Exception as exc:  # noqa: BLE001 - asked again next run
+                    logger.debug("artist photo checks not saved: %s", exc)
+
+    # deezer photo addresses asked about per run: the first scan of a big
+    # library spreads its HEADs over a few runs instead of one long one
+    _PHOTO_CHECKS_PER_RUN = 400
+
+    def _artist_photo_finding(self, context, result, artist_artwork, artist_id, name,
+                              mbid, deezer_id, expected_albums) -> None:
+        mbid = str(mbid or "").strip()
+        deezer_id = str(deezer_id or "").strip()
+        cand = artist_artwork.candidates(
+            str(name).strip(),
+            mbid=mbid,
+            deezer_id=deezer_id,
+            allow_name_lookup=True,
+            expected_albums=expected_albums,
+        )
+        photos = cand.get("photos") or []
+        if not photos:
+            return
+        best_url, source = photos[0]
+        # a deezer hit by name alone, with no album of theirs to check it
+        # against, can be a namesake: said so, and never applied unseen
+        by_name_only = (source == "Deezer" and not mbid and not deezer_id
+                        and not expected_albums)
+        found = (f"photo found on {source} by name only, check it's them"
+                 if by_name_only else f"verified photo found on {source}")
+        if context.create_finding:
+            inserted = context.create_finding(
+                job_id=self.job_id,
+                finding_type="missing_artist_art",
+                severity="info",
+                entity_type="artist",
+                entity_id=f"lib2:{artist_id}",
+                file_path=None,
+                title=f"Missing artist photo: {name}",
+                description=f'Artist "{name}" is missing a picture; {found}.',
+                details={
+                    "artist_id": int(artist_id),
+                    "artist_name": str(name),
+                    "found_artist_url": best_url,
+                    "artist_artwork_source": source,
+                    "musicbrainz_artist_id": mbid or None,
+                    "by_name_only": by_name_only,
+                },
             )
-            photos = cand.get("photos") or []
-            if not photos:
-                continue
-            best_url, source = photos[0]
-            if context.create_finding:
-                inserted = context.create_finding(
-                    job_id=self.job_id,
-                    finding_type="missing_artist_art",
-                    severity="info",
-                    entity_type="artist",
-                    entity_id=f"lib2:{artist_id}",
-                    file_path=None,
-                    title=f"Missing artist photo: {name}",
-                    description=f'Artist "{name}" is missing a picture; verified photo found on {source}.',
-                    details={
-                        "artist_id": int(artist_id),
-                        "artist_name": str(name),
-                        "found_artist_url": best_url,
-                        "artist_artwork_source": source,
-                        "musicbrainz_artist_id": str(mbid or "").strip() or None,
-                    },
-                )
-                if inserted:
-                    result.findings_created += 1
-                else:
-                    result.findings_skipped_dedup += 1
+            if inserted:
+                result.findings_created += 1
+            else:
+                result.findings_skipped_dedup += 1
 
     @staticmethod
     def _lookup_signature(subject, source_order) -> str:

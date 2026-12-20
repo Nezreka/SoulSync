@@ -66,6 +66,43 @@ class NativeDuplicateDetectorJob(RepairJob):
         return (len(artist_scoped_subjects(context, active_file_subjects(context.db, context.config_manager)))
                 + len(find_catalogue_duplicates(context.db, scope=context.scope, check_stop=context.check_stop)))
 
+    def _retire_unproduced(self, context: JobContext, produced: dict) -> int:
+        """close the pending reviews a whole-library pass didn't file again
+        (#2890): a pair filed again under the other copy, or a group whose
+        copies changed, left the old review pending forever, and it could
+        never be applied. ``produced`` is each group's file ids and the track
+        the pass filed it under. only after a pass over everything that ran
+        to its end"""
+        import json
+        from contextlib import closing
+
+        closed = 0
+        try:
+            with closing(context.db._get_connection()) as conn:
+                rows = conn.execute(
+                    "SELECT id, details_json, entity_id FROM repair_findings WHERE job_id=? "
+                    "AND finding_type='native_duplicate_tracks' AND status='pending'",
+                    (self.job_id,)).fetchall()
+                for row in rows:
+                    try:
+                        tracks = (json.loads(row[1] or "{}") or {}).get("tracks") or []
+                        ids = frozenset(int(t["file_id"]) for t in tracks)
+                    except (TypeError, ValueError, KeyError):
+                        continue
+                    if not ids or produced.get(ids) == str(row[2]):
+                        continue
+                    conn.execute(
+                        "UPDATE repair_findings SET status='resolved', user_action='obsolete', "
+                        "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (row[0],))
+                    closed += 1
+                conn.commit()
+        except Exception as exc:  # noqa: BLE001 - a review left open is not a failed scan
+            logger.debug("Duplicate review: old reviews not closed: %s", exc)
+        if closed:
+            logger.info("Duplicate review: closed %d review(s) a full pass no longer finds", closed)
+        return closed
+
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
         if context.check_stop() or context.wait_if_paused():
@@ -129,10 +166,12 @@ class NativeDuplicateDetectorJob(RepairJob):
                 candidates = find_duplicate_candidates(
                     context.db, context.config_manager, settings=file_settings, scope=scope,
                     playlist_membership=membership, server_source=server, check_stop=stop)
+            produced = {}
             for candidate in candidates:
                 if context.check_stop() or context.wait_if_paused():
                     return result
                 keeper = next(f for f in candidate["tracks"] if f["file_id"] == candidate["recommended_file_id"])
+                produced[frozenset(int(f["file_id"]) for f in candidate["tracks"])] = f'lib2:{keeper["track_id"]}'
                 if not context.create_finding:
                     continue
                 created = context.create_finding(
@@ -148,6 +187,8 @@ class NativeDuplicateDetectorJob(RepairJob):
                     result.findings_created += 1
                 else:
                     result.findings_skipped_dedup += 1
+            if not scope and context.create_finding and not context.check_stop():
+                self._retire_unproduced(context, produced)
             if context.update_progress:
                 context.update_progress(total, total)
         except Exception as exc:

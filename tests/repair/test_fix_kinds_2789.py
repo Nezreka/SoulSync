@@ -206,6 +206,21 @@ def test_fix_all_safe_takes_data_and_tags_only_by_default():
     assert w._pending_types_for_scope(safe_only=True) == {'missing_lyrics', 'missing_artist_art'}
 
 
+def test_a_photo_found_by_name_only_waits_for_someone_to_look_2888():
+    w = _worker(_Config())
+    w.db._conn.execute(
+        "INSERT INTO repair_findings (job_id, finding_type, entity_id, details_json)"
+        " VALUES ('missing_cover_art', 'missing_artist_art', 'lib2:1', '{\"by_name_only\": true}')")
+    w.db._conn.execute(
+        "INSERT INTO repair_findings (job_id, finding_type, entity_id, details_json)"
+        " VALUES ('missing_cover_art', 'missing_artist_art', 'lib2:2', '{\"by_name_only\": false}')")
+    safe = w._pending_fixable_ids(safe_only=True)
+    assert [w.db._conn.execute("SELECT entity_id FROM repair_findings WHERE id=?", (i,)).fetchone()[0]
+            for i in safe] == ['lib2:2']
+    # applying it by hand still works: only the unattended runs leave it
+    assert len(w._pending_fixable_ids(safe_only=False)) == 2
+
+
 def test_a_switched_on_download_joins_and_a_switched_off_tag_type_leaves():
     w = _worker(_Config({AUTO_FIX_CONFIG_KEY: {'quality_below_cutoff': True,
                                                'missing_lyrics': False,

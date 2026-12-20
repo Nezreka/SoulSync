@@ -723,6 +723,7 @@ export interface GamesSession {
   game_name: string;
   system_code: string;
   system_name: string;
+  is_2d?: boolean;
   core_id: string;
   core_version_hash: string;
   host_profile_id: number;

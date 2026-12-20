@@ -358,6 +358,12 @@ def test_phase12_missing_artist_art_scan_and_fix_on_real_schema(tmp_path, monkey
     conn.execute("INSERT INTO lib2_artists (id, name, image_url, art_locked) VALUES (1, 'Nujabes', NULL, 0)")
     conn.execute("INSERT INTO lib2_artists (id, name, image_url, art_locked) VALUES (2, 'Locked Artist', NULL, 1)")
     conn.execute("INSERT INTO lib2_albums (id, primary_artist_id, title) VALUES (10, 1, 'Modal Soul')")
+    # only an artist with music on disk is looked up (#2888)
+    conn.execute("INSERT INTO lib2_tracks (id, album_id, title) VALUES (100, 10, 'Feather')")
+    conn.execute("INSERT INTO lib2_track_files (id, track_id, path, is_primary) "
+                 "VALUES (1000, 100, '/m/feather.flac', 1)")
+    conn.execute("INSERT INTO lib2_artists (id, name, image_url, art_locked) VALUES (3, 'No Files', NULL, 0)")
+    conn.execute("INSERT INTO lib2_albums (id, primary_artist_id, title) VALUES (11, 3, 'Never Downloaded')")
     conn.commit()
     conn.close()
 
@@ -389,6 +395,7 @@ def test_phase12_missing_artist_art_scan_and_fix_on_real_schema(tmp_path, monkey
     job._scan_artists(ctx, JobResult())
 
     assert seen_expected_albums["Nujabes"] == ["Modal Soul"]
+    assert "No Files" not in seen_expected_albums
     assert any(c["finding_type"] == "missing_artist_art" and c["entity_id"] == "lib2:1" for c in created)
 
     # Fix handler is registered and applies photo to unlocked artist, while respecting art_locked=1.

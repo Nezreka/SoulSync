@@ -78,3 +78,44 @@ def test_a_station_reports_how_much_it_can_play(db):
 def test_empty_history_means_no_stations(tmp_path):
     d = MusicDatabase(str(tmp_path / 'empty.db'))
     assert build_stations(d) == []
+
+
+def test_cyrillic_played_artist_is_a_station(tmp_path):
+    """SQLite LOWER() does not fold Cyrillic, so a python .lower() probe
+    missed every played artist whose name is not ASCII."""
+    from core.text.normalize import artist_name_key
+
+    d = MusicDatabase(str(tmp_path / 'cyr.db'))
+    conn = d._get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO lib2_artists (id, name, name_key, spotify_id) VALUES (1, ?, ?, 'sp-k')",
+        ('Кирпичи', artist_name_key('Кирпичи')))
+    cur.execute(
+        "INSERT INTO lib2_artists (id, name, name_key) VALUES (2, ?, ?)",
+        ('ДДТ', artist_name_key('ДДТ')))
+    cur.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (10, 'Новые Кирпы', 1)")
+    cur.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (20, 'Актриса Весна', 2)")
+
+    def _owned(title, album_id, path):
+        cur.execute("INSERT INTO lib2_tracks (title, album_id) VALUES (?, ?)", (title, album_id))
+        cur.execute(
+            "INSERT INTO lib2_track_files (track_id, path, is_primary, file_state) "
+            "VALUES (?, ?, 1, 'active')", (cur.lastrowid, path))
+
+    for i in range(4):
+        _owned(f'к{i}', 10, f'/m/k{i}.flac')
+    _owned('д0', 20, '/m/d0.flac')
+    for i in range(6):
+        cur.execute(
+            "INSERT INTO listening_history (title, artist, played_at) "
+            "VALUES ('x', 'Кирпичи', datetime('now', ?))", (f'-{i} hours',))
+    cur.execute(
+        "INSERT INTO similar_artists (source_artist_id, similar_artist_name, "
+        "similarity_rank, profile_id) VALUES ('sp-k', 'ДДТ', 1, 1)")
+    conn.commit()
+    conn.close()
+
+    stations = build_stations(d)
+    assert [s['name'] for s in stations] == ['Кирпичи']
+    assert stations[0]['with'] == ['ДДТ']
