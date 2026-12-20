@@ -27,6 +27,7 @@ if [ "$SKIP_PACKAGES" != "1" ]; then
     cmake \
     git \
     libevent-dev \
+    libexpat1-dev \
     libidn2-dev \
     libjson-c-dev \
     libminiupnpc-dev \
