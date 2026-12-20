@@ -7,6 +7,8 @@
 
 import { HTTPError } from 'ky';
 
+import type { RemotePlaySession } from '@/features/settings/tabs/remote-bridge.api';
+
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
@@ -876,11 +878,45 @@ export async function startGameSession(body: {
   return readJson(apiClient.post('games/sessions/start', { json: body }));
 }
 
+export function isRemoteGameSession(sessionId: string): boolean {
+  return sessionId.startsWith('remote-');
+}
+
 export function fetchGameSession(sessionId: string): Promise<{
   current_profile_id?: number;
   session: GamesSession;
   quick_actions: Array<{ id: string; label: string }>;
 }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson<{ session: RemotePlaySession }>(
+      apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
+    ).then(({ session: r }) => ({
+      session: {
+        id: r.session_id,
+        game_id: 0,
+        game_title: r.app_title || r.host_name,
+        system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
+        core_id: r.kind,
+        state: 'playing',
+        handoff_state: 'host_driving',
+        handoff_epoch: 1,
+        host_profile_id: r.host_profile_id,
+        driver_profile_id: r.host_profile_id,
+        active_disc_index: 0,
+        disc_count: 1,
+        run_ahead_active: 0,
+        slots: {},
+        viewers: [],
+        viewer_count: 0,
+        max_players: 1,
+        coop_available: false,
+        telemetry: {},
+        hls_url: '',
+        insurance_checkpoints: [],
+      } as unknown as GamesSession,
+      quick_actions: [],
+    }));
+  }
   return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
 }
 
@@ -897,6 +933,11 @@ export async function parkGameSession(sessionId: string): Promise<{ session: Gam
 }
 
 export async function endGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+    );
+  }
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
   );
@@ -1038,6 +1079,13 @@ export async function joinGameWatch(
   can_request_control: boolean;
   can_join_coop: boolean;
 }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
+        json: { client_kind: clientKind, prefer_rtc: preferRtc },
+      }),
+    );
+  }
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
       json: { client_kind: clientKind, prefer_rtc: preferRtc },
@@ -1052,8 +1100,9 @@ export function signalGameWatcher(
   sdp?: string,
   ice?: { candidate: string; sdpMid?: string | null },
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/rtc`, {
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/watch/rtc`, {
       json: {
         token,
         action,
@@ -1128,9 +1177,8 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
 }> {
   // an empty id would ask for games/sessions//webrtc/ice-config (#2852)
   if (!sessionId) return Promise.reject(new Error('No game session yet.'));
-  return readJson(
-    apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice-config`),
-  );
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
+  return readJson(apiClient.get(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice-config`));
 }
 
 /** why a session can't stream: no game host on this server, the system's
@@ -1154,9 +1202,10 @@ export async function sendGameWebRtcOffer(
   type = 'offer',
   pixelScale = false,
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   try {
     return await readJson<GameWebRtcAnswer>(
-      apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
+      apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/offer`, {
         json: { sdp, type, ...(pixelScale ? { pixel_scale: true } : {}) },
       }),
     );
@@ -1180,8 +1229,9 @@ export async function sendGameWebRtcIce(
   candidate: string,
   sdpMid: string,
 ): Promise<{ ok: boolean }> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice`, {
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice`, {
       json: { candidate, sdpMid },
     }),
   );

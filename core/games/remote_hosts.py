@@ -1,0 +1,813 @@
+"""Unified PC/Steam (Moonlight/Sunshine) & PS5/PS4 (Chiaki) remote host manager.
+
+Stores paired remote hosts in ``game_remote_hosts`` (``games_library.db`` v21),
+runs LAN discovery, pairing, Wake-on-LAN / PS5 standby wakeup, app listing,
+and spawns ``soulsync-remote-bridge`` sessions feeding SoulSync's WebRTC player.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import queue
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from core.games import bridge_install
+from core.games import chiaki_protocol as CH
+from core.games import moonlight_protocol as ML
+from core.games.settings import GamesSettings
+from database.games_database import GamesDatabase
+from utils.logging_config import get_logger
+
+logger = get_logger("games_remote_hosts")
+
+VALID_KINDS = frozenset({"moonlight", "chiaki"})
+NO_BRIDGE_REASON = (
+    "Remote bridge binary is not installed yet. Install it in one click from "
+    "Settings > Games > Remote Play."
+)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _clean_host_str(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text or len(text) > 255 or any(c in text for c in ("\r", "\n", "\x00", " ", "/", "\\")):
+        raise ValueError("A valid hostname or IP address is required.")
+    return text
+
+
+def _public_host(row: dict[str, Any]) -> dict[str, Any]:
+    """Return host info safe for API responses (credentials_json is NEVER returned)."""
+    meta = json.loads(row.get("metadata_json") or "{}") if isinstance(row.get("metadata_json"), str) else (row.get("metadata") or {})
+    return {
+        "id": str(row["id"]),
+        "kind": str(row["kind"]),
+        "name": str(row["name"]),
+        "host": str(row["host"]),
+        "port": int(row.get("port") or 0),
+        "mac_address": row.get("mac_address") or "",
+        "paired": bool(row.get("paired")),
+        "metadata": meta,
+        "last_seen_at": row.get("last_seen_at"),
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+@dataclass
+class RemoteBridgeSession:
+    session_id: str
+    host_id: str
+    kind: str
+    host_name: str
+    host_addr: str
+    host_profile_id: int
+    app_id: str | None = None
+    app_title: str = ""
+    width: int = 1920
+    height: int = 1080
+    fps: int = 60
+    bitrate_kbps: int = 15000
+    created_at: str = field(default_factory=_utc_now)
+    native_bridge: bool = False
+    unavailable_reason: str | None = None
+    proc: subprocess.Popen[str] | None = None
+    _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _answers: queue.Queue[str | None] = field(default_factory=queue.Queue, repr=False)
+    _reader: threading.Thread | None = field(default=None, repr=False)
+    _identity: dict[str, str] | None = field(default=None, repr=False)
+    _https_port: int = ML.DEFAULT_HTTPS_PORT
+    _pinned_cert_sha256: str | None = field(default=None, repr=False)
+    _server_cert_pem: str | None = field(default=None, repr=False)
+
+    def start_reader(self) -> None:
+        if self.proc is None or self.proc.stdout is None:
+            return
+
+        def _read() -> None:
+            assert self.proc is not None and self.proc.stdout is not None
+            try:
+                for line in self.proc.stdout:
+                    self._answers.put(line.strip())
+            finally:
+                self._answers.put(None)
+
+        self._reader = threading.Thread(target=_read, daemon=True, name=f"RemoteBridge-{self.session_id[:8]}")
+        self._reader.start()
+
+    def send_rpc(self, cmd: str, timeout: float = 10.0, **payload: Any) -> dict[str, Any]:
+        if not self.native_bridge or self.proc is None or self.proc.stdin is None or self.proc.poll() is not None:
+            return {
+                "ok": False,
+                "simulated": True,
+                "error": self.unavailable_reason or NO_BRIDGE_REASON,
+            }
+        msg = json.dumps({"cmd": cmd, **payload}) + "\n"
+        with self._rpc_lock:
+            try:
+                self.proc.stdin.write(msg)
+                self.proc.stdin.flush()
+                raw = self._answers.get(timeout=timeout)
+                if raw:
+                    return json.loads(raw)
+                return {"ok": False, "error": "Remote bridge exited unexpectedly."}
+            except queue.Empty:
+                return {"ok": False, "error": "Remote bridge timed out.", "timed_out": True}
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
+
+    def stop(self, *, quit_app: bool = False) -> None:
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                with contextlib.suppress(Exception):
+                    self.send_rpc("stop", timeout=2.0)
+                with contextlib.suppress(Exception):
+                    self.proc.terminate()
+                    self.proc.wait(timeout=3.0)
+                if self.proc.poll() is None:
+                    with contextlib.suppress(Exception):
+                        self.proc.kill()
+            self.proc = None
+        self.native_bridge = False
+        if quit_app and self.kind == "moonlight" and self._identity:
+            with contextlib.suppress(Exception):
+                ML.cancel_app(
+                    self.host_addr,
+                    self._identity,
+                    https_port=self._https_port,
+                    pinned_cert_sha256=self._pinned_cert_sha256,
+                    server_cert_pem=self._server_cert_pem,
+                )
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "session_id": self.session_id,
+            "host_id": self.host_id,
+            "kind": self.kind,
+            "host_name": self.host_name,
+            "app_id": self.app_id,
+            "app_title": self.app_title or (self.host_name if self.kind == "chiaki" else "Desktop"),
+            "host_profile_id": self.host_profile_id,
+            "width": self.width,
+            "height": self.height,
+            "fps": self.fps,
+            "bitrate_kbps": self.bitrate_kbps,
+            "native_bridge": self.native_bridge,
+            "unavailable_reason": self.unavailable_reason,
+            # Remote PC/PS5 streams are admin-driven only: viewers may watch,
+            # never take handoff control or join co-op.
+            "can_request_control": False,
+            "can_join_coop": False,
+            "created_at": self.created_at,
+        }
+
+
+class RemoteHostManager:
+    """Manages PC/Steam (Moonlight) and PlayStation 5/4 (Chiaki) remote hosts & sessions."""
+
+    def __init__(self, db: GamesDatabase, settings: GamesSettings):
+        self.db = db
+        self.settings = settings
+        self._lock = threading.Lock()
+        self._sessions: dict[str, RemoteBridgeSession] = {}
+
+    # ── Host CRUD ────────────────────────────────────────────────────────
+
+    def list_hosts(self) -> list[dict[str, Any]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM game_remote_hosts ORDER BY paired DESC, name COLLATE NOCASE ASC"
+            ).fetchall()
+        return [_public_host(dict(r)) for r in rows]
+
+    def _get_host_row(self, host_id: str) -> dict[str, Any] | None:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM game_remote_hosts WHERE id = ?", (str(host_id),)).fetchone()
+        return dict(row) if row else None
+
+    def get_host(self, host_id: str) -> dict[str, Any] | None:
+        row = self._get_host_row(host_id)
+        return _public_host(row) if row else None
+
+    def add_host(
+        self,
+        *,
+        kind: str,
+        host: str,
+        name: str = "",
+        port: int = 0,
+        mac_address: str = "",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        k = str(kind or "").strip().lower()
+        if k not in VALID_KINDS:
+            raise ValueError("kind must be 'moonlight' (PC/Steam) or 'chiaki' (PS5/PS4).")
+        addr = _clean_host_str(host)
+        default_port = ML.DEFAULT_HTTP_PORT if k == "moonlight" else CH.REGIST_PORT
+        port_int = int(port) if port else default_port
+        if not (1 <= port_int <= 65535):
+            raise ValueError("port must be between 1 and 65535.")
+        display_name = str(name or "").strip() or (f"PC ({addr})" if k == "moonlight" else f"PlayStation ({addr})")
+        meta = dict(metadata or {})
+        if k == "chiaki" and not meta.get("host_type"):
+            meta["host_type"] = "PS5"
+        if k == "moonlight" and not meta.get("https_port"):
+            meta["https_port"] = ML.DEFAULT_HTTPS_PORT
+
+        # Deduplicate by (kind, host) so re-adding updates metadata without wiping pairing.
+        with self.db.connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM game_remote_hosts WHERE kind = ? AND host = ?",
+                (k, addr),
+            ).fetchone()
+            if existing:
+                old_meta = json.loads(existing["metadata_json"] or "{}")
+                merged_meta = {**old_meta, **meta}
+                conn.execute(
+                    "UPDATE game_remote_hosts SET name = ?, port = ?, mac_address = COALESCE(NULLIF(?, ''), mac_address), "
+                    "metadata_json = ?, last_seen_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (display_name, port_int, mac_address.strip(), json.dumps(merged_meta), existing["id"]),
+                )
+                conn.commit()
+                return self.get_host(str(existing["id"])) or {}
+
+            hid = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO game_remote_hosts "
+                "(id, kind, name, host, port, mac_address, paired, credentials_json, metadata_json, last_seen_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 0, '{}', ?, CURRENT_TIMESTAMP)",
+                (hid, k, display_name, addr, port_int, mac_address.strip(), json.dumps(meta)),
+            )
+            conn.commit()
+        return self.get_host(hid) or {}
+
+    def delete_host(self, host_id: str) -> bool:
+        # Stop any active sessions bound to this host first.
+        with self._lock:
+            to_stop = [s for s in self._sessions.values() if s.host_id == host_id]
+        for sess in to_stop:
+            self.end_session(sess.session_id)
+        with self.db.connect() as conn:
+            cur = conn.execute("DELETE FROM game_remote_hosts WHERE id = ?", (str(host_id),))
+            conn.commit()
+            return cur.rowcount > 0
+
+    # ── Discovery, Pairing, Wakeup, App List ─────────────────────────────
+
+    def discover(self, *, kind: str = "all", timeout: float = 1.5) -> list[dict[str, Any]]:
+        """Discover Sunshine/Apollo PCs and PS5/PS4 consoles on the local LAN."""
+        wanted = str(kind or "all").strip().lower()
+        results: list[dict[str, Any]] = []
+        threads: list[threading.Thread] = []
+        res_lock = threading.Lock()
+
+        def run_ml() -> None:
+            with contextlib.suppress(Exception):
+                found = ML.discover_sunshine_hosts(timeout=timeout)
+                with res_lock:
+                    results.extend(found)
+
+        def run_ps() -> None:
+            with contextlib.suppress(Exception):
+                found = CH.discover_playstation_hosts(timeout=timeout)
+                with res_lock:
+                    results.extend(found)
+
+        if wanted in ("all", "moonlight"):
+            t = threading.Thread(target=run_ml, daemon=True)
+            t.start()
+            threads.append(t)
+        if wanted in ("all", "chiaki"):
+            t = threading.Thread(target=run_ps, daemon=True)
+            t.start()
+            threads.append(t)
+        for t in threads:
+            t.join(timeout=timeout + 2.0)
+
+        # Annotate already-saved hosts so the UI can show "Saved / Paired".
+        saved = {(h["kind"], h["host"]): h for h in self.list_hosts()}
+        for item in results:
+            match = saved.get((item["kind"], item["host"]))
+            if match:
+                item["saved_id"] = match["id"]
+                item["paired"] = match["paired"]
+        return results
+
+    def pair_host(
+        self,
+        host_id: str,
+        *,
+        pin: str,
+        psn_account_id: str = "",
+        host_type: str = "",
+    ) -> dict[str, Any]:
+        row = self._get_host_row(host_id)
+        if row is None:
+            raise ValueError("Remote host not found.")
+        kind = str(row["kind"])
+        creds = json.loads(row.get("credentials_json") or "{}")
+        meta = json.loads(row.get("metadata_json") or "{}")
+
+        if kind == "moonlight":
+            https_port = int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT)
+            res = ML.pair_sunshine_host(
+                row["host"],
+                pin,
+                identity=creds.get("identity"),
+                http_port=int(row["port"] or ML.DEFAULT_HTTP_PORT),
+                https_port=https_port,
+            )
+            new_creds = {
+                "identity": res["identity"],
+                "server_cert_pem": res["server_cert_pem"],
+                "server_cert_sha256": res.get("server_cert_sha256")
+                or ML.cert_sha256_fingerprint(res["server_cert_pem"]),
+            }
+            info = res.get("server_info") or {}
+            if info.get("https_port"):
+                meta["https_port"] = int(info["https_port"])
+            if info.get("gpu_type"):
+                meta["gpu_type"] = info["gpu_type"]
+            if info.get("app_version"):
+                meta["app_version"] = info["app_version"]
+            if info.get("gfe_version"):
+                meta["gfe_version"] = info["gfe_version"]
+            if info.get("server_codec_mode_support"):
+                meta["server_codec_mode_support"] = int(info["server_codec_mode_support"])
+            new_name = info.get("name") or row["name"]
+            new_mac = info.get("mac_address") or row.get("mac_address") or ""
+        else:
+            ht = (host_type or meta.get("host_type") or "PS5").upper()
+            is_ps5 = ht != "PS4"
+            res = CH.pair_playstation_host(
+                row["host"],
+                pin,
+                psn_account_id,
+                is_ps5=is_ps5,
+                port=int(row["port"] or CH.REGIST_PORT),
+            )
+            new_creds = {
+                "rp_key": res["rp_key"],
+                "regist_key": res["regist_key"],
+                "psn_account_id": res["psn_account_id"],
+            }
+            meta["host_type"] = res["host_type"]
+            if res.get("host_id"):
+                meta["host_id"] = res["host_id"]
+            new_name = res.get("host_name") or row["name"]
+            new_mac = res.get("mac_address") or row.get("mac_address") or ""
+
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_remote_hosts SET name = ?, mac_address = ?, paired = 1, "
+                "credentials_json = ?, metadata_json = ?, last_seen_at = CURRENT_TIMESTAMP, "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (new_name, new_mac, json.dumps(new_creds), json.dumps(meta), host_id),
+            )
+            conn.commit()
+        return self.get_host(host_id) or {}
+
+    def wake_host(self, host_id: str) -> dict[str, Any]:
+        row = self._get_host_row(host_id)
+        if row is None:
+            raise ValueError("Remote host not found.")
+        kind = str(row["kind"])
+        if kind == "moonlight":
+            mac = str(row.get("mac_address") or "").strip()
+            if not mac:
+                raise ML.MoonlightError("No MAC address recorded for this PC — pair it or enter its MAC address first.")
+            ML.send_wol(mac)
+            return {"ok": True, "method": "wol", "mac_address": mac}
+        creds = json.loads(row.get("credentials_json") or "{}")
+        meta = json.loads(row.get("metadata_json") or "{}")
+        is_ps5 = str(meta.get("host_type") or "PS5").upper() != "PS4"
+        CH.wakeup_playstation_host(row["host"], creds.get("regist_key", ""), is_ps5=is_ps5)
+        return {"ok": True, "method": "ps_wakeup", "host_type": "PS5" if is_ps5 else "PS4"}
+
+    def list_apps(self, host_id: str) -> list[dict[str, Any]]:
+        row = self._get_host_row(host_id)
+        if row is None:
+            raise ValueError("Remote host not found.")
+        if not row.get("paired"):
+            raise ValueError("Pair this remote host before listing apps.")
+        kind = str(row["kind"])
+        meta = json.loads(row.get("metadata_json") or "{}")
+        if kind == "chiaki":
+            ht = str(meta.get("host_type") or "PS5").upper()
+            return [{"id": "remote_play", "title": f"{ht} Remote Play", "hdr_supported": ht == "PS5"}]
+        creds = json.loads(row.get("credentials_json") or "{}")
+        https_port = int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT)
+        return ML.fetch_applist(
+            row["host"],
+            creds.get("identity") or {},
+            https_port=https_port,
+            pinned_cert_sha256=creds.get("server_cert_sha256"),
+            server_cert_pem=creds.get("server_cert_pem"),
+        )
+
+    # ── Streaming Sessions & WebRTC Bridge ───────────────────────────────
+
+    def _spawn_bridge(
+        self,
+        *,
+        kind: str,
+        host_addr: str,
+        width: int,
+        height: int,
+        fps: int,
+        bitrate_kbps: int,
+        rikey: str = "",
+        rikeyid: int = 0,
+        app_version: str = "",
+        gfe_version: str = "",
+        rtsp_url: str = "",
+        server_codec_support: int = 0,
+        packet_size: int = 1392,
+        is_remote: bool = False,
+        prefer_hevc: bool = False,
+        rp_key: str = "",
+        regist_key: str = "",
+        is_ps5: bool = True,
+    ) -> tuple[subprocess.Popen[str] | None, str | None]:
+        exe: Path | None = bridge_install.resolve_bridge_binary()
+        if exe is None:
+            return None, NO_BRIDGE_REASON
+        caps = bridge_install.probe_caps(exe)
+        if not caps.get("webrtc"):
+            return None, "Installed remote bridge binary was built without WebRTC support."
+        if kind == "moonlight" and not caps.get("moonlight"):
+            return None, "Installed remote bridge binary does not include Moonlight (PC/Steam) support."
+        if kind == "chiaki" and not caps.get("chiaki"):
+            return (
+                None,
+                "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
+                "(discovery, pairing, and standby wakeup are supported).",
+            )
+
+        argv = [
+            str(exe),
+            "--kind", kind,
+            "--host", host_addr,
+            "--width", str(width),
+            "--height", str(height),
+            "--fps", str(fps),
+            "--bitrate-kbps", str(bitrate_kbps),
+        ]
+        if kind == "moonlight":
+            argv.extend([
+                "--rikey", rikey,
+                "--rikeyid", str(rikeyid),
+                "--packet-size", str(int(packet_size)),
+            ])
+            if app_version:
+                argv.extend(["--app-version", app_version])
+            if gfe_version:
+                argv.extend(["--gfe-version", gfe_version])
+            if rtsp_url:
+                argv.extend(["--rtsp-url", rtsp_url])
+            if server_codec_support:
+                argv.extend(["--server-codec-support", str(int(server_codec_support))])
+            if is_remote:
+                argv.append("--remote")
+            if prefer_hevc and caps.get("hevc"):
+                argv.append("--prefer-hevc")
+        else:
+            argv.extend(["--rp-key", rp_key, "--regist-key", regist_key])
+            if not is_ps5:
+                argv.append("--ps4")
+
+        try:
+            proc = subprocess.Popen(  # noqa: S603
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            return proc, None
+        except OSError as exc:
+            return None, f"Failed to launch remote bridge: {exc}"
+
+    def start_session(
+        self,
+        host_id: str,
+        *,
+        host_profile_id: int,
+        app_id: str | None = None,
+        app_title: str = "",
+        height: int | None = None,
+        fps: int = 60,
+        bitrate_kbps: int | None = None,
+        wake: bool = False,
+        client_is_lan: bool = True,
+        prefer_hevc: bool = False,
+    ) -> dict[str, Any]:
+        row = self._get_host_row(host_id)
+        if row is None:
+            raise ValueError("Remote host not found.")
+        if not row.get("paired"):
+            raise ValueError("Pair this remote host before starting a stream.")
+
+        kind = str(row["kind"])
+        if kind == "chiaki":
+            exe = bridge_install.resolve_bridge_binary()
+            caps = bridge_install.probe_caps(exe) if exe is not None else {}
+            if not caps.get("chiaki"):
+                raise NotImplementedError(
+                    "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
+                    "(discovery, pairing, and standby wakeup are supported)."
+                )
+
+        creds = json.loads(row.get("credentials_json") or "{}")
+        meta = json.loads(row.get("metadata_json") or "{}")
+        out_h = int(height or self.settings.stream_resolution or 1080)
+        out_h = max(480, min(2160, out_h))
+        out_w = (out_h * 16 // 9) & ~1
+        out_fps = 60 if int(fps or 60) >= 45 else 30
+        out_br = int(bitrate_kbps or self.settings.stream_bitrate_kbps or 15000)
+        if not client_is_lan:
+            from core.player import hwaccel
+
+            remote_cap = hwaccel.remote_cap_kbps()
+            if remote_cap is not None and remote_cap > 0:
+                out_br = min(out_br, remote_cap)
+            elif bitrate_kbps is None:
+                out_br = min(out_br, 10000)
+        packet_size = 1392 if client_is_lan else 1024
+
+        if wake:
+            with contextlib.suppress(Exception):
+                self.wake_host(host_id)
+                time.sleep(0.5)
+
+        rikey = ""
+        rikeyid = 0
+        https_port = int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT)
+        chosen_app = app_id
+
+        proc, unavail = self._spawn_bridge(
+            kind=kind,
+            host_addr=row["host"],
+            width=out_w,
+            height=out_h,
+            fps=out_fps,
+            bitrate_kbps=out_br,
+            rp_key=str(creds.get("rp_key") or ""),
+            regist_key=str(creds.get("regist_key") or ""),
+            is_ps5=str(meta.get("host_type") or "PS5").upper() != "PS4",
+        ) if kind == "chiaki" else (None, None)
+
+        if kind == "moonlight":
+            exe = bridge_install.resolve_bridge_binary()
+            if exe is None:
+                proc, unavail = None, NO_BRIDGE_REASON
+            else:
+                if not chosen_app:
+                    apps = self.list_apps(host_id)
+                    if not apps:
+                        raise ML.MoonlightError("No apps configured on this Sunshine/Apollo host.")
+                    chosen_app = apps[0]["id"]
+                    app_title = app_title or apps[0]["title"]
+                # Refresh /serverinfo versions best-effort so Apollo / newer Sunshine
+                # protocol features match the live host rather than stale defaults.
+                live_info: dict[str, Any] = {}
+                with contextlib.suppress(Exception):
+                    live_info = ML.probe_sunshine_host(
+                        row["host"],
+                        http_port=int(row["port"] or ML.DEFAULT_HTTP_PORT),
+                        uniqueid=str((creds.get("identity") or {}).get("uniqueid") or "0123456789abcdef"),
+                        timeout=2.0,
+                    )
+                app_version = str(live_info.get("app_version") or meta.get("app_version") or "")
+                gfe_version = str(live_info.get("gfe_version") or meta.get("gfe_version") or "")
+                codec_support = int(
+                    live_info.get("server_codec_mode_support") or meta.get("server_codec_mode_support") or 0
+                )
+                launched = ML.launch_app(
+                    row["host"],
+                    creds.get("identity") or {},
+                    str(chosen_app),
+                    https_port=https_port,
+                    pinned_cert_sha256=creds.get("server_cert_sha256"),
+                    server_cert_pem=creds.get("server_cert_pem"),
+                    width=out_w,
+                    height=out_h,
+                    fps=out_fps,
+                    bitrate_kbps=out_br,
+                )
+                rikey = launched["rikey"]
+                rikeyid = int(launched["rikeyid"])
+                proc, unavail = self._spawn_bridge(
+                    kind="moonlight",
+                    host_addr=row["host"],
+                    width=out_w,
+                    height=out_h,
+                    fps=out_fps,
+                    bitrate_kbps=out_br,
+                    rikey=rikey,
+                    rikeyid=rikeyid,
+                    app_version=app_version,
+                    gfe_version=gfe_version,
+                    rtsp_url=str(launched.get("session_url") or ""),
+                    server_codec_support=codec_support,
+                    packet_size=packet_size,
+                    is_remote=not client_is_lan,
+                    prefer_hevc=prefer_hevc,
+                )
+
+        sid = f"remote-{uuid.uuid4().hex[:16]}"
+        sess = RemoteBridgeSession(
+            session_id=sid,
+            host_id=host_id,
+            kind=kind,
+            host_name=str(row["name"]),
+            host_addr=str(row["host"]),
+            host_profile_id=int(host_profile_id),
+            app_id=str(chosen_app) if chosen_app else None,
+            app_title=app_title or (f"{meta.get('host_type', 'PS5')} Remote Play" if kind == "chiaki" else ""),
+            width=out_w,
+            height=out_h,
+            fps=out_fps,
+            bitrate_kbps=out_br,
+            native_bridge=proc is not None,
+            unavailable_reason=unavail,
+            proc=proc,
+            _identity=creds.get("identity") if kind == "moonlight" else None,
+            _https_port=https_port,
+            _pinned_cert_sha256=creds.get("server_cert_sha256") if kind == "moonlight" else None,
+            _server_cert_pem=creds.get("server_cert_pem") if kind == "moonlight" else None,
+        )
+        if proc is not None:
+            sess.start_reader()
+            # Read initial readiness handshake line from bridge
+            try:
+                first = sess._answers.get(timeout=5.0)
+                if first:
+                    init_msg = json.loads(first)
+                    if not init_msg.get("ready"):
+                        sess.unavailable_reason = init_msg.get("error") or "Remote bridge failed to connect upstream."
+                        sess.stop()
+            except queue.Empty:
+                sess.unavailable_reason = "Remote bridge did not report ready within 5 s."
+                sess.stop()
+
+        with self._lock:
+            self._sessions[sid] = sess
+        return sess.public()
+
+    def list_sessions(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [s.public() for s in self._sessions.values()]
+
+    def get_session(self, session_id: str) -> RemoteBridgeSession | None:
+        with self._lock:
+            return self._sessions.get(str(session_id))
+
+    def webrtc_config(self, session_id: str, *, client_is_lan: bool = False) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("Remote session not found.")
+        return {
+            "session_id": session_id,
+            "native_host": sess.native_bridge,
+            **({"unavailable_reason": sess.unavailable_reason or NO_BRIDGE_REASON, "reason": "no_bridge"}
+               if not sess.native_bridge else {}),
+            "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
+            "webrtc": {
+                "signaling_mode": "p2p_connect_ssync",
+                "playout_delay_hint_s": 0.0,
+                "data_channel": {"label": "soulsync-input", "ordered": False, "maxRetransmits": 0},
+            },
+        }
+
+    def negotiate_webrtc_offer(
+        self,
+        session_id: str,
+        *,
+        sdp: str,
+        sdp_type: str = "offer",
+        host_header: str = "",
+        client_ip: str = "",
+        via_cloudflare: bool = False,
+    ) -> dict[str, Any]:
+        from core.games.stream_network import (
+            CLOUDFLARE_GAME_HINT,
+            advertise,
+            is_lan_client,
+            request_address,
+            resolve_advertise_address,
+            unreachable_hint,
+        )
+
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("Remote session not found.")
+        lan = is_lan_client(client_ip, via_cloudflare=via_cloudflare) if (client_ip or via_cloudflare) else False
+        ports = self.settings.stream_udp_ports
+        res = sess.send_rpc(
+            "webrtc_offer",
+            sdp=sdp,
+            type=sdp_type,
+            ice_servers=self.settings.ice_servers(client_is_lan=lan),
+            **({"port_range": list(ports)} if ports else {}),
+        )
+        if not isinstance(res, dict) or not res.get("ok") or not res.get("sdp"):
+            return res
+        res = dict(res)
+        addr = resolve_advertise_address(
+            self.settings.stream_advertise_address,
+            host_header,
+            client_ip=client_ip,
+            via_cloudflare=via_cloudflare,
+        )
+        res["sdp"] = advertise(str(res["sdp"]), addr, ports)
+        if via_cloudflare and not self.settings.turn_urls and not ports:
+            res["network_hint"] = CLOUDFLARE_GAME_HINT
+        else:
+            hint = unreachable_hint(str(res["sdp"]), request_address(host_header) or addr, ports)
+            if hint:
+                res["network_hint"] = hint
+        return res
+
+    def add_webrtc_ice(self, session_id: str, *, candidate: str, mid: str = "") -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("Remote session not found.")
+        return sess.send_rpc("webrtc_ice", candidate=candidate, mid=mid)
+
+    def watch_rtc(
+        self,
+        session_id: str,
+        *,
+        viewer: str,
+        action: str,
+        sdp: str = "",
+        candidate: str = "",
+        mid: str = "",
+        host_header: str = "",
+        client_ip: str = "",
+        via_cloudflare: bool = False,
+    ) -> dict[str, Any]:
+        """Media-only spectator signaling (no DataChannel, no co-op, no handoff)."""
+        from core.games.stream_network import (
+            CLOUDFLARE_GAME_HINT,
+            advertise,
+            is_lan_client,
+            request_address,
+            resolve_advertise_address,
+            unreachable_hint,
+        )
+
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("Remote session not found.")
+        if action in ("renew", "close"):
+            return sess.send_rpc("watch_rtc", viewer=viewer, action=action)
+        if action == "ice":
+            return sess.send_rpc("watch_rtc", viewer=viewer, action="ice", candidate=candidate, mid=mid)
+        lan = is_lan_client(client_ip, via_cloudflare=via_cloudflare) if (client_ip or via_cloudflare) else False
+        ports = self.settings.stream_udp_ports
+        res = sess.send_rpc(
+            "watch_rtc",
+            viewer=viewer,
+            action="offer",
+            sdp=sdp,
+            ice_servers=self.settings.ice_servers(client_is_lan=lan),
+            **({"port_range": list(ports)} if ports else {}),
+        )
+        if not isinstance(res, dict) or not res.get("ok") or not res.get("sdp"):
+            return res
+        res = dict(res)
+        addr = resolve_advertise_address(
+            self.settings.stream_advertise_address,
+            host_header,
+            client_ip=client_ip,
+            via_cloudflare=via_cloudflare,
+        )
+        res["sdp"] = advertise(str(res["sdp"]), addr, ports)
+        if via_cloudflare and not self.settings.turn_urls and not ports:
+            res["network_hint"] = CLOUDFLARE_GAME_HINT
+        else:
+            hint = unreachable_hint(str(res["sdp"]), request_address(host_header) or addr, ports)
+            if hint:
+                res["network_hint"] = hint
+        return res
+
+    def end_session(self, session_id: str, *, quit_app: bool = False) -> dict[str, Any]:
+        with self._lock:
+            sess = self._sessions.pop(str(session_id), None)
+        if sess is None:
+            raise ValueError("Remote session not found.")
+        sess.stop(quit_app=quit_app)
+        return {"ended": True, "session_id": session_id}

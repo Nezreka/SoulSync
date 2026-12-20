@@ -11,7 +11,7 @@
 
 import type { CSSProperties } from 'react';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type {
   GamesBiosChecklist,
@@ -1794,6 +1794,8 @@ function GameHostCard() {
   );
 }
 
+const RemoteBridgeCard = lazy(() => import('./remote-bridge-card'));
+
 export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   const snap = useGamesSettings(open);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1820,6 +1822,9 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   return (
     <div className={s.cards} data-games-settings="library-emulation">
       <GameHostCard />
+      <Suspense fallback={null}>
+        <RemoteBridgeCard />
+      </Suspense>
       <Card
         title="Disc tools (chdman)"
         hint="Verifies compressed .chd disc images (PlayStation, PS2, Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and converts loose ISO/BIN discs into lossless CHD."

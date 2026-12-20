@@ -78,7 +78,8 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      what failed for it, never tried again: the Dec 17 Zelda loop).
 # v20: a NES rom's .nes and .unh (headerless) forms are one alt group, so
 #      a game with either filed is owned (the Dec 17 Zelda regrab loop).
-SCHEMA_VERSION = 20
+# v21: game_remote_hosts for PC/Steam (Moonlight/Sunshine) and PS5/PS4 (Chiaki) bridges.
+SCHEMA_VERSION = 21
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
