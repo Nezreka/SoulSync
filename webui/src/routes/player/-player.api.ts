@@ -1067,6 +1067,29 @@ export const lineupQuery = () =>
     staleTime: 5 * MINUTE,
   });
 
+/** POST /api/player/guide/channels/preview; programs are rows named by fields,
+ *  start and end in seconds after base_s */
+export interface ChannelPreview {
+  count: number;
+  hours: number;
+  blurb: string;
+  art: string[];
+  base_s: string;
+  fields?: string[];
+  programs: [
+    number,
+    number,
+    string,
+    string,
+    number | null,
+    string,
+    string,
+    string | null,
+    number,
+    string | null,
+  ][];
+}
+
 export const guideEdits = {
   add: async (scope: 'server' | 'mine', spec: import('./-lib/channels').ChannelSpec) =>
     (
@@ -1081,6 +1104,19 @@ export const guideEdits = {
         .json<{ channel: import('./-lib/channels').SavedChannel }>()
     ).channel,
   remove: async (id: string) => apiClient.delete(`player/guide/channels/${id}`).json(),
+  /** what a channel being made would air: counted, and its next hours as the guide will air them */
+  preview: async (
+    spec: import('./-lib/channels').ChannelSpec,
+    channelId?: string | null,
+    signal?: AbortSignal,
+  ) =>
+    apiClient
+      .post('player/guide/channels/preview', {
+        json: { spec, ...(channelId ? { channel_id: `made-${channelId}` } : {}) },
+        signal,
+        timeout: 30_000,
+      })
+      .json<ChannelPreview>(),
   saveLineup: async (entries: import('./-lib/channels').LineupEntry[]) =>
     (
       await apiClient

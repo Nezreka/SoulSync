@@ -328,6 +328,33 @@ Star a channel in the guide (**Add to favorites** beside its name) and home gets
 The row only shows while you have favorites and the video side is on. It is a normal home row: **Customize home** hides it, moves it or makes its cards larger. A home you arranged before it existed gets it switched on, just under the live row.
 `
         },
+        {
+            id: 'player-make-channel',
+            title: 'Make a Channel',
+            lede: 'Your own guide channel: the shows, films and YouTube channels you pick, airing the way you say.',
+            body: `
+**Make a channel** at the top of the guide starts with a few starting points: **Pick my own**, **Saturday morning cartoons**, **Movie night**, **Comfort TV**, **Just added** and **One show, start to finish**. Each one fills the form in; change anything after.
+
+**What's on it**: search for a show, a film or a YouTube channel and add it. Mix them however you like. Each one gets:
+
+- **How often**: **Less**, **Normal** or **More**. More airs about twice as often as normal, less about half as often.
+- **Choose seasons** (shows): only the seasons you pick. A picked show airs every episode you have, not a sample.
+- **×** takes it off.
+
+**Also add everything that matches** adds whole groups on top of your picks: movies, TV or YouTube by genre, decade, studio, network, people (an actor, a director), a film series, a lowest score, only what's new or only what's fine for kids. **Keep off** takes things back out of what the rules match.
+
+**How it airs**:
+
+- **Everything takes turns**: each show, the films and each YouTube channel take turns, so nothing airs twice in a row.
+- **Shuffled** or **In order**.
+- **Episodes back to back**: one, or 2 to 4 episodes of a show at a time.
+- **Films**: any time, or evenings only.
+
+**Coming up** shows the next few hours exactly as the guide will air them, and how much is on it, as you change things. **Make it** saves it. An admin can make a channel for everyone on the server; anyone can make their own.
+
+To change one, open **Your lineup** and pick it, or pick the channel in the guide. **Save a copy** keeps the old one and saves the changes as a new channel. Channels made before picks existed air exactly as they did until you change them.
+`
+        },
     ]
 });
 
