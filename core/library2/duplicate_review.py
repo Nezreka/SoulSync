@@ -173,14 +173,16 @@ def _playlist_context(playlist_membership, server_source):
 
 
 def _load_files(database, config_manager, *, scope=None, playlist_membership=None,
-                server_source=None, only_file_ids=None) -> list[dict]:
+                server_source=None, only_file_ids=None, reference_index=None) -> list[dict]:
     """Read native subjects and protection facts, without mutating the catalogue.
 
     ``only_file_ids`` (Keep Best on one group): just those subjects, and of
     the library-wide references only the rows that could be the same physical
     file as one of them (same name, or same size: a hardlink always is). The
     whole library walk -- a stat and a resolve per file row, twice per apply --
-    is the scan's job, not one finding's."""
+    is the scan's job, not one finding's. ``reference_index``
+    (``_ReferenceIndex``): where a run over many groups finds those rows
+    without reading the whole table for each."""
     from core.library2.paths import resolve_lib2_path
 
     # review 5 R5-E-1: one group's Keep Best read every file, every credit
@@ -250,10 +252,15 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
             def _like(name: str) -> str:
                 return "%/" + name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
+            if reference_index is not None:
+                names_sql: set = set()
+            else:
+                names_sql = names
             name_terms = " OR ".join(
-                "path = ? OR REPLACE(path, '\\', '/') LIKE ? ESCAPE '\\'" for _ in names)
-            name_args = [arg for name in sorted(names) for arg in (name, _like(name))]
-            references = [dict(r) for r in conn.execute(
+                "path = ? OR REPLACE(path, '\\', '/') LIKE ? ESCAPE '\\'" for _ in names_sql)
+            name_args = [arg for name in sorted(names_sql) for arg in (name, _like(name))]
+            references = reference_index.near(names, sizes, wanted) if reference_index is not None \
+                else [dict(r) for r in conn.execute(
                 "SELECT id,track_id,path,owner_profile_id,size FROM lib2_track_files "
                 "WHERE COALESCE(file_state,'active')<>'deleted' AND ("
                 f"id IN ({each}) OR size IS NULL OR size = 0 OR size IN ({each})"
@@ -694,6 +701,147 @@ def find_duplicate_candidates(database, config_manager=None, *, settings=None, s
         if not 0 <= options[name] <= 1:
             raise ValueError(f"{name} must be between 0 and 1")
     files = _load_files(database, config_manager, scope=scope, playlist_membership=playlist_membership, server_source=server_source)
+    return _review_files(database, config_manager, files, options, scope=scope, check_stop=check_stop)
+
+
+class _ReferenceIndex:
+    """The stored files that could be the same physical file as one of
+    ``file_ids``: same name or same size. One pass over the table serves
+    every group of a run. (A file of another name whose size nobody recorded
+    is only found by Keep Best's own read, which checks again.)"""
+
+    def __init__(self, database, file_ids):
+        self._by_name, self._by_size = defaultdict(list), defaultdict(list)
+        each = json.dumps(sorted(int(i) for i in file_ids))
+        with closing(database._get_connection()) as conn:
+            names, sizes = set(), set()
+            for path, size in conn.execute(
+                    "SELECT path, size FROM lib2_track_files"
+                    " WHERE id IN (SELECT value FROM json_each(?))", (each,)):
+                names.add(self._name(path))
+                sizes.add(size)
+            for row in conn.execute(
+                    "SELECT id,track_id,path,owner_profile_id,size FROM lib2_track_files "
+                    "WHERE COALESCE(file_state,'active')<>'deleted'"):
+                name = self._name(row[2])
+                if row[4] and row[4] not in sizes and name not in names:
+                    continue
+                entry = {"id": row[0], "track_id": row[1], "path": row[2],
+                         "owner_profile_id": row[3], "size": row[4]}
+                self._by_name[name].append(entry)
+                if row[4]:
+                    self._by_size[row[4]].append(entry)
+
+    @staticmethod
+    def _name(path) -> str:
+        return os.path.basename(str(path or "").replace("\\", "/"))
+
+    def near(self, names, sizes, wanted) -> list[dict]:
+        rows = {}
+        for name in names:
+            rows.update((r["id"], r) for r in self._by_name.get(name, ()))
+        for size in sizes:
+            rows.update((r["id"], r) for r in self._by_size.get(size, ()))
+        return list(rows.values())
+
+
+def _album_suspects(rows: list[dict], options: dict) -> set:
+    """the files of one album that could be a pair, from a few columns: what
+    ``_candidate_pair`` needs first, so only these get their full record"""
+    suspects = set()
+    for row in rows:
+        row["norm_title"] = _normalized_title(row["title"])
+        row["title_numbers"] = _title_numbers(row["norm_title"])
+        row["name_key"] = _filename_key(row["path"])
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if a["owner_profile_id"] != b["owner_profile_id"] or not same_recording(a, b):
+                continue
+            if a["title_numbers"] and b["title_numbers"] and a["title_numbers"] != b["title_numbers"]:
+                continue
+            one, two = a["norm_title"], b["norm_title"]
+            if not (_strong_evidence(a, b) or one == two or a["name_key"] == b["name_key"]):
+                matcher = SequenceMatcher(None, one, two)
+                limit = options["title_similarity"]
+                if matcher.real_quick_ratio() < limit or matcher.quick_ratio() < limit \
+                        or matcher.ratio() < limit:
+                    continue
+            suspects.update((a["file_id"], b["file_id"]))
+    return suspects
+
+
+def find_album_duplicates(database, config_manager=None, *, settings=None, playlist_membership=None,
+                          server_source=None, check_stop=None, on_plan=None, batch_files=400):
+    """The duplicates inside each album, for a library too large to hold:
+    yields ``(files reviewed, groups)`` a batch of albums at a time.
+
+    The same review as ``find_duplicate_candidates`` with
+    ``ignore_cross_album``: the pairs are first looked for in a few columns,
+    and only the files that may be one get their full record."""
+    options = {**DEFAULT_SETTINGS, **(settings or {}), "ignore_cross_album": True}
+    for name in ("title_similarity", "artist_similarity"):
+        options[name] = float(options[name])
+        if not 0 <= options[name] <= 1:
+            raise ValueError(f"{name} must be between 0 and 1")
+    albums: list = []
+
+    def keep(rows):
+        if len(rows) > 1 and (found := _album_suspects(rows, options)):
+            albums.append(sorted(found))
+
+    from core.library2.sql_util import owner_clause
+    with closing(database._get_connection()) as conn:
+        last, rows = None, []
+        for r in conn.execute(
+                "SELECT t.album_id, f.id AS file_id, f.track_id, f.path, f.owner_profile_id, f.content_hash,"
+                " t.title, t.duration, t.isrc, t.musicbrainz_id, t.canonical_track_id"
+                " FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id"
+                " WHERE t.album_id IS NOT NULL AND f.path IS NOT NULL AND f.path<>''"
+                " AND COALESCE(f.file_state,'active')='active'" + owner_clause(column="f.owner_profile_id")
+                + " ORDER BY t.album_id"):
+            if r[0] != last:
+                keep(rows)
+                last, rows = r[0], []
+                if check_stop and check_stop():
+                    return
+            rows.append(dict(zip(("album_id", "file_id", "track_id", "path", "owner_profile_id",
+                                  "content_hash", "title", "duration", "isrc", "musicbrainz_id",
+                                  "canonical_track_id"), tuple(r), strict=True)))
+        keep(rows)
+    total = sum(len(a) for a in albums)
+    if on_plan:
+        on_plan(total)
+    if not total:
+        return
+    index = _ReferenceIndex(database, (i for a in albums for i in a))
+    membership, source = _playlist_context(playlist_membership, server_source)
+    batch: list = []
+
+    def review():
+        # half of the review went into finding each file's folder anew
+        from core.library2.paths import remembered_roots
+        with remembered_roots():
+            files = _load_files(database, config_manager, playlist_membership=membership,
+                                server_source=source, only_file_ids=batch, reference_index=index)
+        by_album = defaultdict(list)
+        for f in files:
+            by_album[f["album_id"]].append(f)
+        return [c for members in by_album.values() for c in _review_files(
+            database, config_manager, members, options, scope=None, check_stop=check_stop)]
+
+    for file_ids in albums:
+        if check_stop and check_stop():
+            return
+        batch.extend(file_ids)
+        if len(batch) >= batch_files:
+            yield len(batch), review()
+            batch = []
+    if batch:
+        yield len(batch), review()
+
+
+def _review_files(database, config_manager, files, options, *, scope=None, check_stop=None) -> list[dict]:
+    """the review groups among ``files`` (full records from ``_load_files``)"""
     move_default = move_entries_by_default(config_manager)
     # a file the user tagged by hand is what they say it is (often the live
     # take or the bootleg next to the studio copy): never one of a pair, or

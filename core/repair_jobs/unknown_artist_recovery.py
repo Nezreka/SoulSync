@@ -22,6 +22,7 @@ The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
 
 from __future__ import annotations
 
+import json
 import os
 from contextlib import closing
 from typing import Any, Dict, List, Optional
@@ -320,10 +321,40 @@ class UnknownArtistRecoveryJob(RepairJob):
             return [str(x) for x in raw if str(x).strip()]
         return [part.strip() for part in str(raw).split(',') if part.strip()]
 
+    @staticmethod
+    def _placeholder_files(context: JobContext, extra) -> Optional[List[int]]:
+        """the files whose track or album is credited to a placeholder name,
+        found by the artists' names instead of reading every file's record.
+        None when the database can't be asked this way: every file is read"""
+        try:
+            conn = context.db._get_connection()
+        except Exception:  # noqa: BLE001 - a stand-in database
+            return None
+        try:
+            artists = [int(r[0]) for r in conn.execute("SELECT id, name FROM lib2_artists")
+                       if is_unknown_artist_name(r[1], extra)]
+            marks = json.dumps(artists)
+            # an album without an artist row, or a track whose lead credit or
+            # edition names one, is judged on the full record as before
+            return sorted({int(r[0]) for r in conn.execute(
+                "SELECT f.id FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id "
+                "JOIN lib2_albums al ON al.id=t.album_id "
+                "LEFT JOIN lib2_artists ar ON ar.id=al.primary_artist_id "
+                "WHERE ar.id IS NULL OR ar.id IN (SELECT value FROM json_each(?)) "
+                "UNION SELECT f.id FROM lib2_track_artists ta "
+                "JOIN lib2_track_files f ON f.track_id=ta.track_id "
+                "WHERE ta.artist_id IN (SELECT value FROM json_each(?))", (marks, marks))})
+        except Exception:  # noqa: BLE001 - another schema
+            return None
+        finally:
+            conn.close()
+
     def _subjects(self, context: JobContext, extra) -> List[Dict[str, Any]]:
         by_track: Dict[int, Dict[str, Any]] = {}
+        file_ids = self._placeholder_files(context, extra)
+        only = {} if file_ids is None else {"file_ids": file_ids}
         for subject in drop_hand_tagged(context, scoped_file_subjects(
-                context, active_file_subjects(context.db, context.config_manager))):
+                context, active_file_subjects(context.db, context.config_manager, **only))):
             if not is_unknown_artist_name(subject.get('artist_name'), extra):
                 continue
             track_id = int(subject['track_id'])

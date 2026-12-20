@@ -633,11 +633,27 @@ def indexed_file_paths(database: Any):
                 yield row[0]
 
 
+def indexed_file_states(database: Any):
+    """``(file id, path, state, source)`` of every stored file that is not
+    deleted: for a job that only asks whether the files are there."""
+    from core.library2.sql_util import owner_clause
+    with closing(database._get_connection()) as conn:
+        if not _table_exists(conn, "lib2_track_files"):
+            return
+        for row in conn.execute(
+                "SELECT f.id, f.path, COALESCE(f.file_state,'active'), f.source FROM lib2_track_files f "
+                "WHERE f.path IS NOT NULL AND f.path<>'' AND COALESCE(f.file_state,'active')<>'deleted'"
+                + owner_clause(column="f.owner_profile_id")):
+            if not is_deleted_quarantine_path(row[1]):
+                yield int(row[0]), row[1], row[2], row[3]
+
+
 __all__ = [
     "LibraryTooLarge",
     "active_album_subjects",
     "active_file_subjects",
     "count_active_files",
     "indexed_file_paths",
+    "indexed_file_states",
     "subject_details",
 ]
