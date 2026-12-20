@@ -95,8 +95,22 @@ export function GameStream({
           else void useHls();
         });
       };
-      // No data channel. Gather candidates into this offer so none can be
-      // routed to the interactive player's ICE endpoint.
+      // No data channel. Gather initial candidates into the offer and trickle
+      // any late relay/srflx candidates to /watch/rtc so WAN/TURN peers connect
+      // reliably instead of falling back to HLS prematurely.
+      let offerSnapshotted = false;
+      let offerAccepted = false;
+      const pendingIce: Array<{ candidate: string; sdpMid?: string | null }> = [];
+      const sendIce = (ice: { candidate: string; sdpMid?: string | null }) => {
+        if (!active || fallback) return;
+        void signalGameWatcher(sessionId, token, 'ice', undefined, ice).catch(() => undefined);
+      };
+      peer.onicecandidate = (event) => {
+        if (!active || fallback || !event.candidate?.candidate || !offerSnapshotted) return;
+        const entry = { candidate: event.candidate.candidate, sdpMid: event.candidate.sdpMid };
+        if (offerAccepted) sendIce(entry);
+        else pendingIce.push(entry);
+      };
       for (const kind of ['video', 'audio']) peer.addTransceiver(kind, { direction: 'recvonly' });
       await peer.setLocalDescription(await peer.createOffer());
       if (peer.iceGatheringState !== 'complete') {
@@ -111,11 +125,14 @@ export function GameStream({
         });
       }
       if (!active || fallback) return;
+      offerSnapshotted = true;
       const answer = await signalGameWatcher(sessionId, token, 'offer', peer.localDescription?.sdp);
       if (!active || fallback) return;
       if (!answer.ok || !answer.sdp) return useHls();
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (!active || fallback) return;
+      offerAccepted = true;
+      for (const entry of pendingIce.splice(0)) sendIce(entry);
       keepAlive = window.setInterval(async () => {
         try {
           if (!(await signalGameWatcher(sessionId, token, 'renew')).ok) await useHls();

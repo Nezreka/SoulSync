@@ -67,6 +67,7 @@ KEY_DEFAULT_RUN_AHEAD = "default_run_ahead_tier1"
 KEY_TURN_URL = "turn_url"
 KEY_TURN_USERNAME = "turn_username"
 KEY_TURN_CREDENTIAL = "turn_credential"
+KEY_TURN_SECRET = "turn_secret"
 # a stream through Docker's bridge network (#2852): the UDP ports the game host
 # streams from (published on the container) and the address a device reaches
 # them at; blank: the request's own address (core/games/stream_network.py)
@@ -126,6 +127,7 @@ _CREDENTIAL_FIELDS = frozenset({
     "screenscraper_dev_id",
     "screenscraper_dev_password",
     "turn_credential",
+    "turn_secret",
 })
 
 # API field name → game_settings key, for every field the settings
@@ -167,6 +169,7 @@ _API_FIELDS = {
     "turn_url": KEY_TURN_URL,
     "turn_username": KEY_TURN_USERNAME,
     "turn_credential": KEY_TURN_CREDENTIAL,
+    "turn_secret": KEY_TURN_SECRET,
     "stream_udp_ports": KEY_STREAM_UDP_PORTS,
     "stream_advertise_address": KEY_STREAM_ADVERTISE_ADDRESS,
     "stream_resolution": KEY_STREAM_RESOLUTION,
@@ -360,6 +363,23 @@ class GamesSettings:
         return self._get(KEY_TURN_CREDENTIAL)
 
     @property
+    def turn_secret(self) -> str | None:
+        """Shared HMAC secret for time-limited TURN credentials (coturn use-auth-secret)."""
+        return self._get(KEY_TURN_SECRET)
+
+    @property
+    def turn_urls(self) -> list[str]:
+        """Parse one or more TURN URLs (comma or newline separated), e.g.
+        ``turn:host:3478,turns:host:443?transport=tcp``."""
+        raw = self.turn_url or ""
+        out: list[str] = []
+        for chunk in raw.replace("\n", ",").split(","):
+            u = chunk.strip()
+            if u and u not in out:
+                out.append(u)
+        return out
+
+    @property
     def stream_udp_ports(self) -> tuple[int, int] | None:
         """the published UDP range the game host streams from: the setting, else the env var"""
         from core.games.stream_network import env_port_range, parse_port_range
@@ -387,6 +407,7 @@ class GamesSettings:
             "turn_url": self.turn_url,
             "turn_username": self.turn_username,
             "turn_credential_configured": bool(self.turn_credential),
+            "turn_secret_configured": bool(self.turn_secret),
             # what's saved, and what's in force (an env var fills a blank setting)
             "stream_udp_ports": self._get(KEY_STREAM_UDP_PORTS) or "",
             "stream_advertise_address": self._get(KEY_STREAM_ADVERTISE_ADDRESS) or "",
@@ -394,15 +415,40 @@ class GamesSettings:
             "stream_advertise_address_effective": self.stream_advertise_address,
         }
 
-    def ice_servers(self) -> list[dict]:
-        """WebRTC ICE servers: P2P STUN default + optional user-supplied TURN (§12)."""
-        servers: list[dict] = [{"urls": ["stun:stun.l.google.com:19302"]}]
-        if self.turn_url:
-            entry: dict = {"urls": [self.turn_url]}
-            if self.turn_username:
-                entry["username"] = self.turn_username
-            if self.turn_credential:
-                entry["credential"] = self.turn_credential
+    def ice_servers(self, *, client_is_lan: bool = False, ttl_seconds: int = 3600) -> list[dict]:
+        """WebRTC ICE servers: P2P STUN default + optional user-supplied TURN (§12).
+
+        - Supports multiple TURN URLs (comma/newline separated, e.g. UDP + TLS/443).
+        - When ``turn_secret`` is set, mints time-limited HMAC-SHA1 credentials
+          (coturn ``use-auth-secret``) instead of returning a static password.
+        - Skips external Google STUN when ``client_is_lan=True`` and no TURN is
+          configured so offline LAN play never waits on unreachable STUN."""
+        urls = self.turn_urls
+        servers: list[dict] = []
+        if not client_is_lan or urls:
+            servers.append({"urls": ["stun:stun.l.google.com:19302"]})
+        if urls:
+            entry: dict = {"urls": urls}
+            if self.turn_secret:
+                import base64
+                import hashlib
+                import hmac
+                import time
+
+                expiry = int(time.time()) + max(60, int(ttl_seconds))
+                user = f"{expiry}:soulsync"
+                mac = hmac.new(
+                    self.turn_secret.encode("utf-8"),
+                    user.encode("utf-8"),
+                    hashlib.sha1,
+                ).digest()
+                entry["username"] = user
+                entry["credential"] = base64.b64encode(mac).decode("ascii")
+            else:
+                if self.turn_username:
+                    entry["username"] = self.turn_username
+                if self.turn_credential:
+                    entry["credential"] = self.turn_credential
             servers.append(entry)
         return servers
 

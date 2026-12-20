@@ -725,12 +725,83 @@ def _four_k_refused(source, quality, audio=0, burn=None, delay_ms=0):
                                "or pick another copy."}), 403
 
 
+def _is_remote_request() -> bool:
+    """True when the current request arrived from outside the local LAN
+    (public IP, Cloudflare Tunnel, Tailscale tailnet, or Connect port from
+    a non-LAN address)."""
+    import ipaddress
+    from flask import has_request_context
+    if not has_request_context():
+        return False
+    from core.connect.public_url import client_ip, via_cloudflare
+    from core.connect.rendezvous import CONNECT_ENVIRON_KEY
+    from core.games.stream_network import is_lan_client
+    via_cf = via_cloudflare(request.headers)
+    if via_cf:
+        return True
+    ip_text = client_ip(request.remote_addr or "", request.headers)
+    if not ip_text:
+        return bool(request.environ.get(CONNECT_ENVIRON_KEY))
+    return not is_lan_client(ip_text, via_cloudflare=False)
+
+
+def _remote_cap_kbps() -> int | None:
+    """admin's remote stream bitrate ceiling in kbps for this request, or None"""
+    if not _is_remote_request():
+        return None
+    from core.player import hwaccel
+    return hwaccel.remote_cap_kbps()
+
+
+def _source_bitrate_kbps(source) -> int | None:
+    """best-effort bitrate of ``source`` (kbps) from probed facts or file size/duration"""
+    br = (source.private or {}).get("video_bitrate_kbps")
+    if br and int(br) > 0:
+        return int(br)
+    f = (source.extra or {}).get("file") or {}
+    size = f.get("size_bytes")
+    secs = f.get("runtime_seconds") or source.duration
+    if size and secs and float(secs) > 0:
+        return int(int(size) * 8 / float(secs) / 1000)
+    return None
+
+
+def _apply_remote_cap(plan, source, cap_kbps: int | None):
+    """enforce the admin's remote video bitrate ceiling on a planned stream"""
+    if not cap_kbps:
+        return plan
+    from dataclasses import replace
+    from core.player import auto_quality as AQ
+    from core.player import hwaccel
+    cur_cap_bits = hwaccel._cap_bits(plan.cap) if plan.cap else 0
+    cap_bits = cap_kbps * 1000
+    src_br = _source_bitrate_kbps(source)
+    if plan.copy_video:
+        if src_br and src_br > cap_kbps:
+            # file exceeds the remote upload cap: step down to the highest rung under cap
+            rung = next((q for q, _h, k in AQ.ladder(plan.out_codec == "hevc") if k <= cap_kbps), "480p")
+            rung_h = next(h for q, h, _k in AQ.LADDER if q == rung)
+            return replace(
+                plan,
+                quality=rung,
+                copy_video=False,
+                height=min(plan.height, rung_h) if plan.height else rung_h,
+                cap=f"{cap_kbps}k",
+                reasons=list(plan.reasons) + [f"capped to {cap_kbps // 1000 or 1} Mbps for remote playback"],
+            )
+        return plan
+    if not cur_cap_bits or cur_cap_bits > cap_bits:
+        return replace(plan, cap=f"{cap_kbps}k")
+    return plan
+
+
 def _auto_choice(item_type, item_id, part):
     """(the choice, None), or (None, the question) when converting a 4k file
     needs the person's word first (player.transcode_4k: ask) or isn't allowed"""
     from core.player import auto_quality as AQ
     from core.player.playable import resolve
     caps = AQ.Caps.from_args(request.args)
+    caps.remote_cap_kbps = _remote_cap_kbps()
     versions = []
     if item_type in ("movie", "episode") and part in (None, ""):
         try:
@@ -884,6 +955,9 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     copyable = (plays[1], plays[2]) if plays is not None else None
     browser_declared = plays is None and _browser_copyable() is not None
     p = _plan_for(source, quality, audio, burn, delay_ms, copyable=copyable)
+    remote_cap = _remote_cap_kbps()
+    if remote_cap:
+        p = _apply_remote_cap(p, source, remote_cap)
     verdict = (source.verdict or {}).get("verdict")
     ffmpeg = T.ffmpeg_path()
     if not ffmpeg:
@@ -933,7 +1007,7 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     # another audio track, pictures drawn in, audio sync, or deep H.264
     # (Hi10P/4:2:2/4:4:4, which browsers play as a black screen without an
     # error event): always the converter
-    if (verdict != "no" and quality == "original" and not audio and p.burn is None
+    if (verdict != "no" and quality == "original" and p.quality == "original" and not audio and p.burn is None
             and not p.delay_ms and not p.deep):
         if browser_declared and p.copy_video and verdict == "maybe":
             fb_url, fb_pub = _full_convert_fallback()
@@ -1731,6 +1805,9 @@ def _send_transcode(item_type, item_id, source):
         return refused
     p = _plan_for(source, quality, _int_arg("audio") or 0, _int_arg("burn"),
                   _int_arg("delay") or 0)
+    remote_cap = _remote_cap_kbps()
+    if remote_cap:
+        p = _apply_remote_cap(p, source, remote_cap)
     origin = source.path if source.mode == "file" else source.url
     job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.can_tonemap(ffmpeg),
                   duration=duration)
@@ -2180,7 +2257,7 @@ def converting_settings_put():
         video = {
             k: body[k]
             for k in ("slots", "gpu", "device", "four_k", "speed", "segment_cache_gb",
-                      "browser_remux", "hls_throttle", "cast_declarations")
+                      "remote_bitrate_mbps", "browser_remux", "hls_throttle", "cast_declarations")
             if k in body
         }
         if "song_cache_gb" in body:

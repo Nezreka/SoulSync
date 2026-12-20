@@ -963,14 +963,48 @@ export async function completeGamePreflight(
   );
 }
 
-export async function takeGameControl(sessionId: string, controller: boolean) {
+export function pingGameSession(sessionId: string): Promise<{ ok: boolean }> {
+  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/ping`));
+}
+
+/** Measure transport RTT via lightweight no-DB pings (median of 3 probes) so
+ *  handoff preflight isn't skewed by a single DB-writing POST or cold TLS setup. */
+export async function measureGameSessionRttMs(
+  sessionId: string,
+  probes = 3,
+): Promise<number | null> {
+  const samples: number[] = [];
+  for (let i = 0; i < probes; i++) {
+    const t0 = performance.now();
+    try {
+      await pingGameSession(sessionId);
+      samples.push(Math.max(1, Math.round(performance.now() - t0)));
+    } catch {
+      return null;
+    }
+  }
+  if (!samples.length) return null;
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)];
+}
+
+export async function takeGameControl(
+  sessionId: string,
+  controller: boolean,
+  observedRttMs?: number,
+) {
   if (!controller)
     throw new Error('Connect a controller and press a button before taking control.');
+  const pingRtt =
+    typeof observedRttMs === 'number' && Number.isFinite(observedRttMs) && observedRttMs > 0
+      ? Math.round(observedRttMs)
+      : await measureGameSessionRttMs(sessionId);
   const started = performance.now();
   await beginGamePreflight(sessionId, 'desktop');
+  const rttMs = pingRtt ?? Math.round(performance.now() - started);
   const result = await completeGamePreflight(sessionId, {
     controller_confirmed: true,
-    rtt_ms: Math.round(performance.now() - started),
+    rtt_ms: rttMs,
   });
   if (!result.accepted) throw new Error(result.reason || 'Could not take control.');
   return result;
@@ -1014,12 +1048,18 @@ export async function joinGameWatch(
 export function signalGameWatcher(
   sessionId: string,
   token: string,
-  action: 'offer' | 'renew' | 'close',
+  action: 'offer' | 'renew' | 'close' | 'ice',
   sdp?: string,
+  ice?: { candidate: string; sdpMid?: string | null },
 ): Promise<GameWebRtcAnswer> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/rtc`, {
-      json: { token, action, sdp },
+      json: {
+        token,
+        action,
+        ...(sdp !== undefined ? { sdp } : {}),
+        ...(ice ? { candidate: ice.candidate, sdpMid: ice.sdpMid ?? '' } : {}),
+      },
     }),
   );
 }

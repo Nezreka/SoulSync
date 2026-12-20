@@ -373,8 +373,39 @@ static void seqlock_never_tears() {
 
 static void vbv_is_one_frame() {
     CHECK(vbv_bits(8000, 60.0) == 133333);
+    CHECK(vbv_bits(8000, 30.0) == 266667);
     CHECK(vbv_bits(8000, 0) == 133333);
     CHECK(vbv_bits(20000, 50.0) == 400000);
+}
+
+static void peer_rate_pool_wan_and_multi_peer() {
+    PeerRatePool pool(18000);
+    double now = 10.0;
+    // Host reports clean LAN link
+    pool.on_report(0, 0.0, 4.0, now);
+    CHECK(pool.effective_target(now) == 18000);
+    CHECK(pool.opus_fec_loss_pct(now) == 0);
+
+    // Remote WAN handoff/co-op guest connects: cold-starts at <= 6000 kbps
+    int wan_start = pool.start_wan_peer(1, now += 1.0);
+    CHECK(wan_start == 6000);
+    CHECK(pool.effective_target(now) == 6000);
+
+    // Remote guest reports heavy loss -> pulls shared stream below 6000 and enables Opus FEC
+    int cut = pool.on_report(1, 20.0, 55.0, now += 1.0);
+    CHECK(cut > 0 && cut < 6000);
+    CHECK(pool.effective_target(now) == cut);
+    CHECK(pool.opus_fec_loss_pct(now) == 20);
+
+    // Host reporting clean LAN does NOT override the active remote peer's lower target
+    pool.on_report(0, 0.0, 4.0, now += 0.5);
+    CHECK(pool.effective_target(now) == cut);
+    CHECK(pool.opus_fec_loss_pct(now) == 20);
+
+    // Remote guest disconnects -> clearing peer 1 immediately restores host target and 0% FEC
+    pool.clear_peer(1);
+    CHECK(pool.effective_target(now) == 18000);
+    CHECK(pool.opus_fec_loss_pct(now) == 0);
 }
 
 static void opus_pacing() {
@@ -416,6 +447,7 @@ int main() {
     quality_steps_down_on_a_thin_link_and_back();
     seqlock_never_tears();
     vbv_is_one_frame();
+    peer_rate_pool_wan_and_multi_peer();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;
