@@ -18,9 +18,12 @@ of a bare timeout.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import os
 import re
+import socket
+import time
 
 # the env twins of the two settings, for compose files (the setting wins when both are set)
 ENV_UDP_PORTS = "SOULSYNC_GAMES_UDP_PORTS"
@@ -42,6 +45,12 @@ NETWORK_HINT = (
     "so the game host only offers its container address. Publish a UDP port range on the container "
     "(for example -p 50000-50019:50000-50019/udp), then set Settings > Games > Stream UDP ports to "
     "50000-50019. Or run the container with network_mode: host."
+)
+
+CLOUDFLARE_GAME_HINT = (
+    "Cloudflare Tunnel only carries HTTP/TCP and cannot relay WebRTC game media (UDP). "
+    "To stream games remotely, connect over Tailscale, configure a TURN server in Settings > Games, "
+    "or forward your Stream UDP ports directly on your router."
 )
 
 
@@ -90,6 +99,126 @@ def request_address(host_header: str | None) -> str:
     if ip is None or ip.is_loopback or ip.is_unspecified:
         return ""
     return host
+
+
+# Explicit local-network ranges (avoid Python 3.12 ip.is_private, which
+# returns True for RFC 5737 documentation/reserved nets and CGNAT).
+_LAN_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+)
+
+
+_IPV6_PREFIX_CACHE: tuple[float, tuple[ipaddress.IPv6Network, ...]] = (0.0, ())
+_IPV6_PREFIX_TTL = 60.0
+
+
+def _local_ipv6_prefixes() -> tuple[ipaddress.IPv6Network, ...]:
+    """Server's local global IPv6 /64 prefixes (cached 60 s) so dual-stack
+    home devices reaching the server over their ISP-delegated IPv6 /64 are
+    recognized as LAN clients rather than remote WAN traffic."""
+    global _IPV6_PREFIX_CACHE
+    now = time.monotonic()
+    ts, cached = _IPV6_PREFIX_CACHE
+    if ts and now - ts < _IPV6_PREFIX_TTL:
+        return cached
+    prefixes: list[ipaddress.IPv6Network] = []
+    seen: set[str] = set()
+    with contextlib.suppress(OSError):
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6):
+            raw = str(info[4][0]).split("%", 1)[0]
+            try:
+                addr = ipaddress.IPv6Address(raw)
+            except ValueError:
+                continue
+            if addr.is_loopback or addr.is_link_local or addr.is_private or addr.is_multicast:
+                continue
+            net = ipaddress.IPv6Network(f"{addr}/64", strict=False)
+            key = str(net)
+            if key not in seen:
+                seen.add(key)
+                prefixes.append(net)
+    result = tuple(prefixes)
+    _IPV6_PREFIX_CACHE = (now, result)
+    return result
+
+
+def is_lan_client(client_ip: str | None, *, via_cloudflare: bool = False) -> bool:
+    """True when the connecting client is on the local private LAN (not WAN,
+    not Cloudflare Tunnel, and not Tailscale). Includes dual-stack global IPv6
+    clients sharing a /64 prefix with one of the server's own interfaces."""
+    if via_cloudflare or not client_ip:
+        return False
+    text = str(client_ip).strip().strip("[]").split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if ip.is_loopback or ip.is_link_local:
+        return True
+    with contextlib.suppress(Exception):
+        from core.connect.tailnet import is_tailnet_ip
+        if is_tailnet_ip(text):
+            return False
+    if any(ip in net for net in _LAN_NETS):
+        return True
+    if isinstance(ip, ipaddress.IPv6Address):
+        return any(ip in net for net in _local_ipv6_prefixes())
+    return False
+
+
+def resolve_advertise_address(
+    explicit_address: str | None,
+    host_header: str | None,
+    *,
+    client_ip: str = "",
+    via_cloudflare: bool = False,
+) -> str:
+    """Pick the IPv4 address to advertise in rewritten Docker ICE candidates.
+
+    Order:
+    1. Explicit ``stream_advertise_address`` setting / env var.
+    2. Raw IPv4 in the HTTP ``Host`` header (existing LAN direct-IP path).
+    3. When ``Host`` is a hostname (``*.ts.net``, ``*.connect.ssync.net``,
+       custom domain, ``soulsync.local``):
+       - Tailscale client / ``.ts.net`` host -> server's Tailscale IPv4.
+       - Remote client (public IP or Cloudflare) -> server's observed public IPv4.
+       - Local LAN client -> server's primary non-Docker LAN IPv4.
+    """
+    explicit = normalize_address(explicit_address)
+    if explicit:
+        return explicit
+    direct = request_address(host_header)
+    if direct:
+        return direct
+    host_name = str(host_header or "").strip().lower()
+    if ":" in host_name and not host_name.startswith("["):
+        host_name = host_name.rsplit(":", 1)[0]
+    with contextlib.suppress(Exception):
+        from core.connect.tailnet import hint_ips, is_tailnet_ip
+        if host_name.endswith(".ts.net") or is_tailnet_ip(client_ip or ""):
+            for tip in hint_ips():
+                if _ipv4(tip) is not None:
+                    return tip
+    if not is_lan_client(client_ip, via_cloudflare=via_cloudflare):
+        with contextlib.suppress(Exception):
+            from core.connect import rendezvous as RV
+            pub = RV._best_public_ip()  # noqa: SLF001
+            if pub and _ipv4(pub) is not None:
+                return pub
+    with contextlib.suppress(Exception):
+        from core.connect.upnp import primary_lan_ip
+        lan = primary_lan_ip()
+        ip = _ipv4(lan) if lan else None
+        if ip is not None and not any(ip in pool for pool in _DOCKER_POOLS):
+            return str(ip)
+    return ""
 
 
 def _ipv4(s: str):

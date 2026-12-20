@@ -398,6 +398,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
   const [turnUrl, setTurnUrl] = useState('');
   const [turnUser, setTurnUser] = useState('');
   const [turnCred, setTurnCred] = useState('');
+  const [turnSecret, setTurnSecret] = useState('');
   const [udpPorts, setUdpPorts] = useState('');
   const [streamAddress, setStreamAddress] = useState('');
   const [cleared, setCleared] = useState<Record<string, boolean>>({});
@@ -438,6 +439,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
       ['screenscraper_dev_id', ssDevId],
       ['screenscraper_dev_password', ssDevPass],
       ['turn_credential', turnCred],
+      ['turn_secret', turnSecret],
     ];
     for (const [k, v] of entries) {
       if (v) payload[k] = v;
@@ -452,6 +454,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
       setSsDevId('');
       setSsDevPass('');
       setTurnCred('');
+      setTurnSecret('');
       setCleared({});
     }
   };
@@ -628,6 +631,19 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             onChange={(e) => setTurnCred(e.target.value)}
             placeholder={
               setup?.play?.turn_credential_configured ? 'Saved — leave blank to keep' : 'Optional'
+            }
+          />
+        </Row>
+        <Row label="TURN shared secret" htmlFor="games-turn-secret" field>
+          <TextField
+            id="games-turn-secret"
+            type="password"
+            value={turnSecret}
+            onChange={(e) => setTurnSecret(e.target.value)}
+            placeholder={
+              setup?.play?.turn_secret_configured
+                ? 'Saved — leave blank to keep (coturn REST secret)'
+                : 'Optional (coturn ephemeral credentials)'
             }
           />
         </Row>

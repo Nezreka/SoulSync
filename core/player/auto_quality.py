@@ -48,6 +48,8 @@ class Caps:
     # encoder makes it), and 10-bit HEVC (HDR kept as HDR)
     hevc_out: bool = False
     ten_bit_out: bool = False
+    # admin's server-side cap for non-LAN streams (kbps); None when LAN or unlimited
+    remote_cap_kbps: Optional[int] = None
 
     @classmethod
     def from_args(cls, args: Dict[str, Any]) -> "Caps":
@@ -116,13 +118,24 @@ def ladder(uhd: bool = False):
     return LADDER if uhd else LADDER[1:]
 
 
+def _effective_budget_kbps(caps: Caps) -> Optional[float]:
+    """usable bitrate budget (kbps): min of measured speed * headroom and
+    the admin's server-side remote stream cap (when non-LAN)."""
+    parts: List[float] = []
+    if caps.kbps:
+        parts.append(caps.kbps * HEADROOM)
+    if caps.remote_cap_kbps:
+        parts.append(float(caps.remote_cap_kbps))
+    return min(parts) if parts else None
+
+
 def target_height(caps: Caps) -> Optional[int]:
     """the tallest picture the screen shows and the connection carries"""
     rungs = ladder(caps.hevc_out)
     by_screen = caps.max_height
     by_speed = None
-    if caps.kbps:
-        budget = caps.kbps * HEADROOM
+    budget = _effective_budget_kbps(caps)
+    if budget:
         by_speed = next((h for _q, h, k in rungs if k <= budget), rungs[-1][1])
     picks = [h for h in (by_screen, by_speed, caps.cap) if h]
     return min(picks) if picks else None
@@ -184,7 +197,7 @@ def choose(versions: List[Dict[str, Any]], caps: Caps,
     if not versions:
         return Choice(None, "original", False, "nothing to choose from")
     target = target_height(caps)
-    speed = caps.kbps * HEADROOM if caps.kbps else None
+    speed = _effective_budget_kbps(caps)
 
     def carried(v):
         br = bitrate_kbps(v)

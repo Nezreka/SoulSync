@@ -140,6 +140,15 @@ describe('Converting settings', () => {
     await waitFor(() => expect(api.saved).toEqual([{ four_k: 'never' }]));
   });
 
+  it('the remote streaming cap defaults to unlimited and saves what is picked', async () => {
+    api.status = base();
+    mount();
+    const unlimited = await screen.findByRole('radio', { name: 'Unlimited' });
+    expect(unlimited).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('radio', { name: '8 Mbps' }));
+    await waitFor(() => expect(api.saved).toEqual([{ remote_bitrate_mbps: 8 }]));
+  });
+
   it('the test button runs the real pipeline and says how it went', async () => {
     api.status = base();
     mount();

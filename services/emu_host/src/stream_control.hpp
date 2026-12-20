@@ -521,4 +521,106 @@ private:
     std::array<std::atomic<uint64_t>, kWords> words_{};
 };
 
+/* Per-peer rate controllers across the host (seat 0) and up to 4 remote player
+ * peers (seats 1..4). Because all peers share the single H.264 encode, the
+ * encoder's target is the conservative minimum across peers that reported
+ * recently (within kStaleSeconds), and Opus FEC receives the maximum reported
+ * loss across active peers. A WAN peer cold-starts at min(ceiling, kWanStartKbps)
+ * and climbs cleanly via RateController instead of bursting at full LAN rate. */
+class PeerRatePool {
+public:
+    static constexpr size_t kMaxPeers = 5;
+    static constexpr int kWanStartKbps = 6000;
+    static constexpr double kStaleSeconds = 5.0;
+
+    explicit PeerRatePool(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
+
+    void set_ceiling(int ceiling_kbps) {
+        ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
+        for (size_t i = 0; i < kMaxPeers; ++i) {
+            peers_[i].set_ceiling(ceiling_);
+            seen_at_[i] = -1e9;
+            loss_[i] = 0.0;
+        }
+    }
+
+    void reset_peer(size_t idx) {
+        if (idx >= kMaxPeers) return;
+        peers_[idx].reset_link();
+        loss_[idx] = 0.0;
+    }
+
+    void clear_peer(size_t idx) {
+        if (idx >= kMaxPeers) return;
+        peers_[idx].set_ceiling(ceiling_);
+        seen_at_[idx] = -1e9;
+        loss_[idx] = 0.0;
+    }
+
+    int start_wan_peer(size_t idx, double now_s) {
+        if (idx >= kMaxPeers) return ceiling_;
+        peers_[idx].reset_link();
+        peers_[idx].start_at(std::min(ceiling_, kWanStartKbps));
+        seen_at_[idx] = now_s;
+        loss_[idx] = 0.0;
+        return effective_target(now_s);
+    }
+
+    int on_report(size_t idx, double loss_pct, double rtt_ms, double now_s,
+                  double recv_kbps = 0.0, double applied_kbps = 0.0) {
+        if (idx >= kMaxPeers) return 0;
+        const int prev_eff = effective_target(now_s);
+        const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps);
+        seen_at_[idx] = now_s;
+        loss_[idx] = std::clamp(loss_pct, 0.0, 100.0);
+        const int next_eff = effective_target(now_s);
+        if (next_eff != prev_eff || step > 0) return next_eff;
+        return 0;
+    }
+
+    int effective_target(double now_s) const {
+        int best = ceiling_;
+        bool any = false;
+        for (size_t i = 0; i < kMaxPeers; ++i) {
+            if (now_s - seen_at_[i] <= kStaleSeconds) {
+                best = std::min(best, peers_[i].target());
+                any = true;
+            }
+        }
+        return any ? best : peers_[0].target();
+    }
+
+    int opus_fec_loss_pct(double now_s) const {
+        double worst = 0.0;
+        for (size_t i = 0; i < kMaxPeers; ++i) {
+            if (now_s - seen_at_[i] <= kStaleSeconds) {
+                worst = std::max(worst, loss_[i]);
+            }
+        }
+        if (worst <= 0.0) return 0;
+        return std::clamp(static_cast<int>(std::ceil(worst)), 1, 100);
+    }
+
+    uint64_t total_cuts() const {
+        uint64_t sum = 0;
+        for (const auto &p : peers_) sum += p.cuts();
+        return sum;
+    }
+
+    uint64_t total_raises() const {
+        uint64_t sum = 0;
+        for (const auto &p : peers_) sum += p.raises();
+        return sum;
+    }
+
+    const RateController &primary() const { return peers_[0]; }
+    int ceiling() const { return ceiling_; }
+
+private:
+    int ceiling_ = 8000;
+    std::array<RateController, kMaxPeers> peers_{};
+    std::array<double, kMaxPeers> seen_at_{-1e9, -1e9, -1e9, -1e9, -1e9};
+    std::array<double, kMaxPeers> loss_{};
+};
+
 }  // namespace soulsync

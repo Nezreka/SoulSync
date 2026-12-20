@@ -354,12 +354,14 @@ def gpu_scale(enc: Enc, max_h: int, ten_bit: bool = False) -> Optional[str]:
 FOUR_K_RULES = ("ask", "allow", "never")
 SEGMENT_CACHE_DEFAULT_GB = 2.0
 SEGMENT_CACHE_RANGE_GB = (0.0, 200.0)
+REMOTE_BITRATE_RANGE_MBPS = (0.0, 200.0)
 _BOOL_FLAGS = ("browser_remux", "hls_throttle", "cast_declarations")
 
 
 def settings() -> Dict[str, Any]:
     """the admin's transcoding settings: slots, gpu mode, VA-API device,
-    4k conversion rule, encoder speed preset, segment cache cap, and rollout kill switches"""
+    4k conversion rule, encoder speed preset, segment cache cap, remote
+    stream bitrate cap (0 = unlimited), and rollout kill switches"""
     out: Dict[str, Any] = {
         "slots": SLOTS_DEFAULT,
         "gpu": "auto",
@@ -367,6 +369,7 @@ def settings() -> Dict[str, Any]:
         "four_k": "ask",
         "speed": "balanced",
         "segment_cache_gb": SEGMENT_CACHE_DEFAULT_GB,
+        "remote_bitrate_mbps": 0.0,
         "browser_remux": True,
         "hls_throttle": True,
         "cast_declarations": True,
@@ -396,10 +399,23 @@ def settings() -> Dict[str, Any]:
                     out["segment_cache_gb"] = round(gb, 2)
             except (TypeError, ValueError):
                 pass
+        if "remote_bitrate_mbps" in raw and not isinstance(raw.get("remote_bitrate_mbps"), bool):
+            try:
+                mbps = float(raw["remote_bitrate_mbps"])
+                if REMOTE_BITRATE_RANGE_MBPS[0] <= mbps <= REMOTE_BITRATE_RANGE_MBPS[1]:
+                    out["remote_bitrate_mbps"] = round(mbps, 2)
+            except (TypeError, ValueError):
+                pass
         for flag in _BOOL_FLAGS:
             if isinstance(raw.get(flag), bool):
                 out[flag] = raw[flag]
     return out
+
+
+def remote_cap_kbps() -> Optional[int]:
+    """server-side remote video bitrate cap in kbps, or None when unlimited"""
+    mbps = float(settings().get("remote_bitrate_mbps") or 0.0)
+    return int(round(mbps * 1000)) if mbps > 0 else None
 
 
 def save_settings(changes: Dict[str, Any]) -> Dict[str, Any]:
@@ -443,6 +459,19 @@ def save_settings(changes: Dict[str, Any]) -> Dict[str, Any]:
                 f"segment_cache_gb goes from {SEGMENT_CACHE_RANGE_GB[0]:g} to {SEGMENT_CACHE_RANGE_GB[1]:g}"
             )
         now["segment_cache_gb"] = round(gb, 2)
+    if "remote_bitrate_mbps" in changes:
+        raw_mbps = changes["remote_bitrate_mbps"]
+        if isinstance(raw_mbps, bool):
+            raise ValueError("remote_bitrate_mbps is a number")
+        try:
+            mbps = float(raw_mbps)
+        except (TypeError, ValueError):
+            raise ValueError("remote_bitrate_mbps is a number") from None
+        if not REMOTE_BITRATE_RANGE_MBPS[0] <= mbps <= REMOTE_BITRATE_RANGE_MBPS[1]:
+            raise ValueError(
+                f"remote_bitrate_mbps goes from {REMOTE_BITRATE_RANGE_MBPS[0]:g} to {REMOTE_BITRATE_RANGE_MBPS[1]:g}"
+            )
+        now["remote_bitrate_mbps"] = round(mbps, 2)
     for flag in _BOOL_FLAGS:
         if flag in changes:
             if not isinstance(changes[flag], bool):

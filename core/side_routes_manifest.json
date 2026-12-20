@@ -2682,6 +2682,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_session_ping",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/sessions/<session_id>/ping",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_session_preflight_complete",
    "marks": {
     "_soulsync_access": [
