@@ -226,6 +226,8 @@ def to_mirror_track_dict(track: NormalizedTrack) -> Dict[str, Any]:
         "duration_ms": int(track.duration_ms or 0),
         "source_track_id": track.source_track_id or "",
     }
+    if track.image_url:
+        result["image_url"] = track.image_url
 
     extra = track.extra or {}
     matched_data = extra.get("matched_data")
