@@ -7941,10 +7941,20 @@ class RepairWorker:
                 "canonical_artist_id FROM lib2_artists WHERE id=?", (i,)).fetchone() for i in ids]
             if any(row is None for row in rows):
                 raise MergeUndoError('One of the two artists no longer exists')
-            # the one with more albums keeps its name and page
+            # the one with more albums keeps its name and page; on a tie the
+            # better known one: a name from the primary source, with ids, over
+            # the catalogue's romanised one that came with a heart (#2868)
             count = lambda row: conn.execute(  # noqa: E731
                 "SELECT COUNT(*) FROM lib2_albums WHERE primary_artist_id=?", (row['id'],)).fetchone()[0]
-            survivor, duplicate = sorted(rows, key=lambda row: (-count(row), row['id']))
+
+            def known(row) -> int:
+                try:
+                    ext = json.loads(row['external_ids'] or '{}') or {}
+                except (TypeError, ValueError):
+                    ext = {}
+                extra = sum(1 for v in ext.values() if v) if isinstance(ext, dict) else 0
+                return bool(row['spotify_id']) + bool(row['musicbrainz_id']) + extra
+            survivor, duplicate = sorted(rows, key=lambda row: (-count(row), -known(row), row['id']))
             dedup_repair._merge_artist(conn.cursor(), survivor, duplicate, 'by hand')
             return {'success': True, 'action': 'artists_merged',
                     'message': f"{duplicate['name']} merged into {survivor['name']}"}

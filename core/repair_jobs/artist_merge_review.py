@@ -88,6 +88,7 @@ class ArtistMergeReviewJob(RepairJob):
         try:
             with closing(context.db._get_connection()) as conn:
                 merges = artist_merges.list_merges(conn)
+                artist_merges.note_deezer_link_doubts(conn)
                 doubts = artist_merges.doubts(conn)
                 doubt_albums = {
                     artist_id: _album_titles(conn, artist_id)
@@ -122,10 +123,13 @@ class ArtistMergeReviewJob(RepairJob):
                 return result
             result.scanned += 1
             low, high = doubt['low_id'], doubt['high_id']
+            why = ("Both lead to the same Deezer artist (one by its own id, one as the music "
+                   "apps matched it)" if doubt['source'] == artist_merges.DEEZER_LINK
+                   else f"Both carry the same {doubt['source']} id")
             file(finding_type='artist_merge_doubt', entity_type='artist', entity_id=f"lib2:{high}",
                  title=f"Same artist? {doubt['low_name']} and {doubt['high_name']}",
                  description=(
-                     f"Both carry the same {doubt['source']} id and nothing else says they are one "
+                     f"{why} and nothing else says they are one "
                      f"artist, so they were left as two. \"{doubt['low_name']}\" has "
                      f"{_listed(doubt_albums.get(low)) or 'no albums'}; \"{doubt['high_name']}\" has "
                      f"{_listed(doubt_albums.get(high)) or 'no albums'}. Approve to merge them."),

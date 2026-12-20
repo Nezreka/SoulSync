@@ -108,6 +108,56 @@ def note_doubt(conn: Any, first: int, second: int, source: str, value: str) -> N
         logger.debug("artist merge doubt not noted: %s", exc)
 
 
+# where a library artist's deezer id comes from: its own (external_ids), or
+# the deezer artist the music apps matched it to (subsonic_catalogue_links)
+DEEZER_LINK = "deezer link"
+
+
+def note_deezer_link_doubts(conn: Any) -> int:
+    """two library artists that lead to the same deezer artist, one by its own
+    id, one by the music apps' match: 彩糸乃七 from a spotify download and
+    "Saishinonana" from a heart in a music app share no id of their own, so
+    nothing offered them as one (#2868). noted for a person to decide"""
+    try:
+        has = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+            "('subsonic_catalogue', 'subsonic_catalogue_links')")}
+        linked = ""
+        if has == {"subsonic_catalogue", "subsonic_catalogue_links"}:
+            linked = (
+                " UNION SELECT l.library_artist_id, c.provider_id"
+                "   FROM subsonic_catalogue_links l"
+                "   JOIN subsonic_catalogue c ON c.id = l.catalogue_id"
+                "    AND c.kind = 'artist' AND c.provider = 'deezer'"
+                "   JOIN lib2_artists la ON la.id = l.library_artist_id"
+                "  WHERE la.canonical_artist_id IS NULL")
+        rows = conn.execute(
+            "SELECT dz, GROUP_CONCAT(artist_id) FROM ("
+            " SELECT a.id AS artist_id, CAST(json_extract(a.external_ids, '$.deezer') AS TEXT) AS dz"
+            "   FROM lib2_artists a"
+            "  WHERE COALESCE(json_extract(a.external_ids, '$.deezer'), '') <> ''"
+            "    AND a.canonical_artist_id IS NULL"
+            + linked +
+            ") GROUP BY dz HAVING COUNT(DISTINCT artist_id) > 1").fetchall()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("deezer link doubts unavailable: %s", exc)
+        return 0
+    ensure_tables(conn)
+    noted = 0
+    for dz, ids in rows:
+        members = sorted({int(i) for i in str(ids or "").split(",") if i.strip()})
+        for i, first in enumerate(members):
+            for second in members[i + 1:]:
+                # a pair the repair already asked about keeps its own reason
+                known = conn.execute(
+                    "SELECT 1 FROM lib2_artist_merge_doubts WHERE low_id=? AND high_id=?",
+                    (first, second)).fetchone()
+                if not known and not kept_apart(conn, first, second):
+                    note_doubt(conn, first, second, DEEZER_LINK, str(dz))
+                    noted += 1
+    return noted
+
+
 def doubts(conn: Any) -> List[Dict[str, Any]]:
     """Doubtful pairs that are still two rows and not settled either way."""
     try:
