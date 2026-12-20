@@ -516,31 +516,51 @@ def lookup_library_ids(conn, artist_name: str, album_name: str = "") -> Dict[str
     out: Dict[str, int] = {}
     if conn is None:
         return out
-    a = str(artist_name or "").strip().lower()
-    al = str(album_name or "").strip().lower()
-    if a:
+    raw_artist = str(artist_name or "").strip()
+    raw_album = str(album_name or "").strip()
+    if raw_artist:
         try:
-            row = conn.execute(
-                "SELECT id FROM lib2_artists WHERE LOWER(name) = ? LIMIT 1", (a,)
-            ).fetchone()
+            # SQLite LOWER() folds only A-Z, so LOWER(name) = 'пилОт'.lower()
+            # misses ПилОт. The catalogue name_key is the folded form.
+            if raw_artist.isascii():
+                row = conn.execute(
+                    "SELECT id FROM lib2_artists WHERE LOWER(name) = ? LIMIT 1",
+                    (raw_artist.lower(),),
+                ).fetchone()
+            else:
+                from core.text.normalize import artist_name_key
+                key = artist_name_key(raw_artist)
+                row = conn.execute(
+                    "SELECT id FROM lib2_artists WHERE name_key = ? LIMIT 1",
+                    (key,),
+                ).fetchone() if key else None
             if row:
                 out["artist_id"] = int(row["id"])
         except Exception as exc:  # noqa: BLE001
-            logger.debug("library artist lookup skipped for %r: %s", a, exc)
-    if al:
+            logger.debug("library artist lookup skipped for %r: %s", raw_artist, exc)
+    if raw_album:
         try:
             # only an album of the artist that matched: by title alone an
             # unowned "Greatest Hits" linked to your Queen one (#2436)
             row = None
-            if "artist_id" in out:
+            if "artist_id" in out and raw_album.isascii():
                 row = conn.execute(
                     "SELECT id FROM lib2_albums WHERE primary_artist_id = ? AND LOWER(title) = ? LIMIT 1",
-                    (out["artist_id"], al),
+                    (out["artist_id"], raw_album.lower()),
                 ).fetchone()
+            elif "artist_id" in out:
+                wanted = raw_album.casefold()
+                for candidate in conn.execute(
+                    "SELECT id, title FROM lib2_albums WHERE primary_artist_id = ?",
+                    (out["artist_id"],),
+                ):
+                    if str(candidate["title"] or "").casefold() == wanted:
+                        row = candidate
+                        break
             if row:
                 out["album_id"] = int(row["id"])
         except Exception as exc:  # noqa: BLE001
-            logger.debug("library album lookup skipped for %r: %s", al, exc)
+            logger.debug("library album lookup skipped for %r: %s", raw_album, exc)
     return out
 
 
