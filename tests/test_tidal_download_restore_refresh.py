@@ -208,3 +208,79 @@ def test_retry_succeeds_after_transient_failure(monkeypatch):
     assert c._complete_deferred_session() is True    # retry restores for real
     assert c._boot_session_tokens is None            # done — no more pending
     assert len(_saved_session(cfg)) == 1             # restored session persisted
+
+
+# --- tidal answers the load itself with a 401 ---------------------------------
+
+def _http_error(status):
+    import requests
+    response = requests.Response()
+    response.status_code = status
+    return requests.HTTPError(f"{status} Client Error: Unauthorized", response=response)
+
+
+def _rejecting_session(rejected, **kw):
+    """load_oauth_session raises a 401 for the access tokens in ``rejected``"""
+    import time
+    from datetime import datetime, timezone
+    s = _FakeSession(**kw)
+    s.loaded = []
+
+    def load(*, token_type, access_token, refresh_token, expiry_time):
+        s.loaded.append(access_token)
+        s.access_token, s.expiry_time = access_token, expiry_time
+        if access_token in rejected:
+            raise _http_error(401)
+        return True
+
+    def refresh(refresh_token):
+        s.token_refresh_calls += 1
+        if isinstance(s._refresh, Exception):
+            raise s._refresh
+        s.access_token = "new"
+        s.expiry_time = datetime.fromtimestamp(time.time() + 3600, tz=timezone.utc)
+        return s._refresh
+
+    s.load_oauth_session, s.token_refresh = load, refresh
+    return s
+
+
+def _pending(c, monkeypatch):
+    import time
+    import core.boot_phase as boot_phase
+    monkeypatch.setattr(tdc, "tidalapi", object())
+    monkeypatch.setattr(boot_phase, "is_boot_phase", lambda: False)
+    c._next_restore_retry_at = 0.0
+    c._boot_session_tokens = {"token_type": "Bearer", "access_token": "dead",
+                              "refresh_token": "r", "expiry_time": time.time() + 3600}
+
+
+def test_a_401_on_the_load_is_refreshed_and_loaded_again(monkeypatch):
+    s = _rejecting_session({"dead"}, check_results=[True], refresh=True)
+    c, cfg = _client(s, monkeypatch)
+    _pending(c, monkeypatch)
+    assert c.is_authenticated() is True
+    assert s.loaded == ["dead", "new"] and s.token_refresh_calls == 1
+    assert [v["access_token"] for v in _saved_session(cfg)] == ["new"]
+
+
+def test_a_rejected_session_stops_reading_as_logged_in(monkeypatch):
+    from tidalapi.exceptions import AuthenticationError
+    s = _rejecting_session({"dead"}, check_results=[], refresh=AuthenticationError("invalid_grant"))
+    c, cfg = _client(s, monkeypatch)
+    _pending(c, monkeypatch)
+    assert c.is_authenticated() is False
+    assert c.is_authenticated() is False       # its expiry is an hour ahead
+    assert _saved_session(cfg) == []
+
+
+def test_an_outage_on_the_load_spends_no_refresh(monkeypatch):
+    s = _FakeSession(refresh=True)
+
+    def down(**kw):
+        raise _http_error(503)
+    s.load_oauth_session = down
+    c, cfg = _client(s, monkeypatch)
+    _pending(c, monkeypatch)
+    assert c.is_authenticated() is True and c._boot_session_tokens is not None
+    assert s.token_refresh_calls == 0 and _saved_session(cfg) == []
