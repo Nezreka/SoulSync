@@ -175,7 +175,6 @@ def register_routes(bp):
 
     # ── Remote play sessions & WebRTC signaling (admin-only) ─────────────
     @bp.route("/remote/hosts/<host_id>/sessions", methods=["POST"])
-    @device_playback
     @admin_only
     def games_remote_session_start(host_id: str):
         from . import get_games_library, json_object_body
@@ -292,7 +291,6 @@ def register_routes(bp):
         ))
 
     @bp.route("/remote/sessions/<session_id>", methods=["GET"])
-    @device_playback
     @admin_only
     def games_remote_session_detail(session_id: str):
         from . import get_games_library
@@ -306,7 +304,6 @@ def register_routes(bp):
         return jsonify({"session": sess.public()})
 
     @bp.route("/remote/sessions/<session_id>/webrtc/ice-config", methods=["GET"])
-    @device_playback
     @admin_only
     def games_remote_session_ice_config(session_id: str):
         from . import get_games_library
@@ -319,7 +316,6 @@ def register_routes(bp):
         return jsonify(lib.remote_hosts.webrtc_config(session_id, client_is_lan=client_is_lan))
 
     @bp.route("/remote/sessions/<session_id>/webrtc/offer", methods=["POST"])
-    @device_playback
     @admin_only
     def games_remote_session_offer(session_id: str):
         from . import get_games_library, json_object_body
@@ -347,7 +343,6 @@ def register_routes(bp):
         return jsonify(res), status
 
     @bp.route("/remote/sessions/<session_id>/webrtc/ice", methods=["POST"])
-    @device_playback
     @admin_only
     def games_remote_session_ice(session_id: str):
         from . import get_games_library, json_object_body
@@ -366,7 +361,6 @@ def register_routes(bp):
         ))
 
     @bp.route("/remote/sessions/<session_id>/end", methods=["POST"])
-    @device_playback
     @admin_only
     def games_remote_session_end(session_id: str):
         from . import get_games_library, json_object_body
