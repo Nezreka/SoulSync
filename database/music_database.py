@@ -23011,6 +23011,15 @@ class MusicDatabase:
             scope_key = None
         key = (str(self.database_path), server_source, scope_key)
         hit = MusicDatabase._db_info_cache.get(key) if scope_key else None
+        if not hit and scope_key:
+            # after a restart or a scan: where counting takes minutes, the
+            # last counts are shown while the new ones are read behind them
+            from core.discovery.shelf_store import load
+            kept = load(self, "database_info", key)
+            if kept:
+                hit = (time.monotonic() - self._DB_INFO_TTL, kept)
+                with MusicDatabase._counts_lock:
+                    hit = MusicDatabase._db_info_cache.setdefault(key, hit)
         if hit:
             if time.monotonic() - hit[0] >= self._DB_INFO_TTL \
                     and key not in MusicDatabase._db_info_refreshing:
@@ -23019,7 +23028,7 @@ class MusicDatabase:
 
                 def _refresh():
                     try:
-                        fresh = self._database_info_for_server(server_source)
+                        fresh = self._counted_database_info(server_source, key)
                         # A scan landing mid-refresh bumps the generation:
                         # pre-scan counts must not be written back over the
                         # invalidation that already cleared them. The lock
@@ -23045,13 +23054,24 @@ class MusicDatabase:
                     MusicDatabase._db_info_refreshing.discard(key)
             return dict(hit[1])
         generation = MusicDatabase._db_info_generation
-        info = self._database_info_for_server(server_source)
+        info = self._counted_database_info(server_source, key if scope_key else None)
         if scope_key:
             # Same rule as the stats cache: a scan landing mid-compute
             # keeps this answer out of the cache it just cleared.
             with MusicDatabase._counts_lock:
                 if generation == MusicDatabase._db_info_generation:
                     MusicDatabase._db_info_cache[key] = (time.monotonic(), dict(info))
+        return info
+
+    # counts slower than this are kept on disk for the next start
+    _DB_INFO_KEEP_AFTER = 5.0
+
+    def _counted_database_info(self, server_source, key) -> Dict[str, Any]:
+        started = time.monotonic()
+        info = self._database_info_for_server(server_source)
+        if key and info.get("tracks") and time.monotonic() - started >= self._DB_INFO_KEEP_AFTER:
+            from core.discovery.shelf_store import save
+            save(self, "database_info", key, info)
         return info
 
     @classmethod
