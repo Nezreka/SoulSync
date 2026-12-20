@@ -33,6 +33,7 @@ from api.source_playlists import (
     _save_source_bubble_snapshot,
 )
 from core.connect.device_access import device_playback
+from core.discovery import shelf_store
 from core.discovery.hero import get_discover_hero as _discover_hero_get
 from core.discovery.blocked import (  # noqa: E402
     ARTISTS, GRAPH, NAMES, WORKS, hide_blocked_in_response as _hide_blocked,
@@ -57,6 +58,47 @@ logger = get_logger("web_server")
 # the warmer recomputes in the background so users only hit warm answers.
 _DISCOVER_SHELF_CACHE = {}
 _DISCOVER_SHELF_TTL_S = 1800
+# one request at a time computes a shelf; the others asking for it wait for
+# that answer instead of reading the library again next to it
+_discover_shelf_builds = {}
+_discover_shelf_guard = threading.Lock()
+
+
+def _shelf_database():
+    """The database the kept answers live next to; None when it can't be had,
+    which leaves the shelf to answer for itself."""
+    try:
+        return get_database()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _store_shelf(key, resp, warmed):
+    now = time.time()
+    if resp.status_code != 200:
+        return
+    # keys now carry a generation/source id, so old ones become
+    # unreachable rather than overwritten. drop the expired ones
+    # instead of letting them accumulate for the process's life.
+    for stale in [k for k, v in list(_DISCOVER_SHELF_CACHE.items()) if v[0] <= now]:
+        _DISCOVER_SHELF_CACHE.pop(stale, None)
+    answer = (resp.get_data(), resp.status_code, resp.content_type)
+    _DISCOVER_SHELF_CACHE[key] = (now + _DISCOVER_SHELF_TTL_S, answer)
+    if warmed:
+        # only what the warmer asks for: it asks again, so a kept answer is
+        # replaced soon after it is served
+        shelf_store.save(_shelf_database(), f"shelf_{key[0]}", key,
+                         [answer[0].decode("utf-8"), answer[1], answer[2]])
+
+
+def _kept_shelf(key):
+    """The warmer's last answer, from before a restart or a late sweep."""
+    kept = shelf_store.load(_shelf_database(), f"shelf_{key[0]}", key)
+    if not kept:
+        return None
+    answer = (kept[0].encode("utf-8"), kept[1], kept[2])
+    _DISCOVER_SHELF_CACHE[key] = (time.time() + _DISCOVER_SHELF_TTL_S, answer)
+    return answer
 
 
 def _discover_shelf_cache(key_extra=None):
@@ -64,28 +106,38 @@ def _discover_shelf_cache(key_extra=None):
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
-            import time as _t
             extra = key_extra() if key_extra else None
             key = (fn.__name__, request.full_path, get_current_profile_id(), extra)
-            hit = _DISCOVER_SHELF_CACHE.get(key)
-            now = _t.time()
             from core.discovery.warm_refresh import refreshing
-            if hit and now < hit[0] and not refreshing():
-                body, status, ctype = hit[1]
-                return Response(body, status=status, content_type=ctype)
-            out = fn(*args, **kwargs)
-            resp = make_response(out)
-            if resp.status_code == 200:
-                # keys now carry a generation/source id, so old ones become
-                # unreachable rather than overwritten. drop the expired ones
-                # instead of letting them accumulate for the process's life.
-                for stale in [k for k, v in _DISCOVER_SHELF_CACHE.items() if v[0] <= now]:
-                    _DISCOVER_SHELF_CACHE.pop(stale, None)
-                _DISCOVER_SHELF_CACHE[key] = (
-                    now + _DISCOVER_SHELF_TTL_S,
-                    (resp.get_data(), resp.status_code, resp.content_type),
-                )
-            return resp
+            if refreshing():
+                resp = make_response(fn(*args, **kwargs))
+                _store_shelf(key, resp, warmed=True)
+                return resp
+
+            def cached():
+                hit = _DISCOVER_SHELF_CACHE.get(key)
+                answer = hit[1] if hit and time.time() < hit[0] else None
+                return answer and Response(answer[0], status=answer[1], content_type=answer[2])
+
+            found = cached()
+            if found:
+                return found
+            with _discover_shelf_guard:
+                building = _discover_shelf_builds.setdefault(key, [threading.Lock(), 0])
+                building[1] += 1
+            try:
+                with building[0]:
+                    found = cached() or (_kept_shelf(key) and cached())
+                    if found:
+                        return found
+                    resp = make_response(fn(*args, **kwargs))
+                    _store_shelf(key, resp, warmed=False)
+                    return resp
+            finally:
+                with _discover_shelf_guard:
+                    building[1] -= 1
+                    if not building[1]:
+                        _discover_shelf_builds.pop(key, None)
         return wrapper
     return deco
 
@@ -98,6 +150,7 @@ def invalidate_discover_shelf_cache(prefix=None):
     curated generation sat behind a 30-minute-old response, which looked
     exactly like curation having done nothing.
     """
+    shelf_store.drop(_shelf_database(), "shelf_*" if prefix is None else f"shelf_{prefix}")
     if prefix is None:
         _DISCOVER_SHELF_CACHE.clear()
         return

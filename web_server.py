@@ -24783,6 +24783,11 @@ def _start_discover_warmer():
 
     def loop():
         _t.sleep(15)  # let boot finish before the first sweep
+        from core.discovery.shelf_store import has_any
+        if has_any(get_database(), "shelf_"):
+            # the pages have the answers from before the restart: leave the
+            # disk to the startup work first, which the sweep slowed down
+            _t.sleep(285)
         while True:
             # #2614: the library upgrade has the database. warming every
             # shelf on top of it slowed every page while it ran
