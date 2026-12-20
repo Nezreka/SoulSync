@@ -9,7 +9,7 @@ import json
 import os
 
 from core.video import youtube_download as ytd
-from core.video.youtube_quality import default_profile
+from core.video.youtube_quality import default_profile, format_selection
 
 
 # ── the library move: same-fs rename vs cross-drive chunked copy ──────────────
@@ -129,7 +129,11 @@ def test_plan_destination_uses_the_youtube_template():
 # ── yt-dlp opts ───────────────────────────────────────────────────────────────
 def test_ydl_opts_carry_format_selection_and_fixed_output():
     opts = ytd.ydl_download_opts(default_profile(), "/yt/dir", "Chan - 2024-03-15 - Title")
-    assert opts["format"] == "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
+    # the exact selector is youtube_quality's to own (tests/test_youtube_quality*); here:
+    # the opts carry it, capped at the profile's 1080 and never an uncapped best
+    assert opts["format"] == format_selection(default_profile())["format"]
+    assert opts["format"].startswith("bv*[height<=1080]")
+    assert "bv*+ba/b" not in opts["format"]
     assert opts["merge_output_format"] == "mp4"
     assert opts["paths"] == {"home": "/yt/dir"}
     assert opts["outtmpl"] == "Chan - 2024-03-15 - Title.%(ext)s"
