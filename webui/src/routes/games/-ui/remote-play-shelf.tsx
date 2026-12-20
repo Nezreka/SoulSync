@@ -22,7 +22,7 @@ import {
   startRemoteSession,
   wakeRemoteHost,
 } from '@/features/settings/tabs/remote-bridge.api';
-import { useMyPermissions } from '@/hooks/use-my-permissions';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 
 import styles from './remote-play-shelf.module.css';
 

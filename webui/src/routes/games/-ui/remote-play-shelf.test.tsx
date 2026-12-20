@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }));
 
-vi.mock('@/hooks/use-my-permissions', () => ({
+vi.mock('@/platform/shell/my-permissions', () => ({
   useMyPermissions: () => ({ isAdmin: mockIsAdmin }),
 }));
 
