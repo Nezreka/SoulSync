@@ -335,13 +335,28 @@ describe('3. DualSense WebHID (gyro/accel/orient + USB/BT adaptive triggers)', (
     expect(sent[1].data[21]).toBe(0x02);
     expect(sent[1].data[38]).toBe(0x04);
 
-    // 3) Disconnect resets both rumble (0, 0) and adaptive triggers (mode 0x05 Off).
-    await session.disconnect();
+    // 3) Watchdog auto-stops rumble after 200 ms if no further update arrives,
+    //    while keeping active adaptive triggers intact.
+    vi.useFakeTimers();
+    await session.setRumble(0.25, 0.15);
     expect(sent).toHaveLength(3);
-    expect(sent[2].data[2]).toBe(0);
-    expect(sent[2].data[3]).toBe(0);
-    expect(sent[2].data[10]).toBe(0x05);
-    expect(sent[2].data[21]).toBe(0x05);
+    expect(sent[2].data[2]).toBe(Math.round(0.15 * 255));
+    expect(sent[2].data[3]).toBe(Math.round(0.25 * 255));
+    await vi.advanceTimersByTimeAsync(210);
+    expect(sent).toHaveLength(4);
+    expect(sent[3].data[2]).toBe(0);
+    expect(sent[3].data[3]).toBe(0);
+    expect(sent[3].data[10]).toBe(0x06);
+    expect(sent[3].data[21]).toBe(0x02);
+    vi.useRealTimers();
+
+    // 4) Disconnect resets both rumble (0, 0) and adaptive triggers (mode 0x05 Off).
+    await session.disconnect();
+    expect(sent).toHaveLength(5);
+    expect(sent[4].data[2]).toBe(0);
+    expect(sent[4].data[3]).toBe(0);
+    expect(sent[4].data[10]).toBe(0x05);
+    expect(sent[4].data[21]).toBe(0x05);
   });
 
   it('encodes 26-byte v2 binary input packets with exact 0..255 analog L2/R2 trigger travel', () => {
