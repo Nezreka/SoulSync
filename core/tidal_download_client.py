@@ -1359,7 +1359,8 @@ class TidalDownloadClient(DownloadSourcePlugin):
             extension = manifest_info['extension']
             safe_name = re.sub(r'[<>:"/\\|?*]', '_', display_name)
             out_filename = f"{safe_name}.{extension}"
-            out_path = self.download_path / out_filename
+            from core.downloads.own_path import own_download_path
+            out_path = own_download_path(self.download_path / out_filename, download_id)
 
             is_flac = q_key in ('hires', 'lossless')
             intermediate_path = out_path.with_suffix('.m4a') if is_flac else out_path
