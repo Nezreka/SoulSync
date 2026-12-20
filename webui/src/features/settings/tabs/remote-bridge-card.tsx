@@ -321,7 +321,7 @@ export default function RemoteBridgeCard() {
               <div
                 key={h.id}
                 style={{
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid var(--line-a08)',
                   borderRadius: 8,
                   padding: '10px 12px',
                   display: 'flex',
