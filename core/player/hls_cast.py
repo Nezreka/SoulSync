@@ -957,7 +957,7 @@ def segment_cache_dir() -> Path:
     if env:
         return Path(env)
     try:
-        from config.settings import config_manager
+        from core.settings import config_manager
         cfg = str(config_manager.get("player.transcode.segment_cache_dir", "") or "").strip()
         if cfg:
             return Path(cfg)
