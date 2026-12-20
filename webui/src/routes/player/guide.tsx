@@ -19,6 +19,8 @@ import {
   channelMatches,
   specFromRule,
   marathonItems,
+  marathonSeasons,
+  type FullShow,
   type Channel,
   type PeopleTitles,
   type SavedChannel,
@@ -264,9 +266,17 @@ function GuidePage() {
     });
   }, [made.data, profileId]);
 
-  // a marathon channel airs every episode of its show, in order
+  // a marathon channel airs every episode of its show, in order; a picked
+  // show airs every episode too (the catalog only samples them)
   const marathonShows = useMemo(
-    () => [...new Set(madeList.map((c) => c.spec.show).filter((x): x is number => !!x))],
+    () => [
+      ...new Set([
+        ...madeList.map((c) => c.spec.show).filter((x): x is number => !!x),
+        ...madeList.flatMap((c) =>
+          (c.spec.picks ?? []).filter((p) => p.type === 'show').map((p) => Number(p.id)),
+        ),
+      ]),
+    ],
     [madeList],
   );
   const marathonDetails = useQueries({
@@ -274,10 +284,15 @@ function GuidePage() {
   });
   const marathonKey = marathonDetails.map((q) => q.dataUpdatedAt).join(',');
   const marathons = useMemo(() => {
-    const map = new Map<number, { title: string; episodes: GuideItem[] }>();
+    const map = new Map<number, FullShow>();
     marathonShows.forEach((id, i) => {
       const show = marathonDetails[i]?.data;
-      if (show) map.set(id, { title: show.title, episodes: marathonItems(show) });
+      if (show)
+        map.set(id, {
+          title: show.title,
+          episodes: marathonItems(show),
+          seasons: marathonSeasons(show),
+        });
     });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps

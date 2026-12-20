@@ -77,7 +77,7 @@ def guide_channel_list(parts: Dict[str, Any], now_ms: float, local_tz=None) -> L
         spec = saved["spec"]
         channel = C.spec_channel(saved, catalog, parts["today"],
                                  marathons.get(spec.get("show")) if spec.get("show") else None,
-                                 people_for(spec), ep_cache)
+                                 people_for(spec), ep_cache, marathons)
         if channel:
             out.append(channel)
     return out
@@ -141,5 +141,9 @@ def scheduled_channels(lined: Sequence[Dict[str, Any]], today: float, commercial
         if c.get("music"):
             out.append(c)
         else:
-            out.append({**c, "schedule": schedule_options(today, commercials, homes.get(c["id"]), clock)})
+            options = schedule_options(today, commercials, homes.get(c["id"]), clock)
+            # a made channel's own say in how it airs (picks, how often, blocks)
+            if c.get("air"):
+                options = {**options, **c["air"]}
+            out.append({**c, "schedule": options})
     return out

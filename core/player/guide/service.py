@@ -83,7 +83,10 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
     made = out["made"]
     made_list = list(made.get("server") or []) + list(made.get("mine") or [])
     out["made_list"] = made_list
-    shows = sorted({c["spec"]["show"] for c in made_list if (c.get("spec") or {}).get("show")})
+    # a marathon's show, and every picked show: the catalog only samples episodes
+    shows = sorted({c["spec"]["show"] for c in made_list if (c.get("spec") or {}).get("show")}
+                   | {int(p["id"]) for c in made_list for p in ((c.get("spec") or {}).get("picks") or [])
+                      if p.get("type") == "show" and isinstance(p.get("id"), int)})
     person_ids = sorted({p["id"] for c in made_list for p in ((c.get("spec") or {}).get("people") or [])})
 
     # the second wave, all at once: playlist details, today's songs page,
@@ -136,7 +139,8 @@ def build(inputs: Dict[str, Any], now_ms: Optional[float] = None) -> Dict[str, A
     marathons = {}
     for sid, show in (inputs.get("shows") or {}).items():
         shown = _shown_title(show)
-        marathons[int(sid)] = {"title": shown["title"], "episodes": C.marathon_items(shown)}
+        marathons[int(sid)] = {"title": shown["title"], "episodes": C.marathon_items(shown),
+                               "seasons": C.marathon_seasons(shown)}
     # keyed by person id: an int when gathered, a string once through json
     people = {str(k): v for k, v in (inputs.get("people") or {}).items()}
 
@@ -361,7 +365,8 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
                     len(built["channels"]), time.monotonic() - started, kept)
         with _lock:
             st = _state[who]
-            st.update(built=built, at=time.time(), fingerprint=fingerprint, error=None)
+            st.update(built=built, at=time.time(), fingerprint=fingerprint, error=None,
+                      inputs=inputs, catalog=None)
             while len(_state) > KEEP_BUILDS:
                 _state.pop(next(iter(_state)))
         # served from here on; the day's schedules are worked out now, in this
@@ -373,6 +378,81 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
         with _lock:
             if who in _state:
                 _state[who]["error"] = str(exc)
+
+
+PREVIEW_HOURS = 6
+
+
+def preview(who: str, fetch: Fetch, spec: Dict[str, Any], *, channel_id: Optional[str] = None,
+            now_ms: Optional[float] = None, hours: int = PREVIEW_HOURS) -> Dict[str, Any]:
+    """what a channel being made would air: its pool counted and the next
+    hours scheduled exactly as the guide would (by the channel's own id when
+    it is being changed, so the preview is the real schedule). ``spec`` is
+    already cleaned. reads the guide's last inputs, fetching only the picked
+    shows' episodes it doesn't have yet"""
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    with _lock:
+        st = _state.get(who) or {}
+        inputs, catalog = st.get("inputs"), st.get("catalog")
+    if inputs is None:
+        inputs = gather_inputs(fetch)
+        catalog = None
+        with _lock:
+            _state.setdefault(who, {"built": None, "at": 0.0, "fingerprint": None,
+                                    "thread": None, "error": None}).update(inputs=inputs, catalog=None)
+    if catalog is None:
+        catalog = C.decode_catalog(inputs.get("catalog_wire") or {})
+        with _lock:
+            if who in _state and _state[who].get("inputs") is inputs:
+                _state[who]["catalog"] = catalog
+    clock_raw = inputs.get("clock") or {}
+    clock = GuideClock(clock_raw.get("tz"), clock_raw.get("offset_minutes"))
+    today = (now_ms // C.DAY_MS) * C.DAY_MS
+
+    wanted = {int(p["id"]) for p in spec.get("picks") or [] if p.get("type") == "show"}
+    if spec.get("show"):
+        wanted.add(int(spec["show"]))
+    known = {int(k): v for k, v in (inputs.get("shows") or {}).items()}
+    missing = sorted(wanted - set(known))
+    paths = [f"/api/video/detail/show/{sid}" for sid in missing]
+    paths += [f"/api/player/guide/people/{p['id']}" for p in spec.get("people") or []]
+    answers = dict(zip(paths, _fetch_all(fetch, paths), strict=True)) if paths else {}
+    for sid in missing:
+        detail = answers.get(f"/api/video/detail/show/{sid}")
+        if detail:
+            known[sid] = detail
+    full = {}
+    for sid in wanted:
+        if sid in known:
+            shown = _shown_title(known[sid])
+            full[sid] = {"title": shown["title"], "episodes": C.marathon_items(shown),
+                         "seasons": C.marathon_seasons(shown)}
+    people = None
+    if spec.get("people"):
+        lst = [answers.get(f"/api/player/guide/people/{p['id']}") for p in spec["people"]]
+        if all(x is not None for x in lst):
+            people = {"movies": {m for x in lst for m in x.get("movies") or []},
+                      "shows": {s for x in lst for s in x.get("shows") or []}}
+
+    cid = channel_id or "preview"
+    saved = {"id": cid[5:] if cid.startswith("made-") else cid, "scope": "mine", "spec": spec}
+    channel = C.spec_channel(saved, catalog, today, full.get(spec.get("show")) if spec.get("show") else None,
+                             people, {}, full)
+    base_s = int(now_ms // 1000)
+    if channel is None:
+        return {"success": True, "count": 0, "hours": 0, "blurb": C.spec_blurb(spec), "programs": [],
+                "base_s": str(base_s), "art": []}
+    options = A.schedule_options(today, A.shared_commercials(inputs.get("commercials")), None, clock)
+    if channel.get("air"):
+        options = {**options, **channel["air"]}
+    options["ordered"] = channel.get("ordered")
+    programs = programs_in_window(channel["id"], channel["pool"], now_ms, now_ms + hours * 3_600_000,
+                                  options, clock)
+    pool = channel["pool"]
+    return {"success": True, "count": len(pool), "hours": round(sum(i.get("seconds") or 0 for i in pool) / 3600, 1),
+            "blurb": channel.get("blurb") or "", "art": C.channel_art(channel), "base_s": str(base_s),
+            "fields": ["start", "end", "type", "id", "detail_id", "title", "subtitle", "art", "premiere", "wide"],
+            "programs": [_program_row(p, base_s) for p in programs]}
 
 
 def failed(who: str) -> Optional[str]:

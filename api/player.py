@@ -2782,6 +2782,33 @@ def add_guide_channel():
     return jsonify({"success": True, "channel": ch})
 
 
+@bp.route("/api/player/guide/channels/preview", methods=["POST"])
+@device_playback
+@self_only
+def preview_guide_channel():
+    """{spec, channel_id?}: what a channel being made or changed would air,
+    counted and its next hours scheduled as the guide will (rows as
+    /guide/schedule's). nothing is saved"""
+    from core.player import lineup
+    from core.player.guide import service
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    body = request.get_json(silent=True) or {}
+    try:
+        spec = lineup.clean_spec(body.get("spec"))
+    except lineup.LineupError as e:
+        return _bad(e)
+    channel_id = body.get("channel_id")
+    if channel_id is not None and (not isinstance(channel_id, str) or len(channel_id) > 80):
+        channel_id = None
+    try:
+        out = service.preview(str(pid), _guide_fetch(), spec, channel_id=channel_id)
+    except Exception:  # noqa: BLE001
+        return _failed("channel preview", "Couldn't work out what that channel would air.")
+    return jsonify(out)
+
+
 @bp.route("/api/player/guide/channels/<channel_id>", methods=["PUT"])
 @device_playback
 @self_only
