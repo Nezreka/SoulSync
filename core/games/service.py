@@ -2239,7 +2239,15 @@ class GamesLibrary:
             out.append(group)
         return out
 
-    def _queue_auto_enrich(self, game_ids: list[int], *, only_missing: bool = False) -> None:
+    def _enrich_new_imports(self, report: ImportReport) -> None:
+        """look up what an import just filed, now: a game added from the
+        Import page used to wait for the library page to list it"""
+        if report.new_game_ids and self._enrichment_available():
+            self._queue_auto_enrich(report.new_game_ids, limit=None)
+
+    def _queue_auto_enrich(
+        self, game_ids: list[int], *, only_missing: bool = False, limit: int | None = 12,
+    ) -> None:
         """Enrich a few games in the background, each at most once per run.
 
         ``only_missing`` asks only for what the record lacks and honours the
@@ -2247,7 +2255,8 @@ class GamesLibrary:
         doesn't spend a request every time it's on screen.
         """
         fresh = [g for g in dict.fromkeys(int(x) for x in game_ids) if g not in self._auto_enrich_queued]
-        fresh = fresh[:12]
+        if limit is not None:
+            fresh = fresh[:limit]
         if not fresh:
             return
         self._auto_enrich_queued.update(fresh)
@@ -2342,6 +2351,11 @@ class GamesLibrary:
             logger.warning("add-on summary unavailable for game %s", first, exc_info=True)
             addons = {"update_version": None, "dlc_count": 0}
         art = _first_of(self.db.list_art) or []
+        if (own.get("owned") and (metadata or {}).get("enrichment_state") in (None, "", "pending")
+                and self._enrichment_available()):
+            # an owned game opened before anything looked it up: look it up
+            # now, so a refresh shows its art (the library grid does the same)
+            self._queue_auto_enrich([first])
         return {
             **game,
             **own,
@@ -2649,6 +2663,7 @@ class GamesLibrary:
             raise ValueError("Choose separate library and import folders.")
         report = import_folder(self.db, source, library_root, canonical_system,
                                exclusions=self.settings.scan_exclusions, move=move)
+        self._enrich_new_imports(report)
 
         def skipped_entry(result: ScanResult) -> dict:
             return {
@@ -2980,6 +2995,7 @@ class GamesLibrary:
     ) -> ImportReport:
         """File every verified dump from a folder into the library."""
         report = import_folder(self.db, source_folder, library_root, system, exclusions=self.settings.scan_exclusions)
+        self._enrich_new_imports(report)
         from core.games import events as game_events
 
         game_events.publish("games_rom_imported", {

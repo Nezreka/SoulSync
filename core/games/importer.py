@@ -35,6 +35,9 @@ class ImportReport:
     already_present: list[Path] = field(default_factory=list)
     skipped: list[ScanResult] = field(default_factory=list)
     failed: list[tuple[ScanResult, str]] = field(default_factory=list)
+    # the games this run filed for the first time: their details and art are
+    # looked up right after, not when the library page next lists them
+    new_game_ids: list[int] = field(default_factory=list)
 
 
 def _destination(library_root: Path, rom_name: str) -> Path:
@@ -372,6 +375,8 @@ def import_folder(
         report.imported.append((result.path, dest))
         filed_at[result.path] = dest
         _record_owned(db, result, dest)
+        if result.game_id and result.game_id not in report.new_game_ids:
+            report.new_game_ids.append(int(result.game_id))
         if move:
             owned = db.owned_file_for_rom(result.rom_id) if result.rom_id else None
             if not owned or Path(owned["path"]) != dest:
