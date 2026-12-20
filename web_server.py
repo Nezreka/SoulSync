@@ -27159,6 +27159,7 @@ _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,
               otf_search=_subsonic_otf.default_otf_search,
+              otf_twin=_subsonic_otf.primary_twin,
               version=SOULSYNC_VERSION)
 app.register_blueprint(_bp_subsonic())
 

@@ -388,21 +388,26 @@ def album_id3(row: Dict[str, Any], artist_id: Optional[str] = None,
 def search(db, query: str, *, artist_count: int, album_count: int,
            owned_artists: set, owned_albums: set,
            library_artists: Optional[Callable[[List[str]], Dict[str, Dict[str, Any]]]] = None,
+           owned_entry: Optional[Callable[[str, Any], Optional[Dict[str, Any]]]] = None,
            ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """deezer artists and albums for a search, none the library has.
     ``owned_artists`` normalised names, ``owned_albums`` (artist, album).
     ``library_artists(provider ids)`` answers {provider id: {"entry": the
     library artist's entry or None when it's listed already, "titles": its
     album titles, normalised}} for the ones that are a library artist under
-    another name (#2754): the library's entry stands in for deezer's"""
+    another name (#2754): the library's entry stands in for deezer's.
+    ``owned_entry("artist", name)`` / ``owned_entry("album", (artist, title))``
+    answers the library's own entry for a hit it has (None when it's listed
+    already): a search in another spelling found deezer's, and it stands in
+    (#2868)"""
     q = (query or "").strip().strip('"')
     if len(q) < 2 or (artist_count <= 0 and album_count <= 0):
         return [], []
     artists_raw = _cached(("artists", _norm(q), artist_count),
-                          lambda: _client().search_artists(q, limit=min(25, artist_count + 5)), []) \
+                          lambda: _client().search_artists(q, limit=min(100, artist_count + 5)), []) \
         if artist_count > 0 else []
     albums_raw = _cached(("albums", _norm(q), album_count),
-                         lambda: _client().search_albums(q, limit=min(25, album_count + 5)), []) \
+                         lambda: _client().search_albums(q, limit=min(100, album_count + 5)), []) \
         if album_count > 0 else []
     artist_facts = [f for f in (_artist_facts(a) for a in artists_raw or []) if f]
     album_facts = [f for f in (_album_facts(al) for al in albums_raw or []) if f]
@@ -417,6 +422,13 @@ def search(db, query: str, *, artist_count: int, album_count: int,
     artists, albums = [], []
     for facts in artist_facts:
         if _norm(facts["name"]) in owned_artists:
+            # the library has them: theirs, when the query only found them
+            # through deezer (彩糸乃七 finds deezer's "Saishinonana")
+            entry = owned_entry("artist", _norm(facts["name"])) if owned_entry else None
+            if entry is not None and all(x["id"] != entry["id"] for x in artists):
+                artists.append(entry)
+                if len(artists) >= artist_count:
+                    break
             continue
         lib = mine.get(str(facts["provider_id"]))
         if lib is not None:
@@ -428,7 +440,13 @@ def search(db, query: str, *, artist_count: int, album_count: int,
         if len(artists) >= artist_count:
             break
     for facts in album_facts:
-        if (_norm(facts.get("artist_name")), _norm(facts["name"])) in owned_albums:
+        key = (_norm(facts.get("artist_name")), _norm(facts["name"]))
+        if key in owned_albums:
+            entry = owned_entry("album", key) if owned_entry else None
+            if entry is not None and all(x["id"] != entry["id"] for x in albums):
+                albums.append(entry)
+                if len(albums) >= album_count:
+                    break
             continue
         lib = mine.get(str(facts.get("artist_provider_id") or ""))
         if lib is not None and _norm(facts["name"]) in (lib.get("titles") or ()):
