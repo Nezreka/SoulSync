@@ -2633,6 +2633,8 @@ export interface DeviceLinkStatus {
   /** this profile may claim a code */
   allowed: boolean;
   words: string | null;
+  /** this server's fingerprint, for the device's Verify step; null when not allowed */
+  fingerprint: string | null;
   /** the device joins as whoever approves it (the setting is on) */
   binds_profile: boolean;
   profile_name: string | null;

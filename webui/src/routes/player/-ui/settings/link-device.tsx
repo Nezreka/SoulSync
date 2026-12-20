@@ -27,6 +27,11 @@ import p from './settings.module.css';
 
 const SYMBOLS = /[^0-9A-Z]/g;
 
+/** 7ec6b624de80 -> 7EC6-B624-DE80, as the apps show it */
+export function groupFingerprint(fp: string): string {
+  return (fp.toUpperCase().match(/.{1,4}/g) ?? []).join('-');
+}
+
 /** what someone typed, shown as ABC-123 */
 export function formatShortCode(raw: string): string {
   const clean = raw.toUpperCase().replace(SYMBOLS, '').slice(0, 6);
@@ -153,6 +158,12 @@ function LinkFlow({ status }: { status: DeviceLinkStatus }) {
                 ? `It will sign in as ${status.profile_name ?? 'you'}.`
                 : 'It picks its profile on its own screen.'}{' '}
               Only approve a device you're looking at.
+              {status.fingerprint ? (
+                <>
+                  {' '}
+                  It will show this server's fingerprint: {groupFingerprint(status.fingerprint)}.
+                </>
+              ) : null}
             </>
           }
         >
@@ -188,9 +199,14 @@ function LinkFlow({ status }: { status: DeviceLinkStatus }) {
           stacked
           label={`${step.name} is linked`}
           help={
-            step.joined
-              ? 'It checks this server and signs in on its own screen.'
-              : 'It checks this server, then picks its profile on its own screen.'
+            <>
+              {step.joined
+                ? 'It checks this server and signs in on its own screen.'
+                : 'It checks this server, then picks its profile on its own screen.'}
+              {status.fingerprint
+                ? ` The fingerprint it shows should be ${groupFingerprint(status.fingerprint)}.`
+                : null}
+            </>
           }
         >
           <span />

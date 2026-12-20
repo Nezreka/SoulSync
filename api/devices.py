@@ -670,7 +670,12 @@ def link_view():
     if not available:
         words = ("Linking with a code isn't available right now. This server has to be connected "
                  "to connect.ssync.net, and the service has to support it.")
+    try:  # the device's Verify step checks against this (DESIGN-CONNECT 6)
+        fingerprint = _identity().fingerprint if allowed else None
+    except Exception:  # noqa: BLE001 - a damaged key file: the page still loads
+        fingerprint = None
     return jsonify({"success": True, "available": available, "allowed": allowed, "words": words,
+                    "fingerprint": fingerprint,
                     "binds_profile": L.binds_profile(own_devices=own),
                     "profile_name": (profile or {}).get("name"), "own_devices": own,
                     "is_admin": bool(is_admin)})

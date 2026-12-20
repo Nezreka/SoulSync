@@ -222,6 +222,7 @@ def _redeem(grant):
 def test_an_admin_links_a_device_and_it_still_picks(service):
     view = _as(1).get("/api/devices/link").get_json()
     assert view["available"] and view["allowed"] and not view["binds_profile"]
+    assert len(view["fingerprint"]) == 12  # the device's Verify step checks against it
     r = _as(1).post("/api/devices/link/claim", json={"code": "abc-123"})
     assert r.status_code == 200, r.get_json()
     claim = r.get_json()["claim"]
@@ -239,7 +240,8 @@ def test_an_admin_links_a_device_and_it_still_picks(service):
 
 
 def test_members_cannot_link_until_the_setting_is_on(service, member):
-    assert not _as(member).get("/api/devices/link").get_json()["allowed"]
+    refused = _as(member).get("/api/devices/link").get_json()
+    assert not refused["allowed"] and refused["fingerprint"] is None
     assert _as(member).post("/api/devices/link/claim", json={"code": "ABC123"}).status_code == 403
     assert service.claims == []
     assert _as(member).put("/api/devices/link/settings", json={"own_devices": True}).status_code == 403

@@ -55,6 +55,7 @@ const base = {
   available: true,
   allowed: true,
   words: null,
+  fingerprint: '7ec6b624de80',
   binds_profile: false,
   profile_name: 'Sam',
   own_devices: false,
@@ -98,6 +99,7 @@ describe('link a device', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     expect(await screen.findByText('Living room TV is linked')).toBeInTheDocument();
+    expect(screen.getByText(/fingerprint it shows should be 7EC6-B624-DE80/)).toBeInTheDocument();
     expect(api.calls.some((c) => c.url === 'devices/link/c1/approve')).toBe(true);
   });
 
