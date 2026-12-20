@@ -648,6 +648,13 @@ class RepairJob(ABC):
     # it works a turn at a time (JobContext.slice_over), remembers each album
     # it finished (album_changes), and the worker goes on with it when idle
     runs_in_slices: bool = False
+
+    def runs_beside(self, settings: dict) -> bool:
+        """True when a run with these settings may go on next to another job
+        (core/repair_side_lane): it waits for a service most of the time, reads
+        the library in chunks, commits in small steps and changes no audio file."""
+        return False
+
     # True for jobs that MOVE or REWRITE real library files based on catalogue
     # paths (reorganize, retag, track numbers, unknown-artist moves, artist
     # splits). When such a job runs LIVE (dry_run off), the worker first proves

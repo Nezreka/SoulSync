@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Set
 
@@ -184,7 +185,16 @@ def _album_signatures(conn, include_missing: bool, unread: Optional[Set[int]],
 SIGNATURE_REUSE_S = 6 * 3600.0
 
 
-def shared_album_signatures(conn, *, include_missing: bool = False,
+# two jobs that start together read the library once
+_READING = threading.Lock()
+
+
+def shared_album_signatures(conn, **kw) -> Dict[int, bytes]:
+    with _READING:
+        return _shared_album_signatures(conn, **kw)
+
+
+def _shared_album_signatures(conn, *, include_missing: bool = False,
                             unread: Optional[Set[int]] = None,
                             now: Optional[float] = None,
                             reuse_s: Optional[float] = None) -> Dict[int, bytes]:
@@ -540,7 +550,10 @@ CHANGED_ONLY_JOBS = {
     "album_completeness": True,
     "album_edition_review": False,
     "missing_cover_art": False,
+    "missing_lyrics": False,
 }
+# these judge album by album only with this setting on
+_ONLY_WITH_SETTING = {"missing_lyrics": "save_directly"}
 
 
 PASS_NEUTRAL_SETTINGS = ("remember_empty_lookups", "recheck_after_days")
@@ -595,6 +608,8 @@ def changes_for_run(database: Any, config_manager: Any, job_id: str,
             settings = dict(raw)
     except Exception:  # noqa: BLE001
         settings = {}
+    if job_id in _ONLY_WITH_SETTING and settings.get(_ONLY_WITH_SETTING[job_id]) is not True:
+        return None
     # settings that only decide whether a source is asked again, never what
     # an album's verdict is: switching on "remember empty lookups" threw away a
     # whole pass 65k albums in (dec 11), as if every verdict had changed
