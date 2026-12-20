@@ -8,6 +8,7 @@ as "nothing found", an owned artist deezer spells another way, "0 albums"."""
 
 from __future__ import annotations
 
+import re
 import time
 from types import SimpleNamespace
 
@@ -446,7 +447,8 @@ def test_6_the_deezer_id_lookup_rides_the_index(tmp_path):
     with closing(mdb._get_connection()) as conn:
         plan = " ".join(str(r[3]) for r in conn.execute(
             "EXPLAIN QUERY PLAN " + _lib2_artists_by_deezer_sql(2), ("1", "2")))
-    assert "USING INDEX idx_lib2_artists_ext_deezer" in plan, plan
+    # newer SQLite says COVERING INDEX for the same seek
+    assert re.search(r"USING (COVERING )?INDEX idx_lib2_artists_ext_deezer", plan), plan
 
 
 def test_6_found_by_another_name_it_goes_by(tmp_path):

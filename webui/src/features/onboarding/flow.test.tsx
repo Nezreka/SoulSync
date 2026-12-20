@@ -81,7 +81,7 @@ describe('the saved draft', () => {
     expect(useOnboarding.getState().draft.qobuz).toBeUndefined();
   });
 
-  it('a repeat open keeps the live API key, a new session resumes without it', () => {
+  it('a repeat open keeps the live API key, and so does a reopen in the same page (#2859)', () => {
     const st = useOnboarding.getState();
     st.begin({ startAt: 'sources' });
     st.update((d) => {
@@ -91,13 +91,20 @@ describe('the saved draft', () => {
     st.begin({});
     st.back();
     expect(useOnboarding.getState().draft.slskd.apiKey).toBe('pending-key');
+    st.update((d) => {
+      d.qobuz = { email: 'me@example.com', password: 'pending-pw' };
+    });
     st.close();
     st.begin({});
-    expect(useOnboarding.getState().draft.slskd).toEqual({
-      url: 'http://slskd:5030',
-      apiKey: '',
-      connected: false,
+    expect(useOnboarding.getState().draft.slskd.apiKey).toBe('pending-key');
+    expect(useOnboarding.getState().draft.qobuz).toEqual({
+      email: 'me@example.com',
+      password: 'pending-pw',
     });
+    // storage still holds neither
+    const raw = window.localStorage.getItem('soulsync:onboarding-draft') ?? '';
+    expect(raw).not.toContain('pending-key');
+    expect(raw).not.toContain('pending-pw');
   });
 
   it('keeps no secret, ever', () => {

@@ -83,6 +83,8 @@ export function keepSecrets(saved: Draft, live: Draft | null): Draft {
         const i = into[key];
         if (i && typeof i === 'object' && b && typeof b === 'object')
           walk(i as Loose, f as Loose, b as Loose);
+        // a group the saved copy drops whole (a Qobuz sign-in not sent yet)
+        else if (b === undefined && i === undefined) into[key] = structuredClone(f);
       } else if (f !== b && into[key] === b) {
         into[key] = f;
       }
@@ -187,6 +189,8 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
     if (!preview) liveDraft = draft;
   },
   close: () => {
+    // the open store keeps no secret once closed; a reopen in this page gets
+    // them back from liveDraft (#2859)
     set({ open: false, draft: stripSecrets(get().draft) });
   },
   go: (step) => {
