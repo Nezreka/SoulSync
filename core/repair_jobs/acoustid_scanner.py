@@ -64,6 +64,23 @@ def _import_recording_mbids(subject: Dict[str, Any]) -> frozenset:
     return frozenset(str(v) for v in values if v)
 
 
+def _import_acoustid_result(subject: Dict[str, Any]) -> str:
+    """What the import-time check concluded ('pass', 'skip', ...), or '' for a
+    file imported before it was stored (#2886)."""
+    import json
+
+    raw = subject.get("pipeline_result_json")
+    if not raw:
+        return ""
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(parsed, dict):
+        return ""
+    return str(parsed.get("acoustid_result") or "").strip().lower()
+
+
 # progress is saved this often while a pass runs (#2404). it used to be saved
 # every 200 fingerprinted tracks only, so a worker killed before that (the
 # oom killer, a restart) lost the whole run and the next one redid the same
@@ -162,6 +179,7 @@ def _track_info(subject: Dict[str, Any]) -> Dict[str, Any]:
         "lib2_file_id": int(subject["file_id"]),
         "lib2_subject": subject,
         "import_recording_mbids": _import_recording_mbids(subject),
+        "import_acoustid_result": _import_acoustid_result(subject),
         "db_verification_status": subject.get("verification_status"),
     }
 
@@ -801,7 +819,8 @@ class AcoustIDScannerJob(RepairJob):
         elif outcome.decision == Decision.SKIP and not verif_status:
             new_status = 'unverified'
         elif (outcome.decision == Decision.SKIP and verif_status == 'unverified'
-                and same_recording_as_import):
+                and same_recording_as_import
+                and expected.get('import_acoustid_result') == 'pass'):
             # Healing, for the files an earlier build of this scanner demoted.
             # It read the standing from the file TAG and wrote to the catalogue
             # COLUMN, so a file whose tag had gone missing was recorded
@@ -809,8 +828,12 @@ class AcoustIDScannerJob(RepairJob):
             # gives it back, because a SKIP is by design not allowed to move the
             # standing. The one thing that settles it is identity: the
             # fingerprint still lands on the recording the import checked this
-            # file against, and only files the import let through are here at
-            # all. That is the same evidence the FAIL guard above trusts.
+            # file against, and the import PASSED it. That is the same evidence
+            # the FAIL guard above trusts. An import SKIP stores its recordings
+            # too and is how a file gets 'unverified' in the first place: the
+            # same inconclusive answer again confirms nothing, so the file
+            # stays in Review (#2886). A file imported before the verdict was
+            # stored doesn't heal: it's left for a person to look at.
             new_status = 'verified'
         # The fingerprint's own verdict is recorded even when the overall
         # verification standing does not move. Those are different questions —
