@@ -81,7 +81,7 @@ it('ignores stale errors and timers without clearing the next session', async ()
   expect(update).not.toHaveBeenCalled();
   expect(video.srcObject).toBe(next);
 });
-it('says the network never connected, with the server\'s fix, in place of a bare timeout (#2852)', () => {
+it("says the network never connected, with the server's fix, in place of a bare timeout (#2852)", () => {
   vi.useFakeTimers();
   const update = vi.fn();
   const stream = { getVideoTracks: vi.fn(() => [{}]) } as unknown as MediaStream;
