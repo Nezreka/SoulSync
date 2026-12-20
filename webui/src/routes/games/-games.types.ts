@@ -886,6 +886,7 @@ export interface GamesImportScanItem {
     | 'hack'
     | 'translation'
     | 'trained'
+    | 'sheet'
     | 'unknown';
   raw_status: string;
   reason: string;

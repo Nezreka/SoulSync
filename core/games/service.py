@@ -2725,8 +2725,13 @@ class GamesLibrary:
             "translation": 0,
             "trained": 0,
             "unknown": 0,
+            "sheet": 0,
         }
+        from core.games.cue_sheets import attach as attach_sheets
         from core.games.import_review import review
+
+        # a .cue goes with its tracks when they all verified as one game
+        attach_sheets(results, "verified")
 
         for res in results:
             already_owned = False
@@ -2751,7 +2756,7 @@ class GamesLibrary:
                 "size": res.hashes.size if res.hashes else None,
                 "sha1": res.hashes.sha1 if res.hashes else None,
                 "crc32": res.hashes.crc32 if res.hashes else None,
-                **(review(self.db, source, res) if res.status not in ("verified", "addon") else {}),
+                **(review(self.db, source, res) if res.status not in ("verified", "addon", "sheet") else {}),
             })
         return {
             "system": system,
