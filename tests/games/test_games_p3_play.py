@@ -319,10 +319,11 @@ def test_webrtc_signaling_and_hls_segment_serving(
     seen = {}
     real = host.negotiate_webrtc_offer
 
-    def spy(sdp, sdp_type="offer", ice_servers=None, audio_sync=True, native_sync=False):
+    def spy(sdp, sdp_type="offer", ice_servers=None, audio_sync=True, native_sync=False, port_range=None):
         seen["native_sync"] = native_sync
         seen["audio_sync"] = audio_sync
-        return real(sdp, sdp_type, ice_servers=ice_servers, audio_sync=audio_sync, native_sync=native_sync)
+        return real(sdp, sdp_type, ice_servers=ice_servers, audio_sync=audio_sync, native_sync=native_sync,
+                    port_range=port_range)
 
     monkeypatch.setattr(host, "negotiate_webrtc_offer", spy)
     client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n", "audio_sync": False})

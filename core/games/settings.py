@@ -67,6 +67,11 @@ KEY_DEFAULT_RUN_AHEAD = "default_run_ahead_tier1"
 KEY_TURN_URL = "turn_url"
 KEY_TURN_USERNAME = "turn_username"
 KEY_TURN_CREDENTIAL = "turn_credential"
+# a stream through Docker's bridge network (#2852): the UDP ports the game host
+# streams from (published on the container) and the address a device reaches
+# them at; blank: the request's own address (core/games/stream_network.py)
+KEY_STREAM_UDP_PORTS = "stream_udp_ports"
+KEY_STREAM_ADVERTISE_ADDRESS = "stream_advertise_address"
 # how a game looks and starts: the stream's height (its bitrate follows),
 # 3D cores rendering above their console's resolution, the console's own
 # start-up intro (PlayStation logo, PS2 towers) instead of skipping it
@@ -162,6 +167,8 @@ _API_FIELDS = {
     "turn_url": KEY_TURN_URL,
     "turn_username": KEY_TURN_USERNAME,
     "turn_credential": KEY_TURN_CREDENTIAL,
+    "stream_udp_ports": KEY_STREAM_UDP_PORTS,
+    "stream_advertise_address": KEY_STREAM_ADVERTISE_ADDRESS,
     "stream_resolution": KEY_STREAM_RESOLUTION,
     "high_quality_stream": KEY_HIGH_QUALITY_STREAM,
     "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
@@ -352,6 +359,20 @@ class GamesSettings:
     def turn_credential(self) -> str | None:
         return self._get(KEY_TURN_CREDENTIAL)
 
+    @property
+    def stream_udp_ports(self) -> tuple[int, int] | None:
+        """the published UDP range the game host streams from: the setting, else the env var"""
+        from core.games.stream_network import env_port_range, parse_port_range
+
+        return parse_port_range(self._get(KEY_STREAM_UDP_PORTS)) or env_port_range()
+
+    @property
+    def stream_advertise_address(self) -> str:
+        """the address a device reaches those ports at: the setting, else the env var, else ''"""
+        from core.games.stream_network import env_address, normalize_address
+
+        return normalize_address(self._get(KEY_STREAM_ADVERTISE_ADDRESS)) or env_address()
+
     def play_settings(self) -> dict:
         """Non-secret P3/P4 play settings (TURN credential stays write-only)."""
         return {
@@ -366,6 +387,11 @@ class GamesSettings:
             "turn_url": self.turn_url,
             "turn_username": self.turn_username,
             "turn_credential_configured": bool(self.turn_credential),
+            # what's saved, and what's in force (an env var fills a blank setting)
+            "stream_udp_ports": self._get(KEY_STREAM_UDP_PORTS) or "",
+            "stream_advertise_address": self._get(KEY_STREAM_ADVERTISE_ADDRESS) or "",
+            "stream_udp_ports_effective": "-".join(map(str, self.stream_udp_ports)) if self.stream_udp_ports else "",
+            "stream_advertise_address_effective": self.stream_advertise_address,
         }
 
     def ice_servers(self) -> list[dict]:
@@ -589,6 +615,14 @@ def _normalize_setting_value(field: str, raw) -> str:
         return "false" if s in ("0", "false", "no", "off") else "true"
     if field in _STALL_FIELDS:
         return str(_stall_number(field, raw))
+    if field == "stream_udp_ports":
+        from core.games.stream_network import normalize_port_range
+
+        return normalize_port_range(raw)
+    if field == "stream_advertise_address":
+        from core.games.stream_network import normalize_address
+
+        return normalize_address(raw)
     if field == "stream_resolution":
         try:
             value = int(float(raw))

@@ -148,6 +148,8 @@ interface Indexer {
   protocol?: string;
   privacy?: string;
   enable?: boolean;
+  /** Prowlarr's priority, 1 to 50: 1 is searched and preferred first (#2858) */
+  priority?: number;
   /** unix seconds: it turned down a grab with a 429 and rests until then */
   resting_until?: number | null;
 }
@@ -229,6 +231,38 @@ export function ProwlarrPanel({
     }
   }
 
+  /** set one indexer's priority in Prowlarr, then show the list in its new order */
+  async function savePriority(id: number, raw: string, was: number | undefined) {
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value === (was ?? 25)) return;
+    if (value < 1 || value > 50) {
+      toast('Priority is a number from 1 to 50', 'error');
+      return;
+    }
+    try {
+      const data = await json(`/api/prowlarr/indexers/${id}/priority`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ priority: value }),
+      });
+      if (!data.success) {
+        toast(text(data.error) || 'Prowlarr refused the change', 'error');
+        return;
+      }
+      setList((cur) =>
+        cur?.state === 'rows'
+          ? {
+              state: 'rows',
+              rows: cur.rows.map((r) => (Number(r.id) === id ? { ...r, priority: value } : r)),
+            }
+          : cur,
+      );
+      toast('Priority saved in Prowlarr', 'success');
+    } catch (error) {
+      toast(`Couldn't save: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    }
+  }
+
   // Sync shared store's indexers if already loaded elsewhere
   const effectiveRows =
     list?.state === 'rows'
@@ -259,7 +293,13 @@ export function ProwlarrPanel({
   } else if (list?.state === 'empty') {
     indexers = <FieldNote>No indexers in Prowlarr yet. Add some there, under Indexers.</FieldNote>;
   } else if (effectiveRows && effectiveRows.length) {
-    indexers = effectiveRows.map((idx, i) => {
+    // Prowlarr's order (#2858): priority 1 first, then the name
+    const ordered = [...effectiveRows].sort(
+      (a, b) =>
+        (a.priority ?? 25) - (b.priority ?? 25) ||
+        text(a.name).localeCompare(text(b.name), undefined, { sensitivity: 'base' }),
+    );
+    indexers = ordered.map((idx, i) => {
       const numId = Number(idx.id);
       const allowed = !restricted || globalSet.has(numId);
       const usedBy = Number.isFinite(numId) ? librariesUsingIndexer(numId, routing.libraries) : [];
@@ -278,6 +318,30 @@ export function ProwlarrPanel({
           <span className={itemClass.main}>{text(idx.name)}</span>
           {idx.privacy ? <span className={itemClass.dim}>{idx.privacy}</span> : null}
           <span className={itemClass.dim}>{idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span>
+          {list?.state === 'rows' && Number.isFinite(numId) && numId > 0 ? (
+            <label
+              className={itemClass.dim}
+              data-indexer-priority=""
+              title="Prowlarr's priority: 1 is searched first, and wins a tie between two equal releases. Saved in Prowlarr."
+            >
+              Priority{' '}
+              <input
+                key={`${numId}-${idx.priority ?? 25}`}
+                type="number"
+                min={1}
+                max={50}
+                defaultValue={idx.priority ?? 25}
+                aria-label={`Priority of ${text(idx.name) || `Indexer ${numId}`}`}
+                style={{ width: '4.5em' }}
+                onBlur={(event) =>
+                  void savePriority(numId, event.currentTarget.value, idx.priority)
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                }}
+              />
+            </label>
+          ) : null}
           {inline && usedBy.length > 0 ? (
             <span className={itemClass.cells}>
               {usedBy.map((lib) => (

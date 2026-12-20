@@ -5200,6 +5200,27 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.video_extra_as_special",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/detail/show/<int:item_id>/extras/<key>/special": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/detail/show/<int:item_id>/extras/<key>/special",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.video_set_season_monitor",
    "marks": {
     "_soulsync_access": [

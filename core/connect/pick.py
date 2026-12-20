@@ -57,10 +57,16 @@ def may_use(db, profile: Optional[Mapping[str, Any]], kind: str) -> bool:
 
 def pick_list(db, kind: str, *, login_mode: bool) -> List[Dict[str, Any]]:
     """the profiles a device of this kind may pick, with what each asks
-    for at the pick: "password" in login mode, else "pin" when it has one."""
+    for at the pick: "password" in login mode, else "pin" when it has one.
+
+    login mode (#2846): everyone signs in as themselves (POST
+    /api/devices/me/sign-in), so the list names nobody: only the Guest,
+    when it's on. a server's whole directory never reaches a device."""
     out = []
     for p in db.get_all_profiles():
         full = db.get_profile(p["id"]) or {}
+        if login_mode and not full.get("is_guest"):
+            continue
         if not may_use(db, full, kind):
             continue
         if full.get("is_guest"):
@@ -77,4 +83,11 @@ def pick_list(db, kind: str, *, login_mode: bool) -> List[Dict[str, Any]]:
     return out
 
 
-__all__ = ["KIND_PERMISSION", "may_use", "pick_list"]
+def sign_in_view(*, login_mode: bool, sso_only: bool, guest: bool) -> Dict[str, Any]:
+    """how a device gets its profile (#2846): ``required`` in login mode, the
+    ``methods`` it can use on a device (``password``; none on a single
+    sign-on only server), and whether the Guest is there to pick"""
+    return {"required": bool(login_mode), "methods": [] if sso_only else ["password"], "guest": bool(guest)}
+
+
+__all__ = ["KIND_PERMISSION", "may_use", "pick_list", "sign_in_view"]

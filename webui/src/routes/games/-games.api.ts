@@ -1086,6 +1086,8 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
     data_channel: { label: string; ordered: boolean; maxRetransmits: number };
   };
 }> {
+  // an empty id would ask for games/sessions//webrtc/ice-config (#2852)
+  if (!sessionId) return Promise.reject(new Error('No game session yet.'));
   return readJson(
     apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice-config`),
   );
@@ -1102,6 +1104,8 @@ export interface GameWebRtcAnswer {
   simulated?: boolean;
   error?: string;
   reason?: GameHostUnavailable;
+  /** the server saw only addresses this device can't reach (Docker's bridge network, #2852) */
+  network_hint?: string;
 }
 
 export async function sendGameWebRtcOffer(

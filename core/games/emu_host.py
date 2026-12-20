@@ -291,6 +291,7 @@ class EmuHostHandle:
         ice_servers: list[dict[str, Any]] | None = None,
         audio_sync: bool = True,
         native_sync: bool = False,
+        port_range: tuple[int, int] | None = None,
     ) -> dict[str, Any]:
         """Forward browser WebRTC SDP offer to the native sidecar (libdatachannel)."""
         if not self.is_native:
@@ -308,6 +309,8 @@ class EmuHostHandle:
             # false: the sound in a stream of its own, no lip sync holding the picture back
             audio_sync=bool(audio_sync),
             native_sync=bool(native_sync and audio_sync),
+            # the published UDP range to stream from (#2852); an older host ignores it
+            **({"port_range": list(port_range)} if port_range else {}),
         )
 
     def add_webrtc_ice(self, candidate: str, mid: str = "") -> dict[str, Any]:

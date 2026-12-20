@@ -720,49 +720,77 @@ def read_artist_page(conn, *, search: str = "", sort: str = "name", monitored: s
 
     if collection:
         # #2106: the cards' numbers, by the one rule the kept pass also reads
-        from .artist_completeness import _scope_parts, rule_ctes
-        collection_cte = "," + rule_ctes("canonical_members", _scope_parts())
+        # (worked out on its own below, #2854)
         counts_select = ("COALESCE(cc.unverified_albums, 0) AS unverified_albums,"
                          " COALESCE(cc.total, 0) AS track_count,"
                          " COALESCE(cc.present, 0) AS track_files_present,"
                          " COALESCE(cc.watched, 0) AS completeness_watched")
-        counts_join = "LEFT JOIN cc_completeness cc ON cc.artist_id=a.id"
+        counts_join = "LEFT JOIN temp.lib2_artist_page_cc cc ON cc.artist_id=a.id"
     else:
-        collection_cte = ""
         counts_select = ("COALESCE(als.unverified_albums, 0) AS unverified_albums,"
                          " COALESCE(ts.track_count, 0) AS track_count,"
                          " COALESCE(ts.track_files_present, 0) AS track_files_present")
         counts_join = "LEFT JOIN track_stats ts ON ts.artist_id=a.id"
 
+    # #2854: the page and its alias members are worked out first, into temp
+    # tables. sqlite copies a CTE's whole body into every place that names it,
+    # and the completeness rule names canonical_members ~30 times; with the
+    # page query (and every filter's subqueries) inside it, one request opened
+    # 400+ cursors, and sqlite 3.54 (the Docker image's since 3.7.3) refuses a
+    # statement past 1000 ("VIEWs and/or subqueries nested too deep"). as
+    # tables each copy is one cursor
+    conn.execute("DROP TABLE IF EXISTS temp.lib2_artist_page_rows")
+    conn.execute("CREATE TEMP TABLE lib2_artist_page_rows"
+                 " (pos INTEGER PRIMARY KEY, id INTEGER NOT NULL, order_count)")
     if ordered_ids is not None:
-        # the page is already chosen: keep its order through the projection
-        params = {**params, "page_ids": json.dumps(ordered_ids[offset:offset + limit])}
-        page_artists = """
-            SELECT a.*, j.key AS _order_count
-              FROM json_each(:page_ids) j
-              CROSS JOIN lib2_artists a ON a.id = j.value"""
-        outer_order = "a._order_count, a.id"
+        # the page is already chosen: keep its order
+        conn.executemany(
+            "INSERT INTO temp.lib2_artist_page_rows (pos, id, order_count) VALUES (?, ?, ?)",
+            [(pos, aid, pos) for pos, aid in enumerate(ordered_ids[offset:offset + limit], 1)])
     else:
-        page_artists = f"""
-            SELECT a.*, {order_count_col} AS _order_count
-              FROM lib2_artists a
-              {page_join}
-              {where}
-             ORDER BY {page_order}
-             LIMIT :limit OFFSET :offset"""
+        conn.execute(
+            f"""INSERT INTO temp.lib2_artist_page_rows (id, order_count)
+                SELECT a.id, {order_count_col}
+                  FROM lib2_artists a
+                  {page_join}
+                  {where}
+                 ORDER BY {page_order}
+                 LIMIT :limit OFFSET :offset""",
+            {**params, "limit": limit, "offset": offset})
+    # every listed artist is canonical (the where's first clause), so its alias
+    # group is itself plus the rows pointing at it: two index seeks per artist
+    conn.execute("DROP TABLE IF EXISTS temp.lib2_artist_page_canon")
+    conn.execute("CREATE TEMP TABLE lib2_artist_page_canon"
+                 " (member_id INTEGER PRIMARY KEY, canonical_id INTEGER NOT NULL)")
+    conn.execute("""INSERT OR IGNORE INTO temp.lib2_artist_page_canon (member_id, canonical_id)
+                    SELECT p.id, p.id FROM temp.lib2_artist_page_rows p
+                    UNION ALL
+                    SELECT member.id, p.id
+                      FROM temp.lib2_artist_page_rows p
+                      CROSS JOIN lib2_artists member ON member.canonical_artist_id = p.id""")
+    if collection:
+        # the completeness rule is a statement of its own for the same reason:
+        # its CTEs name each other many times over
+        from .artist_completeness import _scope_parts, rule_ctes
+        conn.execute("DROP TABLE IF EXISTS temp.lib2_artist_page_cc")
+        conn.execute(
+            "CREATE TEMP TABLE lib2_artist_page_cc AS WITH canonical_members AS ("
+            " SELECT member_id, canonical_id FROM temp.lib2_artist_page_canon),"
+            + rule_ctes("canonical_members", _scope_parts())
+            + " SELECT artist_id, total, present, unverified_albums, watched FROM cc_completeness")
+    page_artists = """
+            SELECT a.*, p.order_count AS _order_count, p.pos AS _page_pos
+              FROM temp.lib2_artist_page_rows p
+              CROSS JOIN lib2_artists a ON a.id = p.id"""
+    outer_order = "a._page_pos"
     rows = conn.execute(
         f"""
         WITH page_artists AS MATERIALIZED ({page_artists}
         ),
         -- perf25-03: only alias members that fold into an artist ON THIS PAGE
-        -- matter; materializing the whole artist table here made every list
-        -- request scale with library size instead of page size.
-        canonical_members AS MATERIALIZED (
-            SELECT member.id AS member_id,
-                   COALESCE(member.canonical_artist_id, member.id) AS canonical_id
-              FROM lib2_artists member
-             WHERE COALESCE(member.canonical_artist_id, member.id)
-                   IN (SELECT id FROM page_artists)
+        -- matter (worked out above, #2854)
+        canonical_members AS (
+            SELECT member_id, canonical_id FROM temp.lib2_artist_page_canon
         ),
         -- perf25-03 scoped these to `page_artists`, but the PLANNER IGNORED
         -- it: `canonical_members` is a MATERIALIZED CTE with no index, so
@@ -829,7 +857,7 @@ def read_artist_page(conn, *, search: str = "", sort: str = "name", monitored: s
                      ON w.track_id=t.id AND w.profile_id={intent_profile_id()}
               LEFT JOIN lib2_track_files tf ON tf.track_id=t.id{tf_owner}
              GROUP BY cm.canonical_id
-        ){collection_cte}{size_cte}
+        ){size_cte}
         SELECT a.id, a.legacy_artist_id, a.name, a.sort_name, a.image_url, a.genres,
                a.spotify_id, a.musicbrainz_id, a.external_ids, a.soul_id, a.server_source,
                {watchlist_predicate} AS is_watched,

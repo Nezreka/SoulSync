@@ -714,8 +714,13 @@ def register_routes(bp):
         sdp = body.get("sdp")
         if not isinstance(sdp, str) or not sdp or len(sdp) > 65536 or "m=application" in sdp:
             return jsonify({"error": "Expected a media-only offer"}), 400
-        return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="offer", sdp=sdp,
-                                     ice_servers=lib.sessions.settings.ice_servers()))
+        from core.games.stream_network import request_address
+
+        ports = lib.sessions.settings.stream_udp_ports
+        res = host.send_rpc("watch_rtc", viewer=viewer, action="offer", sdp=sdp,
+                            ice_servers=lib.sessions.settings.ice_servers(),
+                            **({"port_range": list(ports)} if ports else {}))
+        return jsonify(lib.sessions.reachable_answer(res, request_address(request.host)))
 
     @bp.route("/sessions/<session_id>/watch/leave", methods=["POST"])
     @device_playback
@@ -768,10 +773,14 @@ def register_routes(bp):
         if not sdp:
             return jsonify({"error": "sdp is required"}), 400
         try:
+            from core.games.stream_network import request_address
+
             res = get_games_library().sessions.negotiate_webrtc_offer(
                 session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
                 profile_id=_profile_id(),
                 native_sync=body.get("native_sync") is True and audio_sync,
+                # the address this device reached SoulSync at, for the stream's own (#2852)
+                client_address=request_address(request.host),
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404

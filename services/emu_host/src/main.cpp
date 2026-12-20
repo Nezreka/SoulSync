@@ -234,6 +234,16 @@ static std::vector<uint8_t> base64_decode(const std::string &in) {
 /* ── WebRTC Bridge (libdatachannel) ────────────────────────────────────── */
 
 // the RTCP CNAME and stream id both tracks carry (see the track setup)
+// an offer's "port_range": [first, last], the published UDP ports (#2852); {0, 0} when absent or odd
+static std::pair<uint16_t, uint16_t> port_range_of(const json &req) {
+    const auto it = req.find("port_range");
+    if (it == req.end() || !it->is_array() || it->size() != 2) return {0, 0};
+    if (!(*it)[0].is_number_integer() || !(*it)[1].is_number_integer()) return {0, 0};
+    const auto first = (*it)[0].get<long long>(), last = (*it)[1].get<long long>();
+    if (first < 1024 || last > 65535 || last < first) return {0, 0};
+    return {static_cast<uint16_t>(first), static_cast<uint16_t>(last)};
+}
+
 static constexpr const char *kStreamCname = "soulsync";
 static constexpr const char *kStreamId = "soulsync-game";
 
@@ -428,10 +438,13 @@ public:
     // audio_sync false: the sound in a stream of its own (its own msid), so a
     // receiver never holds the picture back to line the sound up (the Android
     // app: its audio layer reports a fixed 75 ms guess to WebRTC's sync)
+    // port_range: the published UDP ports to stream from ({0, 0}: any), so a
+    // container in Docker's bridge network can map them (#2852)
     json handle_offer(const std::string &sdp, const std::string &type,
-                      const json &ice_servers, bool audio_sync = true, bool native_sync = false) {
+                      const json &ice_servers, bool audio_sync = true, bool native_sync = false,
+                      std::pair<uint16_t, uint16_t> port_range = {0, 0}) {
 #ifndef SOULSYNC_WITH_WEBRTC
-        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync; (void)native_sync;
+        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync; (void)native_sync; (void)port_range;
         return {{"ok", false}, {"error", "built without libdatachannel WebRTC support"}};
 #else
         std::unique_lock<std::mutex> lk(mu_);
@@ -441,6 +454,10 @@ public:
         audio_stream_id_ = audio_sync ? std::string(kStreamId) : std::string(kStreamId) + "-audio";
 
         rtc::Configuration cfg;
+        if (port_range.first >= 1024 && port_range.second >= port_range.first) {
+            cfg.portRangeBegin = port_range.first;
+            cfg.portRangeEnd = port_range.second;
+        }
         if (ice_servers.is_array()) {
             for (const auto &entry : ice_servers) {
                 if (!entry.is_object()) continue;
@@ -1012,7 +1029,8 @@ public:
         }
         if (!free || action != "offer") return {{"ok", false}};
         auto result = free->bridge.handle_offer(req.value("sdp", ""), "offer",
-                                                req.value("ice_servers", json::array()));
+                                                req.value("ice_servers", json::array()), true, false,
+                                                port_range_of(req));
         if (result.value("ok", false)) {
             free->id = id;
             free->until = now() + 30;
@@ -2307,7 +2325,8 @@ public:
             return peer->add_ice_candidate(req.value("candidate", ""), req.value("mid", ""));
         return peer->handle_offer(req.value("sdp", ""), req.value("type", "offer"),
                                   req.value("ice_servers", json::array()),
-                                  req.value("audio_sync", true), req.value("native_sync", false));
+                                  req.value("audio_sync", true), req.value("native_sync", false),
+                                  port_range_of(req));
     }
     json player_status() const {
         auto connected = json::array();

@@ -78,6 +78,8 @@ export interface ProwlarrIndexer {
   protocol?: string;
   privacy?: string;
   enable?: boolean;
+  /** Prowlarr's priority, 1 to 50 (#2858) */
+  priority?: number;
   resting_until?: number | null;
 }
 

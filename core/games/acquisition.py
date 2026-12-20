@@ -2173,6 +2173,12 @@ class GamesAcquisition:
             roms = self.db.roms_for_game(game_id)
             owned_files = self.db.owned_files_for_game(game_id)
             detail = f"Partial progress: {len(owned_files)} of {len(roms)} ROM(s) verified"
+            if wish.get("last_result") == detail:
+                # a second filing that brought nothing new: grabbing again
+                # brings the same part, hourly, forever. it stops and says so
+                self._stop_wish(wish, f"Downloads keep filing {len(owned_files)} of {len(roms)} ROM(s): "
+                                      "it needs a release with the rest")
+                return
             self.db.update_wishlist_item(
                 wish["id"],
                 {"status": "wanted", "last_result": detail},
