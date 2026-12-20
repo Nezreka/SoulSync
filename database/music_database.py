@@ -14929,8 +14929,10 @@ class MusicDatabase:
         ownership = owner_clause(ambient_scope(), column='f.owner_profile_id')
         with self._get_connection() as conn:
             rows = conn.cursor().execute(
-                "SELECT DISTINCT d.id, d.file_path, d.track_title, d.track_artist, d.track_album "
+                "SELECT DISTINCT d.id, d.file_path, d.track_title, d.track_artist, d.track_album, "
+                "f.id AS file_id, t.title AS now_title "
                 "FROM track_downloads d LEFT JOIN lib2_track_files f ON f.path = d.file_path "
+                "LEFT JOIN lib2_tracks t ON t.id = f.track_id "
                 "WHERE d.status = 'completed' AND d.file_path IS NOT NULL "
                 f"AND d.track_artist IS NOT NULL AND LOWER(TRIM(d.track_title)) IN ({marks}) "
                 "AND (f.id IS NULL OR COALESCE(f.file_state, 'active') <> 'deleted')"
@@ -14938,6 +14940,16 @@ class MusicDatabase:
         want = self._normalize_for_comparison(prefer_album) if prefer_album else ''
         best, best_confidence = None, 0.0
         for row in rows:
+            # the library knows this file: it's the song the library says it
+            # is now, not the one it was downloaded as. a Retag re-homes the
+            # file as another song and leaves the download row behind, and
+            # the wishlist then added and removed the displaced song every
+            # hour (#2890)
+            if row['file_id'] is not None and row['now_title'] is not None and \
+                    str(row['now_title']).strip().lower() not in variations and \
+                    self._normalize_for_comparison(row['now_title']) != \
+                    self._normalize_for_comparison(row['track_title'] or ''):
+                continue
             candidate = DatabaseTrack(
                 id=f"download:{row['id']}", album_id=None, artist_id=None,
                 title=row['track_title'] or '', file_path=row['file_path'])
