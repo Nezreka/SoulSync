@@ -27305,6 +27305,28 @@ if 'pytest' not in _sys.modules and os.environ.get('SOULSYNC_NO_LIBRARY_BACKGROU
     _sides.register("video", "chapter pictures", _start_chapter_thumbs, _chapter_thumbs_stop,
                     alive=_chapter_thumbs_alive, module="core.player.chapter_thumbs")
 
+# player watchlist sync (core/player/watchlist_sync.py, #2845): each linked
+# profile's watchlist kept in step with its own plex watchlist or jellyfin /
+# emby favorites, every 30 minutes and soon after an edit. nothing runs for a
+# profile that linked nothing. never under pytest (it would reach plex.tv)
+if 'pytest' not in _sys.modules:
+    def _start_watchlist_sync():
+        from core.player.watchlist_sync import ensure_started
+        from database.player_database import get_player_database
+        ensure_started(get_player_database)
+
+    def _watchlist_sync_stop():
+        from core.player.watchlist_sync import stop
+        stop()
+
+    def _watchlist_sync_alive():
+        from core.player.watchlist_sync import get_worker
+        w = get_worker()
+        return bool(w is not None and w.running)
+
+    _sides.register("video", "watchlist sync", _start_watchlist_sync, _watchlist_sync_stop,
+                    alive=_watchlist_sync_alive, module="core.player.watchlist_sync")
+
 # Library Manager v2 — the UI-facing API mounted on /api/library/v2/*.
 # NOT opt-in: the cutover happened, lib2_* is the maintained catalogue, and
 # zero runtime SQL touches the legacy tables (enforced by

@@ -264,6 +264,37 @@ def _watchlisted(ctx: Ctx, kind: str, ids: Iterable[int]) -> Dict[int, Set[int]]
                     f"SELECT profile_id, item_id FROM player_watchlist WHERE item_type = ? "
                     f"AND item_id IN ({_marks(len(chunk))})", [kind, *chunk]):
                 out.setdefault(int(pid), set()).add(int(iid))
+        # a title saved before the library had it is on the list by its tmdb
+        # id (#2845): it arriving is just what that list was waiting for
+        lib_of = {f"tmdb:{t}": lib for lib, t in _tmdb_ids(ctx, kind, wanted).items()}
+        for chunk in _chunks(list(lib_of)):
+            for pid, iid in conn.execute(
+                    f"SELECT profile_id, item_id FROM player_watchlist WHERE item_type = ? "
+                    f"AND item_id IN ({_marks(len(chunk))})", [kind, *chunk]):
+                out.setdefault(int(pid), set()).add(int(lib_of[iid]))
+    return out
+
+
+def _tmdb_ids(ctx: Ctx, kind: str, ids: List[str]) -> Dict[int, int]:
+    """{library id: tmdb id} for movies or shows. none when unreadable"""
+    if ctx.vdb is None or not ids:
+        return {}
+    table = "movies" if kind == "movie" else "shows"
+    out: Dict[int, int] = {}
+    try:
+        conn = ctx.vdb._get_connection()
+        try:
+            for chunk in _chunks(ids):
+                for lib, tmdb in conn.execute(
+                        f"SELECT id, tmdb_id FROM {table} WHERE id IN ({_marks(len(chunk))}) "
+                        "AND tmdb_id IS NOT NULL", [int(i) for i in chunk]):
+                    if tmdb:
+                        out[int(lib)] = int(tmdb)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - the library-id matches still go out
+        logger.debug("watchlist tmdb match skipped", exc_info=True)
+        return {}
     return out
 
 

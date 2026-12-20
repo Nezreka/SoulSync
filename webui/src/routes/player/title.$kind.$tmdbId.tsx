@@ -15,6 +15,7 @@ import { useSections } from './-ui/sections';
 import { VideoDialog } from './-ui/trailer';
 import { Facts, meaningfulAwards, Ratings } from './-ui/video-facts';
 import { CastRow } from './-ui/video-parts';
+import { WatchlistButton } from './-ui/watchlist';
 
 export const Route = createFileRoute('/player/title/$kind/$tmdbId')({
   component: TitlePage,
@@ -107,6 +108,17 @@ function TitlePage() {
               title={d.title}
               year={d.year}
               poster={d.poster_url}
+            />
+            {/* saved by its tmdb id: nothing is asked for or downloaded (#2845) */}
+            <WatchlistButton
+              kind={kind}
+              id={`tmdb:${tmdbId}`}
+              meta={{
+                title: d.title,
+                subtitle: d.year ? String(d.year) : undefined,
+                artwork: d.poster_url ?? undefined,
+                href: `/player/title/${kind}/${tmdbId}`,
+              }}
             />
             {d.trailer?.key ? (
               <button type="button" className={s.btn} onClick={() => setTrailer(true)} data-nav>

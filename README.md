@@ -215,6 +215,8 @@ SoulSync has its own watch-and-listen app, like a Plex or Jellyfin client, playi
 
 Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, Home videos and the Guide**, plus Watchlist, Watching now, a release calendar, Downloads, and pages for people, studios, networks, collections and keywords.
 
+- **Watchlist sync**: keep your watchlist in step with your own Plex watchlist or your Jellyfin or Emby favorites (Settings > Watchlist sync). Each person links their own account; titles match by TMDB id; bring in, send out or both ways; the first sync shows what would change first. Titles you don't own can sit on your watchlist too, and saving one never downloads or requests it.
+
 ## Setup & libraries
 
 - **First-run setup**: the first time, an admin names the server, sorts folders into libraries, and sets the sidebar order and what is hidden for everyone. Members see a "being set up" screen until then. It can be run again from the player's settings.
