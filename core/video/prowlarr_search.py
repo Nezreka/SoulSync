@@ -41,8 +41,9 @@ def _categories(scope: str) -> List[int]:
 
 
 def _client():
-    from core.prowlarr_client import ProwlarrClient
-    return ProwlarrClient()
+    # prowlarr and/or jackett (#2860)
+    from core.indexer_client import IndexerClient
+    return IndexerClient()
 
 
 def is_configured() -> bool:

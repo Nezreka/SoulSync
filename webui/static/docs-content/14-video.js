@@ -149,7 +149,7 @@ Video downloads flow through your configured indexers and clients. Grabs are ran
 
 Some connection settings are genuinely **shared** because they're one physical resource:
 
-- **Prowlarr indexers** — configured once, surfaced on the shared Indexers tab
+- **Prowlarr and Jackett indexers** — configured once, surfaced on the shared Indexers tab
 - **Torrent / usenet download clients** — the same client instances serve both sides
 - **slskd** — the shared slskd block covers both music and video
 

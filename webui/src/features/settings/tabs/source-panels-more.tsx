@@ -152,6 +152,8 @@ interface Indexer {
   priority?: number;
   /** unix seconds: it turned down a grab with a 429 and rests until then */
   resting_until?: number | null;
+  /** which indexer manager lists it (#2860) */
+  source?: 'prowlarr' | 'jackett';
 }
 
 /** "14:05", or "tomorrow 09:30" past midnight */
@@ -177,6 +179,10 @@ export function ProwlarrPanel({
   const p = (settings.prowlarr || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('prowlarr', key, value);
   const test = useConnectionTest('prowlarr');
+  const jackettTest = useConnectionTest('jackett');
+  const j = (settings.jackett || {}) as Record<string, unknown>;
+  const setJackett = (key: string, value: unknown) => store.set('jackett', key, value);
+  const jackettKey = str(j.api_key);
   const sheetDot = useModelDot(model, 'prowlarr');
   const routing = useDownloadRouting(routingStore);
   const key = str(p.api_key);
@@ -232,7 +238,12 @@ export function ProwlarrPanel({
   }
 
   /** set one indexer's priority in Prowlarr, then show the list in its new order */
-  async function savePriority(id: number, raw: string, was: number | undefined) {
+  async function savePriority(
+    id: number,
+    raw: string,
+    was: number | undefined,
+    source: Indexer['source'],
+  ) {
     const value = Number(raw);
     if (!Number.isInteger(value) || value === (was ?? 25)) return;
     if (value < 1 || value > 50) {
@@ -246,7 +257,11 @@ export function ProwlarrPanel({
         body: JSON.stringify({ priority: value }),
       });
       if (!data.success) {
-        toast(text(data.error) || 'Prowlarr refused the change', 'error');
+        toast(
+          text(data.error) ||
+            (source === 'jackett' ? "Couldn't save the priority" : 'Prowlarr refused the change'),
+          'error',
+        );
         return;
       }
       setList((cur) =>
@@ -257,7 +272,7 @@ export function ProwlarrPanel({
             }
           : cur,
       );
-      toast('Priority saved in Prowlarr', 'success');
+      toast(source === 'jackett' ? 'Priority saved' : 'Priority saved in Prowlarr', 'success');
     } catch (error) {
       toast(`Couldn't save: ${error instanceof Error ? error.message : String(error)}`, 'error');
     }
@@ -291,7 +306,9 @@ export function ProwlarrPanel({
   } else if (list?.state === 'error') {
     indexers = <StatusWords tone="bad">{list.text}</StatusWords>;
   } else if (list?.state === 'empty') {
-    indexers = <FieldNote>No indexers in Prowlarr yet. Add some there, under Indexers.</FieldNote>;
+    indexers = (
+      <FieldNote>No indexers in Prowlarr or Jackett yet. Add some there, under Indexers.</FieldNote>
+    );
   } else if (effectiveRows && effectiveRows.length) {
     // Prowlarr's order (#2858): priority 1 first, then the name
     const ordered = [...effectiveRows].sort(
@@ -318,11 +335,20 @@ export function ProwlarrPanel({
           <span className={itemClass.main}>{text(idx.name)}</span>
           {idx.privacy ? <span className={itemClass.dim}>{idx.privacy}</span> : null}
           <span className={itemClass.dim}>{idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span>
+          {idx.source === 'jackett' ? (
+            <span className={itemClass.dim} data-indexer-source="jackett">
+              Jackett
+            </span>
+          ) : null}
           {list?.state === 'rows' && Number.isFinite(numId) && numId > 0 ? (
             <label
               className={itemClass.dim}
               data-indexer-priority=""
-              title="Prowlarr's priority: 1 is searched first, and wins a tie between two equal releases. Saved in Prowlarr."
+              title={
+                idx.source === 'jackett'
+                  ? 'Priority: 1 is searched first, and wins a tie between two equal releases. Jackett has no priority of its own, so SoulSync keeps it.'
+                  : "Prowlarr's priority: 1 is searched first, and wins a tie between two equal releases. Saved in Prowlarr."
+              }
             >
               Priority{' '}
               <input
@@ -334,7 +360,7 @@ export function ProwlarrPanel({
                 aria-label={`Priority of ${text(idx.name) || `Indexer ${numId}`}`}
                 style={{ width: '4.5em' }}
                 onBlur={(event) =>
-                  void savePriority(numId, event.currentTarget.value, idx.priority)
+                  void savePriority(numId, event.currentTarget.value, idx.priority, idx.source)
                 }
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') event.currentTarget.blur();
@@ -364,7 +390,7 @@ export function ProwlarrPanel({
   } else {
     indexers = (
       <FieldNote>
-        Test and load indexers to see the indexers SoulSync can search through Prowlarr.
+        Test and load indexers to see the indexers SoulSync can search through Prowlarr and Jackett.
       </FieldNote>
     );
   }
@@ -418,6 +444,51 @@ export function ProwlarrPanel({
           onChange={(event) => store.set('flaresolverr', 'url', event.target.value)}
         />
       </SheetField>
+    </>
+  );
+
+  // #2860: Jackett beside Prowlarr. Its torrent indexers join the list below
+  // and every torrent search, music, video, audiobooks and games
+  const jackettFields = (
+    <>
+      <SheetField
+        label="Jackett URL"
+        htmlFor="jackett-url"
+        help="The full address of your Jackett, for example http://192.168.1.100:9117. Use it instead of Prowlarr, or as well."
+        more="Jackett's torrent indexers are searched next to Prowlarr's, with the same pacing and the same indexer picks below. Jackett has no usenet, so usenet stays Prowlarr's."
+      >
+        <TextField
+          full
+          id="jackett-url"
+          placeholder="http://localhost:9117"
+          value={str(j.url)}
+          onChange={(event) => setJackett('url', event.target.value)}
+        />
+      </SheetField>
+      <SheetField
+        label="Jackett API key"
+        htmlFor="jackett-api-key"
+        help={secretNote(jackettKey, 'At the top of the Jackett page, API Key.')}
+      >
+        <SecretField
+          id="jackett-api-key"
+          placeholder="Your Jackett API key"
+          value={jackettKey}
+          onChange={(value) => setJackett('api_key', value)}
+        />
+      </SheetField>
+      <ActionRow label="Connection" help="Tests Jackett, then lists its indexers below.">
+        <StatusWords id="jackett-connection-status" tone={jackettTest.status.tone} live>
+          {jackettTest.status.text}
+        </StatusWords>
+        <Btn
+          id="jackett-test-btn"
+          small
+          onClick={() => void jackettTest.run(() => void loadIndexers())}
+        >
+          Test and load Jackett indexers
+        </Btn>
+      </ActionRow>
     </>
   );
 
@@ -534,6 +605,12 @@ export function ProwlarrPanel({
             {connectionFields}
           </Card>
           <Card
+            title="Jackett connection"
+            hint="Optional: torrent indexers from Jackett, searched alongside Prowlarr's"
+          >
+            {jackettFields}
+          </Card>
+          <Card
             title="Available indexers"
             hint="Pick indexers by name to restrict globally, and see which libraries target each one"
           >
@@ -561,6 +638,8 @@ export function ProwlarrPanel({
         <>
           <SheetGroup title="Connection" />
           {connectionFields}
+          <SheetGroup title="Jackett" />
+          {jackettFields}
           <SheetGroup title="Indexers" />
           {indexersBlock}
           <SheetGroup title="Searching" />

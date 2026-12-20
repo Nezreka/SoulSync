@@ -112,6 +112,7 @@ class ConfigManager:
         'soundcloud_download.oauth_token',
         'lidarr_download.api_key',
         'prowlarr.api_key',
+        'jackett.api_key',
         'torrent_client.password',
         'usenet_client.api_key',
         'usenet_client.password',
@@ -880,6 +881,16 @@ class ConfigManager:
                 # 0 on either knob disables that half of the budget.
                 "search_min_gap_seconds": 2.0,
                 "max_searches_per_minute": 20,
+            },
+            # Jackett, the other indexer manager (#2860). Torrent indexers only,
+            # searched alongside Prowlarr's (core/indexer_client.py). The pacing
+            # and the indexer allowlist above cover both.
+            "jackett": {
+                "url": "",
+                "api_key": "",
+                # {indexer slug: 1-50}. Jackett has no priority of its own, so
+                # the Indexers card keeps it here.
+                "priorities": {},
             },
             # LRCLib — the community lyrics service behind the Lyrics
             # Filler, imports, retag and the player (core.lyrics_client).

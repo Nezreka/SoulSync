@@ -260,7 +260,15 @@ class ProwlarrAcquisitionAdapter:
         self.source = str(source or "").strip().lower()
         if self.source not in PROWLARR_SOURCES:
             raise ValueError("Prowlarr acquisition source must be usenet or torrent")
-        self.client = client or ProwlarrClient()
+        # torrent sources get jackett's indexers too (#2860); usenet stays
+        # prowlarr's, jackett has no usenet
+        if client is None:
+            if self.source == "torrent":
+                from core.indexer_client import IndexerClient
+                client = IndexerClient()
+            else:
+                client = ProwlarrClient()
+        self.client = client
         self.parser = parser or ProwlarrCandidateParser(self.source)
         if self.parser.source != self.source:
             raise ValueError("Prowlarr adapter/parser source mismatch")

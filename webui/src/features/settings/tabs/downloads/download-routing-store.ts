@@ -81,6 +81,8 @@ export interface ProwlarrIndexer {
   /** Prowlarr's priority, 1 to 50 (#2858) */
   priority?: number;
   resting_until?: number | null;
+  /** which indexer manager lists it (#2860) */
+  source?: 'prowlarr' | 'jackett';
 }
 
 export interface RoutingState {

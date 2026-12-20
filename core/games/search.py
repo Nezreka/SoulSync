@@ -985,11 +985,11 @@ def search_prowlarr(
     if not wanted_protocols:
         return [], []
     if prowlarr_client is None:
-        from core.prowlarr_client import ProwlarrClient
+        from core.indexer_client import IndexerClient
 
-        prowlarr_client = ProwlarrClient()
+        prowlarr_client = IndexerClient()   # prowlarr and/or jackett (#2860)
     if not prowlarr_client.is_configured():
-        return [], ["Prowlarr is not configured"]
+        return [], ["Neither Prowlarr nor Jackett is set up"]
 
     cats = newznab_categories_for(system_code)
     indexer_ids = _protocol_indexer_ids(prowlarr_client, wanted_protocols)

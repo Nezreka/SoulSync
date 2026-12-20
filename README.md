@@ -120,7 +120,7 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 |---|---|
 | **Player** | Its own web player, Android / Android TV app and Roku app: rows you arrange, libraries (4K, Kids, Anime, home videos), a live guide with channels, watch parties, Chromecast, chapters with pictures and skip intro, previews on the TV home, the Soul City screensaver, downloads for offline, notifications |
 | **Remote streaming** | Free. Pair with a one-time code, then direct, certificate-pinned HTTPS between the app and your server. No subscription and no media through any cloud |
-| **Download sources** | Soulseek (slskd), Tidal, Qobuz, Deezer, HiFi, YouTube, SoundCloud, Lidarr, Torrent and Usenet (via Prowlarr). One source or a drag-ordered hybrid chain. |
+| **Download sources** | Soulseek (slskd), Tidal, Qobuz, Deezer, HiFi, YouTube, SoundCloud, Lidarr, Torrent (via Prowlarr or Jackett) and Usenet (via Prowlarr). One source or a drag-ordered hybrid chain. |
 | **Metadata** | Spotify (with or without an account), Apple Music / iTunes, Deezer, Discogs, MusicBrainz, plus 14 background enrichment workers |
 | **Media servers** | Plex, Jellyfin / Emby, Navidrome, or **SoulSync Standalone** (no server needed) |
 | **Playlist sources** | Spotify, Tidal, Qobuz, Deezer, YouTube, YouTube Music, Apple Music links, ListenBrainz, Last.fm, Beatport, SoulSync's own mixes, CSV / TSV / TXT / M3U files, and NewPipe backups |
@@ -477,7 +477,7 @@ Use one, or build a **hybrid chain** in the order you prefer. If a source can't 
 | **YouTube** | yt-dlp, cookies supported |
 | **SoundCloud** | anonymous; a free account's token gets the original file when the uploader allows downloads |
 | **Lidarr** | hand an album to Lidarr's indexers: an album request is one lookup (by MusicBrainz release group when known), one add and one search, then SoulSync imports the tracks. In a hybrid chain a "Whole album via Lidarr" switch in the download dialogs and the wishlist picks Lidarr or the next source |
-| **Torrent** | Prowlarr search; qBittorrent, Transmission, Deluge or aria2; seeding goals; archive extraction; an option to start SoulSync's torrents on a qBittorrent that adds them stopped |
+| **Torrent** | Prowlarr and/or Jackett search; qBittorrent, Transmission, Deluge or aria2; seeding goals; archive extraction; an option to start SoulSync's torrents on a qBittorrent that adds them stopped |
 | **Usenet** | Prowlarr search; SABnzbd or NZBGet, sent the NZB file itself (no Prowlarr link or api key in their queue); remote path mappings |
 
 > [!NOTE]
@@ -723,7 +723,7 @@ Plus a background YouTube upload-date enricher.
 - **Wishlist**: Movies, TV and YouTube tabs, the same design as the music one. It retries with backoff and groups what's stuck by cause: found but refused by your rules, nothing found, couldn't search, or not posted yet. Open a title to see every release the last search judged and why each was refused. Each wished movie or episode gets 5 downloads, waits longer after each one and never grabs the same release twice; a finished download whose import failed is imported again instead of grabbed again, and a run of grabs too fast pauses them with a notification.
 - **Requests**: Overseerr-style. Members ask, admins and moderators approve, with the quality each person may pick, and can pick the release themselves for movies and TV (Approval settings on the Requests page). Every poster and detail page shows where a title stands (in library, partial, requested, on the way, downloading, failed), and asking twice for the same thing is refused.
 - **Import lists**: TMDB, IMDb and Plex Watchlist.
-- **Indexers**: Prowlarr (structured and text queries, a TV query ladder including anime and daily shows, its indexer priority set from SoulSync and breaking ties between equal releases) and **RSS sync**.
+- **Indexers**: Prowlarr and Jackett, either or both (structured and text queries, a TV query ladder including anime and daily shows, its indexer priority set from SoulSync and breaking ties between equal releases) and **RSS sync**.
 - **Clients**: qBittorrent, Transmission, Deluge, SABnzbd, NZBGet and slskd, with seeding goals, **season packs** and stall detection. A torrent holding a program or shortcut (malware dressed as a release) is refused before it downloads, and an optional speed floor / time limit gives up on downloads that keep crawling. **Download cleanup** recycles what's left in client download folders that no torrent claims (previewed first, off by default) and keeps an ignore list of names, trackers, categories and hashes the cleaners never touch.
 - **Failed download handling**: a release SABnzbd or the torrent client fails is blocklisted and the next one your profile ranks is grabbed right away, with a notification only when nothing else could be taken.
 - **Import folder**: drop movies, episodes or whole show folders in one folder. SoulSync works out what each is, shows the TMDB match and how sure it is, and imports on approval (or on its own for sure matches) through the same importer as downloads.

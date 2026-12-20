@@ -462,6 +462,23 @@ def run_service_test(service, test_config):
                 return False, f"Prowlarr returned HTTP {resp.status_code}"
             except Exception as e:
                 return False, f"Prowlarr connection error: {str(e)}"
+        elif service == "jackett":
+            # #2860: the same call a search makes, so a pass means searches work
+            from core.jackett_client import JackettClient, clear_cache
+            from core.prowlarr_client import ProwlarrSearchError
+            client = JackettClient()
+            if not client.is_configured():
+                return False, "Jackett URL and API key are required."
+            clear_cache()
+            try:
+                count = len(client.indexers_with_slugs())
+            except ProwlarrSearchError as e:
+                return False, str(e)
+            except Exception as e:  # noqa: BLE001 - reported to the person
+                return False, f"Jackett connection error: {str(e)}"
+            if not count:
+                return True, "Connected to Jackett, but it has no indexers set up yet"
+            return True, f"Connected to Jackett: {count} indexer{'s' if count != 1 else ''}"
         elif service == "lidarr" or service == "lidarr_download":
             url = config_manager.get('lidarr_download.url', '')
             api_key = config_manager.get('lidarr_download.api_key', '')

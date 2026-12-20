@@ -1322,8 +1322,8 @@ def search_releases(
     client = prowlarr_client
     if client is None:
         try:
-            from core.prowlarr_client import ProwlarrClient
-            client = ProwlarrClient()
+            from core.indexer_client import IndexerClient
+            client = IndexerClient()   # prowlarr and/or jackett (#2860)
         except Exception as exc:                            # noqa: BLE001
             logger.warning("Could not build a Prowlarr client: %s", exc)
             return []
@@ -1368,8 +1368,8 @@ def iter_prowlarr_releases(
     client = prowlarr_client
     if client is None:
         try:
-            from core.prowlarr_client import ProwlarrClient
-            client = ProwlarrClient()
+            from core.indexer_client import IndexerClient
+            client = IndexerClient()   # prowlarr and/or jackett (#2860)
         except Exception as exc:                            # noqa: BLE001
             logger.warning("Could not build a Prowlarr client: %s", exc)
             return

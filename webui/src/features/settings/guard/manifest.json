@@ -590,6 +590,40 @@
       "asked": "http://guard.example:4321",
       "shows": ["flaresolverr.url"]
     },
+    "#jackett-url": {
+      "sel": "#jackett-url",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "settings": {
+          "jackett": {
+            "url": "http://guard.example:4321"
+          }
+        }
+      },
+      "asked": "http://guard.example:4321",
+      "shows": ["jackett.url"]
+    },
+    "#jackett-api-key": {
+      "sel": "#jackett-api-key",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-secret",
+      "saves": {
+        "settings": {
+          "jackett": {
+            "api_key": "guard-secret"
+          }
+        }
+      },
+      "asked": "guard-secret",
+      "shows": ["jackett.api_key"]
+    },
     "#prowlarr-search-min-gap": {
       "sel": "#prowlarr-search-min-gap",
       "kind": "number",
@@ -15031,7 +15065,13 @@
     "#prowlarr-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "prowlarr-settings-container",
-      "count": 7,
+      "count": 8,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#jackett-test-btn": {
+      "id": "jackett-test-btn",
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },

@@ -5475,7 +5475,7 @@ def handle_settings():
                         config_manager.set('setup.in_progress', True)
                         config_manager.set('setup.rerun_at', time.time())
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
+                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'jackett', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue
@@ -5700,10 +5700,11 @@ def prowlarr_indexers_endpoint():
     SoulSync. Returns ``[]`` if Prowlarr isn't configured / reachable.
     """
     try:
-        from core.prowlarr_client import ProwlarrClient
-        client = ProwlarrClient()
+        # prowlarr's and jackett's indexers on one card (#2860)
+        from core.indexer_client import IndexerClient
+        client = IndexerClient()
         if not client.is_configured():
-            return jsonify({"success": False, "error": "Prowlarr not configured", "indexers": []}), 200
+            return jsonify({"success": False, "error": "Set up Prowlarr or Jackett first", "indexers": []}), 200
         indexers = run_async(client.get_indexers())
         # resting: it turned down a grab with a 429 (core.prowlarr_throttle)
         from core.prowlarr_throttle import resting_indexers
@@ -5716,6 +5717,7 @@ def prowlarr_indexers_endpoint():
                 'enable': idx.enable,
                 'privacy': idx.privacy,
                 'priority': idx.priority,
+                'source': (idx.capabilities or {}).get('source') or 'prowlarr',
                 'resting_until': int(resting[idx.id]) if idx.id in resting else None,
             }
             for idx in indexers
@@ -5734,10 +5736,12 @@ def prowlarr_indexer_priority_endpoint(indexer_id):
     """Set an indexer's priority in Prowlarr itself (#2858). Body {priority}:
     1 to 50, 1 searched and preferred first. SoulSync's release ranking reads
     it back, so the order lives in one place."""
-    from core.prowlarr_client import ProwlarrClient, ProwlarrSearchError
+    from core.indexer_client import IndexerClient
+    from core.prowlarr_client import ProwlarrSearchError
     data = request.get_json(silent=True) or {}
     try:
-        value = ProwlarrClient().set_indexer_priority(indexer_id, data.get('priority'))
+        # a jackett indexer's priority is kept in soulsync (#2860)
+        value = IndexerClient().set_indexer_priority(indexer_id, data.get('priority'))
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 400
     except ProwlarrSearchError as e:

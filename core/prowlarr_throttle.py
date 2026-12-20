@@ -150,8 +150,9 @@ def _retry_after_seconds(retry_after: Any) -> Optional[float]:
 
 
 def indexer_id_from_url(url: Any) -> Optional[int]:
-    """The Prowlarr indexer id in one of its download links
-    (``http://prowlarr:9696/12/download?apikey=…``), else None."""
+    """The indexer id in one of its download links: Prowlarr's
+    (``http://prowlarr:9696/12/download?apikey=…``) or Jackett's
+    (``http://jackett:9117/dl/1337x/?jackett_apikey=…``, #2860), else None."""
     from urllib.parse import parse_qs, urlparse
     try:
         parsed = urlparse(str(url or ''))
@@ -160,6 +161,10 @@ def indexer_id_from_url(url: Any) -> Optional[int]:
     parts = [p for p in parsed.path.split('/') if p]
     if len(parts) >= 2 and parts[-1].lower() == 'download' and parts[-2].isdigit():
         return int(parts[-2])
+    for i, part in enumerate(parts[:-1]):
+        if part.lower() == 'dl' and 'jackett_apikey' in parsed.query:
+            from core.jackett_client import numeric_id
+            return numeric_id(parts[i + 1])
     for key in ('indexerId', 'indexerid', 'indexer_id'):
         value = (parse_qs(parsed.query).get(key) or [''])[0]
         if value.isdigit():

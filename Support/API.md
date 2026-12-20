@@ -4144,6 +4144,7 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
 - `GET /api/prowlarr/indexers` lists Prowlarr's indexers with their `priority` (1 to 50, 1 first), in Prowlarr's order. `POST /api/prowlarr/indexers/<id>/priority` (admin) sets one, `{priority}`, in Prowlarr itself. Between two otherwise equal releases the one from the lower priority number wins (#2858).
+- Jackett (#2860): settings `jackett.url`, `jackett.api_key`, `jackett.priorities` (`{indexer slug: 1-50}`); `POST /api/test-connection {service: "jackett"}` tests it. `GET /api/prowlarr/indexers` lists Jackett's torrent indexers too, each with `source` (`prowlarr` or `jackett`). A Jackett indexer's `id` is a stable number at or above 1000000000 made from its slug, so it works in `prowlarr.indexer_ids` and a library's `indexer_ids` like a Prowlarr id; setting its priority stores it in `jackett.priorities`, since Jackett has none of its own. Torrent searches ask both managers when both are set up and keep one's results if the other fails.
 
 ### Video grab limits (`core/video/acq_guard.py`, #2838, admin only)
 
