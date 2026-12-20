@@ -210,6 +210,20 @@ def _retry_after_seconds(response):
         return None
 
 
+def _server_wide_retry_after(response):
+    """The seconds MusicBrainz asks for when it is busy for everybody, else
+    None. ``X-RateLimit-Who`` names who went over: "global" is the whole
+    server and "search-shed" its search index dropping load. Neither says
+    anything about this client's own pace, and a third of all requests (half
+    of the searches) can get one."""
+    if http_error_status(requests.HTTPError(response=response)) != 503:
+        return None
+    who = response.headers.get('X-RateLimit-Who') or response.headers.get('X-RateLimit-Zone')
+    if str(who or '').strip().lower() not in ('global', 'search-shed'):
+        return None
+    return _retry_after_seconds(response) or None
+
+
 def _record_musicbrainz_result(base_url, interval, *, success=False, retry_delay=0, latency=None):
     """Share server cooldown and adaptive pacing across client instances."""
     with _api_call_lock:
@@ -420,7 +434,14 @@ class MusicBrainzClient:
                 backoff = min(8.0, 2.0 * (2 ** attempt))
                 response = getattr(exc, 'response', None)
                 backoff = max(backoff, _retry_after_seconds(response) or 0)
-                _record_musicbrainz_result(base_url, interval, retry_delay=backoff)
+                shared_wait = backoff
+                asked = _server_wide_retry_after(response) if response is not None else None
+                if asked:
+                    # do what the server asks: everybody waits that long, and
+                    # only a request refused twice waits longer itself. the
+                    # doubling backoff held every caller 2-4s per refusal
+                    shared_wait, backoff = asked, asked * (attempt + 1)
+                _record_musicbrainz_result(base_url, interval, retry_delay=shared_wait)
                 if attempt >= self.max_retries:
                     raise
                 logger.warning(
