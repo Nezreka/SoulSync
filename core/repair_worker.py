@@ -3905,11 +3905,11 @@ class RepairWorker:
         that finds zero orphans can retire its stale pending rows.
         """
         from core.repair_jobs.orphan_file_detector import (
-            is_tracked_path, known_file_suffixes,
+            ALBUM_AND_NAME, is_tracked_path, known_file_suffixes,
         )
 
         try:
-            suffixes = known_file_suffixes(self.db)
+            suffixes = known_file_suffixes(self.db, ALBUM_AND_NAME)
             conn = self.db._get_connection()
             try:
                 rows = conn.execute(
