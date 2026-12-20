@@ -2325,9 +2325,18 @@ def process_wishlist_automatically(
                     # happened to sit on the empty category (#1196). One click =
                     # one real attempt, so try the other category right now.
                     _other, _ = filter_wishlist_tracks_by_category(wishlist_tracks, next_cycle)
-                    if _is_user_initiated and _other:
+                    # a scheduled run idles a whole tick (30 min) on an empty
+                    # category, so it never hunts for retries (#1196). but when
+                    # one category is reduced to retries on cooldown and the
+                    # other still has never-tried tracks, that idle came every
+                    # other turn: a scheduled run plays the other category's
+                    # never-tried tracks instead, and only those
+                    if not _is_user_initiated:
+                        _other = [t for t in _other if _never_tried(t)]
+                    if _other:
                         logger.info(
-                            f"[Auto-Wishlist] No {current_cycle} tracks — user-initiated run, "
+                            f"[Auto-Wishlist] No {current_cycle} tracks — "
+                            f"{'user-initiated' if _is_user_initiated else 'scheduled'} run, "
                             f"switching to {next_cycle} ({len(_other)} track(s)) instead of idling")
                         set_wishlist_cycle(lambda: music_database, next_cycle)
                         current_cycle = next_cycle
