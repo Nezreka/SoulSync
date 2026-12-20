@@ -20,6 +20,10 @@ from this module):
       certificate (DER), which the app pins
     - ``addresses``: the candidate address list, server-built, fresh
       per answer
+    - ``grant`` (optional, DESIGN-CONNECT 11.4): a fresh raw device
+      invite code, only in answers built for a device-started short-code
+      session. the device redeems it like a typed code. answers without
+      it are byte-identical to the v0 ones
 * ``signature`` is the server's Ed25519 signature over the payload's
   canonical bytes: ``json.dumps(payload, sort_keys=True,
   separators=(",", ":"))`` as UTF-8.
@@ -58,8 +62,10 @@ def build_payload(
     code_hash_hex: str,
     addresses: list[str],
     cert_fingerprint: str,
+    *,
+    grant: str | None = None,
 ) -> dict:
-    return {
+    payload = {
         "v": 1,
         "lookup_id": identity.lookup_id,
         "code_hash": code_hash_hex,
@@ -68,6 +74,9 @@ def build_payload(
         "cert_fingerprint": cert_fingerprint,
         "addresses": list(addresses),
     }
+    if grant:
+        payload["grant"] = str(grant)
+    return payload
 
 
 def build_sealed_answer(
@@ -77,11 +86,12 @@ def build_sealed_answer(
     cert_fingerprint: str,
     app_public_raw: bytes,
     *,
+    grant: str | None = None,
     _ephemeral_private=None,
 ) -> bytes:
     """Build the server's answer to one lookup: the signed payload,
     HPKE-sealed to the app's ephemeral key. Returns enc || ciphertext."""
-    payload = build_payload(identity, code_hash_hex, addresses, cert_fingerprint)
+    payload = build_payload(identity, code_hash_hex, addresses, cert_fingerprint, grant=grant)
     signature = identity.sign(_canonical(payload))
     envelope = {"payload": payload, "signature": signature}
     return sealing.seal(

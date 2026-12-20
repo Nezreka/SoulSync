@@ -823,6 +823,31 @@ def report_redeemed(code_hash_hex: str) -> None:
         _client.report_redeemed(code_hash_hex)
 
 
+# -- section 11: device-started short codes (core/connect/device_link.py) -------
+
+def device_codes_available() -> bool:
+    """the service is connected and says it hands out short codes"""
+    return _client is not None and _client.device_codes_available()
+
+
+def claim_short_code(short_code: str) -> dict | None:
+    return _client.claim(short_code) if _client is not None else None
+
+
+def approve_short_code(request_id: str, short_code: str, session_hash_hex: str,
+                       device_public_raw: bytes, grant: str) -> bool:
+    if _client is None:
+        return False
+    sealed = _client.seal_for_device(session_hash_hex, device_public_raw, grant)
+    _client.approve(request_id, short_code, sealed)
+    return True
+
+
+def deny_short_code(short_code: str) -> None:
+    if _client is not None:
+        _client.deny(short_code)
+
+
 def ensure_certificate(get_database, config_manager) -> bool:
     """Obtain/renew the wildcard certificate (under 30 days left)."""
     identity, store = _identity_and_store(get_database, config_manager)
