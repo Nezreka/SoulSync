@@ -101,12 +101,27 @@ def parse_probe(data: Dict[str, Any]) -> Dict[str, Any]:
                          "kind": "image" if codec in IMAGE_CODECS else
                                  "text" if codec in TEXT_CODECS else "unknown"})
         elif kind == "video" and not disp.get("attached_pic"):
+            dv_extra: Dict[str, Any] = {}
+            for sd in st.get("side_data_list") or []:
+                if not isinstance(sd, dict):
+                    continue
+                stype = str(sd.get("side_data_type") or "").lower()
+                if "dovi" in stype or "dolby vision" in stype:
+                    prof = _num(sd.get("dv_profile"))
+                    if prof is not None:
+                        dv_extra["dv_profile"] = prof
+                    if sd.get("dv_bl_signal_compatibility_id") is not None:
+                        try:
+                            dv_extra["dv_bl_compat"] = int(sd["dv_bl_signal_compatibility_id"])
+                        except (TypeError, ValueError):
+                            pass
             video.append({"codec": codec, "profile": st.get("profile") or None,
                           "width": _num(st.get("width")), "height": _num(st.get("height")),
                           "fps": _fps(st.get("avg_frame_rate") or st.get("r_frame_rate")),
                           "bit_depth": _bit_depth(st), "pix_fmt": st.get("pix_fmt") or None,
                           "transfer": st.get("color_transfer") or None,
                           "bitrate": _num(st.get("bit_rate")),
+                          **dv_extra,
                           # broadcast recordings (1080i hdtv): copied into the
                           # converter's mp4 they stutter on a tv, so they're
                           # deinterlaced instead (transcode.plan). only said when true
@@ -236,6 +251,7 @@ def probe(ffprobe: str, source: str, key: Any) -> Dict[str, List[Dict[str, Any]]
     cmd = [ffprobe, "-v", "error", "-show_entries",
            "stream=index,codec_type,codec_name,profile,channels,channel_layout,bit_rate,sample_rate,"
            "width,height,avg_frame_rate,r_frame_rate,pix_fmt,bits_per_raw_sample,color_transfer,field_order"
+           ":stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id"
            ":stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,attached_pic"
            ":format=format_name,bit_rate,duration"
            ":chapter=start_time,end_time:chapter_tags=title", "-of", "json", source]

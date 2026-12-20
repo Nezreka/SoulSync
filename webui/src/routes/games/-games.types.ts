@@ -34,6 +34,8 @@ export interface GamesPlaySettings {
   default_run_ahead_tier1: boolean;
   /** the stream's height: 720, 1080 or 1440 (its bitrate follows) */
   stream_resolution?: number;
+  /** PS5/PS4 & PC Remote Play LAN quality tier (1080p60 ceiling on PS5/PS4) */
+  remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
   /** 3D cores render above their console's resolution, matched to the stream */
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
@@ -112,6 +114,7 @@ export interface GamesSettingsBody {
   max_concurrent_sessions?: number;
   default_run_ahead_tier1?: boolean;
   stream_resolution?: number;
+  remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   console_intro?: boolean;

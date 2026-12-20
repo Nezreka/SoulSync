@@ -17,6 +17,7 @@ class _Proc:
     def __init__(self):
         self.stdin = io.StringIO()
         self.stdout = None
+        self.stderr = None
 
     def poll(self):
         return None
@@ -82,3 +83,16 @@ def test_the_status_poll_asks_at_most_every_few_seconds():
     assert s.upstream_connected is False
     assert s.quit_reason == "Remote disconnected (User closed)"
     assert s.public()["quit_reason_code"] == "remote_disconnected"
+
+
+def test_the_bridges_log_is_read_so_it_never_stalls_on_a_full_pipe():
+    s = _session()
+    lines = "".join(f"[chiaki][I] line {i} {'x' * 60}\n" for i in range(500))   # far past a 4 KB pipe
+    s.proc.stdout = io.StringIO("")
+    s.proc.stderr = io.StringIO(lines + "[chiaki][E] Senkusha failed\n")
+    s.start_reader()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and (not s.log_tail or "Senkusha" not in s.log_tail[-1]):
+        time.sleep(0.01)
+    assert s.log_tail[-1] == "[chiaki][E] Senkusha failed"
+    assert len(s.log_tail) == 200

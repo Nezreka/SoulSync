@@ -21,6 +21,7 @@ import {
   gameStartError,
   fetchGameChat,
   fetchGameSession,
+  isRemoteGameSession,
   installGamesCore,
   joinGameCoop,
   leaveGameCoop,
@@ -39,8 +40,10 @@ import {
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 import { GameHudLines } from '@/routes/games/-ui/game-hud';
 import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
+import { LatencyTestMarker } from '@/routes/games/-ui/latency-test-marker';
 import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
+import { useStagePs5Tools } from '@/routes/games/-ui/use-stage-ps5-tools';
 
 import { profilesQuery } from '../-player.api';
 import { ControllerModal } from '../-ui/controller-modal';
@@ -152,6 +155,12 @@ function PlayerGamePlayPage() {
   const sess = sessionQ.data?.session ?? null;
   const profileId = sessionQ.data?.current_profile_id;
   const remote = Boolean(initialSlot && initialSessionId && sess?.host_profile_id !== profileId);
+  // a PS5 or PC stream (remote play), on this same page: no states, discs,
+  // pause or park of ours, and the console's own reason when it ends
+  const remotePlay = !!sessionId && isRemoteGameSession(sessionId);
+  const remoteQuit = remotePlay
+    ? ((sess as { remote_quit_reason?: string | null } | null)?.remote_quit_reason ?? null)
+    : null;
   const watch = () =>
     void navigate({
       to: '/player/games/watch/$sessionId',
@@ -177,14 +186,46 @@ function PlayerGamePlayPage() {
   }, [remote, sess, profileId, initialSlot, sessionId, sessionQ.isFetchedAfterMount, navigate]);
   const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
+  const isPlayStationRemote =
+    remotePlay && (sess?.system_code === 'ps5' || sess?.system_code === 'ps4');
+  const latencyFlashRef = useRef<() => void>(() => {});
 
-  const { retryVideo, streamState, statusMessage, liveTelemetry, unavailable } = useGamesWebRtc({
+  const {
+    retryVideo,
+    streamState,
+    statusMessage,
+    liveTelemetry,
+    unavailable,
+    sendTouchpad,
+    sendTouchpadClick,
+    dualSenseSupported,
+    dualSenseConnected,
+    dualSenseName,
+    connectDualSense,
+    disconnectDualSense,
+  } = useGamesWebRtc({
     sessionId: sessionId ?? '',
     handoffEpoch: sess?.handoff_epoch ?? 1,
     slot: initialSlot ?? 1,
     gamepadIndex: selectedIndex,
+    onInputPress: () => latencyFlashRef.current(),
     videoRef,
   });
+
+  const {
+    latencyTestOn,
+    flashing,
+    flashCount,
+    triggerLatencyFlash,
+    toggleLatencyTest,
+    videoPointerProps,
+    touchpadClickButtonProps,
+  } = useStagePs5Tools({
+    isPlayStationRemote,
+    sendTouchpad,
+    sendTouchpadClick,
+  });
+  latencyFlashRef.current = triggerLatencyFlash;
 
   // Spawn floating emoji bursts whenever a new reaction arrives in chat
   useEffect(() => {
@@ -485,8 +526,55 @@ function PlayerGamePlayPage() {
             <span>{activeController ? activeController.name : 'USB / BT Controller'}</span>
           </button>
 
+          {isPlayStationRemote ? (
+            <>
+              <button
+                type="button"
+                className={k.btn}
+                data-ps5-touchpad-click
+                title="Press or hold the PS5 touchpad button"
+                data-nav
+                {...touchpadClickButtonProps}
+              >
+                Touchpad click
+              </button>
+              {dualSenseSupported ? (
+                <button
+                  type="button"
+                  className={dualSenseConnected ? k.btnPrimary : k.btn}
+                  data-dualsense-webhid
+                  onClick={() => {
+                    if (dualSenseConnected) {
+                      void disconnectDualSense();
+                    } else {
+                      void connectDualSense()
+                        .then((ok) => {
+                          if (ok) {
+                            flash('DualSense connected — gyro & adaptive triggers active.');
+                          }
+                        })
+                        .catch((err) => {
+                          flash(
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not open DualSense over WebHID.',
+                          );
+                        });
+                    }
+                  }}
+                  title="Use Chrome WebHID for DualSense gyro, accelerometer, and adaptive triggers"
+                  data-nav
+                >
+                  {dualSenseConnected
+                    ? `${dualSenseName ?? 'DualSense'} HID ✓`
+                    : 'Connect DualSense for full features'}
+                </button>
+              ) : null}
+            </>
+          ) : null}
+
           {/* a multi-disc game: the next disc in one press, whenever the game asks */}
-          {!remote && sess && sess.disc_count > 1 ? (
+          {!remote && !remotePlay && sess && sess.disc_count > 1 ? (
             <button
               type="button"
               className={k.btn}
@@ -524,12 +612,21 @@ function PlayerGamePlayPage() {
           ) : null}
           {!remote && (
             <>
-              <button type="button" className={k.btn} onClick={() => pauseMut.mutate()} data-nav>
-                Pause
-              </button>
-              <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
-                Park &amp; Resume later
-              </button>
+              {remotePlay ? null : (
+                <>
+                  <button
+                    type="button"
+                    className={k.btn}
+                    onClick={() => pauseMut.mutate()}
+                    data-nav
+                  >
+                    Pause
+                  </button>
+                  <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
+                    Park &amp; Resume later
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className={k.btnPrimary}
@@ -560,12 +657,16 @@ function PlayerGamePlayPage() {
             autoPlay
             playsInline
             muted={false}
+            {...videoPointerProps}
             style={
               streamState === 'live'
-                ? undefined
+                ? isPlayStationRemote
+                  ? { touchAction: 'none', cursor: 'pointer' }
+                  : undefined
                 : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
             }
           />
+          <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
           {streamState !== 'live' ? (
             <div className={st.viewportPlaceholder}>
               {retryVideo && (
@@ -576,7 +677,7 @@ function PlayerGamePlayPage() {
               <GameStageMessage
                 state={streamState}
                 unavailable={unavailable}
-                message={statusMessage}
+                message={remoteQuit ?? statusMessage}
                 controller={
                   activeController
                     ? `${activeController.name} connected`
@@ -603,7 +704,12 @@ function PlayerGamePlayPage() {
 
           {hudOpen && sess ? (
             <div className={st.telemetryBar} data-games-telemetry-hud>
-              <GameHudLines telemetry={liveTelemetry} fallback={sess.telemetry} />
+              <GameHudLines
+                telemetry={liveTelemetry}
+                fallback={sess.telemetry}
+                latencyTestOn={latencyTestOn}
+                onToggleLatencyTest={toggleLatencyTest}
+              />
             </div>
           ) : null}
 
@@ -640,7 +746,7 @@ function PlayerGamePlayPage() {
               placeholder="Reply to watchers…"
             />
 
-            {!remote && (
+            {!remote && !remotePlay && (
               <section className={st.drawerCard} aria-label="Quick save states">
                 <div className={st.drawerTitle}>
                   <span>Quick save states</span>
@@ -694,7 +800,7 @@ function PlayerGamePlayPage() {
               </section>
             )}
 
-            {!remote && sess ? (
+            {!remote && !remotePlay && sess ? (
               <section className={st.drawerCard} aria-label="Handoff and co-op">
                 <div className={st.drawerTitle}>
                   <span>Handoff &amp; Co-op</span>

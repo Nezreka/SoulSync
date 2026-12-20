@@ -342,8 +342,12 @@ def hls_command(
         plan = plan.for_h264(can_tonemap=can_tonemap)  # the CPU makes H.264, as always
     end_seg = end_seg if end_seg is not None else start_seg + WINDOW_SEGMENTS
     start_sec = max(0.0, float(start_seg * seg_sec))
-    tonemap = plan.tonemap and can_tonemap
-    gpu_tm = bool(tonemap and not plan.copy_video and enc is not None and hwaccel.tonemap_support(ffmpeg, enc))
+    from core.player.auto_quality import is_dv_only
+
+    dv5 = is_dv_only(getattr(plan, "src_hdr", None))
+    use_libplacebo = bool(plan.tonemap and dv5 and T.can_tonemap_dv5(ffmpeg))
+    tonemap = use_libplacebo if dv5 else (plan.tonemap and can_tonemap)
+    gpu_tm = bool(tonemap and not dv5 and not plan.copy_video and enc is not None and hwaccel.tonemap_support(ffmpeg, enc))
     pre, on_gpu, _dec = T.gpu_input(enc, plan, tonemap, gpu_tonemap=gpu_tm) if enc is not None else ([], False, None)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if plan.pace and not plan.copy_video:
@@ -372,7 +376,7 @@ def hls_command(
         cpu_t = hwaccel.cpu_threads(live_n) if live_n else None
         cmd += T._video_args(eff_enc, plan, tonemap, on_gpu,
                              keyframes=["-force_key_frames", times, "-g", "48", "-sc_threshold", "0"],
-                             threads=cpu_t, gpu_tonemap=gpu_tm)
+                             threads=cpu_t, gpu_tonemap=gpu_tm, use_libplacebo=use_libplacebo)
     if plan.copy_audio and not plan.delay_ms:
         cmd += ["-c:a", "copy"]
     else:

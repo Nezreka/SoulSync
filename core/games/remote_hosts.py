@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import queue
 import subprocess
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,6 +91,8 @@ class RemoteBridgeSession:
     # answers owed to requests that timed out: the bridge answers every command
     # with one line, in order, so the next that many lines are theirs, not ours
     _late_answers: int = field(default=0, repr=False)
+    # the bridge's last log lines, for a session that never showed a picture
+    log_tail: deque[str] = field(default_factory=lambda: deque(maxlen=200), repr=False)
     _stats_at: float = field(default=0.0, repr=False)
     _answers: queue.Queue[str | None] = field(default_factory=queue.Queue, repr=False)
     _reader: threading.Thread | None = field(default=None, repr=False)
@@ -111,6 +115,28 @@ class RemoteBridgeSession:
 
         self._reader = threading.Thread(target=_read, daemon=True, name=f"RemoteBridge-{self.session_id[:8]}")
         self._reader.start()
+        if self.proc.stderr is not None:
+            threading.Thread(target=self._drain_stderr, daemon=True,
+                             name=f"RemoteBridgeLog-{self.session_id[:8]}").start()
+
+    def _drain_stderr(self) -> None:
+        """the bridge's stderr (its own lines, chiaki-ng's and moonlight's) into
+        the log, kept moving: an unread pipe fills (4 KB on windows) and the
+        bridge stalls on its next log line, before a frame is sent"""
+        stream = self.proc.stderr if self.proc is not None else None
+        if stream is None:
+            return
+        try:
+            for line in stream:
+                text = line.rstrip()
+                if not text:
+                    continue
+                self.log_tail.append(text)
+                loud = text.startswith(("[chiaki][E]", "[chiaki][W]")) or "error" in text.lower()
+                logger.log(logging.WARNING if loud else logging.INFO,
+                           "remote bridge %s: %s", self.session_id[:8], text)
+        except (OSError, ValueError):
+            pass
 
     def send_rpc(self, cmd: str, timeout: float = 10.0, *, wait_turn: bool = True, **payload: Any) -> dict[str, Any]:
         """one command, its one answer line. wait_turn=False gives up at once
@@ -429,6 +455,61 @@ class RemoteHostManager:
             conn.commit()
         return self.get_host(host_id) or {}
 
+    # a PS5 woken from rest mode answers discovery in 10-20 s and starts its
+    # remote play service a moment after that
+    PS_WAKE_WAIT_S = 35.0
+    PS_SETTLE_S = 2.0
+
+    def _playstation_status(self, addr: str) -> str | None:
+        """'awake', 'standby' or None (no answer) from the console itself"""
+        try:
+            hits = CH.discover_playstation_hosts(timeout=1.0, target=addr)
+        except Exception:  # noqa: BLE001 - no answer is an answer
+            return None
+        return next((h.get("status") for h in hits if h.get("host") == addr), None)
+
+    def _wake_playstation(self, host_id: str, addr: str) -> None:
+        """woken, and awake, before the session asks for it: a session asked
+        of a console still waking times out at its first connect"""
+        if self._playstation_status(addr) == "awake":
+            return
+        self.wake_host(host_id)
+        deadline = time.monotonic() + self.PS_WAKE_WAIT_S
+        while time.monotonic() < deadline:
+            if self._playstation_status(addr) == "awake":
+                time.sleep(self.PS_SETTLE_S)
+                return
+            time.sleep(1.0)
+        logger.info("PlayStation %s didn't say it was awake within %.0f s; trying anyway", addr, self.PS_WAKE_WAIT_S)
+
+    def _stream_base_kbps(self, out_h: int) -> int | None:
+        """what the stream settings give this height (720/1080/1440 rungs,
+        high quality on or off): auto never streams below it"""
+        from core.games import settings as gs
+
+        rates = gs.HIGH_STREAM_KBPS if getattr(self.settings, "high_quality_stream", False) else gs.STREAM_BITRATE_KBPS
+        rung = max((h for h in rates if h <= out_h), default=None)
+        return rates[rung] if rung is not None else None
+
+    def _save_login_pin(self, host_id: str, creds: dict[str, Any], pin: str) -> str:
+        """the console user's sign-in passcode, kept with the pairing; empty
+        clears it"""
+        pin = str(pin).strip()
+        if pin and not (pin.isdigit() and 4 <= len(pin) <= 8):
+            raise ValueError("The PlayStation passcode is 4 digits.")
+        saved = dict(creds)
+        if pin:
+            saved["login_pin"] = pin
+        else:
+            saved.pop("login_pin", None)
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_remote_hosts SET credentials_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (json.dumps(saved), host_id),
+            )
+            conn.commit()
+        return pin
+
     def wake_host(self, host_id: str) -> dict[str, Any]:
         row = self._get_host_row(host_id)
         if row is None:
@@ -490,6 +571,7 @@ class RemoteHostManager:
         rp_key: str = "",
         regist_key: str = "",
         psn_account_id: str = "",
+        login_pin: str = "",
         is_ps5: bool = True,
     ) -> tuple[subprocess.Popen[str] | None, str | None]:
         exe: Path | None = bridge_install.resolve_bridge_binary()
@@ -538,6 +620,8 @@ class RemoteHostManager:
             argv.extend(["--rp-key", rp_key, "--regist-key", regist_key])
             if psn_account_id:
                 argv.extend(["--psn-account-id", psn_account_id])
+            if login_pin:
+                argv.extend(["--login-pin", login_pin])
             if not is_ps5:
                 argv.append("--ps4")
             if prefer_hevc and is_ps5 and caps.get("hevc"):
@@ -569,6 +653,7 @@ class RemoteHostManager:
         wake: bool = False,
         client_is_lan: bool = True,
         prefer_hevc: bool = False,
+        login_pin: str | None = None,
     ) -> dict[str, Any]:
         row = self._get_host_row(host_id)
         if row is None:
@@ -577,6 +662,8 @@ class RemoteHostManager:
             raise ValueError("Pair this remote host before starting a stream.")
 
         kind = str(row["kind"])
+        exe: Path | None = None
+        caps: dict[str, Any] = {}
         if kind == "chiaki":
             exe = bridge_install.resolve_bridge_binary()
             caps = bridge_install.probe_caps(exe) if exe is not None else {}
@@ -585,25 +672,53 @@ class RemoteHostManager:
                     "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
                     "(discovery, pairing, and standby wakeup are supported)."
                 )
+        else:
+            exe = bridge_install.resolve_bridge_binary()
+            caps = bridge_install.probe_caps(exe) if exe is not None else {}
 
         creds = json.loads(row.get("credentials_json") or "{}")
         meta = json.loads(row.get("metadata_json") or "{}")
+        is_ps5 = str(meta.get("host_type") or "PS5").upper() != "PS4"
+        if kind == "chiaki" and login_pin is not None:
+            creds["login_pin"] = self._save_login_pin(host_id, creds, login_pin)
         out_h = int(height or self.settings.stream_resolution or 1080)
-        out_h = max(480, min(2160, out_h))
+        if kind == "chiaki":
+            # This chiaki-ng version caps video profiles at 1080p60.
+            out_h = max(360, min(1080, out_h))
+        else:
+            out_h = max(480, min(2160, out_h))
         out_w = (out_h * 16 // 9) & ~1
         out_fps = 60 if int(fps or 60) >= 45 else 30
-        out_br = int(bitrate_kbps or self.settings.stream_bitrate_kbps or 15000)
+
+        remote_cap: int | None = None
         if not client_is_lan:
             from core.player import hwaccel
 
             remote_cap = hwaccel.remote_cap_kbps()
-            if remote_cap is not None and remote_cap > 0:
+
+        effective_hevc = bool(
+            prefer_hevc and caps.get("hevc") and (kind != "chiaki" or is_ps5)
+        )
+        if bitrate_kbps is not None:
+            out_br = int(bitrate_kbps)
+            if not client_is_lan and remote_cap is not None and remote_cap > 0:
                 out_br = min(out_br, remote_cap)
-            elif bitrate_kbps is None:
-                out_br = min(out_br, 10000)
+        else:
+            from core.games.settings import resolve_remote_play_bitrate_kbps
+
+            out_br = resolve_remote_play_bitrate_kbps(
+                self.settings.remote_play_quality,
+                client_is_lan=client_is_lan,
+                prefer_hevc=effective_hevc,
+                remote_cap_kbps=remote_cap,
+                base_kbps=self._stream_base_kbps(out_h),
+            )
         packet_size = 1392 if client_is_lan else 1024
 
-        if wake:
+        if wake and kind == "chiaki":
+            with contextlib.suppress(Exception):
+                self._wake_playstation(host_id, str(row["host"]))
+        elif wake:
             with contextlib.suppress(Exception):
                 self.wake_host(host_id)
                 time.sleep(0.5)
@@ -623,6 +738,7 @@ class RemoteHostManager:
             rp_key=str(creds.get("rp_key") or ""),
             regist_key=str(creds.get("regist_key") or ""),
             psn_account_id=str(creds.get("psn_account_id") or ""),
+            login_pin=str(creds.get("login_pin") or ""),
             is_ps5=str(meta.get("host_type") or "PS5").upper() != "PS4",
             prefer_hevc=prefer_hevc,
         ) if kind == "chiaki" else (None, None)
