@@ -570,12 +570,32 @@ _LIKE_WORDS = ("christmas", "xmas", "x-mas", "navidad", "noel", "noël", "weihna
                "let it snow", "rudolph", "frosty", "drummer boy", "joy to the world", "santa",
                "carol", "holiday", "manger", "herald", "tannenbaum", "stille nacht", "merry")
 
-_LIKE_RE = re.compile("|".join(re.escape(w) for w in _LIKE_WORDS), re.IGNORECASE)
 
-_library_cache: Dict[str, Any] = {"at": 0.0, "db": None, "rows": None}
+def _might_be_holiday(text: str) -> bool:
+    """any of those words in it. plain searches: one pattern of 33 choices
+    tries each of them at every letter, many times slower"""
+    low = text.lower()
+    return any(w in low for w in _LIKE_WORDS)
+
+
+_library_cache: Dict[str, Any] = {"at": 0.0, "db": None, "rows": None, "keep": 0.0}
 _library_build_lock = threading.Lock()
 _library_warming: set[int] = set()
 _LIBRARY_SECONDS = 1800.0
+# finding them reads every title in the library, half a minute on a large one,
+# and the discover warmer asks every 25 minutes. the list is kept 240 times
+# what it cost, up to two hours; a quick read keeps the half hour above
+_LIBRARY_COST_FACTOR = 240.0
+_LIBRARY_MAX_SECONDS = 7200.0
+_LIBRARY_BATCH = 5000
+
+
+def _library_rows_kept(key: int) -> Optional[List[Dict[str, Any]]]:
+    """the list while it is still good. call with _cache_lock held"""
+    if _library_cache["db"] != key or _library_cache["rows"] is None:
+        return None
+    keep = max(_LIBRARY_SECONDS, _library_cache["keep"])
+    return _library_cache["rows"] if time.monotonic() - _library_cache["at"] < keep else None
 
 
 def warm_library_tracks_bg(database: Any = None) -> None:
@@ -585,8 +605,7 @@ def warm_library_tracks_bg(database: Any = None) -> None:
         return
     key = id(database)
     with _cache_lock:
-        if (_library_cache["db"] == key and _library_cache["rows"] is not None
-                and time.monotonic() - _library_cache["at"] < _LIBRARY_SECONDS):
+        if _library_rows_kept(key) is not None:
             return
         if key in _library_warming:
             return
@@ -619,9 +638,9 @@ def library_tracks(
         return []
     key = id(database)
     with _cache_lock:
-        if (use_cache and _library_cache["db"] == key and _library_cache["rows"] is not None
-                and time.monotonic() - _library_cache["at"] < _LIBRARY_SECONDS):
-            rows = list(_library_cache["rows"])
+        kept = _library_rows_kept(key) if use_cache else None
+        if kept is not None:
+            rows = list(kept)
             return rows[:limit] if limit else rows
     if cached_only:
         warm_library_tracks_bg(database)
@@ -629,11 +648,12 @@ def library_tracks(
 
     with _library_build_lock:
         with _cache_lock:
-            if (use_cache and _library_cache["db"] == key and _library_cache["rows"] is not None
-                    and time.monotonic() - _library_cache["at"] < _LIBRARY_SECONDS):
-                rows = list(_library_cache["rows"])
+            kept = _library_rows_kept(key) if use_cache else None
+            if kept is not None:
+                rows = list(kept)
                 return rows[:limit] if limit else rows
 
+        started = time.monotonic()
         overrides = load_overrides(database)
         on = {"artist": set(), "album": set(), "track": set()}
         for (scope, mkey), value in overrides.items():
@@ -656,15 +676,35 @@ def library_tracks(
         active_ids: set[int] = set()
         try:
             with database._get_connection() as conn:
-                for raw in conn.execute(base_sql):
-                    # Fast single-pass compiled regex over title/album/genres/mood/style
-                    haystack = " ".join(
-                        str(v) for v in (raw[1], raw[2], raw[8], raw[9], raw[10], raw[11]) if v
-                    )
-                    if (haystack and _LIKE_RE.search(haystack)) or (
-                        flagged_artists and norm(raw[3] or "") in flagged_artists
+                # the album half of a track's words is the same on all of its
+                # tracks: read once per album, so the long walk over the
+                # tracks is their titles and nothing else
+                albums: set[int] = set()
+                for album_id, name, *words in conn.execute(
+                        "SELECT al.id, ar.name, al.title, al.genres, ar.genres, ar.mood, ar.style"
+                        " FROM lib2_albums al JOIN lib2_artists ar ON ar.id = al.primary_artist_id"):
+                    haystack = " ".join(str(v) for v in words if v)
+                    if (haystack and _might_be_holiday(haystack)) or (
+                        flagged_artists and norm(name or "") in flagged_artists
                     ):
-                        candidates.append(dict(zip(cols, raw, strict=False)))
+                        albums.add(int(album_id))
+                wanted: List[int] = []
+                last = None
+                while True:
+                    batch = conn.execute(
+                        "SELECT id, title, album_id FROM lib2_tracks"
+                        + (" WHERE id > ?" if last is not None else "")
+                        + " ORDER BY id LIMIT ?",
+                        (_LIBRARY_BATCH,) if last is None else (last, _LIBRARY_BATCH)).fetchall()
+                    if not batch:
+                        break
+                    last = batch[-1][0]
+                    wanted += [int(tid) for tid, title, album_id in batch
+                               if album_id in albums or (title and _might_be_holiday(str(title)))]
+                for i in range(0, len(wanted), 400):
+                    chunk = wanted[i:i + 400]
+                    candidates += [dict(zip(cols, raw, strict=False)) for raw in conn.execute(
+                        f"{base_sql} WHERE t.id IN ({','.join('?' * len(chunk))})", chunk)]
 
                 if candidates:
                     cand_ids = [int(r["id"]) for r in candidates]
@@ -695,7 +735,9 @@ def library_tracks(
                 found[tid] = row
         rows = sorted(found.values(), key=lambda r: (norm(r["artist"]), norm(r["album"]), r["id"]))
         with _cache_lock:
-            _library_cache.update(at=time.monotonic(), db=key, rows=list(rows))
+            now = time.monotonic()
+            _library_cache.update(at=now, db=key, rows=list(rows), keep=min(
+                _LIBRARY_MAX_SECONDS, _LIBRARY_COST_FACTOR * (now - started)))
         return rows[:limit] if limit else rows
 
 
