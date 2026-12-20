@@ -26543,13 +26543,19 @@ class MusicDatabase:
             if conn:
                 conn.close()
 
-    def delete_track_by_file_path(self, file_path, *, release_wish=False, profile_id=1):
+    def delete_track_by_file_path(self, file_path, *, release_wish=False, profile_id=1,
+                                  forget_length_ms=None):
         """Retire only the file row whose stored path matches. Returns count.
 
         ``release_wish``: the user threw the song away, so stop wanting it too.
         without it the track stays wanted with no file and the hourly wishlist
         reconcile queues it again, so a deleted download came back the next
         night. the review reject leaves it off on purpose, it wants a better copy.
+
+        ``forget_length_ms``: the file was the wrong song. a track length that
+        is its length (within 1 s, #2465 fills an empty one from the first
+        file) is cleared when no live file is left, so the next search and
+        import don't measure against the wrong song (#2865).
         """
         if not file_path:
             return 0
@@ -26563,6 +26569,14 @@ class MusicDatabase:
                 "AND COALESCE(file_state,'active')<>'deleted'", (file_path,)).fetchall()
             for row in rows:
                 set_file_state(conn, row[0], 'deleted')
+            if forget_length_ms and rows:
+                for _file_id, track_id, _owner in rows:
+                    cursor.execute(
+                        "UPDATE lib2_tracks SET duration=NULL, updated_at=CURRENT_TIMESTAMP "
+                        "WHERE id=? AND ABS(COALESCE(duration, 0) - ?) <= 1000 "
+                        "AND NOT EXISTS (SELECT 1 FROM lib2_track_files WHERE track_id=? "
+                        "AND COALESCE(file_state,'active') NOT IN ('deleted','missing_confirmed'))",
+                        (track_id, int(forget_length_ms), track_id))
             conn.commit()
             if release_wish and rows:
                 # the wish to release is the file's owner's (an own library's
@@ -26894,6 +26908,36 @@ class MusicDatabase:
         except Exception as e:
             logger.error("Error removing quarantine source block: %s", e)
             return False
+
+    # the checks that only doubted a copy: AcoustID couldn't confirm it, or it
+    # ran shorter than the length the track was judged by. a wrong song
+    # ('acoustid'), silence and quality stay blocked
+    SOFT_BLOCK_TRIGGERS = ('integrity', 'acoustid_unverified')
+
+    def lift_soft_quarantine_blocks(self, expected_artist: str, expected_track: str) -> int:
+        """a copy of this song was approved as the right one: the copies of it
+        blocked only for a doubt (``SOFT_BLOCK_TRIGGERS``) are let back in.
+        approving proves the doubt wrong for that song: the other copies were
+        often the same recording (a length taken from a wrong file failed
+        every right one, #2865; a small artist AcoustID doesn't know blocked
+        every source, #2848). returns how many were lifted."""
+        artist = str(expected_artist or '').strip().lower()
+        track = str(expected_track or '').strip().lower()
+        if not artist or not track:
+            return 0
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                marks = ','.join('?' * len(self.SOFT_BLOCK_TRIGGERS))
+                cursor.execute(
+                    f"DELETE FROM quarantine_source_blocks WHERE trigger IN ({marks}) "
+                    "AND LOWER(TRIM(expected_artist)) = ? AND LOWER(TRIM(expected_track)) = ?",
+                    (*self.SOFT_BLOCK_TRIGGERS, artist, track))
+                conn.commit()
+                return cursor.rowcount or 0
+        except Exception as e:
+            logger.error("Error lifting quarantine source blocks: %s", e)
+            return 0
 
     @staticmethod
     def _exclude_sources_clause(exclude_download_sources):

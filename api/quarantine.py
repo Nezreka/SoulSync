@@ -330,6 +330,24 @@ def _after_approved_import(context, batch):
         logger.warning("[Quarantine] Post-approval media scan failed: %s", scan_exc)
 
 
+def _lift_doubted_copies(context):
+    """the user says this copy is the song: the other copies of it blocked
+    only for a doubt (AcoustID couldn't confirm, shorter than expected) can be
+    picked again (#2865, #2848). fail-open, the approve goes on either way"""
+    try:
+        from core.imports.context import get_import_clean_artist, get_import_clean_title
+        from core.imports.context import get_import_context_artist, get_import_original_search
+        artist_ctx = get_import_context_artist(context)
+        artist = get_import_clean_artist(
+            context, default=(artist_ctx.get("name", "") if isinstance(artist_ctx, dict) else ""))
+        title = get_import_clean_title(context, default=get_import_original_search(context).get("title", ""))
+        lifted = get_database().lift_soft_quarantine_blocks(artist, title)
+        if lifted:
+            logger.info(f"[Quarantine] Approved {artist} - {title}: let {lifted} doubted copies back in")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug(f"[Quarantine] lifting doubted copies skipped: {exc}")
+
+
 @bp.route('/api/quarantine/<entry_id>/approve', methods=['POST'])
 @admin_only
 def approve_quarantine_item(entry_id):
@@ -365,6 +383,7 @@ def approve_quarantine_item(entry_id):
                 "error": err_msg or "Approve failed",
             }), err_status
         restored_path, context, trigger = result
+        _lift_doubted_copies(context)
         # User approval means "import this file"; skip all quarantine gates
         # for this one restored pass so multi-reason failures do not loop.
         context['_skip_quarantine_check'] = 'all'
