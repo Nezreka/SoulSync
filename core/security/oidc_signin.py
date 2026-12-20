@@ -668,6 +668,14 @@ def _sign_in(db, account: OidcAccount, settings: OidcSettings, *,
     if profile:
         if profile.get("disabled") and not profile.get("is_admin"):
             return SignInResult(error="This profile is turned off. Ask your admin.")
+        # a group can be granted after the profile exists (the first sign-in
+        # created it before the user joined the admin group). Promotion is
+        # safe to repeat; never demote here, a manual admin grant must stick.
+        if is_admin_by_group(account, settings) and not profile.get("is_admin"):
+            if db.update_profile(int(profile["id"]), is_admin=1):
+                logger.info("OIDC sign-in: profile %s made an admin by group", profile["id"])
+            else:
+                logger.warning("OIDC sign-in: profile %s should be an admin by group, saving that failed", profile["id"])
         # an admin profile is reachable only because a signed-in admin
         # connected this account to it from my account (connect_profile)
         return SignInResult(profile_id=profile["id"])
