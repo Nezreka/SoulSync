@@ -27,6 +27,7 @@ if [ "$SKIP_PACKAGES" != "1" ]; then
     cmake \
     git \
     libevent-dev \
+    libexpat1-dev \
     libidn2-dev \
     libjson-c-dev \
     libminiupnpc-dev \
@@ -38,7 +39,8 @@ if [ "$SKIP_PACKAGES" != "1" ]; then
     protobuf-compiler \
     python3 \
     python3-protobuf \
-    zip
+    zip \
+    zlib1g-dev
 fi
 
 BUILD_ROOT="$HERE/build/$SLUG"

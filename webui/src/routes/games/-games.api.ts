@@ -1262,6 +1262,9 @@ export interface GameHostStats {
   stream_width?: number | null;
   stream_height?: number | null;
   is_2d?: boolean | null;
+  zero_copy_requested?: boolean | null;
+  zero_copy_active?: boolean | null;
+  zero_copy_frames?: number | null;
   paused?: boolean;
   waiting_for_viewer?: boolean;
   webrtc_connected?: boolean;

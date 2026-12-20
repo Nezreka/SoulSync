@@ -930,6 +930,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
   const [maxSessions, setMaxSessions] = useState(2);
   const [runAhead, setRunAhead] = useState(true);
   const [streamRes, setStreamRes] = useState('1080');
+  const [remotePlayQuality, setRemotePlayQuality] = useState<'auto' | 'standard' | 'high' | 'max'>(
+    'auto',
+  );
   const [highQuality, setHighQuality] = useState(false);
   const [enhanced, setEnhanced] = useState(true);
   const [intro, setIntro] = useState(true);
@@ -943,6 +946,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
       setMaxSessions(play.max_concurrent_sessions ?? 2);
       setRunAhead(play.default_run_ahead_tier1 ?? true);
       setStreamRes(String(play.stream_resolution ?? 1080));
+      setRemotePlayQuality(play.remote_play_quality ?? 'auto');
       setHighQuality(play.high_quality_stream ?? false);
       setEnhanced(play.enhanced_graphics ?? true);
       setIntro(play.console_intro ?? true);
@@ -953,6 +957,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
     play?.max_concurrent_sessions,
     play?.default_run_ahead_tier1,
     play?.stream_resolution,
+    play?.remote_play_quality,
     play?.high_quality_stream,
     play?.enhanced_graphics,
     play?.console_intro,
@@ -1058,6 +1063,26 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
+          label="Remote Play quality (LAN)"
+          htmlFor="games-remote-play-quality"
+          help="Bitrate for PS5/PS4 and PC Remote Play on your local network (up to 1080p60 on PlayStation). Auto uses High (30 Mbps) when HEVC is negotiated and Standard (15 Mbps) otherwise. Remote (WAN) connections always stay within remote bandwidth caps."
+          field
+        >
+          <Select
+            id="games-remote-play-quality"
+            value={remotePlayQuality}
+            onChange={(e) =>
+              setRemotePlayQuality(e.target.value as 'auto' | 'standard' | 'high' | 'max')
+            }
+            options={[
+              { value: 'auto', label: 'Auto · 30 Mbps HEVC / 15 Mbps H.264 (1080p60)' },
+              { value: 'standard', label: 'Standard · 15 Mbps (1080p60)' },
+              { value: 'high', label: 'High · 30 Mbps (1080p60)' },
+              { value: 'max', label: 'Max · 50 Mbps (1080p60, wired LAN)' },
+            ]}
+          />
+        </Row>
+        <Row
           label="Enhanced 3D graphics"
           htmlFor="games-enhanced"
           help="3D games (PlayStation, N64, PS2, Dreamcast, GameCube, PSP) draw sharper than the console did, matched to the stream quality, and PlayStation polygons stop wobbling. Off draws them at the console's own resolution."
@@ -1094,6 +1119,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
               max_concurrent_sessions: maxSessions,
               default_run_ahead_tier1: runAhead,
               stream_resolution: Number(streamRes) || 1080,
+              remote_play_quality: remotePlayQuality,
               high_quality_stream: highQuality,
               enhanced_graphics: enhanced,
               console_intro: intro,

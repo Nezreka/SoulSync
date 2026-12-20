@@ -35,8 +35,10 @@ import {
 import { GameHudLines } from './game-hud';
 import { GameStageMessage } from './game-stage-message';
 import styles from './games.module.css';
+import { LatencyTestMarker } from './latency-test-marker';
 import { useEndedElsewhere } from './use-ended-elsewhere';
 import { buildKeyMap, useGamesWebRtc } from './use-games-webrtc';
+import { useStagePs5Tools } from './use-stage-ps5-tools';
 
 const REBINDABLE_BUTTONS: ReadonlyArray<readonly [string, number]> = [
   ['B (South)', 0],
@@ -113,13 +115,46 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     return () => window.removeEventListener('keydown', onCapture, true);
   }, [bindingBit]);
 
-  const { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable } =
-    useGamesWebRtc({
-      sessionId,
-      handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
-      keyOverrides: customKeys,
-      videoRef,
-    });
+  const isPlayStationRemote =
+    isRemoteGameSession(sessionId) && (activeSystemCode === 'ps5' || activeSystemCode === 'ps4');
+  const latencyFlashRef = useRef<() => void>(() => {});
+
+  const {
+    retryVideo,
+    streamState,
+    statusMessage,
+    gamepadConnected,
+    liveTelemetry,
+    unavailable,
+    sendTouchpad,
+    sendTouchpadClick,
+    dualSenseSupported,
+    dualSenseConnected,
+    dualSenseName,
+    connectDualSense,
+    disconnectDualSense,
+  } = useGamesWebRtc({
+    sessionId,
+    handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
+    keyOverrides: customKeys,
+    onInputPress: () => latencyFlashRef.current(),
+    videoRef,
+  });
+
+  const {
+    latencyTestOn,
+    flashing,
+    flashCount,
+    triggerLatencyFlash,
+    toggleLatencyTest,
+    videoPointerProps,
+    touchpadClickButtonProps,
+  } = useStagePs5Tools({
+    isPlayStationRemote,
+    sendTouchpad,
+    sendTouchpadClick,
+  });
+  latencyFlashRef.current = triggerLatencyFlash;
 
   const saveControlsMut = useMutation({
     mutationFn: () =>
@@ -275,6 +310,53 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             >
               {controlsOpen ? 'Hide controls' : 'Controls'}
             </button>
+            {isPlayStationRemote ? (
+              <>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  data-ps5-touchpad-click
+                  title="Press or hold the PS5 touchpad button"
+                  {...touchpadClickButtonProps}
+                >
+                  Touchpad click
+                </button>
+                {dualSenseSupported ? (
+                  <button
+                    className={dualSenseConnected ? styles.button : styles.buttonPlain}
+                    type="button"
+                    data-dualsense-webhid
+                    onClick={() => {
+                      if (dualSenseConnected) {
+                        void disconnectDualSense();
+                      } else {
+                        void connectDualSense()
+                          .then((ok) => {
+                            if (ok) {
+                              window.showToast?.(
+                                'DualSense connected — gyro & adaptive triggers active.',
+                                'success',
+                              );
+                            }
+                          })
+                          .catch((err) => {
+                            window.showToast?.(
+                              err instanceof Error
+                                ? err.message
+                                : 'Could not open DualSense over WebHID.',
+                              'error',
+                            );
+                          });
+                      }
+                    }}
+                  >
+                    {dualSenseConnected
+                      ? `${dualSenseName ?? 'DualSense'} HID ✓`
+                      : 'Connect DualSense for full features'}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
             {remotePlay ? null : (
               <>
                 <button
@@ -320,12 +402,16 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               autoPlay
               playsInline
               muted={false}
+              {...videoPointerProps}
               style={
                 streamState === 'live'
-                  ? undefined
+                  ? isPlayStationRemote
+                    ? { touchAction: 'none', cursor: 'pointer' }
+                    : undefined
                   : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
               }
             />
+            <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
             {streamState !== 'live' ? (
               <div className={styles.viewportPlaceholder}>
                 {retryVideo && (
@@ -351,7 +437,12 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             </div>
             {hudOpen ? (
               <div className={styles.hudOverlay} data-games-telemetry-hud>
-                <GameHudLines telemetry={liveTelemetry} fallback={sess.telemetry} />
+                <GameHudLines
+                  telemetry={liveTelemetry}
+                  fallback={sess.telemetry}
+                  latencyTestOn={latencyTestOn}
+                  onToggleLatencyTest={toggleLatencyTest}
+                />
                 <span>
                   Server CPU: {sess.cpu_cost_pct}% · GPU enc: {sess.gpu_encode_pct}%
                 </span>

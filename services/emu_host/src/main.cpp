@@ -130,6 +130,7 @@ extern "C" {
 
 #include "core_options.hpp"
 #include "hw_gl.hpp"
+#include "cuda_gl_interop.hpp"
 #include "hw_vulkan.hpp"
 #include "stream_control.hpp"
 
@@ -1259,6 +1260,66 @@ public:
     int stream_width() const { return stream_w_.load(); }
     int stream_height_out() const { return stream_h_.load(); }
     bool is_2d() const { return is_2d_.load(); }
+    bool zero_copy_requested() const { return zero_copy_requested_.load(); }
+    bool zero_copy_active() const { return zero_copy_active_.load(); }
+    uint64_t zero_copy_frames() const { return zero_copy_frames_.load(); }
+
+    void configure_zero_copy(bool enabled, int cuda_device_index) {
+        zero_copy_requested_.store(enabled);
+        cuda_device_index_.store(std::max(0, cuda_device_index));
+        zero_copy_failed_.store(false);
+    }
+
+    void mark_zero_copy_failed() {
+        zero_copy_failed_.store(true);
+        zero_copy_active_.store(false);
+    }
+
+#ifdef SOULSYNC_WITH_FFMPEG
+    // Thread-safe reference to the active NVENC AV_PIX_FMT_CUDA frames pool
+    // for the emulation thread's CUDA/GL interop copy. Returns nullptr until
+    // the CUDA encoder has opened or after zero-copy fallback.
+    AVBufferRef *acquire_cuda_frames_ref(unsigned *out_w, unsigned *out_h) {
+        if (!zero_copy_requested_.load() || zero_copy_failed_.load()) return nullptr;
+        std::lock_guard<std::mutex> lk(cuda_pool_mu_);
+        if (!cuda_frames_ctx_ || cuda_frames_w_ == 0 || cuda_frames_h_ == 0) return nullptr;
+        if (out_w) *out_w = cuda_frames_w_;
+        if (out_h) *out_h = cuda_frames_h_;
+        return av_buffer_ref(cuda_frames_ctx_);
+    }
+
+    // Takes ownership of a pooled AV_PIX_FMT_CUDA AVFrame populated in VRAM on
+    // the emulation thread and places it in the strictly-1-frame mailbox.
+    void push_cuda_video_frame(AVFrame *cuda_frame, unsigned width, unsigned height,
+                               const std::array<uint64_t, 4> &seqs = {}) {
+        if (!cuda_frame || width == 0 || height == 0) {
+            if (cuda_frame) av_frame_free(&cuda_frame);
+            return;
+        }
+        const auto enqueued = std::chrono::steady_clock::now();
+        const double at = media_seconds(enqueued);
+        {
+            std::lock_guard<std::mutex> lk(box_mu_);
+            if (box_pending_) box_dropped_++;
+            if (box_cuda_frame_) av_frame_free(&box_cuda_frame_);
+            box_cuda_frame_ = cuda_frame;
+            box_w_ = width;
+            box_h_ = height;
+            box_fmt_ = RETRO_PIXEL_FORMAT_XRGB8888;
+            box_smooth_ = true;
+            box_index_ = push_index_++;
+            box_time_ = at;
+            box_enqueued_at_ = enqueued;
+            box_seqs_ = seqs;
+            box_pending_ = true;
+            if (!encoder_thread_.joinable()) {
+                encoder_run_.store(true);
+                encoder_thread_ = std::thread([this]() { encoder_loop(); });
+            }
+        }
+        box_cv_.notify_one();
+    }
+#endif
     static bool has_hevc_hw_encoder() {
 #ifdef SOULSYNC_WITH_FFMPEG
         static std::once_flag once;
@@ -1424,6 +1485,7 @@ public:
             std::lock_guard<std::mutex> lk(box_mu_);
             // Single-frame drop-oldest mailbox invariant: never queues >1 frame.
             if (box_pending_) box_dropped_++;
+            if (box_cuda_frame_) av_frame_free(&box_cuda_frame_);
             box_.resize(row * height);
             const auto *src = static_cast<const uint8_t *>(data);
             if (pitch == static_cast<ptrdiff_t>(row)) {
@@ -1464,11 +1526,14 @@ private:
             double at = 0.0;
             std::chrono::steady_clock::time_point enqueued_at{};
             std::array<uint64_t, 4> seqs{};
+            AVFrame *cuda_frame = nullptr;
             {
                 std::unique_lock<std::mutex> lk(box_mu_);
                 box_cv_.wait(lk, [this]() { return box_pending_ || !encoder_run_.load(); });
                 if (!encoder_run_.load()) return;
-                frame.swap(box_);
+                cuda_frame = box_cuda_frame_;
+                box_cuda_frame_ = nullptr;
+                if (!cuda_frame) frame.swap(box_);
                 w = box_w_;
                 h = box_h_;
                 fmt = box_fmt_;
@@ -1479,8 +1544,12 @@ private:
                 seqs = box_seqs_;
                 box_pending_ = false;
             }
-            size_t bpp = fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
-            encode_video(frame.data(), w, h, static_cast<ptrdiff_t>(w * bpp), fmt, smooth, index, at, enqueued_at, seqs);
+            if (cuda_frame) {
+                encode_cuda_video(cuda_frame, w, h, index, at, enqueued_at, seqs);
+            } else {
+                size_t bpp = fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
+                encode_video(frame.data(), w, h, static_cast<ptrdiff_t>(w * bpp), fmt, smooth, index, at, enqueued_at, seqs);
+            }
         }
     }
 
@@ -1609,7 +1678,7 @@ private:
             }
         } timer{t0, &encode_ms_};
         AVFrame *send_frame = yuv_frame_;
-        if (vcodec_ctx_->pix_fmt == AV_PIX_FMT_VAAPI) {
+        if (vcodec_ctx_->pix_fmt == AV_PIX_FMT_VAAPI || vcodec_ctx_->pix_fmt == AV_PIX_FMT_CUDA) {
             if (!hw_frame_) hw_frame_ = av_frame_alloc();
             if (!hw_frame_) return;
             av_frame_unref(hw_frame_);
@@ -1622,6 +1691,98 @@ private:
             send_frame = hw_frame_;
         }
         if (avcodec_send_frame(vcodec_ctx_, send_frame) < 0) return;
+        drain_video_packets_locked(pts_90k, at, now_s, enqueued_at, seqs);
+    }
+
+    void encode_cuda_video(AVFrame *cuda_frame, unsigned width, unsigned height, int64_t index,
+                           double at, std::chrono::steady_clock::time_point enqueued_at,
+                           const std::array<uint64_t, 4> &seqs) {
+        struct FrameFree {
+            AVFrame *f;
+            ~FrameFree() { if (f) av_frame_free(&f); }
+        } guard{cuda_frame};
+        (void)width;
+        (void)height;
+        (void)index;
+
+        std::lock_guard<std::mutex> lk(video_mu_);
+        auto t0 = std::chrono::steady_clock::now();
+        const double now_s = std::chrono::duration<double>(t0.time_since_epoch()).count();
+        smooth_ = true;
+        is_2d_.store(false);
+        const bool want_hevc =
+            webrtc_.allow_hevc() && webrtc_.all_peers_support_hevc() && !hls_aac_enabled_.load();
+        if (vcodec_ctx_ && want_hevc != using_hevc_) {
+            close_video_encoder_locked();
+            return;
+        }
+        {
+            int level = quality_.update(applied_kbps_.load(), now_s);
+            if (level != quality_level_.load() && !hls_aac_enabled_.load()) {
+                const int old_h = stream_height_locked() & ~1, old_fps = stream_fps_locked();
+                quality_level_.store(level);
+                if ((stream_height_locked() & ~1) != old_h || stream_fps_locked() != old_fps) {
+                    close_video_encoder_locked();
+                    return;
+                }
+            }
+        }
+        if (!vcodec_ctx_ || vcodec_ctx_->pix_fmt != AV_PIX_FMT_CUDA ||
+            cuda_frame->width != out_w_ || cuda_frame->height != out_h_) {
+            return;
+        }
+        if (quality_level_.load() >= 2 && last_pts_90k_ >= 0 &&
+            static_cast<int64_t>(std::llround(at * 90000.0)) - last_pts_90k_ < 90000 / stream_fps_locked() - 750) {
+            return;
+        }
+
+        // Zero-copy GPU frame bypasses CPU sws_scale / memcpy entirely.
+        scale_ms_.store(scale_ms_.load() * 0.95);
+
+        int64_t pts_90k = static_cast<int64_t>(std::llround(at * 90000.0));
+        if (pts_90k <= last_pts_90k_) pts_90k = last_pts_90k_ + 1;
+        last_pts_90k_ = pts_90k;
+        cuda_frame->pts = pts_90k;
+
+        const int kbps = target_kbps_.load();
+        if (kbps > 0 && bitrate_dynamic_.load() && bitrate_in_place_ && plan_) {
+            int next = plan_->update(kbps, now_s);
+            if (next > 0) apply_bitrate_locked(next);
+        }
+        {
+            std::lock_guard<std::mutex> klk(key_mu_);
+            if (key_gate_.poll(now_s)) force_key_.store(true);
+        }
+        bool key = force_key_.exchange(false);
+        if (intra_refresh_ && hls_aac_enabled_.load() && at - last_key_at_ >= profile_.idr_interval_seconds) key = true;
+        cuda_frame->pict_type = key ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+
+        struct EncodeTimer {
+            std::chrono::steady_clock::time_point t0;
+            std::atomic<double> *out;
+            ~EncodeTimer() {
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                out->store(out->load() * 0.95 + ms * 0.05);
+            }
+        } timer{t0, &encode_ms_};
+
+        const int send_rc = avcodec_send_frame(vcodec_ctx_, cuda_frame);
+        if (send_rc < 0) {
+            std::cerr << "[emu_host] zero-copy CUDA encode failed (err " << send_rc
+                      << "), falling back to glReadPixels\n";
+            zero_copy_failed_.store(true);
+            zero_copy_active_.store(false);
+            close_video_encoder_locked();
+            return;
+        }
+        zero_copy_active_.store(true);
+        zero_copy_frames_++;
+        drain_video_packets_locked(pts_90k, at, now_s, enqueued_at, seqs);
+    }
+
+    void drain_video_packets_locked(int64_t pts_90k, double at, double now_s,
+                                    std::chrono::steady_clock::time_point enqueued_at,
+                                    const std::array<uint64_t, 4> &seqs) {
         while (avcodec_receive_packet(vcodec_ctx_, vpkt_) == 0) {
             encoded_frames_++;
             if (vpkt_->flags & AV_PKT_FLAG_KEY) {
@@ -1785,6 +1946,16 @@ public:
         box_cv_.notify_all();
         if (encoder_thread_.joinable()) encoder_thread_.join();
         {
+            std::lock_guard<std::mutex> lk(box_mu_);
+            if (box_cuda_frame_) av_frame_free(&box_cuda_frame_);
+        }
+        {
+            std::lock_guard<std::mutex> plk(cuda_pool_mu_);
+            if (cuda_frames_ctx_) av_buffer_unref(&cuda_frames_ctx_);
+            cuda_frames_w_ = 0;
+            cuda_frames_h_ = 0;
+        }
+        {
             std::lock_guard<std::mutex> qlk(hls_q_mu_);
             hls_audio_run_.store(false);
             hls_q_.clear();
@@ -1926,6 +2097,89 @@ private:
             bool is_vt = std::strcmp(name, "h264_videotoolbox") == 0 || std::strcmp(name, "hevc_videotoolbox") == 0;
             bool is_amf = std::strcmp(name, "h264_amf") == 0 || std::strcmp(name, "hevc_amf") == 0;
             bool is_qsv = std::strcmp(name, "h264_qsv") == 0 || std::strcmp(name, "hevc_qsv") == 0;
+            const bool try_cuda_zc =
+                is_nvenc && smooth_ && zero_copy_requested_.load() && !zero_copy_failed_.load();
+            if (try_cuda_zc) {
+                AVBufferRef *cuda_dev = nullptr;
+                AVBufferRef *cuda_frames = nullptr;
+                AVDictionary *dev_opts = nullptr;
+                av_dict_set(&dev_opts, "primary_ctx", "1", 0);
+                const std::string dev_idx = std::to_string(cuda_device_index_.load());
+                // flags = 1 == AV_CUDA_USE_PRIMARY_CONTEXT (libavutil/hwcontext_cuda.h)
+                int dev_rc = av_hwdevice_ctx_create(&cuda_dev, AV_HWDEVICE_TYPE_CUDA, dev_idx.c_str(), dev_opts, 1);
+                av_dict_free(&dev_opts);
+                if (dev_rc == 0 && cuda_dev) {
+                    cuda_frames = av_hwframe_ctx_alloc(cuda_dev);
+                    if (cuda_frames) {
+                        auto *fc = reinterpret_cast<AVHWFramesContext *>(cuda_frames->data);
+                        fc->format = AV_PIX_FMT_CUDA;
+                        fc->sw_format = AV_PIX_FMT_RGB0;  // Matches OpenGL GL_RGBA8 byte order (R,G,B,A)
+                        fc->width = out_w_;
+                        fc->height = out_h_;
+                        fc->initial_pool_size = 6;
+                        if (av_hwframe_ctx_init(cuda_frames) == 0) {
+                            ctx->pix_fmt = AV_PIX_FMT_CUDA;
+                            ctx->hw_frames_ctx = av_buffer_ref(cuda_frames);
+                            ctx->time_base = AVRational{1, 90000};
+                            ctx->framerate = AVRational{fps, 1};
+                            ctx->bit_rate = static_cast<int64_t>(kbps) * 1000LL;
+                            ctx->rc_max_rate = ctx->bit_rate;
+                            ctx->rc_buffer_size = static_cast<int>(vbv_bits(kbps, fps));
+                            ctx->gop_size = attempt.intra_refresh ? fps : std::max(1, fps * profile_.idr_interval_seconds);
+                            ctx->max_b_frames = 0;
+                            ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
+
+                            AVDictionary *zc_opts = nullptr;
+                            av_dict_set(&zc_opts, "preset", profile_.high_quality ? "p3" : "p1", 0);
+                            av_dict_set(&zc_opts, "tune", "ull", 0);
+                            av_dict_set(&zc_opts, "zerolatency", "1", 0);
+                            av_dict_set(&zc_opts, "forced-idr", "1", 0);
+                            av_dict_set(&zc_opts, "rc", "cbr", 0);
+                            av_dict_set(&zc_opts, "rc-lookahead", "0", 0);
+                            av_dict_set(&zc_opts, "delay", "0", 0);
+                            if (attempt.intra_refresh) av_dict_set(&zc_opts, "intra-refresh", "1", 0);
+
+                            if (avcodec_open2(ctx, codec, &zc_opts) == 0) {
+                                av_dict_free(&zc_opts);
+                                hw_device_ctx_ = cuda_dev;
+                                vcodec_ctx_ = ctx;
+                                enc_pix_fmt_ = AV_PIX_FMT_RGB0;
+                                using_hevc_ = attempt.hevc;
+                                profile_.video_codec = attempt.hevc ? "hevc" : "h264";
+                                profile_.encoder_name = name;
+                                intra_refresh_ = attempt.intra_refresh;
+                                applied_kbps_.store(kbps);
+                                bitrate_in_place_ = true;
+                                bitrate_dynamic_.store(true);
+                                if (!plan_) plan_.emplace(profile_.bitrate_kbps, RateController::kFloorKbps, 2.0);
+                                {
+                                    std::lock_guard<std::mutex> plk(cuda_pool_mu_);
+                                    if (cuda_frames_ctx_) av_buffer_unref(&cuda_frames_ctx_);
+                                    cuda_frames_ctx_ = cuda_frames;  // takes ownership
+                                    cuda_frames_w_ = static_cast<unsigned>(out_w_);
+                                    cuda_frames_h_ = static_cast<unsigned>(out_h_);
+                                }
+                                std::cerr << "[emu_host] opened " << name
+                                          << " with zero-copy AV_PIX_FMT_CUDA (" << out_w_ << "x" << out_h_ << ")\n";
+                                break;
+                            }
+                            av_dict_free(&zc_opts);
+                        }
+                        av_buffer_unref(&cuda_frames);
+                    }
+                    av_buffer_unref(&cuda_dev);
+                }
+                // Zero-copy CUDA open failed: fall back transparently to normal BGR0 NVENC.
+                std::cerr << "[emu_host] zero-copy CUDA NVENC open failed for " << name
+                          << "; falling back to standard readback path\n";
+                zero_copy_failed_.store(true);
+                zero_copy_active_.store(false);
+                avcodec_free_context(&ctx);
+                ctx = avcodec_alloc_context3(codec);
+                if (!ctx) continue;
+                ctx->width = out_w_;
+                ctx->height = out_h_;
+            }
             AVBufferRef *vaapi_dev = nullptr;
             AVBufferRef *vaapi_frames = nullptr;
             if (is_vaapi) {
@@ -2069,6 +2323,13 @@ private:
     // the encoder closed, to open again at a new size or bitrate on the next frame
     void close_video_encoder_locked() {
         encoder_size_.store(0);
+        zero_copy_active_.store(false);
+        {
+            std::lock_guard<std::mutex> plk(cuda_pool_mu_);
+            if (cuda_frames_ctx_) av_buffer_unref(&cuda_frames_ctx_);
+            cuda_frames_w_ = 0;
+            cuda_frames_h_ = 0;
+        }
         if (vcodec_ctx_) avcodec_free_context(&vcodec_ctx_);
         if (hw_frame_) av_frame_free(&hw_frame_);
         if (hw_device_ctx_) av_buffer_unref(&hw_device_ctx_);
@@ -2322,7 +2583,12 @@ private:
 
     AVCodecContext *vcodec_ctx_ = nullptr;
     AVBufferRef *hw_device_ctx_ = nullptr;
+    std::mutex cuda_pool_mu_;
+    AVBufferRef *cuda_frames_ctx_ = nullptr;
+    unsigned cuda_frames_w_ = 0;
+    unsigned cuda_frames_h_ = 0;
     AVFrame *hw_frame_ = nullptr;
+    AVFrame *box_cuda_frame_ = nullptr;
     bool bitrate_in_place_ = true;
     AVCodecContext *aac_ctx_ = nullptr;
     AVFormatContext *hls_ctx_ = nullptr;
@@ -2388,6 +2654,11 @@ private:
     std::atomic<int> stream_w_{0};
     std::atomic<int> stream_h_{0};
     std::atomic<bool> is_2d_{false};
+    std::atomic<bool> zero_copy_requested_{false};
+    std::atomic<bool> zero_copy_failed_{false};
+    std::atomic<bool> zero_copy_active_{false};
+    std::atomic<int> cuda_device_index_{0};
+    std::atomic<uint64_t> zero_copy_frames_{0};
     std::atomic<uint64_t> box_dropped_{0};
     uint64_t hls_silence_samples_ = 0;
     uint64_t hls_restarts_ = 0;
@@ -2811,6 +3082,9 @@ public:
         result["watch_rtc"] = true;
         result["player_rtc"] = true;
 #endif
+#ifdef SOULSYNC_HAS_CUDA_GL_INTEROP
+        result["cuda_zero_copy"] = true;
+#endif
         return result;
     }
 
@@ -2886,6 +3160,9 @@ public:
             {"stream_width", media_.stream_width()},
             {"stream_height", media_.stream_height_out()},
             {"is_2d", media_.is_2d()},
+            {"zero_copy_requested", media_.zero_copy_requested()},
+            {"zero_copy_active", media_.zero_copy_active()},
+            {"zero_copy_frames", media_.zero_copy_frames()},
             {"frame_budget_ms", std::round(frame_period_us_.load() / 10.0) / 100},
         };
     }
@@ -3026,6 +3303,14 @@ private:
                     return false;
                 }
                 renderer_name_ = hw_.renderer();
+                if (zero_copy_env_enabled()) {
+                    if (cuda_gl_.init_for_current_gl()) {
+                        media_.configure_zero_copy(true, cuda_gl_.device_ordinal());
+                    } else {
+                        std::fprintf(stderr, "emu-host: SOULSYNC_EMU_ZERO_COPY=1 unavailable (%s); using glReadPixels\n",
+                                     cuda_gl_.last_error().c_str());
+                    }
+                }
             }
             hw_active_ = true;
             std::fprintf(stderr, "emu-host: 3D rendering on %s\n", renderer_name_.c_str());
@@ -3086,6 +3371,8 @@ private:
 #ifdef SOULSYNC_VK
         vk_.destroy();
 #endif
+        if (hw_active_ && !vulkan_) hw_.make_current();
+        cuda_gl_.shutdown();
         hw_.destroy();
         hw_active_ = false;
         corelib::close(handle_);
@@ -3444,6 +3731,41 @@ private:
             auto size = self->media_.smooth_output_size(width, height);
             auto t0 = std::chrono::steady_clock::now();
             if (!self->hw_active_) return;
+#ifdef SOULSYNC_HAS_CUDA_GL_INTEROP
+            // Opt-in zero-copy OpenGL -> CUDA -> NVENC path (SOULSYNC_EMU_ZERO_COPY=1).
+            // Snapshots fall through for that single frame so PPM readback stays intact.
+            if (!self->vulkan_ && self->cuda_gl_.ready() && !self->has_pending_snapshot()) {
+                unsigned zc_w = 0, zc_h = 0;
+                AVBufferRef *frames_ref = self->media_.acquire_cuda_frames_ref(&zc_w, &zc_h);
+                if (frames_ref) {
+                    AVFrame *gpu_frame = av_frame_alloc();
+                    if (gpu_frame && av_hwframe_get_buffer(frames_ref, gpu_frame, 0) == 0) {
+                        if (self->hw_.will_resize_scaler(zc_w, zc_h)) {
+                            self->cuda_gl_.unregister_texture();
+                        }
+                        GLuint gl_tex = 0;
+                        const bool copied =
+                            self->hw_.blit_to_scale_texture(width, height, zc_w, zc_h, &gl_tex) &&
+                            self->cuda_gl_.copy_gl_texture_to_cuda_frame(
+                                gl_tex, zc_w, zc_h, gpu_frame->data[0], gpu_frame->linesize[0]);
+                        av_buffer_unref(&frames_ref);
+                        if (copied) {
+                            self->note_ms(self->readback_ms_, t0);
+                            self->media_.push_cuda_video_frame(gpu_frame, zc_w, zc_h, self->frame_seqs_);
+                            return;
+                        }
+                        av_frame_free(&gpu_frame);
+                        std::fprintf(stderr, "emu-host: zero-copy CUDA/GL copy failed (%s); falling back to glReadPixels\n",
+                                     self->cuda_gl_.last_error().c_str());
+                        self->cuda_gl_.shutdown();
+                        self->media_.mark_zero_copy_failed();
+                    } else {
+                        if (gpu_frame) av_frame_free(&gpu_frame);
+                        av_buffer_unref(&frames_ref);
+                    }
+                }
+            }
+#endif
             bool read;
 #ifdef SOULSYNC_VK
             if (self->vulkan_) {
@@ -3472,6 +3794,11 @@ private:
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
         double prev = avg.load();
         avg.store(prev <= 0.0 ? ms : prev * 0.95 + ms * 0.05);
+    }
+
+    bool has_pending_snapshot() const {
+        std::lock_guard<std::mutex> lk(snap_mu_);
+        return !snap_path_.empty();
     }
 
     void maybe_snapshot(const uint8_t *data, unsigned w, unsigned h, ptrdiff_t stride, enum retro_pixel_format fmt) {
@@ -3595,6 +3922,7 @@ private:
 
     CoreOptions options_;
     HwGlRenderer hw_;
+    CudaGlInterop cuda_gl_;
 #ifdef SOULSYNC_VK
     HwVulkan vk_;
 #endif
@@ -3617,7 +3945,7 @@ private:
     std::mutex tasks_mu_;
     std::condition_variable tasks_cv_;
     std::deque<std::function<void()>> tasks_;
-    std::mutex snap_mu_;
+    mutable std::mutex snap_mu_;
     std::string snap_path_;
     std::shared_ptr<std::promise<bool>> snap_done_;
     std::atomic<bool> running_{false};

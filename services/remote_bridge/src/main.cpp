@@ -27,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -36,6 +37,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -221,6 +223,10 @@ struct BridgeStats {
     std::atomic<uint64_t> video_frames{0};
     std::atomic<uint64_t> audio_packets{0};
     std::atomic<uint64_t> input_events{0};
+    std::atomic<uint64_t> touchpad_events{0};
+    std::atomic<uint64_t> motion_events{0};
+    std::atomic<uint64_t> rumble_events{0};
+    std::atomic<uint64_t> trigger_effect_events{0};
     std::atomic<uint64_t> idr_requests{0};
     std::atomic<bool> upstream_connected{false};
     std::atomic<bool> webrtc_connected{false};
@@ -229,6 +235,10 @@ struct BridgeStats {
 class WebRtcOut {
 public:
     using InputCb = std::function<void(uint32_t buttons, const std::array<int16_t, 4> &axes)>;
+    using TouchpadCb =
+        std::function<void(const std::string &action, int pointer_id, uint16_t x, uint16_t y, bool pressed)>;
+    using MotionCb = std::function<void(const std::array<float, 3> &gyro, const std::array<float, 3> &accel,
+                                        const std::array<float, 4> &orient)>;
     using KeyframeCb = std::function<void()>;
 
     explicit WebRtcOut(BridgeStats &stats, bool track_driver_state = true)
@@ -240,9 +250,35 @@ public:
         input_cb_ = std::move(cb);
     }
 
+    void set_touchpad_cb(TouchpadCb cb) {
+        std::lock_guard<std::mutex> lk(mu_);
+        touchpad_cb_ = std::move(cb);
+    }
+
+    void set_motion_cb(MotionCb cb) {
+        std::lock_guard<std::mutex> lk(mu_);
+        motion_cb_ = std::move(cb);
+    }
+
     void set_keyframe_cb(KeyframeCb cb) {
         std::lock_guard<std::mutex> lk(mu_);
         keyframe_cb_ = std::move(cb);
+    }
+
+    void send_data_json(const json &msg) {
+#ifdef SOULSYNC_WITH_WEBRTC
+        std::shared_ptr<rtc::DataChannel> dc;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            dc = input_dc_;
+        }
+        if (!dc || !dc->isOpen()) return;
+        try {
+            dc->send(msg.dump());
+        } catch (...) {}
+#else
+        (void)msg;
+#endif
     }
 
     bool negotiated_hevc() const { return negotiated_hevc_.load(); }
@@ -318,7 +354,52 @@ public:
                 } else if (std::holds_alternative<std::string>(data)) {
                     try {
                         json msg = json::parse(std::get<std::string>(data));
-                        if (msg.value("type", "") == "net") return;
+                        const std::string mtype = msg.value("type", "");
+                        if (mtype == "net") return;
+                        if (mtype == "touchpad") {
+                            const std::string action = msg.value("action", "");
+                            const int ptr_id = msg.value("pointer_id", 0);
+                            const uint16_t tx = static_cast<uint16_t>(std::clamp<int>(msg.value("x", 0), 0, 1920));
+                            const uint16_t ty = static_cast<uint16_t>(std::clamp<int>(msg.value("y", 0), 0, 942));
+                            const bool pressed = msg.value("pressed", false);
+                            TouchpadCb tcb;
+                            {
+                                std::lock_guard<std::mutex> clk(mu_);
+                                tcb = touchpad_cb_;
+                            }
+                            if (tcb) {
+                                stats_.touchpad_events++;
+                                tcb(action, ptr_id, tx, ty, pressed);
+                            }
+                            return;
+                        }
+                        if (mtype == "motion") {
+                            std::array<float, 3> gyro{0.0f, 0.0f, 0.0f};
+                            std::array<float, 3> accel{0.0f, 1.0f, 0.0f};
+                            std::array<float, 4> orient{0.0f, 0.0f, 0.0f, 1.0f};
+                            if (msg.contains("gyro") && msg["gyro"].is_array()) {
+                                for (size_t i = 0; i < 3 && i < msg["gyro"].size(); ++i)
+                                    gyro[i] = msg["gyro"][i].get<float>();
+                            }
+                            if (msg.contains("accel") && msg["accel"].is_array()) {
+                                for (size_t i = 0; i < 3 && i < msg["accel"].size(); ++i)
+                                    accel[i] = msg["accel"][i].get<float>();
+                            }
+                            if (msg.contains("orient") && msg["orient"].is_array()) {
+                                for (size_t i = 0; i < 4 && i < msg["orient"].size(); ++i)
+                                    orient[i] = msg["orient"][i].get<float>();
+                            }
+                            MotionCb mcb;
+                            {
+                                std::lock_guard<std::mutex> clk(mu_);
+                                mcb = motion_cb_;
+                            }
+                            if (mcb) {
+                                stats_.motion_events++;
+                                mcb(gyro, accel, orient);
+                            }
+                            return;
+                        }
                         buttons = msg.value("buttons_mask", 0u);
                         if (msg.contains("axes") && msg["axes"].is_array()) {
                             for (size_t i = 0; i < 4 && i < msg["axes"].size(); ++i)
@@ -555,6 +636,8 @@ private:
     bool track_driver_state_;
     std::mutex mu_;
     InputCb input_cb_;
+    TouchpadCb touchpad_cb_;
+    MotionCb motion_cb_;
     KeyframeCb keyframe_cb_;
     std::atomic<bool> negotiated_hevc_{false};
 #ifdef SOULSYNC_WITH_WEBRTC
@@ -590,6 +673,9 @@ public:
     }
     WebRtcOut &driver() { return driver_; }
     void set_input_cb(WebRtcOut::InputCb cb) { driver_.set_input_cb(std::move(cb)); }
+    void set_touchpad_cb(WebRtcOut::TouchpadCb cb) { driver_.set_touchpad_cb(std::move(cb)); }
+    void set_motion_cb(WebRtcOut::MotionCb cb) { driver_.set_motion_cb(std::move(cb)); }
+    void send_driver_json(const json &msg) { driver_.send_data_json(msg); }
     void set_keyframe_cb(WebRtcOut::KeyframeCb cb) {
         driver_.set_keyframe_cb(cb);
         for (auto &v : viewers_) v.rtc->set_keyframe_cb(cb);
@@ -1014,37 +1100,108 @@ public:
         asink.frame_cb = &UpstreamSession::chiaki_audio_frame_trampoline;
         chiaki_session_set_audio_sink(&chiaki_session_, &asink);
 
+        {
+            std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+            chiaki_controller_state_set_idle(&chiaki_ctrl_state_);
+            chiaki_touches_.clear();
+            chiaki_touchpad_click_ = false;
+            chiaki_pad_buttons_ = 0u;
+        }
+
         out_.set_keyframe_cb([this]() { this->request_idr(); });
         out_.set_input_cb([this](uint32_t buttons, const std::array<int16_t, 4> &axes) {
             std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
             if (!chiaki_active_.load()) return;
-            ChiakiControllerState st{};
-            chiaki_controller_state_set_idle(&st);
-            if (buttons & BIT_B)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_CROSS;
-            if (buttons & BIT_A)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_MOON;
-            if (buttons & BIT_Y)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_BOX;
-            if (buttons & BIT_X)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_PYRAMID;
-            if (buttons & BIT_UP)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_UP;
-            if (buttons & BIT_DOWN)     st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN;
-            if (buttons & BIT_LEFT)     st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT;
-            if (buttons & BIT_RIGHT)    st.buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT;
-            if (buttons & BIT_L)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_L1;
-            if (buttons & BIT_R)        st.buttons |= CHIAKI_CONTROLLER_BUTTON_R1;
-            if (buttons & BIT_L3)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_L3;
-            if (buttons & BIT_R3)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_R3;
-            if (buttons & BIT_START)    st.buttons |= CHIAKI_CONTROLLER_BUTTON_OPTIONS;
-            if (buttons & BIT_SELECT)   st.buttons |= CHIAKI_CONTROLLER_BUTTON_SHARE;
-            if (buttons & BIT_PS)       st.buttons |= CHIAKI_CONTROLLER_BUTTON_PS;
-            if (buttons & BIT_TOUCHPAD) st.buttons |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
-            st.l2_state = (buttons & BIT_L2) ? 255 : 0;
-            st.r2_state = (buttons & BIT_R2) ? 255 : 0;
+            uint32_t mapped = 0u;
+            if (buttons & BIT_B)        mapped |= CHIAKI_CONTROLLER_BUTTON_CROSS;
+            if (buttons & BIT_A)        mapped |= CHIAKI_CONTROLLER_BUTTON_MOON;
+            if (buttons & BIT_Y)        mapped |= CHIAKI_CONTROLLER_BUTTON_BOX;
+            if (buttons & BIT_X)        mapped |= CHIAKI_CONTROLLER_BUTTON_PYRAMID;
+            if (buttons & BIT_UP)       mapped |= CHIAKI_CONTROLLER_BUTTON_DPAD_UP;
+            if (buttons & BIT_DOWN)     mapped |= CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN;
+            if (buttons & BIT_LEFT)     mapped |= CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT;
+            if (buttons & BIT_RIGHT)    mapped |= CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT;
+            if (buttons & BIT_L)        mapped |= CHIAKI_CONTROLLER_BUTTON_L1;
+            if (buttons & BIT_R)        mapped |= CHIAKI_CONTROLLER_BUTTON_R1;
+            if (buttons & BIT_L3)       mapped |= CHIAKI_CONTROLLER_BUTTON_L3;
+            if (buttons & BIT_R3)       mapped |= CHIAKI_CONTROLLER_BUTTON_R3;
+            if (buttons & BIT_START)    mapped |= CHIAKI_CONTROLLER_BUTTON_OPTIONS;
+            if (buttons & BIT_SELECT)   mapped |= CHIAKI_CONTROLLER_BUTTON_SHARE;
+            if (buttons & BIT_PS)       mapped |= CHIAKI_CONTROLLER_BUTTON_PS;
+            if (buttons & BIT_TOUCHPAD) mapped |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+            chiaki_pad_buttons_ = mapped;
+            chiaki_ctrl_state_.buttons =
+                mapped | (chiaki_touchpad_click_ ? CHIAKI_CONTROLLER_BUTTON_TOUCHPAD : 0u);
+            chiaki_ctrl_state_.l2_state = (buttons & BIT_L2) ? 255 : 0;
+            chiaki_ctrl_state_.r2_state = (buttons & BIT_R2) ? 255 : 0;
             // Chiaki uses SDL/W3C Gamepad Y-down convention (negative = up, positive = down),
             // matching use-games-webrtc.ts directly (unlike Moonlight which negates Y).
-            st.left_x = axes[0];
-            st.left_y = axes[1];
-            st.right_x = axes[2];
-            st.right_y = axes[3];
-            chiaki_session_set_controller_state(&chiaki_session_, &st);
+            chiaki_ctrl_state_.left_x = axes[0];
+            chiaki_ctrl_state_.left_y = axes[1];
+            chiaki_ctrl_state_.right_x = axes[2];
+            chiaki_ctrl_state_.right_y = axes[3];
+            chiaki_session_set_controller_state(&chiaki_session_, &chiaki_ctrl_state_);
+        });
+        out_.set_touchpad_cb([this](const std::string &action, int pointer_id, uint16_t x, uint16_t y, bool pressed) {
+            std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+            if (!chiaki_active_.load()) return;
+            if (action == "down") {
+                auto it = chiaki_touches_.find(pointer_id);
+                if (it != chiaki_touches_.end()) {
+                    chiaki_controller_state_set_touch_pos(&chiaki_ctrl_state_, it->second, x, y);
+                } else {
+                    int8_t tid = chiaki_controller_state_start_touch(&chiaki_ctrl_state_, x, y);
+                    if (tid >= 0) chiaki_touches_[pointer_id] = static_cast<uint8_t>(tid);
+                }
+            } else if (action == "move") {
+                auto it = chiaki_touches_.find(pointer_id);
+                if (it != chiaki_touches_.end()) {
+                    chiaki_controller_state_set_touch_pos(&chiaki_ctrl_state_, it->second, x, y);
+                }
+            } else if (action == "up" || action == "cancel") {
+                auto it = chiaki_touches_.find(pointer_id);
+                if (it != chiaki_touches_.end()) {
+                    chiaki_controller_state_stop_touch(&chiaki_ctrl_state_, it->second);
+                    chiaki_touches_.erase(it);
+                }
+            } else if (action == "click") {
+                chiaki_touchpad_click_ = pressed;
+                chiaki_ctrl_state_.buttons =
+                    chiaki_pad_buttons_ | (chiaki_touchpad_click_ ? CHIAKI_CONTROLLER_BUTTON_TOUCHPAD : 0u);
+            } else {
+                return;
+            }
+            chiaki_session_set_controller_state(&chiaki_session_, &chiaki_ctrl_state_);
+        });
+        out_.set_motion_cb([this](const std::array<float, 3> &gyro, const std::array<float, 3> &accel,
+                                  const std::array<float, 4> &orient) {
+            std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
+            if (!chiaki_active_.load()) return;
+            auto clampf = [](float v, float lo, float hi) -> float {
+                if (!std::isfinite(v)) return 0.0f;
+                return std::clamp(v, lo, hi);
+            };
+            chiaki_ctrl_state_.gyro_x = clampf(gyro[0], -30.0f, 30.0f);
+            chiaki_ctrl_state_.gyro_y = clampf(gyro[1], -30.0f, 30.0f);
+            chiaki_ctrl_state_.gyro_z = clampf(gyro[2], -30.0f, 30.0f);
+            chiaki_ctrl_state_.accel_x = clampf(accel[0], -5.0f, 5.0f);
+            chiaki_ctrl_state_.accel_y = clampf(accel[1], -5.0f, 5.0f);
+            chiaki_ctrl_state_.accel_z = clampf(accel[2], -5.0f, 5.0f);
+            float ox = std::isfinite(orient[0]) ? orient[0] : 0.0f;
+            float oy = std::isfinite(orient[1]) ? orient[1] : 0.0f;
+            float oz = std::isfinite(orient[2]) ? orient[2] : 0.0f;
+            float ow = std::isfinite(orient[3]) ? orient[3] : 1.0f;
+            const float norm = std::sqrt(ox * ox + oy * oy + oz * oz + ow * ow);
+            if (norm > 1e-5f) {
+                ox /= norm; oy /= norm; oz /= norm; ow /= norm;
+            } else {
+                ox = 0.0f; oy = 0.0f; oz = 0.0f; ow = 1.0f;
+            }
+            chiaki_ctrl_state_.orient_x = ox;
+            chiaki_ctrl_state_.orient_y = oy;
+            chiaki_ctrl_state_.orient_z = oz;
+            chiaki_ctrl_state_.orient_w = ow;
+            chiaki_session_set_controller_state(&chiaki_session_, &chiaki_ctrl_state_);
         });
 
         {
@@ -1056,6 +1213,8 @@ public:
         rc = chiaki_session_start(&chiaki_session_);
         if (rc != CHIAKI_ERR_SUCCESS) {
             out_.set_input_cb(nullptr);
+            out_.set_touchpad_cb(nullptr);
+            out_.set_motion_cb(nullptr);
             out_.set_keyframe_cb(nullptr);
             {
                 std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
@@ -1110,6 +1269,8 @@ public:
 
     void stop() {
         out_.set_input_cb(nullptr);
+        out_.set_touchpad_cb(nullptr);
+        out_.set_motion_cb(nullptr);
         out_.set_keyframe_cb(nullptr);
 #ifdef SOULSYNC_WITH_MOONLIGHT
         if (kind_ == "moonlight") {
@@ -1123,6 +1284,9 @@ public:
             {
                 std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
                 was_active = chiaki_active_.exchange(false);
+                chiaki_touches_.clear();
+                chiaki_touchpad_click_ = false;
+                chiaki_pad_buttons_ = 0u;
             }
             if (was_active) {
                 if (pin_thread_.joinable()) pin_thread_.join();
@@ -1202,6 +1366,36 @@ private:
                           << (wrong ? "the saved one was wrong" : "none saved") << "): ending\n";
                 run_pin_helper([this]() { chiaki_session_stop(&chiaki_session_); });
             }
+        } else if (event->type == CHIAKI_EVENT_RUMBLE) {
+            // Safe inside on_chiaki_event: only sends JSON over WebRTC DataChannel,
+            // never calls back into chiaki_session_* while chiaki holds its lock.
+            stats_.rumble_events++;
+            const uint8_t left = event->rumble.left;
+            const uint8_t right = event->rumble.right;
+            out_.send_driver_json({
+                {"type", "rumble"},
+                {"strong", static_cast<double>(left) / 255.0},
+                {"weak", static_cast<double>(right) / 255.0},
+                {"left", left},
+                {"right", right},
+            });
+        } else if (event->type == CHIAKI_EVENT_TRIGGER_EFFECTS) {
+            stats_.trigger_effect_events++;
+            json left_arr = json::array();
+            json right_arr = json::array();
+            for (size_t i = 0; i < 10; ++i) {
+                left_arr.push_back(event->trigger_effects.left[i]);
+                right_arr.push_back(event->trigger_effects.right[i]);
+            }
+            out_.send_driver_json({
+                {"type", "trigger_effects"},
+                {"type_left", event->trigger_effects.type_left},
+                {"type_right", event->trigger_effects.type_right},
+                {"left", left_arr},
+                {"right", right_arr},
+            });
+        } else if (event->type == CHIAKI_EVENT_MOTION_RESET) {
+            out_.send_driver_json({{"type", "motion_reset"}});
         } else if (event->type == CHIAKI_EVENT_QUIT) {
             stats_.upstream_connected.store(false);
             {
@@ -1301,6 +1495,10 @@ private:
     std::string login_pin_;
     std::thread pin_thread_;
     std::mutex chiaki_ctrl_mu_;
+    ChiakiControllerState chiaki_ctrl_state_{};
+    std::unordered_map<int, uint8_t> chiaki_touches_;
+    bool chiaki_touchpad_click_ = false;
+    uint32_t chiaki_pad_buttons_ = 0u;
     std::atomic<bool> chiaki_active_{false};
     std::mutex chiaki_header_mu_;
     std::vector<uint8_t> chiaki_video_header_;
@@ -1459,6 +1657,10 @@ int main(int argc, char **argv) {
                 {"video_frames", stats.video_frames.load()},
                 {"audio_packets", stats.audio_packets.load()},
                 {"input_events", stats.input_events.load()},
+                {"touchpad_events", stats.touchpad_events.load()},
+                {"motion_events", stats.motion_events.load()},
+                {"rumble_events", stats.rumble_events.load()},
+                {"trigger_effect_events", stats.trigger_effect_events.load()},
                 {"idr_requests", stats.idr_requests.load()},
                 {"quit_reason", q_reason},
                 {"quit_reason_detail", q_detail},
