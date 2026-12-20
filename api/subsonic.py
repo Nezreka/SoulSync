@@ -269,7 +269,13 @@ def rest(name):
                     except Exception:  # noqa: BLE001 - a heart is a nicety on an answer
                         logger.debug("on-the-fly stars unreadable", exc_info=True)
     except R.SubsonicError as exc:
-        return error_response(exc.code, exc.message)
+        resp = error_response(exc.code, exc.message)
+        if name in PICTURE_METHODS and exc.code == R.NOT_FOUND:
+            # an app loads a picture as an image, not an answer: at 200 the
+            # envelope became a broken image in Feishin. a 404 lets it show
+            # its own "no picture" (#2887); the envelope stays as the body
+            resp.status_code = 404
+        return resp
     except Exception:  # noqa: BLE001 - an app gets the envelope, the log gets the trace
         logger.exception("music app method %s failed", name)
         return error_response(R.GENERIC, "Something went wrong on the server.")
@@ -277,6 +283,9 @@ def rest(name):
         return out
     return ok(out)
 
+
+# the methods an app loads as a picture: a missing one answers 404
+PICTURE_METHODS = frozenset({"getCoverArt"})
 
 # the methods whose answer can list a song you don't own: only these are
 # looked through for hearts (getStarred lists starred songs as such)
@@ -2232,7 +2241,10 @@ def _serve_remote_cover(ctx, url: str) -> Response:
     """fetch a remote picture safely (every hop checked) and serve it"""
     from urllib.parse import urljoin
     import requests
+    from core.metadata.artwork import is_placeholder_image_url
     _validate_public_http_url(url)
+    if is_placeholder_image_url(url):
+        raise R.not_found("Cover art")
 
     # Manually follow up to 3 redirects, re-validating every hop against SSRF.
     r = None
@@ -2248,6 +2260,10 @@ def _serve_remote_cover(ctx, url: str) -> Response:
                     raise R.not_found("Cover art")
                 current_url = urljoin(current_url, loc)
                 _validate_public_http_url(current_url)
+                # deezer answers a picture it doesn't have with a redirect to
+                # its grey stand-in: that's no picture, not this one (#2888)
+                if is_placeholder_image_url(current_url):
+                    raise R.not_found("Cover art")
                 continue
             break
         else:
