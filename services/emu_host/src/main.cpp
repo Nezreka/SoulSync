@@ -114,6 +114,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
@@ -458,6 +459,7 @@ public:
             cfg.portRangeBegin = port_range.first;
             cfg.portRangeEnd = port_range.second;
         }
+        bool has_turn = false;
         if (ice_servers.is_array()) {
             for (const auto &entry : ice_servers) {
                 if (!entry.is_object()) continue;
@@ -474,6 +476,7 @@ public:
                 std::string user = entry.value("username", "");
                 std::string cred = entry.value("credential", "");
                 for (const auto &u : urls) {
+                    if (u.rfind("turn:", 0) == 0 || u.rfind("turns:", 0) == 0) has_turn = true;
                     try {
                         rtc::IceServer srv(u);
                         if (!user.empty()) srv.username = user;
@@ -684,7 +687,8 @@ public:
 
         {
             std::unique_lock<std::mutex> glk(*gmu);
-            cv->wait_for(glk, std::chrono::milliseconds(1500), [&]() { return gathered->load(); });
+            const auto wait_ms = has_turn ? std::chrono::milliseconds(3500) : std::chrono::milliseconds(1500);
+            cv->wait_for(glk, wait_ms, [&]() { return gathered->load(); });
         }
         lk.lock();
         if (!pc_ || !pc_->localDescription().has_value()) {
@@ -986,6 +990,12 @@ public:
     void set_player_handler(int slot, InputHandler fn) {
         players_[slot-1].set_input_handler(std::move(fn));
     }
+    void set_player_net_handler(int slot, NetHandler fn) {
+        players_[slot-1].set_net_handler(std::move(fn));
+    }
+    void set_player_open_handler(int slot, std::function<void()> fn) {
+        players_[slot-1].set_open_handler(std::move(fn));
+    }
     bool player_connected(int slot) const { return players_[slot-1].connected(); }
     void send_frame_ack(int slot, uint64_t seq, uint32_t ts) {
         if (slot < 1 || slot > 4) return;
@@ -1018,6 +1028,10 @@ public:
                 if (action == "renew") {
                     v.until = now() + 30;
                     return {{"ok", true}};
+                }
+                if (action == "ice") {
+                    v.until = now() + 30;
+                    return v.bridge.add_ice_candidate(req.value("candidate", ""), req.value("mid", ""));
                 }
                 if (action != "close" && action != "offer") return {{"ok", false}};
                 v.until = 0;
@@ -1069,7 +1083,7 @@ public:
     ~MediaPipeline() { shutdown(); }
 
     void configure(const std::string &hls_dir, double core_audio_rate) {
-        std::lock_guard<std::mutex> lk(mu_);
+        std::scoped_lock lk(mu_, audio_mu_);
         hls_dir_ = hls_dir;
         core_audio_rate_ = (core_audio_rate > 8000.0) ? core_audio_rate : 48000.0;
     }
@@ -1131,11 +1145,11 @@ public:
     }
 
     // the bitrate the rate controller wants (kbps); the encoder takes it in
-    // steps (BitratePlan) on a coming frame, if it can change bitrate at all
+    // steps (BitratePlan) on a coming frame, either in-place (NVENC/x264) or
+    // via a clean reopen on AMF/QSV/VAAPI/VideoToolbox.
     void set_target_bitrate(int kbps) { target_kbps_.store(kbps); }
+    void set_audio_loss_pct(int pct) { opus_loss_pct_.store(std::clamp(pct, 0, 100), std::memory_order_relaxed); }
     int bitrate_kbps() const { return applied_kbps_.load(); }
-    // AMF can't change bitrate on an open encoder, and QSV's change drains and
-    // resets it mid-stream (untested here): those keep the configured one
     bool bitrate_fixed() const { return !bitrate_dynamic_.load(); }
     int quality_level() const { return quality_level_.load(); }
 
@@ -1150,8 +1164,20 @@ public:
         if (enabled && !hls_aac_enabled_.load()) force_key_.store(true);
         hls_aac_enabled_.store(enabled);
 #ifdef SOULSYNC_WITH_FFMPEG
-        if (!enabled && hls_ctx_) {
-            close_hls_muxer_locked();
+        if (enabled) {
+            std::lock_guard<std::mutex> qlk(hls_q_mu_);
+            if (!hls_audio_thread_.joinable()) {
+                hls_audio_run_.store(true);
+                hls_audio_thread_ = std::thread([this]() { hls_audio_loop(); });
+            }
+        } else {
+            {
+                std::lock_guard<std::mutex> qlk(hls_q_mu_);
+                hls_q_.clear();
+            }
+            if (hls_ctx_) {
+                close_hls_muxer_locked();
+            }
         }
 #endif
     }
@@ -1271,6 +1297,17 @@ private:
                 if ((stream_height_locked() & ~1) != old_h || stream_fps_locked() != old_fps)
                     close_video_encoder_locked();
             }
+            // Hardware encoders that cannot change bitrate in-place (AMF, QSV,
+            // VAAPI, VideoToolbox) reopen cleanly on BitratePlan steps.
+            const int want_kbps = target_kbps_.load();
+            if (vcodec_ctx_ && !bitrate_in_place_ && want_kbps > 0 && bitrate_dynamic_.load() && plan_ &&
+                !hls_aac_enabled_.load()) {
+                int next = plan_->update(want_kbps, now_s);
+                if (next > 0) {
+                    applied_kbps_.store(next);
+                    close_video_encoder_locked();
+                }
+            }
         }
         if (!ensure_video_encoder_locked(width, height)) return;
         // half rate at the lowest step: every other frame, by the frame's own time
@@ -1321,7 +1358,7 @@ private:
         // idr_interval while a spectator's HLS is being cut (segments start on
         // one); with intra refresh there are none otherwise
         const int kbps = target_kbps_.load();
-        if (kbps > 0 && bitrate_dynamic_.load() && plan_) {
+        if (kbps > 0 && bitrate_dynamic_.load() && bitrate_in_place_ && plan_) {
             int next = plan_->update(kbps, now_s);
             if (next > 0) apply_bitrate_locked(next);  // NVENC: this frame is an IDR
         }
@@ -1341,7 +1378,20 @@ private:
                 out->store(out->load() * 0.95 + ms * 0.05);
             }
         } timer{t0, &encode_ms_};
-        if (avcodec_send_frame(vcodec_ctx_, yuv_frame_) < 0) return;
+        AVFrame *send_frame = yuv_frame_;
+        if (vcodec_ctx_->pix_fmt == AV_PIX_FMT_VAAPI) {
+            if (!hw_frame_) hw_frame_ = av_frame_alloc();
+            if (!hw_frame_) return;
+            av_frame_unref(hw_frame_);
+            if (av_hwframe_get_buffer(vcodec_ctx_->hw_frames_ctx, hw_frame_, 0) < 0 ||
+                av_hwframe_transfer_data(hw_frame_, yuv_frame_, 0) < 0) {
+                return;
+            }
+            hw_frame_->pts = yuv_frame_->pts;
+            hw_frame_->pict_type = yuv_frame_->pict_type;
+            send_frame = hw_frame_;
+        }
+        if (avcodec_send_frame(vcodec_ctx_, send_frame) < 0) return;
         while (avcodec_receive_packet(vcodec_ctx_, vpkt_) == 0) {
             encoded_frames_++;
             if (vpkt_->flags & AV_PKT_FLAG_KEY) {
@@ -1413,8 +1463,8 @@ public:
         return;
 #else
         if (!pcm_stereo || frames == 0) return;
-        std::lock_guard<std::mutex> lk(mu_);
-        if (!ensure_audio_pipeline_locked()) return;
+        std::lock_guard<std::mutex> lk(audio_mu_);
+        if (!ensure_opus_pipeline_locked()) return;
 
         // Apply ±0.5% DRC sample-rate skew via libswresample compensation (§6).
         int sample_delta = static_cast<int>(std::llround((drc_ratio - 1.0) * kAudioOutRate));
@@ -1451,6 +1501,13 @@ public:
         }
         audio_next_pos_ = place.position + out_samples;
 
+        // Dynamically tune Opus in-band FEC to match live peer packet loss.
+        int want_loss = opus_loss_pct_.load(std::memory_order_relaxed);
+        if (want_loss != applied_opus_loss_pct_) {
+            opus_encoder_ctl(opus_enc_, OPUS_SET_PACKET_LOSS_PERC(want_loss));
+            applied_opus_loss_pct_ = want_loss;
+        }
+
         // Append to Opus 10 ms queue (480 samples * 2 channels)
         opus_fifo_.insert(opus_fifo_.end(), resampled.begin(),
                           resampled.begin() + static_cast<size_t>(out_samples) * 2);
@@ -1469,56 +1526,18 @@ public:
         }
 
         // Lazy Opus->AAC audio transcode ONLY while >=1 HLS watcher is attached (§6).
-        if (hls_aac_enabled_.load() && aac_ctx_ && hls_ctx_ && hls_astream_) {
-            // HLS's sound has no holes: fMP4 lays samples end to end, so a
-            // jump in the timestamps (a stall's gap) came out as the sound
-            // running that far behind the picture from then on (7.2 s after
-            // a long stall). a gap is filled with silence instead; past 10 s
-            // the playlist starts again (a new init.mp4, a discontinuity)
-            const int64_t want = place.position - aac_base_;
-            const int64_t have = aac_pts_ + static_cast<int64_t>(aac_fifo_.size() / 2);
-            const int64_t hole = want - have;
-            int64_t skip = 0;
-            if (hole > static_cast<int64_t>(kAudioOutRate) * kHlsMaxSilenceSeconds) {
-                std::cerr << "[emu_host] hls: a " << hole * 1000 / kAudioOutRate
-                          << " ms hole in the sound, the playlist starts again" << std::endl;
-                close_hls_muxer_locked();
-                hls_reopen_ = true;
-                hls_restarts_++;
-                force_key_.store(true);  // the new playlist starts on a keyframe
-                return;
+        // Hand off PCM to the dedicated HLS audio thread so retro_run() never
+        // blocks on AAC encoding, disk I/O, or video muxer lock contention.
+        if (hls_aac_enabled_.load(std::memory_order_relaxed)) {
+            HlsAudioChunk chunk;
+            chunk.position = place.position;
+            chunk.pcm.assign(resampled.begin(), resampled.begin() + static_cast<size_t>(out_samples) * 2);
+            {
+                std::lock_guard<std::mutex> qlk(hls_q_mu_);
+                if (hls_q_.size() >= 64) hls_q_.pop_front();
+                hls_q_.push_back(std::move(chunk));
             }
-            if (hole > 0) {
-                aac_fifo_.insert(aac_fifo_.end(), static_cast<size_t>(hole) * 2, int16_t{0});
-                hls_silence_samples_ += static_cast<uint64_t>(hole);
-            } else if (hole < 0) {
-                skip = std::min<int64_t>(-hole, out_samples);  // already covered (before the first frame)
-            }
-            aac_fifo_.insert(aac_fifo_.end(), resampled.begin() + static_cast<size_t>(skip) * 2,
-                             resampled.begin() + static_cast<size_t>(out_samples) * 2);
-            const size_t frame_sz = static_cast<size_t>(aac_ctx_->frame_size);
-            while (aac_fifo_.size() >= frame_sz * 2) {
-                av_frame_make_writable(aac_frame_);
-                float *ch0 = reinterpret_cast<float *>(aac_frame_->data[0]);
-                float *ch1 = reinterpret_cast<float *>(aac_frame_->data[1]);
-                for (size_t i = 0; i < frame_sz; ++i) {
-                    ch0[i] = static_cast<float>(aac_fifo_[i * 2]) / 32768.0f;
-                    ch1[i] = static_cast<float>(aac_fifo_[i * 2 + 1]) / 32768.0f;
-                }
-                aac_frame_->pts = aac_pts_;
-                aac_pts_ += static_cast<int64_t>(frame_sz);
-                aac_fifo_.erase(aac_fifo_.begin(), aac_fifo_.begin() + frame_sz * 2);
-
-                if (avcodec_send_frame(aac_ctx_, aac_frame_) == 0) {
-                    while (avcodec_receive_packet(aac_ctx_, apkt_) == 0) {
-                        apkt_->stream_index = hls_astream_->index;
-                        av_packet_rescale_ts(apkt_, aac_ctx_->time_base, hls_astream_->time_base);
-                        av_interleaved_write_frame(hls_ctx_, apkt_);
-                        av_packet_unref(apkt_);
-                        aac_frames_encoded_++;
-                    }
-                }
-            }
+            hls_q_cv_.notify_one();
         }
 #endif
     }
@@ -1531,18 +1550,27 @@ public:
         }
         box_cv_.notify_all();
         if (encoder_thread_.joinable()) encoder_thread_.join();
+        {
+            std::lock_guard<std::mutex> qlk(hls_q_mu_);
+            hls_audio_run_.store(false);
+            hls_q_.clear();
+        }
+        hls_q_cv_.notify_all();
+        if (hls_audio_thread_.joinable()) hls_audio_thread_.join();
         std::lock_guard<std::mutex> vlk(video_mu_);
 #endif
-        std::lock_guard<std::mutex> lk(mu_);
+        std::scoped_lock lk(mu_, audio_mu_);
 #ifdef SOULSYNC_WITH_FFMPEG
         close_hls_muxer_locked();
         if (sws_ctx_) { sws_freeContext(sws_ctx_); sws_ctx_ = nullptr; }
         if (swr_ctx_) { swr_free(&swr_ctx_); }
         if (yuv_frame_) { av_frame_free(&yuv_frame_); }
+        if (hw_frame_) { av_frame_free(&hw_frame_); }
         if (aac_frame_) { av_frame_free(&aac_frame_); }
         if (vpkt_) { av_packet_free(&vpkt_); }
         if (apkt_) { av_packet_free(&apkt_); }
         if (vcodec_ctx_) { avcodec_free_context(&vcodec_ctx_); }
+        if (hw_device_ctx_) { av_buffer_unref(&hw_device_ctx_); }
         if (aac_ctx_) { avcodec_free_context(&aac_ctx_); }
         if (opus_enc_) { opus_encoder_destroy(opus_enc_); opus_enc_ = nullptr; }
 #endif
@@ -1562,7 +1590,7 @@ public:
     bool intra_refresh() const { return intra_refresh_; }
     bool hls_audio_enabled() const { return hls_aac_enabled_.load(); }
     json audio_clock_json() const {
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::mutex> lk(audio_mu_);
         return {{"lag_ms", std::round(audio_clock_.lag_ms() * 10) / 10},
                 {"gaps", audio_clock_.gaps()},
                 {"drops", audio_clock_.drops()}, {"expired_packets", webrtc_.expired_audio()}};
@@ -1619,8 +1647,20 @@ private:
             const char *name;
             bool intra_refresh;
         };
-        const Attempt candidates[] = {{"h264_nvenc", true}, {"h264_nvenc", false}, {"h264_amf", false},
-                                      {"h264_qsv", false},  {"libx264", true},     {"libx264", false}};
+        const Attempt candidates[] = {
+            {"h264_nvenc", true},
+            {"h264_nvenc", false},
+#ifdef __APPLE__
+            {"h264_videotoolbox", false},
+#endif
+            {"h264_amf", false},
+            {"h264_qsv", false},
+#ifdef __linux__
+            {"h264_vaapi", false},
+#endif
+            {"libx264", true},
+            {"libx264", false},
+        };
         const int fps = stream_fps_locked();
         const int kbps = applied_kbps_.load() > 0 ? applied_kbps_.load() : profile_.bitrate_kbps;
         for (const auto &attempt : candidates) {
@@ -1632,9 +1672,46 @@ private:
             ctx->width = out_w_;
             ctx->height = out_h_;
             // NVENC takes a 3D frame as it comes off the GPU (BGR0) and makes
-            // the YUV itself, on the GPU; everything else gets YUV 4:2:0
+            // the YUV itself, on the GPU; VAAPI and VideoToolbox take NV12;
+            // everything else gets YUV 4:2:0.
             bool rgb_in = smooth_ && std::strcmp(name, "h264_nvenc") == 0;
-            ctx->pix_fmt = rgb_in ? AV_PIX_FMT_BGR0 : AV_PIX_FMT_YUV420P;
+            bool is_vaapi = std::strcmp(name, "h264_vaapi") == 0;
+            bool is_vt = std::strcmp(name, "h264_videotoolbox") == 0;
+            AVBufferRef *vaapi_dev = nullptr;
+            AVBufferRef *vaapi_frames = nullptr;
+            if (is_vaapi) {
+                const char *dev = std::getenv("SOULSYNC_VAAPI_DEVICE");
+                const char *try_dev = (dev && *dev) ? dev : "/dev/dri/renderD128";
+                if (av_hwdevice_ctx_create(&vaapi_dev, AV_HWDEVICE_TYPE_VAAPI, try_dev, nullptr, 0) < 0 &&
+                    av_hwdevice_ctx_create(&vaapi_dev, AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0) < 0) {
+                    avcodec_free_context(&ctx);
+                    continue;
+                }
+                vaapi_frames = av_hwframe_ctx_alloc(vaapi_dev);
+                if (!vaapi_frames) {
+                    av_buffer_unref(&vaapi_dev);
+                    avcodec_free_context(&ctx);
+                    continue;
+                }
+                auto *fc = reinterpret_cast<AVHWFramesContext *>(vaapi_frames->data);
+                fc->format = AV_PIX_FMT_VAAPI;
+                fc->sw_format = AV_PIX_FMT_NV12;
+                fc->width = out_w_;
+                fc->height = out_h_;
+                fc->initial_pool_size = 8;
+                if (av_hwframe_ctx_init(vaapi_frames) < 0) {
+                    av_buffer_unref(&vaapi_frames);
+                    av_buffer_unref(&vaapi_dev);
+                    avcodec_free_context(&ctx);
+                    continue;
+                }
+                ctx->pix_fmt = AV_PIX_FMT_VAAPI;
+                ctx->hw_frames_ctx = av_buffer_ref(vaapi_frames);
+            } else if (is_vt) {
+                ctx->pix_fmt = AV_PIX_FMT_NV12;
+            } else {
+                ctx->pix_fmt = rgb_in ? AV_PIX_FMT_BGR0 : AV_PIX_FMT_YUV420P;
+            }
             ctx->time_base = AVRational{1, 90000};  // pts are the frame's own time
             ctx->framerate = AVRational{fps, 1};
             ctx->bit_rate = static_cast<int64_t>(kbps) * 1000LL;
@@ -1659,6 +1736,9 @@ private:
                 av_dict_set(&opts, "rc-lookahead", "0", 0);
                 av_dict_set(&opts, "delay", "0", 0);
                 if (attempt.intra_refresh) av_dict_set(&opts, "intra-refresh", "1", 0);
+            } else if (is_vt) {
+                av_dict_set(&opts, "realtime", "1", 0);
+                av_dict_set(&opts, "allow_sw", "0", 0);
             } else if (std::strcmp(name, "h264_amf") == 0) {
                 av_dict_set(&opts, "usage", "ultralowlatency", 0);
                 av_dict_set(&opts, "quality", "speed", 0);
@@ -1669,6 +1749,8 @@ private:
                 av_dict_set(&opts, "look_ahead", "0", 0);
                 av_dict_set(&opts, "async_depth", "1", 0);
                 av_dict_set(&opts, "forced_idr", "1", 0);
+            } else if (is_vaapi) {
+                av_dict_set(&opts, "rc_mode", "CBR", 0);
             } else {
                 av_dict_set(&opts, "preset", "ultrafast", 0);
                 av_dict_set(&opts, "tune", "zerolatency", 0);
@@ -1681,19 +1763,27 @@ private:
 
             if (avcodec_open2(ctx, codec, &opts) == 0) {
                 av_dict_free(&opts);
+                if (vaapi_frames) av_buffer_unref(&vaapi_frames);
+                hw_device_ctx_ = vaapi_dev;
                 vcodec_ctx_ = ctx;
-                enc_pix_fmt_ = ctx->pix_fmt;
+                enc_pix_fmt_ = is_vaapi ? AV_PIX_FMT_NV12 : ctx->pix_fmt;
                 profile_.encoder_name = name;
                 intra_refresh_ = attempt.intra_refresh;
                 applied_kbps_.store(kbps);
-                // NVENC and x264 take a new bitrate on the open encoder (NVENC
-                // with an IDR: one change per 2 s at most, in ~25% steps)
+                // NVENC and x264 update bitrate in-place; AMF, QSV, VAAPI, and
+                // VideoToolbox step dynamically via a clean reopen on BitratePlan
+                // intervals (every 4 s at most, in >=25% steps).
                 bool nvenc = std::strcmp(name, "h264_nvenc") == 0;
-                bitrate_dynamic_.store(nvenc || std::strcmp(name, "libx264") == 0);
-                if (!plan_) plan_.emplace(profile_.bitrate_kbps, RateController::kFloorKbps, nvenc ? 2.0 : 0.0);
+                bool x264 = std::strcmp(name, "libx264") == 0;
+                bitrate_in_place_ = (nvenc || x264);
+                bitrate_dynamic_.store(true);
+                double step_interval = x264 ? 0.0 : (nvenc ? 2.0 : 4.0);
+                if (!plan_) plan_.emplace(profile_.bitrate_kbps, RateController::kFloorKbps, step_interval);
                 break;
             }
             av_dict_free(&opts);
+            if (vaapi_frames) av_buffer_unref(&vaapi_frames);
+            if (vaapi_dev) av_buffer_unref(&vaapi_dev);
             avcodec_free_context(&ctx);
         }
         if (!vcodec_ctx_) {
@@ -1732,10 +1822,12 @@ private:
         return quality_level_.load() >= 2 ? std::max(1, fps / 2) : fps;
     }
 
-    // the encoder closed, to open again at a new size on the next frame
+    // the encoder closed, to open again at a new size or bitrate on the next frame
     void close_video_encoder_locked() {
         encoder_size_.store(0);
         if (vcodec_ctx_) avcodec_free_context(&vcodec_ctx_);
+        if (hw_frame_) av_frame_free(&hw_frame_);
+        if (hw_device_ctx_) av_buffer_unref(&hw_device_ctx_);
         if (yuv_frame_) av_frame_free(&yuv_frame_);
         if (vpkt_) av_packet_free(&vpkt_);
     }
@@ -1745,7 +1837,7 @@ private:
     void apply_bitrate_locked(int kbps) {
         applied_kbps_.store(kbps);
         if (!vcodec_ctx_) return;
-        const int fps = std::max(1, profile_.stream_fps);
+        const int fps = stream_fps_locked();
         vcodec_ctx_->bit_rate = static_cast<int64_t>(kbps) * 1000LL;
         vcodec_ctx_->rc_max_rate = vcodec_ctx_->bit_rate;
         vcodec_ctx_->rc_buffer_size = static_cast<int>(vbv_bits(kbps, fps));
@@ -1765,7 +1857,7 @@ private:
         if (key) last_key_bytes_ = bytes;
     }
 
-    bool ensure_audio_pipeline_locked() {
+    bool ensure_opus_pipeline_locked() {
         if (!swr_ctx_) {
             AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
             int in_rate = std::max(8000, static_cast<int>(std::llround(core_audio_rate_)));
@@ -1781,31 +1873,100 @@ private:
             opus_enc_ = opus_encoder_create(kAudioOutRate, 2, OPUS_APPLICATION_RESTRICTED_LOWDELAY, &err);
             if (!opus_enc_ || err != OPUS_OK) return false;
             opus_encoder_ctl(opus_enc_, OPUS_SET_BITRATE(96000));
+            opus_encoder_ctl(opus_enc_, OPUS_SET_INBAND_FEC(1));
+            applied_opus_loss_pct_ = opus_loss_pct_.load(std::memory_order_relaxed);
+            opus_encoder_ctl(opus_enc_, OPUS_SET_PACKET_LOSS_PERC(applied_opus_loss_pct_));
         }
-        if (!aac_ctx_) {
-            const AVCodec *aac = avcodec_find_encoder(AV_CODEC_ID_AAC);
-            if (aac) {
-                aac_ctx_ = avcodec_alloc_context3(aac);
-                aac_ctx_->sample_rate = kAudioOutRate;
-                av_channel_layout_default(&aac_ctx_->ch_layout, 2);
-                aac_ctx_->sample_fmt = AV_SAMPLE_FMT_FLTP;
-                aac_ctx_->bit_rate = 128000;
-                aac_ctx_->time_base = AVRational{1, kAudioOutRate};
-                aac_ctx_->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-                if (avcodec_open2(aac_ctx_, aac, nullptr) == 0) {
-                    aac_frame_ = av_frame_alloc();
-                    aac_frame_->format = aac_ctx_->sample_fmt;
-                    av_channel_layout_copy(&aac_frame_->ch_layout, &aac_ctx_->ch_layout);
-                    aac_frame_->sample_rate = aac_ctx_->sample_rate;
-                    aac_frame_->nb_samples = aac_ctx_->frame_size;
-                    av_frame_get_buffer(aac_frame_, 0);
-                    apkt_ = av_packet_alloc();
-                } else {
-                    avcodec_free_context(&aac_ctx_);
+        return true;
+    }
+
+    bool ensure_aac_pipeline_locked() {
+        if (aac_ctx_) return true;
+        const AVCodec *aac = avcodec_find_encoder(AV_CODEC_ID_AAC);
+        if (!aac) return false;
+        aac_ctx_ = avcodec_alloc_context3(aac);
+        if (!aac_ctx_) return false;
+        aac_ctx_->sample_rate = kAudioOutRate;
+        av_channel_layout_default(&aac_ctx_->ch_layout, 2);
+        aac_ctx_->sample_fmt = AV_SAMPLE_FMT_FLTP;
+        aac_ctx_->bit_rate = 128000;
+        aac_ctx_->time_base = AVRational{1, kAudioOutRate};
+        aac_ctx_->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        if (avcodec_open2(aac_ctx_, aac, nullptr) == 0) {
+            aac_frame_ = av_frame_alloc();
+            aac_frame_->format = aac_ctx_->sample_fmt;
+            av_channel_layout_copy(&aac_frame_->ch_layout, &aac_ctx_->ch_layout);
+            aac_frame_->sample_rate = aac_ctx_->sample_rate;
+            aac_frame_->nb_samples = aac_ctx_->frame_size;
+            av_frame_get_buffer(aac_frame_, 0);
+            if (!apkt_) apkt_ = av_packet_alloc();
+            return true;
+        }
+        avcodec_free_context(&aac_ctx_);
+        return false;
+    }
+
+    void hls_audio_loop() {
+        while (true) {
+            HlsAudioChunk chunk;
+            {
+                std::unique_lock<std::mutex> qlk(hls_q_mu_);
+                hls_q_cv_.wait(qlk, [this]() { return !hls_q_.empty() || !hls_audio_run_.load(); });
+                if (!hls_audio_run_.load()) return;
+                chunk = std::move(hls_q_.front());
+                hls_q_.pop_front();
+            }
+            if (chunk.pcm.empty()) continue;
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!hls_aac_enabled_.load() || !hls_ctx_ || !hls_astream_) continue;
+            if (!ensure_aac_pipeline_locked() || !aac_ctx_ || !aac_frame_ || !apkt_) continue;
+
+            const int64_t out_samples = static_cast<int64_t>(chunk.pcm.size() / 2);
+            const int64_t want = chunk.position - aac_base_;
+            const int64_t have = aac_pts_ + static_cast<int64_t>(aac_fifo_.size() / 2);
+            const int64_t hole = want - have;
+            int64_t skip = 0;
+            if (hole > static_cast<int64_t>(kAudioOutRate) * kHlsMaxSilenceSeconds) {
+                std::cerr << "[emu_host] hls: a " << hole * 1000 / kAudioOutRate
+                          << " ms hole in the sound, the playlist starts again" << std::endl;
+                close_hls_muxer_locked();
+                hls_reopen_ = true;
+                hls_restarts_++;
+                force_key_.store(true);  // the new playlist starts on a keyframe
+                continue;
+            }
+            if (hole > 0) {
+                aac_fifo_.insert(aac_fifo_.end(), static_cast<size_t>(hole) * 2, int16_t{0});
+                hls_silence_samples_ += static_cast<uint64_t>(hole);
+            } else if (hole < 0) {
+                skip = std::min<int64_t>(-hole, out_samples);
+            }
+            aac_fifo_.insert(aac_fifo_.end(), chunk.pcm.begin() + static_cast<size_t>(skip) * 2,
+                             chunk.pcm.end());
+            const size_t frame_sz = static_cast<size_t>(aac_ctx_->frame_size);
+            while (aac_fifo_.size() >= frame_sz * 2) {
+                av_frame_make_writable(aac_frame_);
+                float *ch0 = reinterpret_cast<float *>(aac_frame_->data[0]);
+                float *ch1 = reinterpret_cast<float *>(aac_frame_->data[1]);
+                for (size_t i = 0; i < frame_sz; ++i) {
+                    ch0[i] = static_cast<float>(aac_fifo_[i * 2]) / 32768.0f;
+                    ch1[i] = static_cast<float>(aac_fifo_[i * 2 + 1]) / 32768.0f;
+                }
+                aac_frame_->pts = aac_pts_;
+                aac_pts_ += static_cast<int64_t>(frame_sz);
+                aac_fifo_.erase(aac_fifo_.begin(), aac_fifo_.begin() + frame_sz * 2);
+
+                if (avcodec_send_frame(aac_ctx_, aac_frame_) == 0) {
+                    while (avcodec_receive_packet(aac_ctx_, apkt_) == 0) {
+                        apkt_->stream_index = hls_astream_->index;
+                        av_packet_rescale_ts(apkt_, aac_ctx_->time_base, hls_astream_->time_base);
+                        av_interleaved_write_frame(hls_ctx_, apkt_);
+                        av_packet_unref(apkt_);
+                        aac_frames_encoded_++;
+                    }
                 }
             }
         }
-        return true;
     }
 
     void close_hls_muxer_locked() {
@@ -1882,7 +2043,7 @@ private:
         }
         hls_vstream_->time_base = AVRational{1, 90000};
 
-        if (ensure_audio_pipeline_locked() && aac_ctx_) {
+        if (ensure_aac_pipeline_locked() && aac_ctx_) {
             hls_astream_ = avformat_new_stream(hls_ctx_, nullptr);
             if (hls_astream_) {
                 avcodec_parameters_from_context(hls_astream_->codecpar, aac_ctx_);
@@ -1916,6 +2077,9 @@ private:
     }
 
     AVCodecContext *vcodec_ctx_ = nullptr;
+    AVBufferRef *hw_device_ctx_ = nullptr;
+    AVFrame *hw_frame_ = nullptr;
+    bool bitrate_in_place_ = true;
     AVCodecContext *aac_ctx_ = nullptr;
     AVFormatContext *hls_ctx_ = nullptr;
     AVStream *hls_vstream_ = nullptr;
@@ -1927,6 +2091,16 @@ private:
     AVPacket *vpkt_ = nullptr;
     AVPacket *apkt_ = nullptr;
     OpusEncoder *opus_enc_ = nullptr;
+    int applied_opus_loss_pct_ = 0;
+    struct HlsAudioChunk {
+        int64_t position = 0;
+        std::vector<int16_t> pcm;
+    };
+    std::mutex hls_q_mu_;
+    std::condition_variable hls_q_cv_;
+    std::deque<HlsAudioChunk> hls_q_;
+    std::atomic<bool> hls_audio_run_{false};
+    std::thread hls_audio_thread_;
     int out_w_ = 640;
     int out_h_ = 480;
     bool smooth_ = false;
@@ -1966,6 +2140,8 @@ private:
     uint64_t hls_silence_samples_ = 0;
     uint64_t hls_restarts_ = 0;
     mutable std::mutex mu_;
+    mutable std::mutex audio_mu_;
+    std::atomic<int> opus_loss_pct_{0};
     EncodeProfile &profile_;
     GamePeers &webrtc_;
     std::string hls_dir_;
@@ -2016,19 +2192,27 @@ public:
                     const std::array<int16_t, 4> &axes, uint64_t seq, uint64_t epoch) {
                 if (slot == seat) apply_input(slot, buttons, axes, seq, epoch, seat);
             });
+            webrtc_.set_player_net_handler(seat, [this, seat](double loss_pct, double rtt_ms, double recv_kbps) {
+                on_net_report(loss_pct, rtt_ms, recv_kbps, static_cast<size_t>(seat));
+            });
+            webrtc_.set_player_open_handler(seat, [this, seat]() {
+                std::lock_guard<std::mutex> lk(rate_mu_);
+                rate_.reset_peer(static_cast<size_t>(seat));
+            });
         }
         webrtc_.set_keyframe_handler([this]() { media_.request_keyframe(); });
         webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps) {
-            on_net_report(loss_pct, rtt_ms, recv_kbps);
+            on_net_report(loss_pct, rtt_ms, recv_kbps, 0);
         });
         webrtc_.set_open_handler([this]() {
             std::lock_guard<std::mutex> lk(rate_mu_);
-            rate_.reset_link();
+            rate_.reset_peer(0);
         });
     }
 
-    // the client's once-a-second report: the bitrate follows it, under the ceiling
-    void on_net_report(double loss_pct, double rtt_ms, double recv_kbps = 0.0) {
+    // the client's once-a-second report: the bitrate follows the conservative
+    // minimum across active peers (host + remote drivers/co-op), under ceiling
+    void on_net_report(double loss_pct, double rtt_ms, double recv_kbps = 0.0, size_t peer_idx = 0) {
         // a client's numbers: anything not a finite number is unknown (0)
         auto finite_or_0 = [](double v) { return std::isfinite(v) ? v : 0.0; };
         loss_pct = std::clamp(finite_or_0(loss_pct), 0.0, 100.0);
@@ -2045,8 +2229,16 @@ public:
         }
         net_loss_pct_ = loss_pct;
         net_rtt_ms_ = rtt_ms;
-        int next = rate_.on_report(loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps());
+        int next = rate_.on_report(peer_idx, loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps());
         if (next > 0) media_.set_target_bitrate(next);
+        media_.set_audio_loss_pct(rate_.opus_fec_loss_pct(now));
+    }
+
+    void on_wan_offer(size_t peer_idx) {
+        std::lock_guard<std::mutex> lk(rate_mu_);
+        double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        int target = rate_.start_wan_peer(peer_idx, now);
+        if (target > 0) media_.set_target_bitrate(target);
     }
 
     ~EmuHostSession() { stop(); }
@@ -2167,6 +2359,10 @@ public:
 
     void advance_handoff_epoch(uint64_t explicit_epoch = 0, int guest = 0) {
         webrtc_.assign(1, guest);
+        if (guest <= 0) {
+            std::lock_guard<std::mutex> rlk(rate_mu_);
+            rate_.clear_peer(1);
+        }
         std::lock_guard<std::mutex> lk(input_mu_);
         remote_[0] = guest > 0;
         axis_since_ = {};
@@ -2205,6 +2401,10 @@ public:
     void set_slot_bound(int slot, bool bound, int profile = 0) {
         if (slot < 2 || slot > 4) return;
         webrtc_.assign(slot, bound ? profile : 0);
+        if (!bound || profile <= 0) {
+            std::lock_guard<std::mutex> rlk(rate_mu_);
+            rate_.clear_peer(static_cast<size_t>(slot));
+        }
         std::lock_guard<std::mutex> lk(input_mu_);
         remote_[slot-1] = bound && profile > 0;
         slots_[slot-1].last_seq = 0;
@@ -2323,6 +2523,9 @@ public:
         if (!peer) return {{"ok", false}, {"error", "Controller slot is no longer assigned"}};
         if (req.value("cmd", "") == "webrtc_ice")
             return peer->add_ice_candidate(req.value("candidate", ""), req.value("mid", ""));
+        if (req.value("wan", false) && slot >= 0 && slot <= 4) {
+            on_wan_offer(static_cast<size_t>(slot));
+        }
         return peer->handle_offer(req.value("sdp", ""), req.value("type", "offer"),
                                   req.value("ice_servers", json::array()),
                                   req.value("audio_sync", true), req.value("native_sync", false),
@@ -2358,10 +2561,11 @@ public:
         json rate;
         {
             std::lock_guard<std::mutex> lk(rate_mu_);
+            double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             rate = {{"target_kbps", media_.bitrate_kbps()}, {"ceiling_kbps", rate_.ceiling()},
-                    {"controller_kbps", rate_.target()}, {"last_good_kbps", rate_.last_good()},
+                    {"controller_kbps", rate_.effective_target(now)}, {"last_good_kbps", rate_.primary().last_good()},
                     {"fixed", media_.bitrate_fixed()}, {"quality_level", media_.quality_level()},
-                    {"cuts", rate_.cuts()}, {"raises", rate_.raises()},
+                    {"cuts", rate_.total_cuts()}, {"raises", rate_.total_raises()},
                     {"client_loss_pct", net_loss_pct_}, {"client_rtt_ms", net_rtt_ms_}};
         }
         return {
@@ -3172,7 +3376,7 @@ private:
     SeqLock<FrameInput> frame_input_;
     std::array<uint64_t, 4> frame_seqs_{};
     mutable std::mutex rate_mu_;
-    RateController rate_{8000};
+    PeerRatePool rate_{8000};
     double net_loss_pct_ = 0.0;
     double net_rtt_ms_ = 0.0;
     std::atomic<bool> test_rtt_spikes_{false};
