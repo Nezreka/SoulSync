@@ -3849,31 +3849,45 @@ class RepairWorker:
             download_folder = None
             if self._config_manager:
                 download_folder = self._config_manager.get('soulseek.download_path', '')
+            # how a stored root maps to the disk is learned once and tried first
+            # (as Re-tag itself does): each finding went through the resolver's
+            # whole walk, 3+ hours for 940k of them after a Re-tag pass. a
+            # remembered root only ever proves that a file is there; one it
+            # does not find still gets the full search
+            from core.library2.paths import _remember, _remembered, remembered_roots
             gone = []
-            for row in rows:
-                raw = row['file_path'] if not isinstance(row, tuple) else row[1]
-                finding_id = row['id'] if not isinstance(row, tuple) else row[0]
-                resolved = _resolve_file_path(
-                    raw, self.transfer_folder, download_folder,
-                    config_manager=self._config_manager) or raw
-                if os.path.exists(resolved):
-                    # exists(), not isfile(): a finding may legitimately name a
-                    # DIRECTORY, and isfile() of one is False.
-                    continue
-                parent = os.path.dirname(resolved)
-                if not parent or not os.path.isdir(parent):
-                    continue      # the library itself is out of reach from here
-                gone.append(finding_id)
-            for finding_id in gone:
-                conn.execute(
+            with remembered_roots():
+                for row in rows:
+                    if getattr(self, 'should_stop', False):
+                        break      # each finding is judged alone: what is known so far holds
+                    raw = row['file_path'] if not isinstance(row, tuple) else row[1]
+                    finding_id = row['id'] if not isinstance(row, tuple) else row[0]
+                    if _remembered(raw):
+                        continue
+                    found = _resolve_file_path(
+                        raw, self.transfer_folder, download_folder,
+                        config_manager=self._config_manager)
+                    resolved = found or raw
+                    if os.path.exists(resolved):
+                        # exists(), not isfile(): a finding may legitimately name a
+                        # DIRECTORY, and isfile() of one is False.
+                        if found:
+                            _remember(raw, found)
+                        continue
+                    parent = os.path.dirname(resolved)
+                    if not parent or not os.path.isdir(parent):
+                        continue      # the library itself is out of reach from here
+                    gone.append(finding_id)
+            for start in range(0, len(gone), 500):
+                part = gone[start:start + 500]
+                conn.executemany(
                     "UPDATE repair_findings SET status = 'resolved', "
                     "user_action = 'obsolete', resolved_at = CURRENT_TIMESTAMP, "
                     "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (finding_id,),
-                )
-                retired += 1
-            if retired:
+                    [(finding_id,) for finding_id in part])
                 conn.commit()
+                retired += len(part)
+            if retired:
                 logger.info("[%s] Retired %d finding(s) whose file is gone",
                             job_id, retired)
         except Exception as e:
