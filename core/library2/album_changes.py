@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Set
 
@@ -184,7 +185,16 @@ def _album_signatures(conn, include_missing: bool, unread: Optional[Set[int]],
 SIGNATURE_REUSE_S = 6 * 3600.0
 
 
-def shared_album_signatures(conn, *, include_missing: bool = False,
+# two jobs that start together read the library once
+_READING = threading.Lock()
+
+
+def shared_album_signatures(conn, **kw) -> Dict[int, bytes]:
+    with _READING:
+        return _shared_album_signatures(conn, **kw)
+
+
+def _shared_album_signatures(conn, *, include_missing: bool = False,
                             unread: Optional[Set[int]] = None,
                             now: Optional[float] = None,
                             reuse_s: Optional[float] = None) -> Dict[int, bytes]:

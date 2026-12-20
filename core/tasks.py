@@ -198,6 +198,16 @@ def _music_repair(now: float) -> List[Dict[str, Any]]:
     worker = _get('repair_worker')
     if worker is None:
         return []
+    rows = _repair_lane(worker, now)
+    # a job that runs next to the others (core/repair_side_lane)
+    lane = getattr(worker, '_side_lane', None)
+    if lane is not None and getattr(lane, '_current_job_id', None):
+        rows += [{**row, 'id': 'repair:side', 'label': 'Library maintenance (alongside)'}
+                 for row in _repair_lane(lane, now)]
+    return rows
+
+
+def _repair_lane(worker, now: float) -> List[Dict[str, Any]]:
     job_id = getattr(worker, '_current_job_id', None)
     enabled = bool(getattr(worker, 'enabled', False))
     alive = _thread_alive(worker)

@@ -105,6 +105,9 @@ class MissingLyricsJob(RepairJob):
     supports_file_scope = True
     runs_in_slices = True       # with save_directly (album_changes)
 
+    def runs_beside(self, settings: dict) -> bool:
+        return settings.get('save_directly') is True
+
     def _get_settings(self, context: JobContext) -> dict:
         if not context.config_manager:
             return self.default_settings.copy()
