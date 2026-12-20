@@ -518,6 +518,38 @@ def _norm_key(s: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(s or "").casefold()).strip()
 
 
+def _cyrillic_title_rows(conn, kind: str, title: str, artist: str):
+    """Rows for a non-ASCII title. ``_norm_key`` drops every Cyrillic letter,
+    and SQLite LOWER() does not fold them, so the ASCII name probe never
+    sees Сибирь. The artist name_key is indexed and the title is compared
+    with Python casefold."""
+    from core.text.normalize import artist_name_key
+
+    key = artist_name_key(artist or "")
+    if not key:
+        return []
+    folded = str(title or "").casefold()
+    if kind == "track":
+        sql = (
+            "SELECT t.id, t.album_id, t.title, ar.name "
+            "FROM lib2_tracks t "
+            "JOIN lib2_albums al ON al.id = t.album_id "
+            "JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+            "WHERE ar.name_key = ?"
+        )
+    else:
+        sql = (
+            "SELECT al.id, al.primary_artist_id, al.title, ar.name "
+            "FROM lib2_albums al "
+            "JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+            "WHERE ar.name_key = ?"
+        )
+    return [
+        r for r in conn.execute(sql, (key,)).fetchall()
+        if str(r[2] or "").casefold() == folded
+    ]
+
+
 def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
     """Check whether a resolved track, album, or artist already lives in SoulSync's library."""
     empty = {
@@ -553,15 +585,21 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
                         "SELECT id, album_id FROM lib2_tracks WHERE LOWER(musicbrainz_id) = ? LIMIT 1",
                         (mbid,),
                     ).fetchone()
-                if row is None and title_norm:
+                raw_title = str(item.get("title") or "").strip()
+                if row is None and raw_title and not raw_title.isascii():
+                    rows = _cyrillic_title_rows(conn, "track", raw_title, item.get("artist") or "")
+                elif row is None and title_norm:
                     rows = conn.execute(
                         "SELECT t.id, t.album_id, t.title, ar.name "
                         "FROM lib2_tracks t "
                         "LEFT JOIN lib2_albums al ON al.id = t.album_id "
                         "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
                         "WHERE LOWER(t.title) = ? LIMIT 10",
-                        (str(item.get("title") or "").casefold(),),
+                        (raw_title.casefold(),),
                     ).fetchall()
+                else:
+                    rows = []
+                if row is None and rows:
                     for r in rows:
                         if not artist_norm or _norm_key(r[3]) == artist_norm or artist_norm in _norm_key(r[3]):
                             row = (r[0], r[1])
@@ -593,14 +631,20 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
                             logger.debug("album column %s check skipped: %s", col, exc)
                         if row:
                             break
-                if row is None and title_norm:
+                raw_title = str(item.get("title") or "").strip()
+                if row is None and raw_title and not raw_title.isascii():
+                    rows = _cyrillic_title_rows(conn, "album", raw_title, item.get("artist") or "")
+                elif row is None and title_norm:
                     rows = conn.execute(
                         "SELECT al.id, al.primary_artist_id, al.title, ar.name "
                         "FROM lib2_albums al "
                         "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
                         "WHERE LOWER(al.title) = ? LIMIT 10",
-                        (str(item.get("title") or "").casefold(),),
+                        (raw_title.casefold(),),
                     ).fetchall()
+                else:
+                    rows = []
+                if row is None and rows:
                     for r in rows:
                         if not artist_norm or _norm_key(r[3]) == artist_norm or artist_norm in _norm_key(r[3]):
                             row = (r[0], r[1])
@@ -621,18 +665,28 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
                     }
                 return empty
 
-            if kind == "artist" and title_norm:
+            row = None
+            raw_artist = str(item.get("title") or "").strip()
+            if kind == "artist" and raw_artist and not raw_artist.isascii():
+                from core.text.normalize import artist_name_key
+                key = artist_name_key(raw_artist)
+                if key:
+                    row = conn.execute(
+                        "SELECT id FROM lib2_artists WHERE name_key = ? LIMIT 1",
+                        (key,),
+                    ).fetchone()
+            elif kind == "artist" and title_norm:
                 row = conn.execute(
                     "SELECT id FROM lib2_artists WHERE LOWER(name) = ? LIMIT 1",
-                    (str(item.get("title") or "").casefold(),),
+                    (raw_artist.casefold(),),
                 ).fetchone()
-                if row is not None:
-                    return {
-                        **empty,
-                        "in_library": True,
-                        "playable": False,
-                        "artist_id": int(row[0]),
-                    }
+            if kind == "artist" and row is not None:
+                return {
+                    **empty,
+                    "in_library": True,
+                    "playable": False,
+                    "artist_id": int(row[0]),
+                }
     except Exception as exc:  # noqa: BLE001
         logger.debug("check_library_ownership failed: %s", exc)
     return empty
