@@ -172,3 +172,21 @@ def test_background_work_steps_aside_for_remote_play(tmp_path, monkeypatch):
     assert G._streaming_games() == before + 1
     lib.remote_hosts.end_session(sid)
     assert G._streaming_games() == before
+
+
+def test_a_status_line_before_the_ready_line_is_not_taken_for_it(tmp_path, monkeypatch):
+    import io
+    from core.games.remote_hosts import RemoteBridgeSession
+
+    class _P:
+        stdout = io.StringIO('Starting RTSP handshake\n\n{"ready": true, "kind": "moonlight"}\n')
+        stderr = None
+
+        def poll(self):
+            return None
+    s = RemoteBridgeSession(session_id="remote-x", host_id="h", kind="moonlight", host_name="PC",
+                            host_addr="1.2.3.4", host_profile_id=1, app_id=None, app_title="",
+                            width=1920, height=1080, fps=60, bitrate_kbps=20000, proc=_P())
+    s.start_reader()
+    assert s._answers.get(timeout=2) == '{"ready": true, "kind": "moonlight"}'
+    assert "Starting RTSP handshake" in s.log_tail

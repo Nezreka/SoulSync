@@ -133,7 +133,15 @@ class RemoteBridgeSession:
             assert self.proc is not None and self.proc.stdout is not None
             try:
                 for line in self.proc.stdout:
-                    self._answers.put(line.strip())
+                    text = line.strip()
+                    # its answers are json, one a line. anything else (a status
+                    # line a library prints) is logged, never taken for an answer:
+                    # a PC's start failed on "Expecting value" from one
+                    if text.startswith("{"):
+                        self._answers.put(text)
+                    elif text:
+                        self.log_tail.append(text)
+                        logger.info("remote bridge %s said: %s", self.session_id[:8], text[:300])
             finally:
                 self._answers.put(None)
 
