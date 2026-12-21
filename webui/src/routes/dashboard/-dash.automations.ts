@@ -13,6 +13,8 @@
  * weekly_time, monthly_time) and everything else renders as an event.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { automationOutcome } from '../automations/-automations.format';
 import { intervalLabel, nextRunText, parseDbUtc, weeklyLabel } from './-dash.autosync';
 import { relativeTime } from './-dash.library';
@@ -78,9 +80,16 @@ export function triggerLabel(row: AutomationApiRow): string {
   const type = row.trigger_type || '';
   if (type === 'schedule') {
     const hours = hoursFrom(cfg);
-    return hours ? intervalLabel(hours) : 'Scheduled';
+    return hours
+      ? intervalLabel(hours)
+      : i18nT('dashboard.automations.triggerScheduled', { defaultValue: 'Scheduled' });
   }
-  if (type === 'daily_time') return `Daily @ ${String(cfg.time || '00:00')}`;
+  if (type === 'daily_time') {
+    return i18nT('dashboard.automations.triggerDaily', {
+      defaultValue: 'Daily @ {{time}}',
+      time: String(cfg.time || '00:00'),
+    });
+  }
   if (type === 'weekly_time') {
     return weeklyLabel(
       String(cfg.time || '00:00'),
@@ -88,10 +97,17 @@ export function triggerLabel(row: AutomationApiRow): string {
     );
   }
   if (type === 'monthly_time') {
-    return `Monthly · day ${String(cfg.day ?? 1)} @ ${String(cfg.time || '00:00')}`;
+    return i18nT('dashboard.automations.triggerMonthly', {
+      defaultValue: 'Monthly · day {{day}} @ {{time}}',
+      day: String(cfg.day ?? 1),
+      time: String(cfg.time || '00:00'),
+    });
   }
   const event = String(cfg.event || cfg.event_type || type || 'event');
-  return `On ${humanizeEvent(event)}`;
+  return i18nT('dashboard.automations.triggerEvent', {
+    defaultValue: 'On {{event}}',
+    event: humanizeEvent(event),
+  });
 }
 
 export interface AutomationProgressState {
@@ -235,14 +251,23 @@ export function automationCardRows(
     const live = progress[String(row.id)];
     out.push({
       id: row.id,
-      name: String(row.name || `Automation #${row.id}`),
+      name: String(
+        row.name ||
+          i18nT('dashboard.automations.untitled', {
+            defaultValue: 'Automation #{{id}}',
+            id: row.id,
+          }),
+      ),
       actionType: String(row.action_type || ''),
       trigger: triggerLabel(row),
       enabled,
       running:
         live?.status === 'running'
           ? {
-              phase: String(live.phase || 'Running...'),
+              phase: String(
+                live.phase ||
+                  i18nT('dashboard.automations.runningFallback', { defaultValue: 'Running...' }),
+              ),
               progress: Math.max(0, Math.min(100, Number(live.progress) || 0)),
             }
           : null,
@@ -262,8 +287,12 @@ export function automationCardRows(
             error: row.last_error ? String(row.last_error) : null,
             at: parseDbUtc(String(row.last_run)),
             said: row.last_error
-              ? `Failed: ${String(row.last_error)}`
-              : (automationOutcome(actionType, row.last_result)?.text ?? 'Completed'),
+              ? i18nT('dashboard.automations.failed', {
+                  defaultValue: 'Failed: {{error}}',
+                  error: String(row.last_error),
+                })
+              : (automationOutcome(actionType, row.last_result)?.text ??
+                i18nT('dashboard.automations.completed', { defaultValue: 'Completed' })),
           }
         : null,
       runCount: Number(row.run_count) || 0,

@@ -6,6 +6,8 @@
  * (loadDashboardSyncHistory's per-entry math). Transcribed 1:1.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { ServiceStatusPayload, SyncHistoryEntry } from './-dash.api';
 
 // ── _formatTimeAgo (api-monitor.js:1342) ─────────────────────────────────────
@@ -13,13 +15,26 @@ import type { ServiceStatusPayload, SyncHistoryEntry } from './-dash.api';
 export function formatTimeAgo(date: Date, now: Date): string {
   const diffMs = now.getTime() - date.getTime();
   const diffMins = Math.floor(diffMs / 60000);
-  if (diffMins < 1) return 'just now';
-  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffMins < 1) return i18nT('dashboard.library.timeJustNow', { defaultValue: 'just now' });
+  if (diffMins < 60)
+    return i18nT('dashboard.library.timeMinsAgo', {
+      defaultValue: '{{mins}}m ago',
+      mins: diffMins,
+    });
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffHours < 24)
+    return i18nT('dashboard.library.timeHoursAgo', {
+      defaultValue: '{{hours}}h ago',
+      hours: diffHours,
+    });
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) return 'yesterday';
-  if (diffDays < 7) return `${diffDays}d ago`;
+  if (diffDays === 1)
+    return i18nT('dashboard.library.timeYesterday', { defaultValue: 'yesterday' });
+  if (diffDays < 7)
+    return i18nT('dashboard.library.timeDaysAgo', {
+      defaultValue: '{{days}}d ago',
+      days: diffDays,
+    });
   return date.toLocaleDateString();
 }
 
@@ -31,12 +46,24 @@ export function relativeTime(dateStr: string, nowMs: number): string {
     const diffMs = nowMs - d.getTime();
     const mins = Math.floor(diffMs / 60000);
     if (isNaN(mins)) return d.toLocaleDateString(); // NaN falls through every < in the vanilla too
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins}m ago`;
+    if (mins < 1) return i18nT('dashboard.library.timeJustNow', { defaultValue: 'just now' });
+    if (mins < 60)
+      return i18nT('dashboard.library.timeMinsAgo', {
+        defaultValue: '{{mins}}m ago',
+        mins,
+      });
     const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
+    if (hrs < 24)
+      return i18nT('dashboard.library.timeHoursAgo', {
+        defaultValue: '{{hours}}h ago',
+        hours: hrs,
+      });
     const days = Math.floor(hrs / 24);
-    if (days < 7) return `${days}d ago`;
+    if (days < 7)
+      return i18nT('dashboard.library.timeDaysAgo', {
+        defaultValue: '{{days}}d ago',
+        days,
+      });
     return d.toLocaleDateString();
   } catch {
     return '';
@@ -89,11 +116,18 @@ export interface ScanHistoryRow {
   attemptTone: 'running' | 'bad' | null;
 }
 
-const SCAN_LABELS: Record<ScanKind, string> = {
-  quick: 'Quick Scan',
-  deep: 'Deep Scan',
-  full: 'Full Refresh',
-};
+/** Literal calls on purpose: the parity gate only sees a key written at the
+ *  call site, a map of key strings would hide scanDeep/scanFull from it. */
+function scanKindLabel(kind: ScanKind): string {
+  switch (kind) {
+    case 'quick':
+      return i18nT('dashboard.library.scanQuick', { defaultValue: 'Quick Scan' });
+    case 'deep':
+      return i18nT('dashboard.library.scanDeep', { defaultValue: 'Deep Scan' });
+    default:
+      return i18nT('dashboard.library.scanFull', { defaultValue: 'Full Refresh' });
+  }
+}
 
 function shortStamp(d: Date): string {
   return d.toLocaleString(undefined, {
@@ -113,7 +147,7 @@ export function scanHistoryRows(hist: ScanHistory | null | undefined, now: Date)
     let attempt: string | null = null;
     let attemptTone: ScanHistoryRow['attemptTone'] = null;
     if (att?.outcome === 'running') {
-      attempt = 'running now';
+      attempt = i18nT('dashboard.library.attemptRunningNow', { defaultValue: 'running now' });
       attemptTone = 'running';
     } else if (att && att.outcome && att.outcome !== 'success') {
       const at = att.finished_at || att.started_at;
@@ -121,17 +155,24 @@ export function scanHistoryRows(hist: ScanHistory | null | undefined, now: Date)
       const ago = atDate && !isNaN(atDate.getTime()) ? ` ${formatTimeAgo(atDate, now)}` : '';
       const what =
         att.outcome === 'stopped'
-          ? 'stopped'
+          ? i18nT('dashboard.library.attemptStopped', { defaultValue: 'stopped' })
           : att.outcome === 'interrupted'
-            ? 'interrupted'
-            : 'failed';
-      attempt = `last run ${what}${ago}${att.detail ? `: ${att.detail}` : ''}`;
+            ? i18nT('dashboard.library.attemptInterrupted', { defaultValue: 'interrupted' })
+            : i18nT('dashboard.library.attemptFailed', { defaultValue: 'failed' });
+      attempt = i18nT('dashboard.library.attemptLastRun', {
+        defaultValue: 'last run {{what}}{{ago}}{{detail}}',
+        what,
+        ago,
+        detail: att.detail ? `: ${att.detail}` : '',
+      });
       attemptTone = 'bad';
     }
     return {
       kind,
-      label: SCAN_LABELS[kind],
-      when: okValid ? `${shortStamp(okValid)} · ${formatTimeAgo(okValid, now)}` : 'No recorded run',
+      label: scanKindLabel(kind),
+      when: okValid
+        ? `${shortStamp(okValid)} · ${formatTimeAgo(okValid, now)}`
+        : i18nT('dashboard.library.noRecordedRun', { defaultValue: 'No recorded run' }),
       exact: okValid ? okValid.toLocaleString() : null,
       attempt,
       attemptTone,
@@ -222,11 +263,13 @@ export function libraryCardView(
   if (isScanning) {
     return {
       cardClass: 'library-status-card scanning',
-      title: 'Library Scan',
-      subtitle: 'Updating library database...',
+      title: i18nT('dashboard.library.titleScan', { defaultValue: 'Library Scan' }),
+      subtitle: i18nT('dashboard.library.updatingDatabase', {
+        defaultValue: 'Updating library database...',
+      }),
       scanVisible: true,
       scanScanning: true,
-      scanLabel: 'Stop',
+      scanLabel: i18nT('dashboard.library.stop', { defaultValue: 'Stop' }),
       deepVisible: false,
       statsVisible: hasData,
       stats: hasData
@@ -245,11 +288,13 @@ export function libraryCardView(
   if (!hasServer) {
     return {
       cardClass: 'library-status-card needs-setup',
-      title: 'No Media Server',
-      subtitle: 'Connect a server to get started',
+      title: i18nT('dashboard.library.titleNoMediaServer', { defaultValue: 'No Media Server' }),
+      subtitle: i18nT('dashboard.library.connectServerToStart', {
+        defaultValue: 'Connect a server to get started',
+      }),
       scanVisible: false,
       scanScanning: false,
-      scanLabel: 'Quick Scan',
+      scanLabel: i18nT('dashboard.library.scanQuick', { defaultValue: 'Quick Scan' }),
       deepVisible: false,
       statsVisible: false,
       stats: null,
@@ -262,11 +307,16 @@ export function libraryCardView(
     const serverName = capitalize(serverType);
     return {
       cardClass: 'library-status-card needs-setup',
-      title: `${serverName} — Disconnected`,
-      subtitle: 'Cannot reach your media server',
+      title: i18nT('dashboard.library.titleDisconnected', {
+        defaultValue: '{{server}} — Disconnected',
+        server: serverName,
+      }),
+      subtitle: i18nT('dashboard.library.cannotReachServer', {
+        defaultValue: 'Cannot reach your media server',
+      }),
       scanVisible: false,
       scanScanning: false,
-      scanLabel: 'Quick Scan',
+      scanLabel: i18nT('dashboard.library.scanQuick', { defaultValue: 'Quick Scan' }),
       deepVisible: false,
       statsVisible: false,
       stats: null,
@@ -279,11 +329,16 @@ export function libraryCardView(
     const serverName = capitalize(serverType);
     return {
       cardClass: 'library-status-card empty-library',
-      title: `${serverName} Connected`,
-      subtitle: 'Library database is empty',
+      title: i18nT('dashboard.library.titleConnected', {
+        defaultValue: '{{server}} Connected',
+        server: serverName,
+      }),
+      subtitle: i18nT('dashboard.library.libraryEmpty', {
+        defaultValue: 'Library database is empty',
+      }),
       scanVisible: true,
       scanScanning: false,
-      scanLabel: 'Scan Now',
+      scanLabel: i18nT('dashboard.library.scanNow', { defaultValue: 'Scan Now' }),
       deepVisible: false,
       statsVisible: false,
       stats: null,
@@ -294,21 +349,29 @@ export function libraryCardView(
 
   const serverName = capitalize(serverType);
   // the newest change to any row: not a scan (#2721), so it isn't called one
-  let lastRefreshText = 'never';
+  let lastRefreshText = i18nT('dashboard.library.never', { defaultValue: 'never' });
   if (lastUpdate) {
     const d = new Date(lastUpdate);
     if (!isNaN(d.getTime())) lastRefreshText = formatTimeAgo(d, now);
   }
   return {
     cardClass: 'library-status-card has-data',
-    title: `${serverName} Library`,
+    title: i18nT('dashboard.library.titleLibrary', {
+      defaultValue: '{{server}} Library',
+      server: serverName,
+    }),
     // The strip no longer renders its four-stat row — the header's hello
     // strip owns tracks/artists now — so the two numbers the header does NOT
     // show (albums, db size) fold into the subtitle instead of vanishing.
-    subtitle: `Database activity ${lastRefreshText} · ${albums.toLocaleString()} albums · ${formatDbSize(sizeMb)} db`,
+    subtitle: i18nT('dashboard.library.subtitleActivity', {
+      defaultValue: 'Database activity {{ago}} · {{albums}} albums · {{size}} db',
+      ago: lastRefreshText,
+      albums: albums.toLocaleString(),
+      size: formatDbSize(sizeMb),
+    }),
     scanVisible: true,
     scanScanning: false,
-    scanLabel: 'Quick Scan',
+    scanLabel: i18nT('dashboard.library.scanQuick', { defaultValue: 'Quick Scan' }),
     deepVisible: true,
     statsVisible: true,
     stats: {
@@ -365,7 +428,10 @@ export function syncCardView(entry: SyncHistoryEntry, nowMs: number): SyncCardVi
   else if (pct < 80) healthClass = 'health-warn';
 
   const source = entry.source as string | undefined;
-  const sourceLabel = (source && SYNC_SOURCE_LABELS[source]) || source || 'Unknown';
+  const sourceLabel =
+    (source && SYNC_SOURCE_LABELS[source]) ||
+    source ||
+    i18nT('dashboard.library.unknown', { defaultValue: 'Unknown' });
 
   const startedAt = entry.started_at as string | undefined;
   const timeStr = startedAt ? relativeTime(startedAt, nowMs) : '';
@@ -373,17 +439,21 @@ export function syncCardView(entry: SyncHistoryEntry, nowMs: number): SyncCardVi
   const artistName = entry.artist_name as string | undefined;
   const name = artistName
     ? `${artistName} — ${(entry.album_name as string) || entry.playlist_name}`
-    : entry.playlist_name || 'Unknown';
+    : entry.playlist_name || i18nT('dashboard.library.unknown', { defaultValue: 'Unknown' });
 
   const counts =
-    `${found}/${total} matched` +
+    i18nT('dashboard.library.syncCountsMatched', {
+      defaultValue: '{{found}}/{{total}} matched',
+      found,
+      total,
+    }) +
     (downloaded > 0 ? ` · ${downloaded} ⬇` : '') +
     (failed > 0 ? ` · ${failed} ✗` : '');
 
   // What kind of sync: an album download beats the raw sync_type for the
   // label (the type says 'manual' for those; 'album' is what the row IS).
   const typeLabel = entry.is_album_download
-    ? 'album'
+    ? i18nT('dashboard.library.typeAlbum', { defaultValue: 'album' })
     : entry.sync_type
       ? String(entry.sync_type).toLowerCase()
       : null;

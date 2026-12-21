@@ -4,12 +4,16 @@
  * own, /api/database/stats is not free on a big library and must stay single.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export function greetingForHour(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'good morning';
-  if (hour >= 12 && hour < 18) return 'good afternoon';
-  if (hour >= 18) return 'good evening';
+  if (hour >= 5 && hour < 12)
+    return i18nT('dashboard.hello.goodMorning', { defaultValue: 'good morning' });
+  if (hour >= 12 && hour < 18)
+    return i18nT('dashboard.hello.goodAfternoon', { defaultValue: 'good afternoon' });
+  if (hour >= 18) return i18nT('dashboard.hello.goodEvening', { defaultValue: 'good evening' });
   // 0-4: the overnight-automation crowd gets acknowledged.
-  return 'up late?';
+  return i18nT('dashboard.hello.upLate', { defaultValue: 'up late?' });
 }
 
 /** the greeting with the name worked in. a question keeps its mark at the
@@ -35,9 +39,9 @@ export function heroNumbers(
   const add = (id: HeroNumber['id'], n: number | null | undefined, label: string) => {
     if (typeof n === 'number' && n > 0) out.push({ id, value: n.toLocaleString(), label });
   };
-  add('tracks', stats?.tracks, 'Tracks');
-  add('albums', stats?.albums, 'Albums');
-  add('artists', stats?.artists, 'Artists');
+  add('tracks', stats?.tracks, i18nT('dashboard.hello.tracks', { defaultValue: 'Tracks' }));
+  add('albums', stats?.albums, i18nT('dashboard.hello.albums', { defaultValue: 'Albums' }));
+  add('artists', stats?.artists, i18nT('dashboard.hello.artists', { defaultValue: 'Artists' }));
   return out;
 }
 

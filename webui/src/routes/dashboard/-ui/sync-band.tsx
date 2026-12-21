@@ -24,6 +24,8 @@ import type { CSSProperties } from 'react';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AutoSyncSeamState } from '../-dash.autosync';
 import type { SyncProgressFrame } from '../-dash.events';
 import type { SyncBandRow } from '../-dash.syncband';
@@ -62,7 +64,10 @@ function liveSyncFromFrame(frame: SyncProgressFrame): LiveSync | null {
   const total = progress.total_tracks || 0;
   const computed = total > 0 ? Math.round(((matched + failed) / total) * 100) : 0;
   const pct = rawPct != null ? Math.round(rawPct) : computed;
-  const step = progress.current_step || frame.status || 'Syncing';
+  const step =
+    progress.current_step ||
+    frame.status ||
+    i18nT('dashboard.sync.syncingPhase', { defaultValue: 'Syncing' });
   const track = progress.current_track || '';
   if (!playlistId && !playlistName) return null;
   return {
@@ -275,10 +280,31 @@ function useSyncBand() {
           body: JSON.stringify({ skip_wishlist: skipWishlist }),
         });
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        if (!res.ok) window.showToast?.(data.error || `Could not run ${row.name}`, 'error');
-        else window.showToast?.(`${row.name} pipeline started`, 'success');
+        if (!res.ok)
+          window.showToast?.(
+            data.error ||
+              i18nT('dashboard.sync.couldNotRun', {
+                defaultValue: 'Could not run {{name}}',
+                name: row.name,
+              }),
+            'error',
+          );
+        else
+          window.showToast?.(
+            i18nT('dashboard.sync.pipelineStarted', {
+              defaultValue: '{{name}} pipeline started',
+              name: row.name,
+            }),
+            'success',
+          );
       } catch {
-        window.showToast?.(`Could not run ${row.name}`, 'error');
+        window.showToast?.(
+          i18nT('dashboard.sync.couldNotRun', {
+            defaultValue: 'Could not run {{name}}',
+            name: row.name,
+          }),
+          'error',
+        );
       } finally {
         if (mountedRef.current) setBusyId(null);
         setTimeout(() => {
@@ -313,7 +339,12 @@ function useSyncBand() {
         const entry = data.success ? data.entry : null;
         const tracks = entry?.tracks;
         if (!entry || !Array.isArray(tracks) || tracks.length === 0) {
-          window.showToast?.('No cached tracks for that run', 'error');
+          window.showToast?.(
+            i18nT('dashboard.sync.noCachedTracks', {
+              defaultValue: 'No cached tracks for that run',
+            }),
+            'error',
+          );
           return;
         }
         const startRes = await fetch('/api/sync/start', {
@@ -332,9 +363,21 @@ function useSyncBand() {
           error?: string;
         };
         if (!started.success) throw new Error(started.error || 'failed');
-        window.showToast?.(`Sync started for "${row.name}"`, 'success');
+        window.showToast?.(
+          i18nT('dashboard.sync.syncStarted', {
+            defaultValue: 'Sync started for "{{name}}"',
+            name: row.name,
+          }),
+          'success',
+        );
       } catch {
-        window.showToast?.(`Could not resync ${row.name}`, 'error');
+        window.showToast?.(
+          i18nT('dashboard.sync.couldNotResync', {
+            defaultValue: 'Could not resync {{name}}',
+            name: row.name,
+          }),
+          'error',
+        );
       } finally {
         if (mountedRef.current) setBusyId(null);
         setTimeout(() => {
@@ -348,7 +391,13 @@ function useSyncBand() {
   /** Listen — the playlist resolved against the LIBRARY server-side. */
   const listen = useCallback(async (id: number | string, name: string) => {
     try {
-      window.showToast?.(`Loading ${name}…`, 'info');
+      window.showToast?.(
+        i18nT('dashboard.sync.loadingPlaylist', {
+          defaultValue: 'Loading {{name}}…',
+          name,
+        }),
+        'info',
+      );
       const resp = await fetch(`/api/sync/history/${id}/play`);
       const data = (await resp.json()) as {
         success?: boolean;
@@ -361,19 +410,33 @@ function useSyncBand() {
       if (!data.success) throw new Error(data.error || 'failed');
       const tracks = data.queue_tracks || data.tracks || [];
       if (!tracks.length) {
-        window.showToast?.('That playlist has no usable track metadata', 'info');
+        window.showToast?.(
+          i18nT('dashboard.sync.noTrackMetadata', {
+            defaultValue: 'That playlist has no usable track metadata',
+          }),
+          'info',
+        );
         return;
       }
       const ownedCount = data.tracks?.length || 0;
       if (data.total && ownedCount < data.total) {
         window.showToast?.(
-          `Queued ${data.total} tracks — preloading ${data.total - ownedCount} missing`,
+          i18nT('dashboard.sync.queuedTracks', {
+            defaultValue: 'Queued {{total}} tracks — preloading {{missing}} missing',
+            total: data.total,
+            missing: data.total - ownedCount,
+          }),
           'info',
         );
       }
       await window.playTrackList?.(tracks, data.name || name);
     } catch {
-      window.showToast?.('Could not load that playlist', 'error');
+      window.showToast?.(
+        i18nT('dashboard.sync.couldNotLoadPlaylist', {
+          defaultValue: 'Could not load that playlist',
+        }),
+        'error',
+      );
     }
   }, []);
 
@@ -471,6 +534,7 @@ export function Row({
   onListen: (id: number | string, name: string) => void;
   onRemove: (id: number | string) => void;
 }) {
+  const { t } = useTranslation();
   const sched = row.schedule;
   const running = sched?.running ?? live;
   const classes = ['syncband-row'];
@@ -521,7 +585,9 @@ export function Row({
             <span className="syncband-ago">{row.last.timeStr}</span>
           </>
         ) : (
-          <span className="syncband-ago syncband-ago--none">no runs yet</span>
+          <span className="syncband-ago syncband-ago--none">
+            {t('dashboard.sync.noRunsYet', { defaultValue: 'no runs yet' })}
+          </span>
         )}
       </div>
 
@@ -542,8 +608,16 @@ export function Row({
               className="syncband-owned-bar"
               title={
                 (row.coverageFromRun ?? (row.last && !row.schedule?.coverage))
-                  ? `${row.coverage.inLibrary} of ${row.coverage.total} tracks matched at the last sync`
-                  : `${row.coverage.inLibrary} of ${row.coverage.total} tracks in your library`
+                  ? t('dashboard.sync.matchedAtLastSync', {
+                      defaultValue: '{{inLibrary}} of {{total}} tracks matched at the last sync',
+                      inLibrary: row.coverage.inLibrary,
+                      total: row.coverage.total,
+                    })
+                  : t('dashboard.sync.tracksInLibrary', {
+                      defaultValue: '{{inLibrary}} of {{total}} tracks in your library',
+                      inLibrary: row.coverage.inLibrary,
+                      total: row.coverage.total,
+                    })
               }
             >
               <span
@@ -552,7 +626,11 @@ export function Row({
               ></span>
             </span>
             <span className="syncband-owned-text">
-              {row.coverage.inLibrary}/{row.coverage.total} in library
+              {t('dashboard.sync.inLibraryFraction', {
+                defaultValue: '{{inLibrary}}/{{total}} in library',
+                inLibrary: row.coverage.inLibrary,
+                total: row.coverage.total,
+              })}
             </span>
           </>
         ) : null}
@@ -560,15 +638,21 @@ export function Row({
 
       <div className="syncband-when">
         {running ? (
-          <span className="syncband-live-pill">running</span>
+          <span className="syncband-live-pill">
+            {t('dashboard.sync.running', { defaultValue: 'running' })}
+          </span>
         ) : sched ? (
           sched.enabled ? (
             <span className="syncband-next">{sched.nextRun ?? ''}</span>
           ) : (
-            <span className="syncband-paused">paused</span>
+            <span className="syncband-paused">
+              {t('dashboard.sync.paused', { defaultValue: 'paused' })}
+            </span>
           )
         ) : (
-          <span className="syncband-manual">manual</span>
+          <span className="syncband-manual">
+            {t('dashboard.sync.manual', { defaultValue: 'manual' })}
+          </span>
         )}
       </div>
 
@@ -579,19 +663,24 @@ export function Row({
               type="button"
               className="syncband-btn"
               disabled={busy}
-              title="Sync now — updates the playlist without adding missing tracks to the wishlist"
+              title={t('dashboard.sync.syncNowTitle', {
+                defaultValue:
+                  'Sync now — updates the playlist without adding missing tracks to the wishlist',
+              })}
               onClick={() => onRun(row, true)}
             >
-              {busy ? '…' : 'Sync'}
+              {busy ? '…' : t('dashboard.sync.sync', { defaultValue: 'Sync' })}
             </button>
             <button
               type="button"
               className="syncband-btn"
               disabled={busy}
-              title="Sync now and download missing tracks"
+              title={t('dashboard.sync.syncDownloadTitle', {
+                defaultValue: 'Sync now and download missing tracks',
+              })}
               onClick={() => onRun(row, false)}
             >
-              {busy ? '…' : 'Sync + download'}
+              {busy ? '…' : t('dashboard.sync.syncDownload', { defaultValue: 'Sync + download' })}
             </button>
           </>
         ) : null}
@@ -600,17 +689,21 @@ export function Row({
             type="button"
             className="syncband-btn"
             disabled={busy}
-            title="Sync this playlist again from its last track list"
+            title={t('dashboard.sync.syncAgainTitle', {
+              defaultValue: 'Sync this playlist again from its last track list',
+            })}
             onClick={() => onSyncAgain(row)}
           >
-            {busy ? '…' : 'Sync'}
+            {busy ? '…' : t('dashboard.sync.sync', { defaultValue: 'Sync' })}
           </button>
         ) : null}
         {lastId !== undefined ? (
           <button
             type="button"
             className="syncband-btn"
-            title="Listen — play this playlist from your library"
+            title={t('dashboard.sync.listenTitle', {
+              defaultValue: 'Listen — play this playlist from your library',
+            })}
             onClick={() => onListen(lastId, row.name)}
           >
             ▶
@@ -620,7 +713,7 @@ export function Row({
           <button
             type="button"
             className="syncband-btn syncband-btn--x"
-            title="Remove from history"
+            title={t('dashboard.sync.removeFromHistory', { defaultValue: 'Remove from history' })}
             onClick={() => onRemove(lastId)}
           >
             ×
@@ -632,6 +725,7 @@ export function Row({
 }
 
 export function SyncBand() {
+  const { t } = useTranslation();
   const {
     seamPhase,
     entries,
@@ -660,36 +754,52 @@ export function SyncBand() {
     <article className="dash-card" data-card="sync">
       <header className="dash-card__head">
         <h3 className="dash-card__title">
-          Sync
+          {t('dashboard.sync.title', { defaultValue: 'Sync' })}
           {scheduled > 0 ? (
-            <span className="autosync-count-pill">{scheduled} scheduled</span>
+            <span className="autosync-count-pill">
+              {t('dashboard.sync.scheduled', {
+                defaultValue: '{{count}} scheduled',
+                count: scheduled,
+              })}
+            </span>
           ) : null}
           {activeSyncs > 0 ? (
-            <span className="dash-syncs-live">{activeSyncs} syncing now</span>
+            <span className="dash-syncs-live">
+              {t('dashboard.sync.syncingNow', {
+                defaultValue: '{{count}} syncing now',
+                count: activeSyncs,
+              })}
+            </span>
           ) : null}
         </h3>
         <p className="dash-card__sub">
-          Your playlists — what&apos;s scheduled, what ran, what you own.
+          {t('dashboard.sync.sub', {
+            defaultValue: "Your playlists — what's scheduled, what ran, what you own.",
+          })}
         </p>
         <button type="button" className="autosync-manage-btn" onClick={() => openBoard(loadAll)}>
-          Manage
+          {t('dashboard.sync.manage', { defaultValue: 'Manage' })}
         </button>
       </header>
       <div className="dash-card__body">
         <div className="syncband-rows" id="sync-history-cards">
           {!loaded ? null : rows.length === 0 ? (
             <div className="autosync-empty">
-              <strong>Nothing syncing yet</strong>
+              <strong>
+                {t('dashboard.sync.emptyTitle', { defaultValue: 'Nothing syncing yet' })}
+              </strong>
               <span>
-                Auto-Sync refreshes a playlist, hunts its missing tracks, and pushes it to your
-                server — on a schedule you set.
+                {t('dashboard.sync.emptyText', {
+                  defaultValue:
+                    'Auto-Sync refreshes a playlist, hunts its missing tracks, and pushes it to your server — on a schedule you set.',
+                })}
               </span>
               <button
                 type="button"
                 className="autosync-empty-cta"
                 onClick={() => openBoard(loadAll)}
               >
-                Set one up
+                {t('dashboard.sync.emptyCta', { defaultValue: 'Set one up' })}
               </button>
             </div>
           ) : (
@@ -862,6 +972,7 @@ function useRailSort(): [RailSort, (s: RailSort) => void] {
  * run now, listen, on hover), same board behind Manage.
  */
 export function SyncRail() {
+  const { t } = useTranslation();
   const {
     seamPhase,
     entries,
@@ -877,6 +988,12 @@ export function SyncRail() {
   const [sort, setSort] = useRailSort();
   const loaded = seamPhase !== 'loading' || entries !== null;
   const health = syncHealth(rows);
+  const sortLabels: Record<RailSort, string> = {
+    missing: t('dashboard.sync.sortMissing', { defaultValue: 'Most missing' }),
+    recent: t('dashboard.sync.sortRecent', { defaultValue: 'Last synced' }),
+    next: t('dashboard.sync.sortNext', { defaultValue: 'Next run' }),
+    name: t('dashboard.sync.sortName', { defaultValue: 'Name' }),
+  };
   const shown = railRows(
     rows,
     showAll,
@@ -889,16 +1006,22 @@ export function SyncRail() {
   return (
     <article className="dash-card dash-side-card" data-card="sync">
       <header className="dash-side-head">
-        <h3 className="dash-side-title">Playlist sync</h3>
+        <h3 className="dash-side-title">
+          {t('dashboard.sync.railTitle', { defaultValue: 'Playlist sync' })}
+        </h3>
         <button type="button" className="dash-side-link" onClick={() => openBoard(loadAll)}>
-          Manage
+          {t('dashboard.sync.manage', { defaultValue: 'Manage' })}
         </button>
       </header>
       {!loaded ? null : rows.length === 0 ? (
         <div className="dash-side-empty">
-          <span>Keep a playlist in your library, on a schedule you set.</span>
+          <span>
+            {t('dashboard.sync.railEmpty', {
+              defaultValue: 'Keep a playlist in your library, on a schedule you set.',
+            })}
+          </span>
           <button type="button" className="dash-side-cta" onClick={() => openBoard(loadAll)}>
-            Set one up
+            {t('dashboard.sync.emptyCta', { defaultValue: 'Set one up' })}
           </button>
         </div>
       ) : (
@@ -908,7 +1031,9 @@ export function SyncRail() {
               <div
                 className="dash-sync-ring"
                 role="progressbar"
-                aria-label="Playlist tracks in your library"
+                aria-label={t('dashboard.sync.railHealthLabel', {
+                  defaultValue: 'Playlist tracks in your library',
+                })}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={health.pct}
@@ -919,10 +1044,19 @@ export function SyncRail() {
               <div className="dash-sync-say">
                 <p className="dash-sync-of">
                   <b>
-                    {health.inLibrary.toLocaleString()} of {health.total.toLocaleString()}
+                    {t('dashboard.sync.railCountOf', {
+                      defaultValue: '{{inLibrary}} of {{total}}',
+                      inLibrary: health.inLibrary.toLocaleString(),
+                      total: health.total.toLocaleString(),
+                    })}
                   </b>
-                  playlist tracks are in your library, across {rows.length} playlist
-                  {rows.length === 1 ? '' : 's'}
+                  {t('dashboard.sync.railCountText', {
+                    count: rows.length,
+                    defaultValue_one:
+                      'playlist tracks are in your library, across {{count}} playlist',
+                    defaultValue_other:
+                      'playlist tracks are in your library, across {{count}} playlists',
+                  })}
                 </p>
                 {/* how the playlists themselves stand: whole, or short of tracks */}
                 <div className="dash-sync-mix" aria-hidden="true">
@@ -930,15 +1064,29 @@ export function SyncRail() {
                   <i className="dash-sync-mix-short" style={{ flexGrow: health.short }} />
                 </div>
                 <p className="dash-sync-mixkey">
-                  <span className="dash-sync-mixkey-whole">{health.complete} complete</span>
+                  <span className="dash-sync-mixkey-whole">
+                    {t('dashboard.sync.completeCount', {
+                      defaultValue: '{{count}} complete',
+                      count: health.complete,
+                    })}
+                  </span>
                   {health.short > 0 ? (
-                    <span className="dash-sync-mixkey-short">{health.short} missing tracks</span>
+                    <span className="dash-sync-mixkey-short">
+                      {t('dashboard.sync.missingTracks', {
+                        defaultValue: '{{count}} missing tracks',
+                        count: health.short,
+                      })}
+                    </span>
                   ) : null}
                 </p>
               </div>
             </div>
           ) : null}
-          <div className="dash-sync-sortbar" role="group" aria-label="Sort playlists">
+          <div
+            className="dash-sync-sortbar"
+            role="group"
+            aria-label={t('dashboard.sync.sortLabel', { defaultValue: 'Sort playlists' })}
+          >
             {RAIL_SORTS.map((s) => (
               <button
                 key={s.id}
@@ -947,7 +1095,7 @@ export function SyncRail() {
                 aria-pressed={sort === s.id}
                 onClick={() => setSort(s.id)}
               >
-                {s.label}
+                {sortLabels[s.id]}
               </button>
             ))}
           </div>
@@ -967,7 +1115,14 @@ export function SyncRail() {
                   className={open ? 'dash-sync-row dash-sync-row--open' : 'dash-sync-row'}
                   role={open ? 'button' : undefined}
                   tabIndex={open ? 0 : undefined}
-                  title={open ? `Open ${row.name}` : undefined}
+                  title={
+                    open
+                      ? t('dashboard.sync.openPlaylist', {
+                          defaultValue: 'Open {{name}}',
+                          name: row.name,
+                        })
+                      : undefined
+                  }
                   onClick={open ?? undefined}
                   onKeyDown={
                     open
@@ -989,18 +1144,31 @@ export function SyncRail() {
                     <span className="dash-sync-sub">
                       {live ? (
                         <span className="dash-sync-live">
-                          {live.progress > 0 ? `${live.progress}%` : 'syncing'}
+                          {live.progress > 0
+                            ? `${live.progress}%`
+                            : t('dashboard.sync.syncing', { defaultValue: 'syncing' })}
                         </span>
                       ) : missing > 0 ? (
-                        <span className="dash-sync-missing">{missing} missing</span>
+                        <span className="dash-sync-missing">
+                          {t('dashboard.sync.missingCount', {
+                            defaultValue: '{{count}} missing',
+                            count: missing,
+                          })}
+                        </span>
                       ) : (
-                        <span className="dash-sync-done">all in</span>
+                        <span className="dash-sync-done">
+                          {t('dashboard.sync.allIn', { defaultValue: 'all in' })}
+                        </span>
                       )}
                       {!live && row.schedule?.enabled && row.schedule.nextRun ? (
                         <span className="dash-sync-next">
-                          {row.schedule.nextRun === 'due now'
-                            ? 'syncs now'
-                            : `syncs ${row.schedule.nextRun}`}
+                          {row.schedule.nextRun ===
+                          t('dashboard.sync.nextRunDue', { defaultValue: 'due now' })
+                            ? t('dashboard.sync.syncsNow', { defaultValue: 'syncs now' })
+                            : t('dashboard.sync.syncsAt', {
+                                defaultValue: 'syncs {{when}}',
+                                when: row.schedule.nextRun,
+                              })}
                         </span>
                       ) : null}
                     </span>
@@ -1008,7 +1176,11 @@ export function SyncRail() {
                     {row.coverage && row.coverage.total > 0 ? (
                       <span
                         className="dash-sync-cover"
-                        title={`${row.coverage.inLibrary.toLocaleString()} of ${row.coverage.total.toLocaleString()} in your library`}
+                        title={t('dashboard.sync.coverageTitle', {
+                          defaultValue: '{{inLibrary}} of {{total}} in your library',
+                          inLibrary: row.coverage.inLibrary.toLocaleString(),
+                          total: row.coverage.total.toLocaleString(),
+                        })}
                       >
                         <i>
                           <u
@@ -1018,8 +1190,11 @@ export function SyncRail() {
                           />
                         </i>
                         <em>
-                          {row.coverage.inLibrary.toLocaleString()} of{' '}
-                          {row.coverage.total.toLocaleString()}
+                          {t('dashboard.sync.coverageOf', {
+                            defaultValue: '{{inLibrary}} of {{total}}',
+                            inLibrary: row.coverage.inLibrary.toLocaleString(),
+                            total: row.coverage.total.toLocaleString(),
+                          })}
                         </em>
                       </span>
                     ) : null}
@@ -1029,8 +1204,11 @@ export function SyncRail() {
                       <button
                         type="button"
                         className="dash-sync-act"
-                        title="Listen"
-                        aria-label={`Listen to ${row.name}`}
+                        title={t('dashboard.sync.listen', { defaultValue: 'Listen' })}
+                        aria-label={t('dashboard.sync.listenTo', {
+                          defaultValue: 'Listen to {{name}}',
+                          name: row.name,
+                        })}
                         onClick={() => void listen(row.last!.id!, row.name)}
                       >
                         <RailIcon name="play" />
@@ -1042,8 +1220,15 @@ export function SyncRail() {
                           type="button"
                           className="dash-sync-act"
                           disabled={busy || !!live}
-                          title="Sync — updates the playlist without adding missing tracks to the wishlist"
-                          aria-label={`Sync ${row.name} without adding missing tracks to the wishlist`}
+                          title={t('dashboard.sync.syncRailTitle', {
+                            defaultValue:
+                              'Sync — updates the playlist without adding missing tracks to the wishlist',
+                          })}
+                          aria-label={t('dashboard.sync.syncRailAria', {
+                            defaultValue:
+                              'Sync {{name}} without adding missing tracks to the wishlist',
+                            name: row.name,
+                          })}
                           onClick={() => void runNow(row, true)}
                         >
                           <RailIcon name="sync" />
@@ -1052,8 +1237,13 @@ export function SyncRail() {
                           type="button"
                           className="dash-sync-act"
                           disabled={busy || !!live}
-                          title="Sync + download — syncs and downloads missing tracks"
-                          aria-label={`Sync ${row.name} and download missing tracks`}
+                          title={t('dashboard.sync.syncDownloadRailTitle', {
+                            defaultValue: 'Sync + download — syncs and downloads missing tracks',
+                          })}
+                          aria-label={t('dashboard.sync.syncDownloadAria', {
+                            defaultValue: 'Sync {{name}} and download missing tracks',
+                            name: row.name,
+                          })}
                           onClick={() => void runNow(row, false)}
                         >
                           <RailIcon name="download" />
@@ -1064,8 +1254,11 @@ export function SyncRail() {
                         type="button"
                         className="dash-sync-act"
                         disabled={busy || !!live}
-                        title="Sync again"
-                        aria-label={`Sync ${row.name} now`}
+                        title={t('dashboard.sync.syncAgain', { defaultValue: 'Sync again' })}
+                        aria-label={t('dashboard.sync.syncNowAria', {
+                          defaultValue: 'Sync {{name}} now',
+                          name: row.name,
+                        })}
                         onClick={() => void syncAgain(row)}
                       >
                         <RailIcon name="sync" />
@@ -1079,10 +1272,16 @@ export function SyncRail() {
           {rows.length > 0 && (rest > 0 || showAll) ? (
             <button type="button" className="dash-side-more" onClick={() => setShowAll((v) => !v)}>
               {showAll
-                ? 'Show less'
+                ? t('dashboard.sync.showLess', { defaultValue: 'Show less' })
                 : sort === 'missing' && health && health.short === 0
-                  ? `All ${rows.length} playlists fully in your library`
-                  : `See all ${rows.length} playlists`}
+                  ? t('dashboard.sync.allFullyInLibrary', {
+                      defaultValue: 'All {{count}} playlists fully in your library',
+                      count: rows.length,
+                    })
+                  : t('dashboard.sync.seeAll', {
+                      defaultValue: 'See all {{count}} playlists',
+                      count: rows.length,
+                    })}
             </button>
           ) : null}
         </>

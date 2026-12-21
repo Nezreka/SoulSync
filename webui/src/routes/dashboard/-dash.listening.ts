@@ -8,6 +8,8 @@
  * same rule -dash.autosync uses.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { parseDbUtc } from './-dash.autosync';
 
 export interface RecentPlayRow {
@@ -45,10 +47,23 @@ export function timeAgo(playedAt: string | null | undefined, now: Date): string 
   const thenMs = parseDbUtc(playedAt);
   if (!Number.isFinite(thenMs)) return '';
   const seconds = Math.floor((now.getTime() - thenMs) / 1000);
-  if (seconds < 60) return 'just now';
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
+  if (seconds < 60) return i18nT('dashboard.time.justNow', { defaultValue: 'just now' });
+  if (seconds < 3600) {
+    return i18nT('dashboard.time.minutesAgo', {
+      defaultValue: '{{count}}m ago',
+      count: Math.floor(seconds / 60),
+    });
+  }
+  if (seconds < 86400) {
+    return i18nT('dashboard.time.hoursAgo', {
+      defaultValue: '{{count}}h ago',
+      count: Math.floor(seconds / 3600),
+    });
+  }
+  return i18nT('dashboard.time.daysAgo', {
+    defaultValue: '{{count}}d ago',
+    count: Math.floor(seconds / 86400),
+  });
 }
 
 const SOURCE_LABELS: Record<string, string> = {

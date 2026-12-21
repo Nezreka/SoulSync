@@ -11,6 +11,7 @@
  */
 
 import { soulseekLoginNotice } from '@/features/downloads/soulseek-login';
+import { t as i18nT } from '@/i18n';
 
 import type { ServiceStatusPayload } from './-dash.api';
 
@@ -39,7 +40,8 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
   if (!meta.indicatorClass.includes(' connected')) {
     alerts.push({
       key: 'metadata',
-      label: meta.title || 'Metadata Source',
+      label:
+        meta.title || i18nT('dashboard.alerts.metadataSource', { defaultValue: 'Metadata Source' }),
       detail: meta.statusText,
       severity: severityOf(meta.indicatorClass),
     });
@@ -49,7 +51,7 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
   if (!server.indicatorClass.includes(' connected')) {
     alerts.push({
       key: 'server',
-      label: 'Media Server',
+      label: i18nT('dashboard.alerts.mediaServer', { defaultValue: 'Media Server' }),
       detail: server.statusText,
       severity: severityOf(server.indicatorClass),
     });
@@ -72,7 +74,8 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
   if (!dl.indicatorClass.includes(' connected')) {
     alerts.push({
       key: 'download',
-      label: dl.title || 'Download Source',
+      label:
+        dl.title || i18nT('dashboard.alerts.downloadSource', { defaultValue: 'Download Source' }),
       detail: dl.statusText,
       severity: severityOf(dl.indicatorClass),
     });

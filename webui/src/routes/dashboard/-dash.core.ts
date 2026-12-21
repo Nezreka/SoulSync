@@ -19,6 +19,8 @@
  *   not-authenticated, rate-limited AND daily-budget as "stuck" states.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   CurrentItem,
   EnrichProgress,
@@ -76,7 +78,13 @@ function tiers(progress: EnrichProgress): Tiers {
  *  every provider EXCEPT MusicBrainz, whose bare-total lines are written out
  *  verbatim in its own reducer. */
 function tierLine(label: string, tier: EnrichTierProgress): string {
-  return `${label}: ${tier.matched || 0} / ${tier.total || 0} (${tier.percent || 0}%)`;
+  return i18nT('dashboard.workers.tierLine', {
+    defaultValue: '{{label}}: {{matched}} / {{total}} ({{percent}}%)',
+    label,
+    matched: tier.matched || 0,
+    total: tier.total || 0,
+    percent: tier.percent || 0,
+  });
 }
 
 /**
@@ -120,7 +128,12 @@ function formBTier(t: Tiers, currentTypeRaw: string | undefined): 'artists' | 'a
   return 'tracks';
 }
 
-const TIER_LABELS = { artists: 'Artists', albums: 'Albums', tracks: 'Tracks' } as const;
+function tierLabel(tier: 'artists' | 'albums' | 'tracks'): string {
+  if (tier === 'artists')
+    return i18nT('dashboard.workers.tierArtists', { defaultValue: 'Artists' });
+  if (tier === 'albums') return i18nT('dashboard.workers.tierAlbums', { defaultValue: 'Albums' });
+  return i18nT('dashboard.workers.tierTracks', { defaultValue: 'Tracks' });
+}
 
 // ── MusicBrainz — Form A, no auth concept, capitalised-type current ─────────
 
@@ -131,19 +144,37 @@ export function musicbrainzPill(data: ProviderStatusPayload): PillView {
   else if (data.paused) stateClass = 'paused';
 
   let status: string;
-  if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
+  if (data.idle) status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
   else if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null;
   const name = itemName(data.current_item);
-  if (data.idle) current = 'All items processed';
+  if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
   else if (data.current_item && name) {
-    const type = itemType(data.current_item) || 'item';
-    current = `${type.charAt(0).toUpperCase() + type.slice(1)}: "${name}"`;
-  } else current = 'No active matches';
+    const type =
+      itemType(data.current_item) ||
+      i18nT('dashboard.workers.itemFallback', { defaultValue: 'item' });
+    current = i18nT('dashboard.workers.currentItemTyped', {
+      defaultValue: '{{type}}: "{{name}}"',
+      type: type.charAt(0).toUpperCase() + type.slice(1),
+      name,
+    });
+  } else
+    current = i18nT('dashboard.workers.currentNoActiveMatches', {
+      defaultValue: 'No active matches',
+    });
 
   let progress: string | null = null;
   if (data.progress) {
@@ -153,7 +184,13 @@ export function musicbrainzPill(data: ProviderStatusPayload): PillView {
     // `|| 0` — so a missing total renders "undefined". Preserved; a fix here
     // would be invisible drift from the original.
     const chosen = t[tier];
-    progress = `${TIER_LABELS[tier]}: ${chosen.matched || 0} / ${chosen.total} (${chosen.percent || 0}%)`;
+    progress = i18nT('dashboard.workers.tierLine', {
+      defaultValue: '{{label}}: {{matched}} / {{total}} ({{percent}}%)',
+      label: tierLabel(tier),
+      matched: chosen.matched || 0,
+      total: String(chosen.total),
+      percent: chosen.percent || 0,
+    });
   }
 
   return { stateClass, status, current, progress };
@@ -168,25 +205,43 @@ export function audiodbPill(data: ProviderStatusPayload): PillView {
   else if (data.paused) stateClass = 'paused';
 
   let status: string;
-  if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
+  if (data.idle) status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
   else if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null;
   const name = itemName(data.current_item);
-  if (data.idle) current = 'All items processed';
+  if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
   else if (data.current_item && name) {
-    const type = itemType(data.current_item) || 'item';
-    current = `${type.charAt(0).toUpperCase() + type.slice(1)}: "${name}"`;
-  } else current = 'No active matches';
+    const type =
+      itemType(data.current_item) ||
+      i18nT('dashboard.workers.itemFallback', { defaultValue: 'item' });
+    current = i18nT('dashboard.workers.currentItemTyped', {
+      defaultValue: '{{type}}: "{{name}}"',
+      type: type.charAt(0).toUpperCase() + type.slice(1),
+      name,
+    });
+  } else
+    current = i18nT('dashboard.workers.currentNoActiveMatches', {
+      defaultValue: 'No active matches',
+    });
 
   let progress: string | null = null;
   if (data.progress) {
     const t = tiers(data.progress);
     const tier = formATier(t, itemType(data.current_item));
-    progress = tierLine(TIER_LABELS[tier], t[tier]);
+    progress = tierLine(tierLabel(tier), t[tier]);
   }
 
   return { stateClass, status, current, progress };
@@ -201,23 +256,33 @@ export function deezerPill(data: ProviderStatusPayload): PillView {
   else if (data.paused) stateClass = 'paused';
 
   let status: string;
-  if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
+  if (data.idle) status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
   else if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   // NO final else in the vanilla — the previous text stays (stale-text quirk).
   let current: string | null = null;
   const name = itemName(data.current_item);
-  if (data.idle) current = 'All items processed';
-  else if (data.current_item && name) current = `Now: ${name}`;
+  if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item && name)
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
 
   let progress: string | null = null;
   if (data.progress) {
     const t = tiers(data.progress);
     const tier = formATier(t, itemType(data.current_item));
-    progress = tierLine(TIER_LABELS[tier], t[tier]);
+    progress = tierLine(tierLabel(tier), t[tier]);
   }
 
   return { stateClass, status, current, progress };
@@ -233,24 +298,39 @@ export function jiosaavnPill(data: ProviderStatusPayload): PillView {
   else if (data.paused) stateClass = 'paused';
 
   let status: string;
-  if (!data.enabled) status = 'Disabled';
-  else if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
+  if (!data.enabled)
+    status = i18nT('dashboard.workers.statusDisabled', { defaultValue: 'Disabled' });
+  else if (data.idle)
+    status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
   else if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null = null;
   const name = itemName(data.current_item);
-  if (!data.enabled) current = 'Enable in Settings → System → Experimental';
-  else if (data.idle) current = 'All items processed';
-  else if (data.current_item && name) current = `Now: ${name}`;
+  if (!data.enabled)
+    current = i18nT('dashboard.workers.currentEnableExperimental', {
+      defaultValue: 'Enable in Settings → System → Experimental',
+    });
+  else if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item && name)
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
 
   let progress: string | null = null;
   if (data.progress) {
     const t = tiers(data.progress);
     const tier = formATier(t, itemType(data.current_item));
-    progress = tierLine(TIER_LABELS[tier], t[tier]);
+    progress = tierLine(tierLabel(tier), t[tier]);
   }
 
   return { stateClass, status, current, progress };
@@ -277,27 +357,42 @@ function authedPill(
   else if (data.running && !data.paused) stateClass = 'active';
 
   let status: string;
-  if (data.paused) status = 'Paused';
-  else if (notAuthenticated) status = 'Not Authenticated';
-  else if (data.idle) status = 'Complete';
-  else if (data.running) status = 'Running';
-  else status = 'Idle';
+  if (data.paused) status = i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  else if (notAuthenticated)
+    status = i18nT('dashboard.workers.statusNotAuthenticated', {
+      defaultValue: 'Not Authenticated',
+    });
+  else if (data.idle)
+    status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
+  else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null = null;
   const name = itemName(data.current_item);
-  if (data.paused) current = notAuthenticated ? connectCopy : 'Click to resume';
+  if (data.paused)
+    current = notAuthenticated
+      ? connectCopy
+      : i18nT('dashboard.workers.currentClickToResume', { defaultValue: 'Click to resume' });
   else if (notAuthenticated) current = connectCopy;
-  else if (data.idle) current = 'All items processed';
-  else if (data.current_item && name) current = `Now: ${name}`;
+  else if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item && name)
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
 
   let progress: string | null = null;
   if (data.progress) {
     if (notAuthenticated) {
-      progress = `Pending: ${data.stats?.pending || 0} items`;
+      progress = i18nT('dashboard.workers.progressPendingItems', {
+        defaultValue: 'Pending: {{count}} items',
+        count: data.stats?.pending || 0,
+      });
     } else {
       const t = tiers(data.progress);
       const tier = pickTier(t, itemType(data.current_item));
-      progress = tierLine(TIER_LABELS[tier], t[tier]);
+      progress = tierLine(tierLabel(tier), t[tier]);
     }
   }
 
@@ -306,18 +401,36 @@ function authedPill(
 
 /** LastFM — the authed family with Form A tiers and API-key copy. */
 export function lastfmPill(data: ProviderStatusPayload): PillView {
-  return authedPill(data, 'Add Last.fm API key in Settings to enrich', formATier);
+  return authedPill(
+    data,
+    i18nT('dashboard.workers.connectLastfm', {
+      defaultValue: 'Add Last.fm API key in Settings to enrich',
+    }),
+    formATier,
+  );
 }
 
 /** Tidal — Form C tiers. Byte-identical to Qobuz in the vanilla (verified by
  *  slug-substitution diff), so both share this body. */
 export function tidalPill(data: ProviderStatusPayload): PillView {
-  return authedPill(data, 'Connect Tidal in Settings to enrich', formCTier);
+  return authedPill(
+    data,
+    i18nT('dashboard.workers.connectTidal', {
+      defaultValue: 'Connect Tidal in Settings to enrich',
+    }),
+    formCTier,
+  );
 }
 
 /** Qobuz — see tidalPill. */
 export function qobuzPill(data: ProviderStatusPayload): PillView {
-  return authedPill(data, 'Connect Qobuz in Settings to enrich', formCTier);
+  return authedPill(
+    data,
+    i18nT('dashboard.workers.connectQobuz', {
+      defaultValue: 'Connect Qobuz in Settings to enrich',
+    }),
+    formCTier,
+  );
 }
 
 // ── Spotify — the outlier: four gates + Free-bridge semantics (#798/#887) ───
@@ -340,50 +453,87 @@ export function spotifyPill(data: ProviderStatusPayload): PillView {
   else if (data.running && !data.paused) stateClass = 'active';
 
   let status: string;
-  if (data.paused) status = 'Paused';
-  else if (notAuthenticated) status = 'Not Authenticated';
-  else if (rateLimitedStuck) status = 'Rate Limited';
-  else if (bridgingFree) status = 'Running (Spotify Free)';
-  else if (budgetStuck) status = 'Daily Limit Reached';
-  else if (data.idle) status = 'Complete';
-  else if (data.running) status = 'Running';
-  else status = 'Idle';
+  if (data.paused) status = i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  else if (notAuthenticated)
+    status = i18nT('dashboard.workers.statusNotAuthenticated', {
+      defaultValue: 'Not Authenticated',
+    });
+  else if (rateLimitedStuck)
+    status = i18nT('dashboard.workers.statusRateLimited', { defaultValue: 'Rate Limited' });
+  else if (bridgingFree)
+    status = i18nT('dashboard.workers.statusRunningSpotifyFree', {
+      defaultValue: 'Running (Spotify Free)',
+    });
+  else if (budgetStuck)
+    status = i18nT('dashboard.workers.statusDailyLimitReached', {
+      defaultValue: 'Daily Limit Reached',
+    });
+  else if (data.idle)
+    status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
+  else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null;
   const name = itemName(data.current_item);
   if (data.paused) {
-    current = notAuthenticated ? 'Connect Spotify in Settings to enrich' : 'Click to resume';
+    current = notAuthenticated
+      ? i18nT('dashboard.workers.connectSpotify', {
+          defaultValue: 'Connect Spotify in Settings to enrich',
+        })
+      : i18nT('dashboard.workers.currentClickToResume', { defaultValue: 'Click to resume' });
   } else if (notAuthenticated) {
-    current = 'Connect Spotify in Settings to enrich';
+    current = i18nT('dashboard.workers.connectSpotify', {
+      defaultValue: 'Connect Spotify in Settings to enrich',
+    });
   } else if (rateLimitedStuck) {
     const remaining = data.rate_limit?.remaining_seconds || 0;
     current =
       remaining > 0
-        ? `Waiting ${Math.ceil(remaining / 60)}m for rate limit to clear`
-        : 'Waiting for rate limit to clear';
+        ? i18nT('dashboard.workers.currentWaitingRateLimitMins', {
+            defaultValue: 'Waiting {{mins}}m for rate limit to clear',
+            mins: Math.ceil(remaining / 60),
+          })
+        : i18nT('dashboard.workers.currentWaitingRateLimit', {
+            defaultValue: 'Waiting for rate limit to clear',
+          });
   } else if (bridgingFree && data.current_item && name) {
-    current = `Now: ${name} (via Spotify Free)`;
+    current = i18nT('dashboard.workers.currentNowViaSpotifyFree', {
+      defaultValue: 'Now: {{name}} (via Spotify Free)',
+      name,
+    });
   } else if (budgetStuck) {
     const resets = data.daily_budget?.resets_in_seconds || 0;
     const hours = Math.floor(resets / 3600);
     const mins = Math.floor((resets % 3600) / 60);
-    current = `Resets in ${hours}h ${mins}m`;
+    current = i18nT('dashboard.workers.currentResetsIn', {
+      defaultValue: 'Resets in {{hours}}h {{mins}}m',
+      hours,
+      mins,
+    });
   } else if (data.idle) {
-    current = 'All items processed';
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
   } else if (data.current_item && name) {
-    current = `Now: ${name}`;
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
   } else {
-    current = 'Waiting for next item...';
+    current = i18nT('dashboard.workers.currentWaitingNextItem', {
+      defaultValue: 'Waiting for next item...',
+    });
   }
 
   let progress: string | null = null;
   if (data.progress) {
     if (notAuthenticated) {
-      progress = `Pending: ${data.stats?.pending || 0} items`;
+      progress = i18nT('dashboard.workers.progressPendingItems', {
+        defaultValue: 'Pending: {{count}} items',
+        count: data.stats?.pending || 0,
+      });
     } else {
       const t = tiers(data.progress);
       const tier = formBTier(t, itemType(data.current_item));
-      progress = tierLine(TIER_LABELS[tier], t[tier]);
+      progress = tierLine(tierLabel(tier), t[tier]);
     }
   }
 
@@ -399,23 +549,33 @@ export function itunesPill(data: ProviderStatusPayload): PillView {
   else if (data.paused) stateClass = 'paused';
 
   let status: string;
-  if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
+  if (data.idle) status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
   else if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   // NO final else — stale-text quirk, like Deezer.
   let current: string | null = null;
   const name = itemName(data.current_item);
-  if (data.idle) current = 'All items processed';
-  else if (data.current_item && name) current = `Now: ${name}`;
+  if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item && name)
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
 
   let progress: string | null = null;
   if (data.progress) {
     const t = tiers(data.progress);
     const tier = formBTier(t, itemType(data.current_item));
-    progress = tierLine(TIER_LABELS[tier], t[tier]);
+    progress = tierLine(tierLabel(tier), t[tier]);
   }
 
   return { stateClass, status, current, progress };
@@ -433,26 +593,43 @@ export function geniusPill(data: ProviderStatusPayload): PillView {
   else if (data.running && !data.paused) stateClass = 'active';
 
   let status: string;
-  if (data.paused) status = 'Paused';
-  else if (notAuthenticated) status = 'Not Authenticated';
-  else if (data.idle) status = 'Complete';
-  else if (data.running) status = 'Running';
-  else status = 'Idle';
+  if (data.paused) status = i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  else if (notAuthenticated)
+    status = i18nT('dashboard.workers.statusNotAuthenticated', {
+      defaultValue: 'Not Authenticated',
+    });
+  else if (data.idle)
+    status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
+  else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null = null;
   const name = itemName(data.current_item);
   if (data.paused) {
     current = notAuthenticated
-      ? 'Add Genius access token in Settings to enrich'
-      : 'Click to resume';
-  } else if (notAuthenticated) current = 'Add Genius access token in Settings to enrich';
-  else if (data.idle) current = 'All items processed';
-  else if (data.current_item && name) current = `Now: ${name}`;
+      ? i18nT('dashboard.workers.connectGenius', {
+          defaultValue: 'Add Genius access token in Settings to enrich',
+        })
+      : i18nT('dashboard.workers.currentClickToResume', { defaultValue: 'Click to resume' });
+  } else if (notAuthenticated)
+    current = i18nT('dashboard.workers.connectGenius', {
+      defaultValue: 'Add Genius access token in Settings to enrich',
+    });
+  else if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item && name)
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
 
   let progress: string | null = null;
   if (data.progress) {
     if (notAuthenticated) {
-      progress = `Pending: ${data.stats?.pending || 0} items`;
+      progress = i18nT('dashboard.workers.progressPendingItems', {
+        defaultValue: 'Pending: {{count}} items',
+        count: data.stats?.pending || 0,
+      });
     } else {
       // Genius has NO albums pass: artists, else Tracks.
       const artists = data.progress.artists || {};
@@ -460,9 +637,9 @@ export function geniusPill(data: ProviderStatusPayload): PillView {
       const currentType = itemType(data.current_item);
       const artistsComplete = (artists.matched as number) >= (artists.total as number);
       if (currentType === 'artist' || (!artistsComplete && !currentType)) {
-        progress = tierLine('Artists', artists);
+        progress = tierLine(tierLabel('artists'), artists);
       } else {
-        progress = tierLine('Tracks', tracks);
+        progress = tierLine(tierLabel('tracks'), tracks);
       }
     }
   }
@@ -484,24 +661,38 @@ export function bandcampPill(data: ProviderStatusPayload): PillView {
   else if (data.running && !data.paused) stateClass = 'active';
 
   let status: string;
-  if (disabled) status = 'Disabled';
-  else if (data.paused) status = 'Paused';
-  else if (data.idle) status = 'Complete';
-  else if (data.running) status = 'Running';
-  else status = 'Idle';
+  if (disabled) status = i18nT('dashboard.workers.statusDisabled', { defaultValue: 'Disabled' });
+  else if (data.paused)
+    status = i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  else if (data.idle)
+    status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
+  else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null = null;
   const name = itemName(data.current_item);
-  if (disabled) current = 'Enable in Settings → System → Experimental';
+  if (disabled)
+    current = i18nT('dashboard.workers.currentEnableExperimental', {
+      defaultValue: 'Enable in Settings → System → Experimental',
+    });
   // No auth ternary here — Bandcamp's paused copy is unconditional.
-  else if (data.paused) current = 'Click to resume';
-  else if (data.idle) current = 'All items processed';
-  else if (data.current_item && name) current = `Now: ${name}`;
+  else if (data.paused)
+    current = i18nT('dashboard.workers.currentClickToResume', { defaultValue: 'Click to resume' });
+  else if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item && name)
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
 
   let progress: string | null = null;
   if (data.progress) {
     if (disabled) {
-      progress = `Pending: ${data.stats?.pending || 0} items`;
+      progress = i18nT('dashboard.workers.progressPendingItems', {
+        defaultValue: 'Pending: {{count}} items',
+        count: data.stats?.pending || 0,
+      });
     } else {
       // Two tiers only — core/bandcamp_worker.py has no artist pass.
       const albums = data.progress.albums || {};
@@ -509,9 +700,9 @@ export function bandcampPill(data: ProviderStatusPayload): PillView {
       const currentType = itemType(data.current_item);
       const albumsComplete = (albums.matched as number) >= (albums.total as number);
       if (currentType === 'album' || (!albumsComplete && !currentType)) {
-        progress = tierLine('Albums', albums);
+        progress = tierLine(tierLabel('albums'), albums);
       } else {
-        progress = tierLine('Tracks', tracks);
+        progress = tierLine(tierLabel('tracks'), tracks);
       }
     }
   }
@@ -529,22 +720,36 @@ export function amazonPill(data: ProviderStatusPayload): PillView {
 
   let status: string;
   if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else if (data.idle) status = 'Complete';
-  else if (data.running) status = 'Running';
-  else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else if (data.idle)
+    status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
+  else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null;
   const name = itemName(data.current_item);
-  if (data.idle) current = 'All items processed';
-  else if (data.current_item && name) current = `Now: ${name}`;
-  else current = 'No active matches';
+  if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item && name)
+    current = i18nT('dashboard.workers.currentNow', { defaultValue: 'Now: {{name}}', name });
+  else
+    current = i18nT('dashboard.workers.currentNoActiveMatches', {
+      defaultValue: 'No active matches',
+    });
 
   let progress: string | null = null;
   if (data.progress) {
     const t = tiers(data.progress);
     const tier = formCTier(t, itemType(data.current_item));
-    progress = tierLine(TIER_LABELS[tier], t[tier]);
+    progress = tierLine(tierLabel(tier), t[tier]);
   }
 
   return { stateClass, status, current, progress };
@@ -559,24 +764,45 @@ export function discogsPill(data: ProviderStatusPayload): PillView {
   else if (data.paused) stateClass = 'paused';
 
   let status: string;
-  if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
+  if (data.idle) status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
   else if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   // The vanilla consumes current_item RAW — object payloads would stringify,
   // but the channel carries strings here.
   let current: string | null;
-  if (data.idle) current = 'All items processed';
-  else if (data.current_item) current = `Processing: "${data.current_item}"`;
-  else current = 'No active matches';
+  if (data.idle)
+    current = i18nT('dashboard.workers.currentAllItemsProcessed', {
+      defaultValue: 'All items processed',
+    });
+  else if (data.current_item)
+    current = i18nT('dashboard.workers.currentProcessing', {
+      defaultValue: 'Processing: "{{item}}"',
+      item: String(data.current_item),
+    });
+  else
+    current = i18nT('dashboard.workers.currentNoActiveMatches', {
+      defaultValue: 'No active matches',
+    });
 
   // Discogs reads data.stats, not data.progress — and pipes, not tiers.
   let progress: string | null = null;
   if (data.stats) {
     const s = data.stats;
-    progress = `Matched: ${s.matched || 0} | Not found: ${s.not_found || 0} | Pending: ${s.pending || 0}`;
+    progress = i18nT('dashboard.workers.progressDiscogs', {
+      defaultValue: 'Matched: {{matched}} | Not found: {{notFound}} | Pending: {{pending}}',
+      matched: s.matched || 0,
+      notFound: s.not_found || 0,
+      pending: s.pending || 0,
+    });
   }
 
   return { stateClass, status, current, progress };
@@ -591,20 +817,37 @@ export function similarArtistsPill(data: ProviderStatusPayload): PillView {
   else if (data.running && !data.paused) stateClass = 'active';
 
   let status: string;
-  if (data.paused) status = 'Paused';
-  else if (data.idle) status = 'Complete';
-  else if (data.running) status = 'Running';
-  else status = 'Idle';
+  if (data.paused) status = i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  else if (data.idle)
+    status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
+  else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string | null;
-  if (data.idle) current = 'All library artists processed';
-  else if (data.current_item) current = `Now: ${data.current_item}`;
-  else current = 'No active matches';
+  if (data.idle)
+    current = i18nT('dashboard.workers.currentAllLibraryArtistsProcessed', {
+      defaultValue: 'All library artists processed',
+    });
+  else if (data.current_item)
+    current = i18nT('dashboard.workers.currentNow', {
+      defaultValue: 'Now: {{name}}',
+      name: String(data.current_item),
+    });
+  else
+    current = i18nT('dashboard.workers.currentNoActiveMatches', {
+      defaultValue: 'No active matches',
+    });
 
   // Written UNCONDITIONALLY in the vanilla — no `if (data.progress)` guard, so
   // this is never null: an empty payload renders the zero line.
   const a = (data.progress && data.progress.artists) || {};
-  const progress = `Artists: ${a.matched || 0} / ${a.total || 0} (${a.percent || 0}%)`;
+  const progress = i18nT('dashboard.workers.tierLineArtists', {
+    defaultValue: 'Artists: {{matched}} / {{total}} ({{percent}}%)',
+    matched: a.matched || 0,
+    total: a.total || 0,
+    percent: a.percent || 0,
+  });
 
   return { stateClass, status, current, progress };
 }
@@ -619,13 +862,13 @@ export function hydrabasePill(data: ProviderStatusPayload): PillView {
   let status: string;
   let statusColor: string;
   if (data.paused) {
-    status = 'Paused';
+    status = i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
     statusColor = '#ffc107';
   } else if (data.running) {
-    status = 'Active';
+    status = i18nT('dashboard.workers.statusActive', { defaultValue: 'Active' });
     statusColor = '#ffffff';
   } else {
-    status = 'Stopped';
+    status = i18nT('dashboard.workers.statusStopped', { defaultValue: 'Stopped' });
     statusColor = '#ff5252';
   }
 
@@ -643,27 +886,61 @@ export function soulidPill(data: ProviderStatusPayload): PillView {
   else if (data.running && !data.paused) stateClass = 'active';
 
   let status: string;
-  if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
-  else if (data.paused) status = 'Paused';
-  else status = 'Idle';
+  if (data.idle) status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
+  else if (data.paused)
+    status = i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   // current_item FIRST — it outranks idle here, unlike everywhere else — and
   // is rendered raw with no prefix.
   let current: string;
   if (data.current_item) current = `${data.current_item}`;
-  else if (data.idle) current = 'All entities have soul IDs';
-  else current = 'No items processing';
+  else if (data.idle)
+    current = i18nT('dashboard.workers.currentAllEntitiesHaveSoulIds', {
+      defaultValue: 'All entities have soul IDs',
+    });
+  else
+    current = i18nT('dashboard.workers.currentNoItemsProcessing', {
+      defaultValue: 'No items processing',
+    });
 
   let progress: string | null = null;
   if (data.stats) {
     const s = data.stats;
     const parts: string[] = [];
-    if (s.artists_processed) parts.push(`Artists: ${s.artists_processed}`);
-    if (s.albums_processed) parts.push(`Albums: ${s.albums_processed}`);
-    if (s.tracks_processed) parts.push(`Tracks: ${s.tracks_processed}`);
-    if ((s.pending as number) > 0) parts.push(`Pending: ${s.pending}`);
-    progress = parts.length ? parts.join(' · ') : 'No items processed yet';
+    if (s.artists_processed)
+      parts.push(
+        i18nT('dashboard.workers.progressArtistsProcessed', {
+          defaultValue: 'Artists: {{count}}',
+          count: s.artists_processed,
+        }),
+      );
+    if (s.albums_processed)
+      parts.push(
+        i18nT('dashboard.workers.progressAlbumsProcessed', {
+          defaultValue: 'Albums: {{count}}',
+          count: s.albums_processed,
+        }),
+      );
+    if (s.tracks_processed)
+      parts.push(
+        i18nT('dashboard.workers.progressTracksProcessed', {
+          defaultValue: 'Tracks: {{count}}',
+          count: s.tracks_processed,
+        }),
+      );
+    if ((s.pending as number) > 0)
+      parts.push(
+        i18nT('dashboard.workers.progressPending', {
+          defaultValue: 'Pending: {{count}}',
+          count: s.pending,
+        }),
+      );
+    progress = parts.length
+      ? parts.join(' · ')
+      : i18nT('dashboard.workers.noItemsProcessed', { defaultValue: 'No items processed yet' });
   }
 
   return { stateClass, status, current, progress };
@@ -678,30 +955,52 @@ export function repairPill(data: ProviderStatusPayload): PillView {
   else if (data.paused) stateClass = 'paused';
 
   let status: string;
-  if (data.idle) status = 'Complete';
-  else if (data.running && !data.paused) status = 'Running';
+  if (data.idle) status = i18nT('dashboard.workers.statusComplete', { defaultValue: 'Complete' });
+  else if (data.running && !data.paused)
+    status = i18nT('dashboard.workers.statusRunning', { defaultValue: 'Running' });
   else if (data.paused) {
-    status = data.yield_reason === 'downloads' ? 'Yielding for downloads' : 'Paused';
-  } else status = 'Idle';
+    status =
+      data.yield_reason === 'downloads'
+        ? i18nT('dashboard.workers.statusYieldingForDownloads', {
+            defaultValue: 'Yielding for downloads',
+          })
+        : i18nT('dashboard.workers.statusPaused', { defaultValue: 'Paused' });
+  } else status = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
 
   let current: string;
   const name = itemName(data.current_item);
   if (data.idle) {
-    current = 'All jobs complete — waiting for next schedule';
+    current = i18nT('dashboard.workers.currentAllJobsComplete', {
+      defaultValue: 'All jobs complete — waiting for next schedule',
+    });
   } else if (data.current_job && data.current_job.display_name) {
     const jobName = data.current_job.display_name;
     const jobProgress = data.progress && data.progress.current_job;
     if (jobProgress && (jobProgress.total as number) > 0) {
       // scanned and percent are interpolated BARE in the vanilla — only total
       // is guarded (by the > 0 test above).
-      current = `${jobName}: ${jobProgress.scanned} / ${jobProgress.total} (${jobProgress.percent}%)`;
+      current = i18nT('dashboard.workers.currentJobProgress', {
+        defaultValue: '{{job}}: {{scanned}} / {{total}} ({{percent}}%)',
+        job: jobName,
+        scanned: String(jobProgress.scanned),
+        total: String(jobProgress.total),
+        percent: String(jobProgress.percent),
+      });
     } else {
-      current = `Running: ${jobName}`;
+      current = i18nT('dashboard.workers.currentRunningJob', {
+        defaultValue: 'Running: {{name}}',
+        name: jobName,
+      });
     }
   } else if (data.current_item && name) {
-    current = `Running: ${name}`;
+    current = i18nT('dashboard.workers.currentRunningJob', {
+      defaultValue: 'Running: {{name}}',
+      name,
+    });
   } else {
-    current = 'No active repairs';
+    current = i18nT('dashboard.workers.currentNoActiveRepairs', {
+      defaultValue: 'No active repairs',
+    });
   }
 
   let progress: string | null = null;
@@ -709,11 +1008,31 @@ export function repairPill(data: ProviderStatusPayload): PillView {
     const tracks = data.progress.tracks || {};
     const parts: string[] = [];
     if ((tracks.total as number) > 0)
-      parts.push(`Checked: ${tracks.checked || 0} / ${tracks.total || 0}`);
-    if ((tracks.repaired as number) > 0) parts.push(`Repaired: ${tracks.repaired}`);
+      parts.push(
+        i18nT('dashboard.workers.progressChecked', {
+          defaultValue: 'Checked: {{checked}} / {{total}}',
+          checked: tracks.checked || 0,
+          total: tracks.total || 0,
+        }),
+      );
+    if ((tracks.repaired as number) > 0)
+      parts.push(
+        i18nT('dashboard.workers.progressRepaired', {
+          defaultValue: 'Repaired: {{count}}',
+          count: tracks.repaired,
+        }),
+      );
     const pending = data.findings_pending || 0;
-    if (pending > 0) parts.push(`Findings: ${pending}`);
-    progress = parts.length ? parts.join(' · ') : 'No items processed yet';
+    if (pending > 0)
+      parts.push(
+        i18nT('dashboard.workers.progressFindings', {
+          defaultValue: 'Findings: {{count}}',
+          count: pending,
+        }),
+      );
+    progress = parts.length
+      ? parts.join(' · ')
+      : i18nT('dashboard.workers.noItemsProcessed', { defaultValue: 'No items processed yet' });
   }
 
   const view: PillView = { stateClass, status, current, progress };
@@ -742,18 +1061,24 @@ export function repairFindingsBadge(data: ProviderStatusPayload): {
  */
 export function formatCountdownTime(seconds: number | null | undefined): string {
   // Format seconds as countdown timer (e.g., "24m 13s", "2h 15m", "23h 59m")
+  const unit = (value: number, which: 'hours' | 'minutes' | 'seconds') =>
+    i18nT(`dashboard.time.${which}Short`, {
+      defaultValue:
+        which === 'hours' ? '{{count}}h' : which === 'minutes' ? '{{count}}m' : '{{count}}s',
+      count: value,
+    });
   if (seconds === null || seconds === undefined || seconds < 0) return '';
-  if (seconds === 0) return '0s'; // Show "0s" instead of hiding timer
+  if (seconds === 0) return unit(0, 'seconds'); // Show "0s" instead of hiding timer
 
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);
 
   if (hours > 0) {
-    return `${hours}h ${minutes}m`;
+    return `${unit(hours, 'hours')} ${unit(minutes, 'minutes')}`;
   } else if (minutes > 0) {
-    return `${minutes}m ${secs}s`;
+    return `${unit(minutes, 'minutes')} ${unit(secs, 'seconds')}`;
   } else {
-    return `${secs}s`;
+    return unit(secs, 'seconds');
   }
 }

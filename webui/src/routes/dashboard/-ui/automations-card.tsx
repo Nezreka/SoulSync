@@ -23,6 +23,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useRequestRights } from '@/platform/shell/my-permissions';
 import {
   CORE_THEME_OPTIONS,
@@ -104,10 +105,31 @@ function useAutomationsCard(side: 'music' | 'video') {
       try {
         const res = await fetch(`/api/automations/${row.id}/run`, { method: 'POST' });
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        if (!res.ok) window.showToast?.(data.error || `Could not run ${row.name}`, 'error');
-        else window.showToast?.(`${row.name} started`, 'success');
+        if (!res.ok)
+          window.showToast?.(
+            data.error ||
+              i18nT('dashboard.automations.couldNotRun', {
+                defaultValue: 'Could not run {{name}}',
+                name: row.name,
+              }),
+            'error',
+          );
+        else
+          window.showToast?.(
+            i18nT('dashboard.automations.runStarted', {
+              defaultValue: '{{name}} started',
+              name: row.name,
+            }),
+            'success',
+          );
       } catch {
-        window.showToast?.(`Could not run ${row.name}`, 'error');
+        window.showToast?.(
+          i18nT('dashboard.automations.couldNotRun', {
+            defaultValue: 'Could not run {{name}}',
+            name: row.name,
+          }),
+          'error',
+        );
       } finally {
         if (mountedRef.current) setBusyId(null);
         setTimeout(() => {
@@ -127,12 +149,36 @@ function useAutomationsCard(side: 'music' | 'video') {
         const res = await fetch(`/api/automations/${row.id}/toggle`, { method: 'POST' });
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok || data.error) {
-          window.showToast?.(data.error || `Could not toggle ${row.name}`, 'error');
+          window.showToast?.(
+            data.error ||
+              i18nT('dashboard.automations.couldNotToggle', {
+                defaultValue: 'Could not toggle {{name}}',
+                name: row.name,
+              }),
+            'error',
+          );
         } else {
-          window.showToast?.(row.enabled ? `${row.name} paused` : `${row.name} resumed`, 'success');
+          window.showToast?.(
+            row.enabled
+              ? i18nT('dashboard.automations.pausedToast', {
+                  defaultValue: '{{name}} paused',
+                  name: row.name,
+                })
+              : i18nT('dashboard.automations.resumedToast', {
+                  defaultValue: '{{name}} resumed',
+                  name: row.name,
+                }),
+            'success',
+          );
         }
       } catch {
-        window.showToast?.(`Could not toggle ${row.name}`, 'error');
+        window.showToast?.(
+          i18nT('dashboard.automations.couldNotToggle', {
+            defaultValue: 'Could not toggle {{name}}',
+            name: row.name,
+          }),
+          'error',
+        );
       } finally {
         if (mountedRef.current) setBusyId(null);
         void load();
@@ -158,6 +204,7 @@ const ACCENT_PRESETS: Array<{ hex: string; name: string }> = [
 /** Boulder's quick switches (effects, performance, particles, orbs, accent),
  *  their own quiet footer at the bottom of the dashboard now. */
 export function QuickSettings() {
+  const { t } = useTranslation();
   const [reduce, setReduce] = useState(
     () => localStorage.getItem('soulsync-reduce-effects') === '1',
   );
@@ -213,47 +260,74 @@ export function QuickSettings() {
     window.applyWorkerOrbsSetting?.(next);
   };
 
+  const accentNames: Record<string, string> = {
+    'Spotify Green': t('dashboard.automations.accentSpotifyGreen', {
+      defaultValue: 'Spotify Green',
+    }),
+    'Ocean Blue': t('dashboard.automations.accentOceanBlue', { defaultValue: 'Ocean Blue' }),
+    Purple: t('dashboard.automations.accentPurple', { defaultValue: 'Purple' }),
+    'Boulder Purple': t('dashboard.automations.accentBoulderPurple', {
+      defaultValue: 'Boulder Purple',
+    }),
+    'Sunset Orange': t('dashboard.automations.accentSunsetOrange', {
+      defaultValue: 'Sunset Orange',
+    }),
+    Rose: t('dashboard.automations.accentRose', { defaultValue: 'Rose' }),
+    Teal: t('dashboard.automations.accentTeal', { defaultValue: 'Teal' }),
+  };
+
   return (
     <div className="dash-quick-settings">
-      <span className="dash-quick-settings-label">Quick settings</span>
+      <span className="dash-quick-settings-label">
+        {t('dashboard.automations.quickSettings', { defaultValue: 'Quick settings' })}
+      </span>
       <button
         type="button"
         className={reduce && !maxPerf ? 'dash-qs-toggle dash-qs-toggle--on' : 'dash-qs-toggle'}
         disabled={maxPerf}
-        title="Calms the ambient effects (glows, particles, worker orbs) on this device"
+        title={t('dashboard.automations.reduceEffectsHint', {
+          defaultValue: 'Calms the ambient effects (glows, particles, worker orbs) on this device',
+        })}
         onClick={toggleReduce}
       >
         <span className="dash-qs-knob"></span>
-        Reduce effects
+        {t('dashboard.automations.reduceEffects', { defaultValue: 'Reduce effects' })}
       </button>
       <button
         type="button"
         className={maxPerf ? 'dash-qs-toggle dash-qs-toggle--on' : 'dash-qs-toggle'}
-        title="The low-power switch for no-GPU setups — kills every animation and canvas loop on this device"
+        title={t('dashboard.automations.maxPerformanceHint', {
+          defaultValue:
+            'The low-power switch for no-GPU setups — kills every animation and canvas loop on this device',
+        })}
         onClick={toggleMaxPerf}
       >
         <span className="dash-qs-knob"></span>
-        Max performance
+        {t('dashboard.automations.maxPerformance', { defaultValue: 'Max performance' })}
       </button>
       <button
         type="button"
         className={particles && !maxPerf ? 'dash-qs-toggle dash-qs-toggle--on' : 'dash-qs-toggle'}
         disabled={maxPerf}
-        title="The ambient page particles on this device"
+        title={t('dashboard.automations.particlesHint', {
+          defaultValue: 'The ambient page particles on this device',
+        })}
         onClick={toggleParticles}
       >
         <span className="dash-qs-knob"></span>
-        Particles
+        {t('dashboard.automations.particles', { defaultValue: 'Particles' })}
       </button>
       <button
         type="button"
         className={orbs && !maxPerf ? 'dash-qs-toggle dash-qs-toggle--on' : 'dash-qs-toggle'}
         disabled={maxPerf}
-        title="The header's enrichment worker orbs on this device"
+        title={t('dashboard.automations.workerOrbsHint', {
+          defaultValue: "The header's enrichment worker orbs on this device",
+        })}
         onClick={toggleOrbs}
       >
         <span className="dash-qs-knob"></span>
-        Worker orbs
+        {t('dashboard.automations.workerOrbs', { defaultValue: 'Worker orbs' })}
       </button>
       <span className="dash-qs-accent">
         {ACCENT_PRESETS.map((preset) => (
@@ -266,7 +340,7 @@ export function QuickSettings() {
                 : 'dash-qs-swatch'
             }
             style={{ background: preset.hex }}
-            title={preset.name}
+            title={accentNames[preset.name] ?? preset.name}
             onClick={() => pickAccent(preset.hex, false)}
           />
         ))}
@@ -280,7 +354,7 @@ export function QuickSettings() {
               : 'dash-qs-swatch dash-qs-swatch--custom dash-qs-swatch--active'
           }
           value={accent}
-          title="Custom color"
+          title={t('dashboard.automations.customColor', { defaultValue: 'Custom color' })}
           onInput={(event) => {
             const hex = (event.target as HTMLInputElement).value;
             setAccent(hex);
@@ -289,7 +363,11 @@ export function QuickSettings() {
           onChange={(event) => pickAccent((event.target as HTMLInputElement).value, true)}
         />
       </span>
-      <span className="dash-qs-theme" role="radiogroup" aria-label="Theme">
+      <span
+        className="dash-qs-theme"
+        role="radiogroup"
+        aria-label={t('dashboard.automations.theme', { defaultValue: 'Theme' })}
+      >
         {CORE_THEME_OPTIONS.map((option) => (
           <button
             key={option.value}
@@ -308,8 +386,8 @@ export function QuickSettings() {
           </button>
         ))}
         <select
-          aria-label="Special themes"
-          title="Special themes"
+          aria-label={t('dashboard.automations.specialThemes', { defaultValue: 'Special themes' })}
+          title={t('dashboard.automations.specialThemes', { defaultValue: 'Special themes' })}
           className={
             EXTRA_THEME_OPTIONS.some((o) => o.value === theme)
               ? 'dash-qs-theme-more dash-qs-theme-more--active'
@@ -322,23 +400,25 @@ export function QuickSettings() {
           }}
         >
           <option value="" disabled>
-            More...
+            {t('dashboard.automations.moreThemes', { defaultValue: 'More...' })}
           </option>
-          <optgroup label="Classics">
+          <optgroup label={t('dashboard.automations.themeClassics', { defaultValue: 'Classics' })}>
             {EXTRA_THEME_OPTIONS.filter((o) => o.group === 'classics').map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
             ))}
           </optgroup>
-          <optgroup label="Daylight">
+          <optgroup label={t('dashboard.automations.themeDaylight', { defaultValue: 'Daylight' })}>
             {EXTRA_THEME_OPTIONS.filter((o) => o.group === 'daylight').map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
             ))}
           </optgroup>
-          <optgroup label="Retro & Wild">
+          <optgroup
+            label={t('dashboard.automations.themeRetroWild', { defaultValue: 'Retro & Wild' })}
+          >
             {EXTRA_THEME_OPTIONS.filter((o) => o.group === 'vibes').map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -380,18 +460,28 @@ function clockTime(ms: number): string {
  * opens its history.
  */
 function MarkCard({ stops }: { stops: readonly AutomationCardRow[] }) {
+  const { t } = useTranslation();
   if (stops.length === 0) return null;
   return (
-    <span className="dash-autom-pop" role="group" aria-label="Run details">
+    <span
+      className="dash-autom-pop"
+      role="group"
+      aria-label={t('dashboard.automations.runDetails', { defaultValue: 'Run details' })}
+    >
       {stops.length > 1 ? (
-        <span className="dash-autom-pop-title">{stops.length} runs close together</span>
+        <span className="dash-autom-pop-title">
+          {t('dashboard.automations.runsCloseTogether', {
+            defaultValue: '{{count}} runs close together',
+            count: stops.length,
+          })}
+        </span>
       ) : null}
       {stops.map((row) => (
         <button
           key={row.id}
           type="button"
           className="dash-autom-pop-run"
-          title="Run history"
+          title={t('dashboard.automations.runHistory', { defaultValue: 'Run history' })}
           onClick={() => openHistory(row)}
         >
           <span className="dash-autom-pop-head">
@@ -415,32 +505,40 @@ function MarkCard({ stops }: { stops: readonly AutomationCardRow[] }) {
               {row.running
                 ? row.running.progress > 0
                   ? `${row.running.progress}%`
-                  : 'running'
+                  : t('dashboard.automations.running', { defaultValue: 'running' })
                 : row.nextRun}
             </span>
           </span>
           <span className="dash-autom-pop-facts">
             {row.running ? (
               <span className="dash-autom-pop-fact">
-                <i>Now</i>
+                <i>{t('dashboard.automations.now', { defaultValue: 'Now' })}</i>
                 <b>{row.running.phase}</b>
               </span>
             ) : row.nextRunAt !== null ? (
               <span className="dash-autom-pop-fact">
-                <i>{row.nextRunAt < Date.now() ? 'Was due' : 'Runs at'}</i>
+                <i>
+                  {row.nextRunAt < Date.now()
+                    ? t('dashboard.automations.wasDue', { defaultValue: 'Was due' })
+                    : t('dashboard.automations.runsAt', { defaultValue: 'Runs at' })}
+                </i>
                 <b>{clockTime(row.nextRunAt)}</b>
               </span>
             ) : null}
             <span className="dash-autom-pop-fact">
-              <i>Schedule</i>
+              <i>{t('dashboard.automations.schedule', { defaultValue: 'Schedule' })}</i>
               <b>{row.trigger}</b>
             </span>
             <span className="dash-autom-pop-fact">
-              <i>Last run</i>
-              <b>{row.lastRun ? row.lastRun.ago : 'Not yet'}</b>
+              <i>{t('dashboard.automations.lastRun', { defaultValue: 'Last run' })}</i>
+              <b>
+                {row.lastRun
+                  ? row.lastRun.ago
+                  : t('dashboard.automations.notYet', { defaultValue: 'Not yet' })}
+              </b>
             </span>
             <span className="dash-autom-pop-fact">
-              <i>Runs so far</i>
+              <i>{t('dashboard.automations.runsSoFar', { defaultValue: 'Runs so far' })}</i>
               <b>{row.runCount.toLocaleString()}</b>
             </span>
           </span>
@@ -472,6 +570,7 @@ export function AutomationsCard({
    *  and five rows where the narrow rail had room for three */
   timeline?: boolean;
 } = {}) {
+  const { t } = useTranslation();
   const { loaded, view: allRows, busyId, runNow, toggle } = useAutomationsCard(side);
   // running or pausing the install's own automations is an admin's (S4): a
   // member's system rows have no controls, the server refuses them anyway
@@ -491,25 +590,42 @@ export function AutomationsCard({
     <article className={compact ? 'dash-card dash-side-card' : 'dash-card'} data-card="automations">
       <header className={compact ? 'dash-side-head' : 'dash-card__head'}>
         <h3 className={compact ? 'dash-side-title' : 'dash-card__title'}>
-          {compact ? 'Up next' : 'Automations'}
+          {compact
+            ? t('dashboard.automations.upNext', { defaultValue: 'Up next' })
+            : t('dashboard.automations.title', { defaultValue: 'Automations' })}
         </h3>
         {timeline && loaded && dueSoon > 0 ? (
           <span className="dash-autom-count">
-            {dueSoon} {dueSoon === 1 ? 'run' : 'runs'} in the next hour
+            {t('dashboard.automations.dueSoon', {
+              count: dueSoon,
+              defaultValue_one: '{{count}} run in the next hour',
+              defaultValue_other: '{{count}} runs in the next hour',
+            })}
           </span>
         ) : null}
-        {compact ? null : <p className="dash-card__sub">What the engine runs next.</p>}
+        {compact ? null : (
+          <p className="dash-card__sub">
+            {t('dashboard.automations.sub', { defaultValue: 'What the engine runs next.' })}
+          </p>
+        )}
         <button
           type="button"
           className={compact ? 'dash-side-link' : 'autosync-manage-btn'}
           onClick={() => openAutomations(side)}
         >
-          {compact ? 'Automations' : 'All →'}
+          {compact
+            ? t('dashboard.automations.title', { defaultValue: 'Automations' })
+            : t('dashboard.automations.all', { defaultValue: 'All →' })}
         </button>
       </header>
       <div className="dash-card__body">
         {timeline && loaded && allRows.length > 0 ? (
-          <div className="dash-autom-lane" aria-label="Automations due in the next hour">
+          <div
+            className="dash-autom-lane"
+            aria-label={t('dashboard.automations.laneLabel', {
+              defaultValue: 'Automations due in the next hour',
+            })}
+          >
             {lead && leadRow?.nextRun ? (
               <span
                 className={
@@ -542,7 +658,15 @@ export function AutomationsCard({
                       .filter(Boolean)
                       .join(' ')}
                     aria-label={
-                      only ? `${only.name}, details` : `${mark.count} runs close together, details`
+                      only
+                        ? t('dashboard.automations.markDetails', {
+                            defaultValue: '{{name}}, details',
+                            name: only.name,
+                          })
+                        : t('dashboard.automations.markManyDetails', {
+                            defaultValue: '{{count}} runs close together, details',
+                            count: mark.count,
+                          })
                     }
                     onClick={() => (only ? openHistory(only) : undefined)}
                   >
@@ -552,29 +676,47 @@ export function AutomationsCard({
                 </span>
               );
             })}
-            <span className="dash-autom-tick dash-autom-tick--start">now</span>
-            <span className="dash-autom-tick dash-autom-tick--mid">30m</span>
-            <span className="dash-autom-tick dash-autom-tick--end">1h</span>
+            <span className="dash-autom-tick dash-autom-tick--start">
+              {t('dashboard.automations.tickNow', { defaultValue: 'now' })}
+            </span>
+            <span className="dash-autom-tick dash-autom-tick--mid">
+              {t('dashboard.automations.tick30m', { defaultValue: '30m' })}
+            </span>
+            <span className="dash-autom-tick dash-autom-tick--end">
+              {t('dashboard.automations.tick1h', { defaultValue: '1h' })}
+            </span>
           </div>
         ) : null}
         <div className={ran.length ? 'dash-autom-cols' : undefined}>
           <div className="dash-autom-col">
-            {ran.length ? <p className="dash-autom-col-title">Coming up</p> : null}
+            {ran.length ? (
+              <p className="dash-autom-col-title">
+                {t('dashboard.automations.comingUp', { defaultValue: 'Coming up' })}
+              </p>
+            ) : null}
             <div className="dash-autom-rows">
               {!loaded ? null : view.length === 0 ? (
                 <div className="autosync-empty">
-                  <strong>No automations yet</strong>
+                  <strong>
+                    {t('dashboard.automations.emptyTitle', { defaultValue: 'No automations yet' })}
+                  </strong>
                   <span>
                     {side === 'video'
-                      ? 'Automations keep the video side moving on their own: airing episodes onto the wishlist, scans, upgrades.'
-                      : 'Automations run the machinery on triggers you set — scans, wishlist processing, backups, notifications.'}
+                      ? t('dashboard.automations.emptyVideo', {
+                          defaultValue:
+                            'Automations keep the video side moving on their own: airing episodes onto the wishlist, scans, upgrades.',
+                        })
+                      : t('dashboard.automations.emptyMusic', {
+                          defaultValue:
+                            'Automations run the machinery on triggers you set — scans, wishlist processing, backups, notifications.',
+                        })}
                   </span>
                   <button
                     type="button"
                     className="autosync-empty-cta"
                     onClick={() => openAutomations(side)}
                   >
-                    Create one
+                    {t('dashboard.automations.emptyCta', { defaultValue: 'Create one' })}
                   </button>
                 </div>
               ) : (
@@ -589,7 +731,7 @@ export function AutomationsCard({
                       .filter(Boolean)
                       .join(' ')}
                     role="button"
-                    title="Run history"
+                    title={t('dashboard.automations.runHistory', { defaultValue: 'Run history' })}
                     onClick={() =>
                       window.showAutomationHistory?.(Number(row.id), row.name, row.actionType)
                     }
@@ -619,10 +761,17 @@ export function AutomationsCard({
                         row.running
                           ? row.running.phase
                           : !row.lastRun
-                            ? 'No runs yet'
+                            ? t('dashboard.automations.noRunsYet', { defaultValue: 'No runs yet' })
                             : row.lastRun.ok
-                              ? `Last run ${row.lastRun.ago} · ${row.runCount} runs`
-                              : `Last run failed: ${row.lastRun.error}`
+                              ? t('dashboard.automations.lastRunSummary', {
+                                  defaultValue: 'Last run {{ago}} · {{count}} runs',
+                                  ago: row.lastRun.ago,
+                                  count: row.runCount,
+                                })
+                              : t('dashboard.automations.lastRunFailed', {
+                                  defaultValue: 'Last run failed: {{error}}',
+                                  error: row.lastRun.error ?? '',
+                                })
                       }
                     ></span>
                     <span className="dash-autom-main">
@@ -647,7 +796,11 @@ export function AutomationsCard({
                                   : 'dash-autom-last dash-autom-last--bad'
                               }
                             >
-                              {row.lastRun.ok ? row.lastRun.ago : `⚠ ${row.lastRun.ago}`}
+                              {row.lastRun.ok
+                                ? compact
+                                  ? `${t('dashboard.automations.ranPrefix', { defaultValue: 'ran' })} ${row.lastRun.ago}`
+                                  : row.lastRun.ago
+                                : `⚠ ${row.lastRun.ago}`}
                             </span>
                           ) : null}
                         </span>
@@ -656,14 +809,18 @@ export function AutomationsCard({
                     <span className="dash-autom-when">
                       {row.running ? (
                         <span className="dash-autom-live-pill">
-                          {row.running.progress > 0 ? `${row.running.progress}%` : 'running'}
+                          {row.running.progress > 0
+                            ? `${row.running.progress}%`
+                            : t('dashboard.automations.running', { defaultValue: 'running' })}
                         </span>
                       ) : row.enabled ? (
                         row.nextRun ? (
                           <span className="dash-autom-next">{row.nextRun}</span>
                         ) : null
                       ) : (
-                        <span className="dash-autom-paused">paused</span>
+                        <span className="dash-autom-paused">
+                          {t('dashboard.automations.paused', { defaultValue: 'paused' })}
+                        </span>
                       )}
                     </span>
                     <span className="dash-autom-actions" onClick={(e) => e.stopPropagation()}>
@@ -673,7 +830,15 @@ export function AutomationsCard({
                             type="button"
                             className="dash-autom-run"
                             disabled={busyId !== null}
-                            title={row.enabled ? 'Pause this automation' : 'Resume this automation'}
+                            title={
+                              row.enabled
+                                ? t('dashboard.automations.pauseAutomation', {
+                                    defaultValue: 'Pause this automation',
+                                  })
+                                : t('dashboard.automations.resumeAutomation', {
+                                    defaultValue: 'Resume this automation',
+                                  })
+                            }
                             onClick={() => void toggle(row)}
                           >
                             {busyId === row.id ? '…' : row.enabled ? '⏸' : '▶'}
@@ -683,10 +848,14 @@ export function AutomationsCard({
                               type="button"
                               className="dash-autom-run"
                               disabled={busyId !== null}
-                              title="Run this automation now"
+                              title={t('dashboard.automations.runNowTitle', {
+                                defaultValue: 'Run this automation now',
+                              })}
                               onClick={() => void runNow(row)}
                             >
-                              {busyId === row.id ? '…' : 'Run'}
+                              {busyId === row.id
+                                ? '…'
+                                : t('dashboard.automations.run', { defaultValue: 'Run' })}
                             </button>
                           ) : null}
                         </>
@@ -698,14 +867,19 @@ export function AutomationsCard({
             </div>
           </div>
           {ran.length ? (
-            <div className="dash-autom-ran" aria-label="Just ran">
-              <p className="dash-autom-col-title">Just ran</p>
+            <div
+              className="dash-autom-ran"
+              aria-label={t('dashboard.automations.justRan', { defaultValue: 'Just ran' })}
+            >
+              <p className="dash-autom-col-title">
+                {t('dashboard.automations.justRan', { defaultValue: 'Just ran' })}
+              </p>
               {ran.map((row) => (
                 <div
                   key={row.id}
                   className="dash-autom-ran-row"
                   role="button"
-                  title="Run history"
+                  title={t('dashboard.automations.runHistory', { defaultValue: 'Run history' })}
                   onClick={() =>
                     window.showAutomationHistory?.(Number(row.id), row.name, row.actionType)
                   }
@@ -748,7 +922,12 @@ export function AutomationsCard({
         </div>
         {compact && allRows.length > shownCompact ? (
           <button type="button" className="dash-side-more" onClick={() => setShowAll((v) => !v)}>
-            {showAll ? 'Show less' : `See all ${allRows.length} automations`}
+            {showAll
+              ? t('dashboard.automations.showLess', { defaultValue: 'Show less' })
+              : t('dashboard.automations.seeAll', {
+                  defaultValue: 'See all {{count}} automations',
+                  count: allRows.length,
+                })}
           </button>
         ) : null}
         {compact ? null : <QuickSettings />}
