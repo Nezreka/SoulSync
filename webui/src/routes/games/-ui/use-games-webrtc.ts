@@ -43,6 +43,7 @@ import {
   intervalLossPct,
 } from './input-latency';
 import { bindKeyRelease } from './key-release';
+import { type PcKeyPayload, type PcMousePayload } from './pc-mouse-keyboard';
 import { type TouchpadEventPayload, buildTouchpadClickMessage } from './ps5-touchpad';
 import { rightStick } from './right-stick';
 import { RumbleController, RumbleHold } from './rumble-controller';
@@ -231,6 +232,7 @@ export function useGamesWebRtc({
   rumbleEnabled = true,
   keyOverrides,
   gamepadOverrides,
+  disableRetroKeyboard = false,
   onInputPress,
   videoRef,
 }: {
@@ -244,6 +246,8 @@ export function useGamesWebRtc({
   keyOverrides?: Record<string, number>;
   /** Custom W3C gamepad button index -> libretro bit overrides. */
   gamepadOverrides?: Record<string, number>;
+  /** When true (e.g. PC/Moonlight native keyboard passthrough), don't map keyboard keys to virtual gamepad buttons. */
+  disableRetroKeyboard?: boolean;
   /** Fired synchronously on any button rising edge (used by 240 fps Latency Test flash marker). */
   onInputPress?: () => void;
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -272,6 +276,8 @@ export function useGamesWebRtc({
   deadzoneRef.current = deadzone;
   const rumbleRef = useRef(rumbleEnabled);
   rumbleRef.current = rumbleEnabled;
+  const disableRetroKeyboardRef = useRef(disableRetroKeyboard);
+  disableRetroKeyboardRef.current = disableRetroKeyboard;
   const keyMapRef = useRef<Record<string, number>>(KEY_TO_RETRO_BIT);
   keyMapRef.current = buildKeyMap(keyOverrides);
   const padMapRef = useRef<ReadonlyArray<readonly [number, number]>>(GAMEPAD_TO_RETRO_BIT);
@@ -420,6 +426,7 @@ export function useGamesWebRtc({
 
     const pressedKeys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (disableRetroKeyboardRef.current) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.code in keyMapRef.current && !pressedKeys.has(e.code)) {
         pressedKeys.add(e.code);
@@ -446,10 +453,14 @@ export function useGamesWebRtc({
       pad: boolean;
     } => {
       let mask = 0;
-      const km = keyMapRef.current;
-      for (const code of pressedKeys) {
-        const bit = km[code];
-        if (bit !== undefined) mask |= 1 << bit;
+      if (disableRetroKeyboardRef.current) {
+        pressedKeys.clear();
+      } else {
+        const km = keyMapRef.current;
+        for (const code of pressedKeys) {
+          const bit = km[code];
+          if (bit !== undefined) mask |= 1 << bit;
+        }
       }
       let axes: [number, number, number, number] = [0, 0, 0, 0];
       let l2 = (mask & (1 << 12)) !== 0 ? 255 : 0;
@@ -855,6 +866,26 @@ export function useGamesWebRtc({
     sendTouchpad(buildTouchpadClickMessage(pressed));
   };
 
+  const sendMouse = (msg: PcMousePayload) => {
+    const ch = dcRef.current;
+    if (!ch || ch.readyState !== 'open') return;
+    try {
+      ch.send(JSON.stringify(msg));
+    } catch {
+      // Unreliable channel: drop silently if congested.
+    }
+  };
+
+  const sendKey = (msg: PcKeyPayload) => {
+    const ch = dcRef.current;
+    if (!ch || ch.readyState !== 'open') return;
+    try {
+      ch.send(JSON.stringify(msg));
+    } catch {
+      // Unreliable channel: drop silently if congested.
+    }
+  };
+
   const connectDualSense = async (): Promise<boolean> => {
     if (!isWebHidSupported()) return false;
     if (!dualSenseRef.current) {
@@ -889,6 +920,8 @@ export function useGamesWebRtc({
     unavailable,
     sendTouchpad,
     sendTouchpadClick,
+    sendMouse,
+    sendKey,
     dualSenseSupported,
     dualSenseConnected,
     dualSenseName,

@@ -459,6 +459,34 @@ class RemoteHostManager:
     # remote play service a moment after that
     PS_WAKE_WAIT_S = 35.0
     PS_SETTLE_S = 2.0
+    # a PC woken via Wake-on-LAN typically brings Sunshine/Apollo up in 3-15 s
+    PC_WAKE_WAIT_S = 25.0
+    PC_SETTLE_S = 1.0
+
+    def _wake_moonlight(
+        self,
+        host_id: str,
+        addr: str,
+        *,
+        http_port: int,
+        uniqueid: str,
+    ) -> dict[str, Any]:
+        """Fast-path if Sunshine/Apollo already answers; otherwise send WoL and
+        poll /serverinfo until the PC comes online (mirroring _wake_playstation)."""
+        with contextlib.suppress(Exception):
+            return ML.probe_sunshine_host(addr, http_port=http_port, uniqueid=uniqueid, timeout=1.5)
+        with contextlib.suppress(Exception):
+            self.wake_host(host_id)
+        deadline = time.monotonic() + self.PC_WAKE_WAIT_S
+        while time.monotonic() < deadline:
+            time.sleep(1.0)
+            with contextlib.suppress(Exception):
+                info = ML.probe_sunshine_host(addr, http_port=http_port, uniqueid=uniqueid, timeout=1.5)
+                if self.PC_SETTLE_S > 0:
+                    time.sleep(self.PC_SETTLE_S)
+                return info
+        logger.info("PC host %s didn't answer Sunshine /serverinfo within %.0f s; trying anyway", addr, self.PC_WAKE_WAIT_S)
+        return {}
 
     def _playstation_status(self, addr: str) -> str | None:
         """'awake', 'standby' or None (no answer) from the console itself"""
@@ -715,13 +743,19 @@ class RemoteHostManager:
             )
         packet_size = 1392 if client_is_lan else 1024
 
+        live_info: dict[str, Any] = {}
+        ml_http_port = int(row["port"] or ML.DEFAULT_HTTP_PORT)
+        ml_uniqueid = str((creds.get("identity") or {}).get("uniqueid") or "0123456789abcdef")
         if wake and kind == "chiaki":
             with contextlib.suppress(Exception):
                 self._wake_playstation(host_id, str(row["host"]))
-        elif wake:
-            with contextlib.suppress(Exception):
-                self.wake_host(host_id)
-                time.sleep(0.5)
+        elif wake and kind == "moonlight":
+            live_info = self._wake_moonlight(
+                host_id,
+                str(row["host"]),
+                http_port=ml_http_port,
+                uniqueid=ml_uniqueid,
+            )
 
         rikey = ""
         rikeyid = 0
@@ -748,39 +782,71 @@ class RemoteHostManager:
             if exe is None:
                 proc, unavail = None, NO_BRIDGE_REASON
             else:
+                # Refresh /serverinfo versions + current_game best-effort so Apollo / newer
+                # Sunshine protocol features match the live host and already-running apps resume.
+                if not live_info:
+                    with contextlib.suppress(Exception):
+                        live_info = ML.probe_sunshine_host(
+                            row["host"],
+                            http_port=ml_http_port,
+                            uniqueid=ml_uniqueid,
+                            timeout=2.0,
+                        )
+                current_game = int(live_info.get("current_game") or 0)
                 if not chosen_app:
                     apps = self.list_apps(host_id)
                     if not apps:
                         raise ML.MoonlightError("No apps configured on this Sunshine/Apollo host.")
-                    chosen_app = apps[0]["id"]
-                    app_title = app_title or apps[0]["title"]
-                # Refresh /serverinfo versions best-effort so Apollo / newer Sunshine
-                # protocol features match the live host rather than stale defaults.
-                live_info: dict[str, Any] = {}
-                with contextlib.suppress(Exception):
-                    live_info = ML.probe_sunshine_host(
-                        row["host"],
-                        http_port=int(row["port"] or ML.DEFAULT_HTTP_PORT),
-                        uniqueid=str((creds.get("identity") or {}).get("uniqueid") or "0123456789abcdef"),
-                        timeout=2.0,
+                    running_match = (
+                        next((a for a in apps if str(a["id"]) == str(current_game)), None)
+                        if current_game > 0
+                        else None
                     )
+                    if running_match is not None:
+                        chosen_app = running_match["id"]
+                        app_title = app_title or running_match["title"]
+                    elif current_game > 0:
+                        chosen_app = str(current_game)
+                        app_title = app_title or f"App {current_game}"
+                    else:
+                        chosen_app = apps[0]["id"]
+                        app_title = app_title or apps[0]["title"]
+                should_resume = current_game > 0 and str(current_game) == str(chosen_app)
                 app_version = str(live_info.get("app_version") or meta.get("app_version") or "")
                 gfe_version = str(live_info.get("gfe_version") or meta.get("gfe_version") or "")
                 codec_support = int(
                     live_info.get("server_codec_mode_support") or meta.get("server_codec_mode_support") or 0
                 )
-                launched = ML.launch_app(
-                    row["host"],
-                    creds.get("identity") or {},
-                    str(chosen_app),
-                    https_port=https_port,
-                    pinned_cert_sha256=creds.get("server_cert_sha256"),
-                    server_cert_pem=creds.get("server_cert_pem"),
-                    width=out_w,
-                    height=out_h,
-                    fps=out_fps,
-                    bitrate_kbps=out_br,
-                )
+                try:
+                    launched = ML.launch_app(
+                        row["host"],
+                        creds.get("identity") or {},
+                        str(chosen_app),
+                        https_port=https_port,
+                        pinned_cert_sha256=creds.get("server_cert_sha256"),
+                        server_cert_pem=creds.get("server_cert_pem"),
+                        width=out_w,
+                        height=out_h,
+                        fps=out_fps,
+                        bitrate_kbps=out_br,
+                        resume=should_resume,
+                    )
+                except ML.MoonlightError:
+                    if not should_resume:
+                        raise
+                    launched = ML.launch_app(
+                        row["host"],
+                        creds.get("identity") or {},
+                        str(chosen_app),
+                        https_port=https_port,
+                        pinned_cert_sha256=creds.get("server_cert_sha256"),
+                        server_cert_pem=creds.get("server_cert_pem"),
+                        width=out_w,
+                        height=out_h,
+                        fps=out_fps,
+                        bitrate_kbps=out_br,
+                        resume=False,
+                    )
                 rikey = launched["rikey"]
                 rikeyid = int(launched["rikeyid"])
                 proc, unavail = self._spawn_bridge(

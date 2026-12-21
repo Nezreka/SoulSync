@@ -43,6 +43,7 @@ import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
 import { LatencyTestMarker } from '@/routes/games/-ui/latency-test-marker';
 import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
+import { useStagePcTools } from '@/routes/games/-ui/use-stage-pc-tools';
 import { useStagePs5Tools } from '@/routes/games/-ui/use-stage-ps5-tools';
 
 import { profilesQuery } from '../-player.api';
@@ -188,6 +189,8 @@ function PlayerGamePlayPage() {
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
   const isPlayStationRemote =
     remotePlay && (sess?.system_code === 'ps5' || sess?.system_code === 'ps4');
+  const isPcRemote = remotePlay && sess?.system_code === 'pc';
+  const [pcKeyboardOn, setPcKeyboardOn] = useState(true);
   const latencyFlashRef = useRef<() => void>(() => {});
 
   const {
@@ -198,6 +201,8 @@ function PlayerGamePlayPage() {
     unavailable,
     sendTouchpad,
     sendTouchpadClick,
+    sendMouse,
+    sendKey,
     dualSenseSupported,
     dualSenseConnected,
     dualSenseName,
@@ -208,6 +213,7 @@ function PlayerGamePlayPage() {
     handoffEpoch: sess?.handoff_epoch ?? 1,
     slot: initialSlot ?? 1,
     gamepadIndex: selectedIndex,
+    disableRetroKeyboard: isPcRemote && pcKeyboardOn,
     onInputPress: () => latencyFlashRef.current(),
     videoRef,
   });
@@ -224,6 +230,21 @@ function PlayerGamePlayPage() {
     isPlayStationRemote,
     sendTouchpad,
     sendTouchpadClick,
+  });
+  const {
+    keyboardEnabled: pcKeyboardEnabled,
+    pointerLocked: pcPointerLocked,
+    toggleKeyboard: togglePcKeyboard,
+    togglePointerLock: togglePcPointerLock,
+    pcVideoProps,
+  } = useStagePcTools({
+    isPcRemote,
+    videoRef,
+    sendMouse,
+    sendKey,
+    onInputPress: () => latencyFlashRef.current(),
+    keyboardEnabled: pcKeyboardOn,
+    onToggleKeyboard: () => setPcKeyboardOn((prev) => !prev),
   });
   latencyFlashRef.current = triggerLatencyFlash;
 
@@ -526,6 +547,31 @@ function PlayerGamePlayPage() {
             <span>{activeController ? activeController.name : 'USB / BT Controller'}</span>
           </button>
 
+          {isPcRemote ? (
+            <>
+              <button
+                type="button"
+                className={pcPointerLocked ? k.btnPrimary : k.btn}
+                data-pc-mouse-lock
+                title="Lock pointer to the video for relative FPS camera mouse movement (Esc unlocks)"
+                onClick={togglePcPointerLock}
+                data-nav
+              >
+                {pcPointerLocked ? 'Mouse locked (Esc)' : 'Mouse lock'}
+              </button>
+              <button
+                type="button"
+                className={pcKeyboardEnabled ? k.btnPrimary : k.btn}
+                data-pc-keyboard-toggle
+                title="Forward keyboard keys directly to the remote PC (F9 still toggles HUD)"
+                onClick={togglePcKeyboard}
+                data-nav
+              >
+                {pcKeyboardEnabled ? 'PC keyboard ✓' : 'PC keyboard off'}
+              </button>
+            </>
+          ) : null}
+
           {isPlayStationRemote ? (
             <>
               <button
@@ -657,12 +703,14 @@ function PlayerGamePlayPage() {
             autoPlay
             playsInline
             muted={false}
-            {...videoPointerProps}
+            {...(isPcRemote ? pcVideoProps : videoPointerProps)}
             style={
               streamState === 'live'
                 ? isPlayStationRemote
                   ? { touchAction: 'none', cursor: 'pointer' }
-                  : undefined
+                  : isPcRemote
+                    ? { touchAction: 'none' }
+                    : undefined
                 : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
             }
           />
