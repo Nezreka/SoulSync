@@ -135,3 +135,28 @@ def test_a_stream_nobody_is_connected_to_ends_itself(tmp_path, monkeypatch, conn
     monkeypatch.setattr(RH.time, "monotonic", lambda: clock["t"])
     rh._end_when_abandoned(sid)
     assert (clock["asked"] <= 4) is ended
+
+
+def test_the_console_gets_time_to_let_go_of_the_stream_taken_over(tmp_path, monkeypatch):
+    client, lib, ps5, _ = _paired_ps5(tmp_path, monkeypatch)
+    rh, calls = lib.remote_hosts, []
+
+    def start(host_id, **kw):
+        calls.append(kw.get("wake"))
+        return {"session_id": f"remote-{len(calls)}", "quit_reason_code": rh.IN_USE_CODE if len(calls) < 3 else None}
+    monkeypatch.setattr(rh, "_start_session", start)
+    # nothing of ours was running: the console really is in use, said at once
+    assert rh.start_session(ps5["id"], host_profile_id=1, wake=True)["quit_reason_code"] == rh.IN_USE_CODE
+    assert calls == [True]
+    calls.clear()
+    monkeypatch.setattr(rh, "_take_over", lambda *a: True)
+    assert rh.start_session(ps5["id"], host_profile_id=1, wake=True)["session_id"] == "remote-3"
+    assert calls == [True, False, False]
+
+
+def test_the_in_use_code_is_the_bridges():
+    from pathlib import Path
+    src = (Path(CH.__file__).parents[2] / "services/remote_bridge/src/main.cpp").read_text(encoding="utf-8")
+    from core.games.remote_hosts import RemoteHostManager
+    after = src.split("case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_IN_USE:", 1)[1]
+    assert after.lstrip().startswith(f'return "{RemoteHostManager.IN_USE_CODE}"')

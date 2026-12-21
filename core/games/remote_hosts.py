@@ -688,7 +688,12 @@ class RemoteHostManager:
     ABANDONED_S = 120.0
     ABANDONED_EVERY_S = 15.0
 
-    def _take_over(self, host_id: str, profile_id: int) -> None:
+    # a console holds on to a stream for a few seconds after it ends
+    IN_USE_CODE = "0x80108b10"
+    RELEASE_TRIES = 5
+    RELEASE_WAIT_S = 2.0
+
+    def _take_over(self, host_id: str, profile_id: int) -> bool:
         """a console plays to one screen: this person's own earlier stream of it
         (another device, or an app that was closed) makes way for the new one,
         where the console answered "already in use" """
@@ -699,6 +704,22 @@ class RemoteHostManager:
             with contextlib.suppress(ValueError):
                 self.end_session(sid)
                 logger.info("remote play %s: taken over by a new start", sid)
+        return bool(old)
+
+    def start_session(self, host_id: str, *, host_profile_id: int, **options: Any) -> dict[str, Any]:
+        """start a stream (see _start_session for the options). one of this
+        person's that was still running makes way, and the console gets the
+        time it needs to notice before "already in use" is believed"""
+        took = self._take_over(host_id, host_profile_id)
+        out = self._start_session(host_id, host_profile_id=host_profile_id, **options)
+        tries = 0
+        while took and out.get("quit_reason_code") == self.IN_USE_CODE and tries < self.RELEASE_TRIES:
+            tries += 1
+            with contextlib.suppress(ValueError):
+                self.end_session(out["session_id"])
+            time.sleep(self.RELEASE_WAIT_S)
+            out = self._start_session(host_id, host_profile_id=host_profile_id, **{**options, "wake": False})
+        return out
 
     def _end_when_abandoned(self, session_id: str) -> None:
         last = time.monotonic()
@@ -718,7 +739,7 @@ class RemoteHostManager:
                     self.end_session(session_id)
                 return
 
-    def start_session(
+    def _start_session(
         self,
         host_id: str,
         *,
@@ -738,7 +759,6 @@ class RemoteHostManager:
             raise ValueError("Remote host not found.")
         if not row.get("paired"):
             raise ValueError("Pair this remote host before starting a stream.")
-        self._take_over(host_id, host_profile_id)
 
         kind = str(row["kind"])
         exe: Path | None = None
