@@ -781,7 +781,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             label="Sign in with OIDC"
             htmlFor="security-oidc-signin"
             help="A sign-in button for your own identity provider: Pocket ID, Authentik, Authelia, Keycloak or any other OpenID Connect provider."
-            more="SoulSync never sees passwords. Accounts are matched by the provider's account id, never by email, and nobody becomes an admin from a provider claim: to sign in as the admin, save these settings, then connect your own account below. New OIDC profiles start as the template below."
+            more="SoulSync never sees passwords. Accounts are matched by the provider's account id, never by email, and nobody becomes an admin from a provider claim unless you turn on Admins by group: to sign in as the admin, save these settings, then connect your own account below. New OIDC profiles start as the template below."
           >
             <Switch
               id="security-oidc-signin"
@@ -961,8 +961,8 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                 sub
                 label="Admins by group"
                 htmlFor="security-oidc-admin-groups-enabled"
-                help="Off: nobody becomes an admin from the provider. On: someone in an admin group gets an admin profile the first time they sign in."
-                more="Only when their profile is made. A later sign-in never changes what a profile can do, and leaving the group doesn't remove admin: do that in People."
+                help="Off: nobody becomes an admin from the provider. On: someone in an admin group is made an admin when they sign in."
+                more="Checked at every sign-in, so someone added to the group later becomes an admin the next time they sign in. Whoever manages the group at your provider can make admins here. Leaving the group doesn't remove admin: do that in People."
               >
                 <Switch
                   id="security-oidc-admin-groups-enabled"

@@ -24,10 +24,11 @@ from the account:
 identity is the issuer plus the account's ``sub``, never an email address:
 a user can often change their email at the provider, and matching on it
 would let them take over whoever had it first. claims never make anyone an
-admin, unless the admin turns on admin groups: then a profile sign-in makes
-for someone in one of those groups starts as an admin. only then, never on a
-later sign-in. the admin's own profile gets oidc only by connecting it from
-my account, while already signed in.
+admin, unless the admin turns on admin groups: then signing in while in one
+of those groups makes the profile an admin, a new one or one that was there
+already (#2903). never the other way: leaving the group, or an admin made by
+hand who was never in it, stays an admin. the admin's own profile gets oidc
+only by connecting it from my account, while already signed in.
 
 a public client (no secret) is allowed when the provider says it checks
 pkce S256, since then pkce is the only thing that protects the code.
@@ -585,7 +586,7 @@ def end_session_url(settings: OidcSettings, doc: Dict[str, Any], id_token: str,
 
 def is_admin_by_group(account: "OidcAccount", settings: OidcSettings) -> bool:
     """the account is in one of the admin groups, and the admin turned that
-    on. read only when sign-in makes a new profile"""
+    on. read at every sign-in"""
     return bool(settings.admin_groups) and _in_any(account.groups, settings.admin_groups)
 
 

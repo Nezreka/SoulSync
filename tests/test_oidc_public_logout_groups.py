@@ -225,7 +225,16 @@ def test_another_group_is_not_an_admin_group(client, monkeypatch):
     assert not web_server.get_database().get_profile(pid)['is_admin']
 
 
-def test_an_existing_profile_is_never_promoted_by_a_later_sign_in(client, monkeypatch):
+def _again(monkeypatch, sub, groups, **cfg):
+    _config(monkeypatch, **cfg)
+    p = _install(monkeypatch, F.Provider(sub, groups=groups))
+    oidc_signin.forget_discovery()
+    _go(web_server.app.test_client(), p)
+
+
+def test_joining_an_admin_group_later_makes_an_admin_and_leaving_it_doesnt_undo_that(client, monkeypatch):
+    """#2903: the group is read at every sign-in, only with the switch on,
+    and only ever upwards"""
     _config(monkeypatch)
     sub = 'later-' + F.uid()
     p = _install(monkeypatch, F.Provider(sub, groups=['music']))
@@ -233,11 +242,18 @@ def test_an_existing_profile_is_never_promoted_by_a_later_sign_in(client, monkey
     with client.session_transaction() as s:
         pid = s['profile_id']
     client.post('/api/auth/logout')
-    _config(monkeypatch, security__oidc_admin_groups_enabled=True, security__oidc_admin_groups='admins')
-    p2 = _install(monkeypatch, F.Provider(sub, groups=['admins']))
-    oidc_signin.forget_discovery()
-    _go(web_server.app.test_client(), p2)
-    assert not web_server.get_database().get_profile(pid)['is_admin']
+
+    def admin():
+        return bool(web_server.get_database().get_profile(pid)['is_admin'])
+    on = {'security__oidc_admin_groups_enabled': True, 'security__oidc_admin_groups': 'admins'}
+    _again(monkeypatch, sub, ['admins'], security__oidc_admin_groups='admins')
+    assert not admin()   # the switch is off
+    _again(monkeypatch, sub, ['music'], **on)
+    assert not admin()   # not in the group yet
+    _again(monkeypatch, sub, ['admins'], **on)
+    assert admin()
+    _again(monkeypatch, sub, ['music'], **on)
+    assert admin()       # left the group: taken away in People, not here
 
 
 # -- step-up with a fresh sign-in --
