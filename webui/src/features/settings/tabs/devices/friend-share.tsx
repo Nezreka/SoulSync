@@ -159,7 +159,8 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
             <section className={s.block} aria-label="Who visits">
               <h4 className={s.heading}>Who here can visit {f.name}</h4>
               <p className={s.dim}>
-                They see it in the server switcher. Their own age limit still applies there.
+                Everyone here can, people you add later too. Untick anyone who shouldn&apos;t. Their
+                own age limit still applies there.
               </p>
               <div className={s.ticks}>
                 {people.profiles.map((p) => (

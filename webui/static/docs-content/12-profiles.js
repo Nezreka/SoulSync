@@ -668,6 +668,7 @@ Link your SoulSync with a friend's, in **Settings > Devices > Friend servers**. 
 3. Compare the fingerprint it shows with the one your friend sees next to their code. If they match, press **It matches, link them**.
 
 - **Only one of the two needs to be reachable from outside.** If the friend's server can't be reached, do it the other way round: they type your code.
+- **Everyone on your server can visit a friend's place** from the server switcher, people you add later too. Untick anyone in **Sharing**.
 - **Unlink** ends it for both of you right away. If the other server is off, it finds out the next time it says hello.
 - When a home gets a new address, the two find each other again through \`connect.ssync.net\`. It only passes on a sealed note it can't read: no media, no library and no list of friends goes through it.
 - A friend code can't pair a phone or a TV, and a device code can't link a server.

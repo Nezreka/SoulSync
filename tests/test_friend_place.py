@@ -91,11 +91,14 @@ def test_what_isnt_shared_isnt_asked_for(friend):
     assert not friend["sent"]
 
 
-def test_only_people_the_admin_picked_visit(friend):
+def test_everyone_visits_unless_kept_out(friend):
     db = web_server.get_database()
     fid = friend["row"]["id"]
     pid = db.create_profile(name="Friend place visitor")
     try:
+        # someone added after the link can visit too: nobody has to remember them
+        assert _client(pid).get(f"/api/friends/{fid}/api/player/libraries").status_code == 200
+        P.set_visitors(db, fid, [1])
         assert _client(pid).get(f"/api/friends/{fid}/api/player/libraries").status_code == 404
         assert _client(pid).get("/api/friends").get_json()["friends"] == []
         assert [f["name"] for f in _client().get("/api/friends").get_json()["friends"]] == ["Alex's place"]

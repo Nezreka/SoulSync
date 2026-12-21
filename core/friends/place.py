@@ -13,7 +13,7 @@ never mix with this server's. what each path is:
     this server's own rails never show it;
   * everything else: nothing.
 
-who here may visit is the admin's choice, per profile. nobody until it's made.
+who here may visit: everyone, unless the admin keeps someone out.
 """
 
 from __future__ import annotations
@@ -32,39 +32,53 @@ _KEPT_TYPE = re.compile(r"^f(\d+)_([a-z][a-z0-9_]{0,24})$")
 
 
 def ensure_tables(cursor) -> None:
-    cursor.execute("CREATE TABLE IF NOT EXISTS friend_visitors ("
+    # who here is kept out of a friend's place. everyone else may visit, people
+    # added later included: the admin unticks, never has to remember to tick
+    cursor.execute("CREATE TABLE IF NOT EXISTS friend_kept_out ("
                    "friend_id INTEGER NOT NULL, profile_id INTEGER NOT NULL, "
                    "PRIMARY KEY (friend_id, profile_id))")
 
 
-def visitors(db, friend_id: int) -> Set[int]:
+def _people(db) -> List[int]:
+    from core.guest import is_guest
+    return [int(p["id"]) for p in db.get_all_profiles() if not is_guest(p["id"])]
+
+
+def _kept_out(db, friend_id: int) -> Set[int]:
     with db._get_connection() as conn:
         return {int(r[0]) for r in conn.execute(
-            "SELECT profile_id FROM friend_visitors WHERE friend_id = ?", (int(friend_id),))}
+            "SELECT profile_id FROM friend_kept_out WHERE friend_id = ?", (int(friend_id),))}
+
+
+def visitors(db, friend_id: int) -> Set[int]:
+    return set(_people(db)) - _kept_out(db, friend_id)
 
 
 def set_visitors(db, friend_id: int, profile_ids: List[int]) -> None:
+    """these may visit; everyone else here is kept out"""
+    wanted = {int(p) for p in profile_ids}
     with db._get_connection() as conn:
-        conn.execute("DELETE FROM friend_visitors WHERE friend_id = ?", (int(friend_id),))
-        conn.executemany("INSERT INTO friend_visitors (friend_id, profile_id) VALUES (?, ?)",
-                         [(int(friend_id), int(p)) for p in dict.fromkeys(profile_ids)])
+        conn.execute("DELETE FROM friend_kept_out WHERE friend_id = ?", (int(friend_id),))
+        conn.executemany("INSERT INTO friend_kept_out (friend_id, profile_id) VALUES (?, ?)",
+                         [(int(friend_id), p) for p in _people(db) if p not in wanted])
         conn.commit()
 
 
 def forget(db, friend_id: int) -> None:
     with db._get_connection() as conn:
-        conn.execute("DELETE FROM friend_visitors WHERE friend_id = ?", (int(friend_id),))
+        conn.execute("DELETE FROM friend_kept_out WHERE friend_id = ?", (int(friend_id),))
         conn.commit()
 
 
 def visible_to(db, profile_id: Optional[int]) -> List[Dict[str, Any]]:
     """the friends this profile may visit"""
-    if profile_id is None or int(profile_id) < 0:
+    from core.guest import is_guest
+    if profile_id is None or int(profile_id) < 0 or is_guest(profile_id):
         return []
     with db._get_connection() as conn:
-        ids = {int(r[0]) for r in conn.execute(
-            "SELECT friend_id FROM friend_visitors WHERE profile_id = ?", (int(profile_id),))}
-    return [r for r in S.every(db) if r["id"] in ids and r["state"] == S.LINKED]
+        out = {int(r[0]) for r in conn.execute(
+            "SELECT friend_id FROM friend_kept_out WHERE profile_id = ?", (int(profile_id),))}
+    return [r for r in S.every(db) if r["id"] not in out and r["state"] == S.LINKED]
 
 
 def may_visit(db, profile_id: Optional[int], friend_id: int) -> Optional[Dict[str, Any]]:
