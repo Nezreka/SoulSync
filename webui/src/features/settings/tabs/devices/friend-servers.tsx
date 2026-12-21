@@ -135,14 +135,14 @@ export function FriendServersSection({ opened, active }: { opened: number; activ
         hint="One of you makes a code and the other types it. The two servers then talk straight to each other. Linking shares nothing by itself, and either of you can end it at any time."
         actions={
           data.available ? (
-            <>
+            <FieldLine>
               <Btn id="friends-join" onClick={() => setJoining((v) => !v)}>
                 I have a code
               </Btn>
               <Btn kind="primary" id="friends-make" busy={busy} onClick={() => void make()}>
                 Make a code
               </Btn>
-            </>
+            </FieldLine>
           ) : undefined
         }
       >
@@ -260,7 +260,7 @@ function JoinForm({
     <div className={css.stack} role="region" aria-label="Type a friend's code">
       {found ? (
         <>
-          <div>
+          <Note>
             {found.already
               ? `You're already linked with ${found.name}. Linking again renews it. `
               : ''}
@@ -269,7 +269,7 @@ function JoinForm({
               {groupFingerprint(found.fingerprint)}
             </span>
             .
-          </div>
+          </Note>
           <FieldLine wrap>
             <Btn kind="primary" busy={busy} onClick={() => void link()}>
               It matches, link them
