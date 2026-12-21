@@ -121,6 +121,13 @@ def discover_playstation_hosts(timeout: float = 1.5, *, target: str = "255.255.2
                 data, (sender_ip, sender_port) = sock.recvfrom(4096)
             except socket.timeout:
                 continue
+            except ConnectionResetError:
+                # windows: a console refusing the other model's probe (a PS5
+                # has no PS4 port) comes back as an error on the next read.
+                # it isn't the end: the answer is right behind it. stopping
+                # here hid every awake PS5, and each start waited out the
+                # whole 35 s wake
+                continue
             except OSError:
                 break
             default_type = "PS5" if sender_port == PS5_DISCOVERY_PORT else "PS4"
