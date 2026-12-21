@@ -494,6 +494,38 @@ def fetch_applist(
     return apps
 
 
+def fetch_app_art(
+    host: str,
+    identity: dict[str, str],
+    app_id: str,
+    *,
+    https_port: int = DEFAULT_HTTPS_PORT,
+    pinned_cert_sha256: str | None = None,
+    server_cert_pem: str | None = None,
+    timeout: float = 5.0,
+) -> bytes | None:
+    """an app's own box art from the PC, or None when it has none to give"""
+    if not identity or not identity.get("cert_pem") or not identity.get("key_pem"):
+        raise MoonlightError("Host is not paired.")
+    fp = resolve_pinned_fingerprint(pinned_cert_sha256, server_cert_pem)
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    session = requests.Session()
+    session.mount("https://", _PinnedCertAdapter(fp))
+    try:
+        with _client_cert_files(identity) as cert_pair:
+            resp = session.get(
+                f"https://{host}:{int(https_port)}/appasset",
+                params={"uniqueid": identity["uniqueid"], "uuid": uuid.uuid4().hex,
+                        "appid": str(app_id), "AssetType": 2, "AssetIdx": 0},
+                cert=cert_pair, verify=False, timeout=timeout)  # noqa: S501 - pinned above
+        data = resp.content if resp.ok else b""
+    except requests.RequestException as exc:
+        raise MoonlightError(f"Could not reach Sunshine/Apollo host: {exc}") from exc
+    finally:
+        session.close()
+    return data if 0 < len(data) <= 8 * 1024 * 1024 else None
+
+
 def launch_app(
     host: str,
     identity: dict[str, str],

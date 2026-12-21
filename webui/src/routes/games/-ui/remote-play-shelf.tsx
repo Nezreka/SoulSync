@@ -1,31 +1,33 @@
 /**
- * Admin-only Remote Play shelf for paired PlayStation (PS5/PS4 via Chiaki) and
- * PC/Steam (Moonlight/Sunshine) hosts.
- *
- * Rendered on both the Games dashboard (/games) and the desktop player
- * (/player/games). Non-admin profiles never query or see paired host tiles
- * (spectators remain watch-only on live streams).
+ * Remote play: the PS5, PS4 and PCs this person may play, on the Games
+ * dashboard (/games) and in the desktop player (/player/games). Admins, and
+ * whoever an admin shared one with; nobody else sees the shelf at all.
  */
 
 import type { CSSProperties } from 'react';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import clsx from 'clsx';
+import { Suspense, lazy, useState } from 'react';
 
 import {
+  type HostState,
+  type PlayHost,
   type RemoteApp,
-  type RemoteGameHost,
-  fetchRemoteBridgeStatus,
+  appArtURL,
+  endRemoteSession,
+  fetchHostStates,
+  fetchPlayHosts,
   fetchRemoteHostApps,
-  fetchRemoteHosts,
   startRemoteSession,
-  wakeRemoteHost,
 } from '@/features/settings/tabs/remote-bridge.api';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { HostPhoto } from '@/features/settings/tabs/remote-host-photo';
 
 import { CONSOLE_BRAND_RGB } from './console-logos';
 import styles from './remote-play-shelf.module.css';
+
+const AccessDialog = lazy(() => import('@/features/settings/tabs/remote-access-dialog'));
 
 function browserSupportsWebRtcHevc(): boolean {
   try {
@@ -41,158 +43,275 @@ function browserSupportsWebRtcHevc(): boolean {
   }
 }
 
-function hostConsoleLabel(host: RemoteGameHost): string {
-  if (host.kind === 'chiaki') {
-    const raw = typeof host.metadata?.host_type === 'string' ? host.metadata.host_type : 'PS5';
-    return raw.toUpperCase() === 'PS4' ? 'PS4' : 'PS5';
-  }
-  return 'PC / Steam';
+function since(at: string): string {
+  const min = Math.floor((Date.now() - Date.parse(at)) / 60_000);
+  if (!(min >= 1)) return 'just started';
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
-function PlayStationArtwork({ model }: { model: string }) {
-  return (
-    <div className={styles.artIcon}>
-      <svg width="78" height="44" viewBox="0 0 78 44" fill="none" aria-hidden="true">
-        <path
-          d="M17 6C14 6 12 8.5 12 12V35C12 37.5 13.5 39 16 39H23L21 9C20.8 7.2 19.3 6 17 6Z"
-          fill="currentColor"
-          opacity="0.92"
-        />
-        <path
-          d="M61 6C64 6 66 8.5 66 12V35C66 37.5 64.5 39 62 39H55L57 9C57.2 7.2 58.7 6 61 6Z"
-          fill="currentColor"
-          opacity="0.92"
-        />
-        <rect x="23" y="9" width="32" height="30" rx="3" fill="currentColor" opacity="0.22" />
-        <line
-          x1="24"
-          y1="10"
-          x2="24"
-          y2="38"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <line
-          x1="54"
-          y1="10"
-          x2="54"
-          y2="38"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <text
-          x="39"
-          y="28"
-          textAnchor="middle"
-          fill="currentColor"
-          fontSize="11"
-          fontWeight="800"
-          letterSpacing="1.2"
-          fontFamily="system-ui, sans-serif"
-        >
-          {model}
-        </text>
-      </svg>
-      <span className={styles.artLabel}>Remote Play</span>
-    </div>
+/** one line on what it's doing, and how lively its dot is */
+function status(host: PlayHost, state?: HostState): [string, 'on' | 'rest' | 'off' | 'busy'] {
+  if (host.playing)
+    return [
+      (host.playing.me ? 'You’re playing' : `${host.playing.by || 'Someone'} is playing`) +
+        ` · ${since(host.playing.since)}`,
+      'busy',
+    ];
+  if (!host.can_play) return ['Needs a bridge update in Settings', 'off'];
+  if (!state) return ['', 'off'];
+  if (state.state === 'awake') return [state.running ? `On · ${state.running}` : 'Ready', 'on'];
+  if (state.state === 'standby') return ['Rest mode · wakes when you play', 'rest'];
+  return [host.model === 'PC' ? 'Asleep or off · Play tries to wake it' : 'Not answering', 'off'];
+}
+
+/** a PC's own cover for a game; the name stands in when it has none */
+function Cover({ hostId, app }: { hostId: string; app: RemoteApp }) {
+  const [ok, setOk] = useState(true);
+  return ok ? (
+    <img src={appArtURL(hostId, app.id)} alt="" loading="lazy" onError={() => setOk(false)} />
+  ) : (
+    <span className={styles.noCover}>{app.title}</span>
   );
 }
 
-function PcHostArtwork({ name }: { name: string }) {
+type Launch = (app?: RemoteApp, more?: { login_pin?: string; take_over?: boolean }) => void;
+
+function HostTile({
+  host,
+  state,
+  busy,
+  manage,
+  pin,
+  onLaunch,
+  onStop,
+  onManage,
+  onPinCancel,
+}: {
+  host: PlayHost;
+  state?: HostState;
+  busy: boolean;
+  /** the cog and Stop: admins */
+  manage: boolean;
+  pin: { wrong: boolean; app?: RemoteApp } | null;
+  onLaunch: Launch;
+  onStop: () => void;
+  onManage?: () => void;
+  onPinCancel: () => void;
+}) {
+  const [digits, setDigits] = useState('');
+  const [open, setOpen] = useState(false);
+  const pc = host.model === 'PC';
+  const theirs = Boolean(host.playing && !host.playing.me);
+  // asked only of a PC that's on: a sleeping one would hold the page up
+  const apps = useQuery({
+    queryKey: ['games', 'remote', 'apps', host.id],
+    queryFn: () => fetchRemoteHostApps(host.id),
+    enabled: pc && host.can_play && state?.state === 'awake',
+    retry: false,
+    staleTime: 300_000,
+  });
+  // what's running on it now comes first, and is the cover on top
+  const games = [...(apps.data?.apps ?? [])].sort(
+    (a, b) => Number(b.title === state?.running) - Number(a.title === state?.running),
+  );
+  const [line, tone] = status(host, state);
+  const can = host.can_play && !busy && (!theirs || manage);
+  const label = busy ? 'Starting…' : theirs ? 'Take over' : 'Play';
   return (
-    <div className={styles.artIcon}>
-      <svg width="64" height="42" viewBox="0 0 64 42" fill="none" aria-hidden="true">
-        <rect
-          x="6"
-          y="5"
-          width="52"
-          height="30"
-          rx="4"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          fill="currentColor"
-          fillOpacity="0.14"
-        />
-        <path d="M22 39H42" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-        <path d="M32 35V39" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-        <polygon points="28,14 28,26 39,20" fill="currentColor" opacity="0.9" />
-      </svg>
-      <span className={styles.artLabel}>{name}</span>
-    </div>
+    <article
+      className={clsx(styles.tile, open && games.length > 0 && styles.tileOpen)}
+      data-remote-host={host.id}
+      style={
+        {
+          '--brand-rgb': CONSOLE_BRAND_RGB[pc ? 'xbox' : host.model.toLowerCase()],
+        } as CSSProperties
+      }
+    >
+      <button
+        type="button"
+        data-nav
+        className={styles.hero}
+        disabled={!can}
+        onClick={() => onLaunch(undefined, theirs ? { take_over: true } : undefined)}
+        aria-label={`${theirs ? 'Take over' : 'Play'} ${host.name}`}
+      >
+        {pc && games.length ? (
+          <span className={styles.covers}>
+            {games.slice(0, 3).map((app) => (
+              <Cover key={app.id} hostId={host.id} app={app} />
+            ))}
+          </span>
+        ) : (
+          <HostPhoto model={host.model} className={styles.photo} />
+        )}
+        <span className={styles.words}>
+          <span className={styles.model}>{pc ? 'PC' : host.model}</span>
+          <span className={styles.title}>{host.name}</span>
+          <span className={styles.status} data-tone={tone}>
+            {busy ? 'Waking and connecting…' : line}
+          </span>
+          {host.account ? <span className={styles.account}>as {host.account}</span> : null}
+        </span>
+      </button>
+
+      <div className={styles.footer}>
+        <button
+          type="button"
+          data-nav
+          className={styles.btnPrimary}
+          disabled={!can}
+          onClick={() => onLaunch(undefined, theirs ? { take_over: true } : undefined)}
+        >
+          {theirs && !manage ? 'In use' : label}
+        </button>
+        {games.length ? (
+          <button
+            type="button"
+            data-nav
+            className={styles.btnGhost}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? 'Hide games' : `Games · ${games.length}`}
+          </button>
+        ) : null}
+        {host.playing?.session_id ? (
+          <button type="button" data-nav className={styles.btnGhost} onClick={onStop}>
+            Stop
+          </button>
+        ) : null}
+        {onManage ? (
+          <button
+            type="button"
+            data-nav
+            className={styles.cog}
+            aria-label={`Who can play ${host.name}`}
+            title="Who can play"
+            onClick={onManage}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.2 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"
+              />
+            </svg>
+          </button>
+        ) : null}
+      </div>
+
+      {pin ? (
+        <form
+          className={styles.pinForm}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (/^\d{4,8}$/.test(digits)) {
+              onLaunch(pin.app, { login_pin: digits });
+              setDigits('');
+            }
+          }}
+        >
+          <label className={styles.pinLabel}>
+            {pin.wrong ? 'That passcode was wrong. Try again' : `${host.model} passcode`}
+            <input
+              className={styles.pinInput}
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={8}
+              value={digits}
+              onChange={(e) => setDigits(e.target.value.replace(/\D/g, ''))}
+              autoFocus
+              data-nav
+            />
+          </label>
+          <span className={styles.pinHint}>
+            The digits you enter to sign in to your user on the console. Kept with the pairing, so
+            it’s asked for once.
+          </span>
+          <div className={styles.pinActions}>
+            <button
+              type="submit"
+              data-nav
+              className={styles.btnPrimary}
+              disabled={busy || !/^\d{4,8}$/.test(digits)}
+            >
+              {busy ? 'Starting…' : 'Play'}
+            </button>
+            <button type="button" data-nav className={styles.btnGhost} onClick={onPinCancel}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {open && games.length ? (
+        <div className={styles.games} role="group" aria-label={`Games on ${host.name}`}>
+          {games.map((app) => (
+            <button
+              key={app.id}
+              type="button"
+              data-nav
+              disabled={!can}
+              title={app.title}
+              aria-label={app.title}
+              onClick={() => onLaunch(app, theirs ? { take_over: true } : undefined)}
+            >
+              <Cover hostId={host.id} app={app} />
+              <span>{app.title}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </article>
   );
 }
 
 export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboard' | 'player' }) {
-  const { isAdmin } = useMyPermissions();
   const navigate = useNavigate();
-
+  const client = useQueryClient();
   const [launchingId, setLaunchingId] = useState<string | null>(null);
-  const [loadingAppsId, setLoadingAppsId] = useState<string | null>(null);
-  const [appsByHost, setAppsByHost] = useState<Record<string, RemoteApp[]>>({});
   const [error, setError] = useState<string | null>(null);
+  const [managing, setManaging] = useState<PlayHost | null>(null);
   // a PS5 whose user signs in with a passcode: asked once, kept with the pairing
   const [pinFor, setPinFor] = useState<{ hostId: string; wrong: boolean; app?: RemoteApp } | null>(
     null,
   );
-  const [pin, setPin] = useState('');
 
   const hostsQuery = useQuery({
-    queryKey: ['games', 'remote', 'hosts'],
-    queryFn: fetchRemoteHosts,
-    enabled: isAdmin,
+    queryKey: ['games', 'remote', 'player'],
+    queryFn: fetchPlayHosts,
     retry: false,
-    staleTime: 30_000,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
-
-  const bridgeQuery = useQuery({
-    queryKey: ['games', 'remote', 'bridge'],
-    queryFn: fetchRemoteBridgeStatus,
-    enabled: isAdmin,
+  const hosts = hostsQuery.data?.hosts ?? [];
+  const statesQuery = useQuery({
+    queryKey: ['games', 'remote', 'state'],
+    queryFn: fetchHostStates,
+    enabled: hosts.length > 0,
     retry: false,
-    staleTime: 60_000,
+    refetchInterval: 20_000,
   });
+  if (hosts.length === 0) return null;
+  const manage = Boolean(hostsQuery.data?.can_manage);
+  const refresh = () => void client.invalidateQueries({ queryKey: ['games', 'remote'] });
 
-  if (!isAdmin) return null;
-
-  const pairedHosts = (hostsQuery.data?.hosts ?? []).filter((h) => h.paired);
-  if (pairedHosts.length === 0) return null;
-
-  const bridge = bridgeQuery.data ?? null;
-  const chiakiCanStream = bridge ? Boolean(bridge.caps?.chiaki) : true;
-
-  const onLoadApps = async (host: RemoteGameHost) => {
-    setError(null);
-    setLoadingAppsId(host.id);
-    try {
-      const res = await fetchRemoteHostApps(host.id);
-      setAppsByHost((prev) => ({ ...prev, [host.id]: res.apps }));
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : `Could not load apps from ${host.name}.`);
-    } finally {
-      setLoadingAppsId(null);
-    }
-  };
-
-  const onLaunch = async (host: RemoteGameHost, app?: RemoteApp, loginPin?: string) => {
+  const launch = async (host: PlayHost, ...[app, more]: Parameters<Launch>) => {
     setError(null);
     setLaunchingId(host.id);
     try {
-      const preferHevc = Boolean(bridge?.caps?.hevc) && browserSupportsWebRtcHevc();
       const res = await startRemoteSession(host.id, {
         app_id: app?.id,
         app_title: app?.title,
         wake: true,
-        prefer_hevc: preferHevc,
-        ...(loginPin !== undefined ? { login_pin: loginPin } : {}),
+        prefer_hevc: Boolean(hostsQuery.data?.hevc) && browserSupportsWebRtcHevc(),
+        ...more,
       });
       const s = res.session;
       if (
         s.quit_reason_code === 'login_pin_required' ||
         s.quit_reason_code === 'login_pin_incorrect'
       ) {
-        setPin('');
         setPinFor({ hostId: host.id, wrong: s.quit_reason_code === 'login_pin_incorrect', app });
         return;
       }
@@ -211,18 +330,17 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
       else void navigate({ to: '/games/play/$sessionId', params: { sessionId: s.session_id } });
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : `Could not start ${host.name}.`);
+      refresh(); // someone may have started playing since
     } finally {
       setLaunchingId(null);
     }
   };
-
-  const onWake = async (host: RemoteGameHost) => {
+  const stop = (host: PlayHost) => {
+    if (!host.playing?.session_id) return;
     setError(null);
-    try {
-      await wakeRemoteHost(host.id);
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : `Could not wake ${host.name}.`);
-    }
+    endRemoteSession(host.playing.session_id)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not stop it.'))
+      .finally(refresh);
   };
 
   const content = (
@@ -233,174 +351,57 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
         </div>
       ) : null}
       <div className={styles.grid}>
-        {pairedHosts.map((host) => {
-          const model = hostConsoleLabel(host);
-          const isPlayStation = host.kind === 'chiaki';
-          const canPlay = isPlayStation ? chiakiCanStream : true;
-          const busy = launchingId === host.id;
-          const apps = appsByHost[host.id] ?? [];
-          const brandRgb = isPlayStation
-            ? CONSOLE_BRAND_RGB[model.toLowerCase()]
-            : CONSOLE_BRAND_RGB.ps2;
-
-          return (
-            <div key={host.id} className={styles.tile} data-remote-host={host.id}>
-              <button
-                type="button"
-                data-nav
-                className={styles.tileMain}
-                disabled={busy || !canPlay}
-                onClick={() => void onLaunch(host)}
-                aria-label={`Play ${host.name}`}
-              >
-                <span className={styles.art} style={{ '--brand-rgb': brandRgb } as CSSProperties}>
-                  <span className={styles.badge}>{model}</span>
-                  {isPlayStation ? (
-                    <PlayStationArtwork model={model} />
-                  ) : (
-                    <PcHostArtwork name={host.name} />
-                  )}
-                </span>
-                <span className={styles.body}>
-                  <span className={styles.title}>{host.name}</span>
-                  <span className={styles.sub}>
-                    {busy
-                      ? 'Waking & connecting…'
-                      : isPlayStation
-                        ? canPlay
-                          ? `${model} Remote Play · ${host.host}`
-                          : 'Update remote bridge in Settings to stream'
-                        : `Moonlight / Sunshine · ${host.host}`}
-                  </span>
-                </span>
-              </button>
-
-              <div className={styles.footer}>
-                {canPlay ? (
-                  <button
-                    type="button"
-                    data-nav
-                    className={styles.btnPrimary}
-                    disabled={busy}
-                    onClick={() => void onLaunch(host)}
-                  >
-                    {busy ? 'Starting…' : 'Play'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-nav
-                    className={styles.btnGhost}
-                    onClick={() => void onWake(host)}
-                  >
-                    Wake
-                  </button>
-                )}
-                {!isPlayStation ? (
-                  <button
-                    type="button"
-                    data-nav
-                    className={styles.btnGhost}
-                    disabled={loadingAppsId === host.id || busy}
-                    onClick={() => void onLoadApps(host)}
-                  >
-                    {loadingAppsId === host.id ? 'Loading…' : apps.length ? 'Refresh apps' : 'Apps'}
-                  </button>
-                ) : null}
-              </div>
-
-              {pinFor?.hostId === host.id ? (
-                <form
-                  className={styles.pinForm}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (/^\d{4,8}$/.test(pin)) void onLaunch(host, pinFor.app, pin);
-                  }}
-                >
-                  <label className={styles.pinLabel}>
-                    {pinFor.wrong ? 'That passcode was wrong. Try again' : `${model} passcode`}
-                    <input
-                      className={styles.pinInput}
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      maxLength={8}
-                      value={pin}
-                      onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-                      autoFocus
-                      data-nav
-                    />
-                  </label>
-                  <span className={styles.pinHint}>
-                    The digits you enter to sign in to your user on the console. Kept with the
-                    pairing, so it's asked for once.
-                  </span>
-                  <div className={styles.footer}>
-                    <button
-                      type="submit"
-                      data-nav
-                      className={styles.btnPrimary}
-                      disabled={busy || !/^\d{4,8}$/.test(pin)}
-                    >
-                      {busy ? 'Starting…' : 'Play'}
-                    </button>
-                    <button
-                      type="button"
-                      data-nav
-                      className={styles.btnGhost}
-                      onClick={() => setPinFor(null)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              ) : null}
-
-              {apps.length > 0 ? (
-                <div className={styles.appsList} aria-label={`${host.name} apps`}>
-                  {apps.map((app) => (
-                    <button
-                      key={app.id}
-                      type="button"
-                      data-nav
-                      className={styles.appChip}
-                      disabled={busy}
-                      onClick={() => void onLaunch(host, app)}
-                    >
-                      {app.title}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+        {hosts.map((host) => (
+          <HostTile
+            key={host.id}
+            host={host}
+            state={statesQuery.data?.states[host.id]}
+            busy={launchingId === host.id}
+            manage={manage}
+            pin={pinFor?.hostId === host.id ? pinFor : null}
+            onLaunch={(...args) => void launch(host, ...args)}
+            onStop={() => stop(host)}
+            // set up with a mouse, on the dashboard: the player is for playing
+            onManage={manage && variant === 'dashboard' ? () => setManaging(host) : undefined}
+            onPinCancel={() => setPinFor(null)}
+          />
+        ))}
       </div>
+      {managing ? (
+        <Suspense fallback={null}>
+          <AccessDialog
+            host={{
+              id: managing.id,
+              kind: managing.kind,
+              name: managing.name,
+              metadata: { host_type: managing.model },
+            }}
+            onClose={() => {
+              setManaging(null);
+              refresh();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 
   if (variant === 'player') {
     return (
-      <section className={styles.playerSection} aria-label="Remote play hosts" data-card="remote">
+      <section className={styles.playerSection} aria-label="Remote play" data-card="remote">
         <div className={styles.playerHead}>
           <h2 className={styles.playerTitle}>Remote play</h2>
-          <span className={styles.playerSub}>
-            Wake &amp; stream your paired PlayStation consoles and PCs
-          </span>
         </div>
         {content}
       </section>
     );
   }
-
   return (
     <article className="dash-card dash-card--rail" data-card="remote">
       <div className="dash-rail-head">
         <div className="dash-rail-titleblock">
           <h2 className="dash-rail-title">Remote play</h2>
-          <span className="dash-rail-subtitle">
-            Wake and stream directly from your paired PlayStation consoles and PCs.
-          </span>
+          <span className="dash-rail-subtitle">Your consoles and PCs, played from here.</span>
         </div>
       </div>
       {content}

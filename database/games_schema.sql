@@ -506,3 +506,22 @@ CREATE TABLE IF NOT EXISTS game_remote_hosts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_remote_hosts_kind ON game_remote_hosts (kind);
+
+-- v22: a console paired again for another PSN account. the first pairing stays
+-- on game_remote_hosts
+CREATE TABLE IF NOT EXISTS game_remote_accounts (
+    id               TEXT PRIMARY KEY,
+    host_id          TEXT NOT NULL REFERENCES game_remote_hosts(id) ON DELETE CASCADE,
+    name             TEXT NOT NULL,
+    credentials_json TEXT NOT NULL DEFAULT '{}',
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- v22: who plays a console or PC, and as which account ('' is the first
+-- pairing). admins always may: a row of theirs only picks the account
+CREATE TABLE IF NOT EXISTS game_remote_players (
+    host_id          TEXT NOT NULL REFERENCES game_remote_hosts(id) ON DELETE CASCADE,
+    profile_id       INTEGER NOT NULL,
+    account_id       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (host_id, profile_id)
+);

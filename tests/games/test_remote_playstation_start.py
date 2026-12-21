@@ -51,6 +51,8 @@ def _paired_ps5(tmp_path, monkeypatch):
     import core.games.remote_hosts as RH
     monkeypatch.setattr(RH.subprocess, "Popen", lambda argv, **kw: _Proc(argv))
     monkeypatch.setattr(RH.time, "sleep", lambda s: None)
+    # with no sleep its thread would spin, and race the tests that call it
+    monkeypatch.setattr(RH.RemoteHostManager, "_watch", lambda self, sid: None)
     return client, lib, ps5, argvs
 
 

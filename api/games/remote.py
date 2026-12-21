@@ -7,6 +7,7 @@ from flask import jsonify, request
 from core.connect.device_access import device_playback
 from core.games.chiaki_protocol import ChiakiError
 from core.games.moonlight_protocol import MoonlightError
+from core.games.remote_hosts import HostInUse
 from core.permissions import signed_in
 from core.profile_context import admin_only, get_current_profile_id
 from utils.logging_config import get_logger
@@ -29,19 +30,16 @@ def _profile_id() -> int:
         return 1
 
 
-def _device_may_drive() -> bool:
-    """a paired tv or phone whose profile is an admin's, with "Play on TV and
-    phone apps" on. a device is never an admin anywhere else (web_server's
-    _device_token_gate): this lets it play a paired console, and only the
-    routes marked @remote_driver ask"""
+def _is_admin() -> bool:
+    """an admin in a browser, or an admin's own paired tv or phone. a device is
+    never an admin anywhere else (web_server's _device_token_gate): here it
+    only means it may play, and only the routes marked @remote_driver ask"""
     from flask import g
 
-    if not g.get("device_auth") or not g.get("device"):
-        return False
-    from . import get_games_library
+    from core.profile_context import is_admin_request
 
-    if not get_games_library().settings.remote_play_devices:
-        return False
+    if not g.get("device_auth"):
+        return bool(is_admin_request())
     pid = _profile_id()
     if pid == 1:
         return True
@@ -50,29 +48,46 @@ def _device_may_drive() -> bool:
     return bool((get_database().get_profile(pid) or {}).get("is_admin"))
 
 
-def _may_drive() -> bool:
-    """an admin in a browser, or an admin's device with the switch on. a device
-    answers to the switch even on profile 1, which reads as an admin anywhere"""
+def _may_drive(host_id: str | None = None) -> bool:
+    """may this person play the console (any one, without an id)? admins may,
+    and whoever an admin shared it with. from a tv or phone only while "Play on
+    TV and phone apps" is on"""
     from flask import g
 
-    from core.profile_context import is_admin_request
+    from . import get_games_library
 
-    return _device_may_drive() if g.get("device_auth") else bool(is_admin_request())
+    lib = get_games_library()
+    if g.get("device_auth") and (not g.get("device") or not lib.settings.remote_play_devices):
+        return False
+    return _is_admin() or lib.remote_hosts.may_play(_profile_id(), host_id)
 
 
 def remote_driver(view_fn):
-    """admins, and an admin's own paired devices when the server allows it
-    (see _device_may_drive). playing only: pairing, adding, removing and
-    installing stay @admin_only"""
+    """whoever may play the console the route names, by its id or by one of its
+    sessions (see _may_drive). playing only: pairing, sharing, adding, removing
+    and installing stay @admin_only"""
     import functools
 
     @functools.wraps(view_fn)
     def wrapper(*args, **kwargs):
-        if not _may_drive():
-            return jsonify({"success": False, "error": "Admin access required", "code": "remote_play_admin_only"}), 403
+        host_id = kwargs.get("host_id")
+        if host_id is None and kwargs.get("session_id"):
+            from . import get_games_library
+
+            sess = get_games_library().remote_hosts.get_session(kwargs["session_id"])
+            host_id = sess.host_id if sess is not None else None
+        if not _may_drive(host_id):
+            return jsonify({"success": False, "error": "This isn't shared with your profile.",
+                            "code": "remote_play_admin_only"}), 403
         return view_fn(*args, **kwargs)
-    wrapper._soulsync_access = ("admin", None)
+    wrapper._soulsync_access = ("signed_in", None)
     return wrapper
+
+
+def _profile_names() -> dict[int, str]:
+    from database.music_database import get_database
+
+    return {int(p["id"]): str(p["name"]) for p in get_database().get_all_profiles()}
 
 
 def _request_net_context() -> tuple[str, str, bool, bool]:
@@ -85,13 +100,13 @@ def _request_net_context() -> tuple[str, str, bool, bool]:
     return host_header, cip, via_cf, is_lan_client(cip, via_cloudflare=via_cf)
 
 
-def _session_denied(lib, session_id: str):
+def _session_denied(lib, session_id: str, *, ending: bool = False):
     sess = lib.remote_hosts.get_session(session_id)
     if sess is None:
         return jsonify({"error": "remote session not found"}), 404
     if _central_admin() is not False:
         return None
-    if int(sess.host_profile_id) == _profile_id():
+    if int(sess.host_profile_id) == _profile_id() or (ending and _is_admin()):
         return None
     return jsonify({"error": "This is someone else's remote play session.", "code": "not_your_session"}), 403
 
@@ -114,26 +129,134 @@ def register_routes(bp):
     @signed_in
     def games_remote_player():
         """the paired consoles and PCs this person may play: {hosts: [{id,
-        kind, name, model, can_play}]}. nobody else's business is an empty
-        list, not an error, and no address or MAC ever leaves here"""
+        kind, name, model, can_play, account, playing}]}. nobody else's
+        business is an empty list, not an error, and no address or MAC ever
+        leaves here. account: who they sign in as, when there's more than one"""
         from core.games import bridge_install
 
         from . import get_games_library
 
         if not _may_drive():
             return jsonify({"hosts": []})
-        hosts = [h for h in get_games_library().remote_hosts.list_hosts() if h["paired"]]
+        remote = get_games_library().remote_hosts
+        hosts = [h for h in remote.list_hosts() if h["paired"] and _may_drive(h["id"])]
         if not hosts:
             return jsonify({"hosts": []})
         bridge = bridge_install.status()
         caps = bridge.get("caps") or {}
+        pid, admin = _profile_id(), _is_admin()
         out = []
         for h in hosts:
             ps = h["kind"] == "chiaki"
             model = str((h.get("metadata") or {}).get("host_type") or "PS5").upper() if ps else "PC"
-            out.append({"id": h["id"], "kind": h["kind"], "name": h["name"], "model": model,
-                        "can_play": bool(bridge.get("installed")) and bool(caps.get("chiaki" if ps else "moonlight"))})
-        return jsonify({"hosts": out})
+            card = {"id": h["id"], "kind": h["kind"], "name": h["name"], "model": model,
+                    "can_play": bool(bridge.get("installed")) and bool(caps.get("chiaki" if ps else "moonlight"))}
+            accounts = remote.accounts(h["id"])
+            if len(accounts) > 1:
+                mine = remote.players(h["id"]).get(pid, "")
+                card["account"] = next((a["name"] for a in accounts if a["id"] == mine), accounts[0]["name"])
+            on = remote.playing(h["id"])
+            if on is not None:
+                me = int(on.host_profile_id) == pid
+                card["playing"] = {"by": _profile_names().get(int(on.host_profile_id), ""), "me": me,
+                                   "title": on.app_title, "since": on.created_at}
+                if me or admin:
+                    card["playing"]["session_id"] = on.session_id
+            out.append(card)
+        return jsonify({"hosts": out, "can_manage": admin, "hevc": bool(caps.get("hevc"))})
+
+    @bp.route("/remote/player/state", methods=["GET"])
+    @device_playback
+    @signed_in
+    def games_remote_player_state():
+        """is each one awake, in rest mode or off, and what's running: {states:
+        {id: {state, running}}}. apart from the list: asking the consoles takes
+        a second, and the cards shouldn't wait for it"""
+        from . import get_games_library
+
+        if not _may_drive():
+            return jsonify({"states": {}})
+        remote = get_games_library().remote_hosts
+        resp = jsonify({"states": remote.states(
+            [h["id"] for h in remote.list_hosts() if h["paired"] and _may_drive(h["id"])])})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @bp.route("/remote/hosts/<host_id>/apps/<app_id>/art", methods=["GET"])
+    @device_playback
+    @remote_driver
+    def games_remote_app_art(host_id: str, app_id: str):
+        """a PC app's own box art, as the PC keeps it"""
+        from flask import Response
+
+        from . import get_games_library
+
+        data = get_games_library().remote_hosts.app_art(host_id, app_id)
+        kind = ("image/png" if (data or b"").startswith(b"\x89PNG") else
+                "image/jpeg" if (data or b"").startswith(b"\xff\xd8") else
+                "image/webp" if (data or b"")[8:12] == b"WEBP" else None)
+        if not data or kind is None:
+            return jsonify({"error": "no art"}), 404
+        return Response(data, mimetype=kind, headers={"Cache-Control": "private, max-age=86400"})
+
+    # ── who plays it: accounts and profiles (admin-only) ─────────────────
+    @bp.route("/remote/hosts/<host_id>/access", methods=["GET"])
+    @admin_only
+    def games_remote_access(host_id: str):
+        """{accounts: [{id, name}], profiles: [{id, name, avatar.., is_admin,
+        allowed, account_id}]}. an admin is always allowed"""
+        from database.music_database import get_database
+
+        from . import get_games_library
+
+        remote = get_games_library().remote_hosts
+        try:
+            accounts = remote.accounts(host_id)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        players = remote.players(host_id)
+        profiles = []
+        for p in get_database().get_all_profiles():
+            pid, admin = int(p["id"]), bool(p.get("is_admin")) or int(p["id"]) == 1
+            profiles.append({"id": pid, "name": p.get("name"), "avatar_color": p.get("avatar_color"),
+                             "avatar_url": p.get("avatar_url"), "is_admin": admin,
+                             "allowed": admin or pid in players, "account_id": players.get(pid, "")})
+        return jsonify({"accounts": accounts, "profiles": profiles})
+
+    @bp.route("/remote/hosts/<host_id>/access", methods=["PUT"])
+    @admin_only
+    def games_remote_access_save(host_id: str):
+        """{players: [{profile_id, account_id}], accounts: [{id, name}]}: the
+        whole list of who plays, and any accounts renamed"""
+        from database.music_database import get_database
+
+        from . import get_games_library, json_object_body
+
+        body, err = json_object_body()
+        if err is not None:
+            return err
+        remote = get_games_library().remote_hosts
+        profiles = {int(p["id"]): p for p in get_database().get_all_profiles()}
+        try:
+            for a in body.get("accounts") or []:
+                remote.rename_account(host_id, str(a.get("id") or ""), str(a.get("name") or ""))
+            if isinstance(body.get("players"), list):
+                players = {int(p["profile_id"]): str(p.get("account_id") or "") for p in body["players"]}
+                remote.set_players(host_id, {k: v for k, v in players.items() if k in profiles},
+                                   admins={1, *(k for k, p in profiles.items() if p.get("is_admin"))})
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            words = str(exc) if type(exc) is ValueError else "That list of players doesn't read."
+            return jsonify({"error": words}), 400
+        return games_remote_access(host_id)
+
+    @bp.route("/remote/hosts/<host_id>/accounts/<account_id>", methods=["DELETE"])
+    @admin_only
+    def games_remote_account_delete(host_id: str, account_id: str):
+        from . import get_games_library
+
+        if not get_games_library().remote_hosts.remove_account(host_id, account_id):
+            return jsonify({"error": "That account is gone already."}), 404
+        return games_remote_access(host_id)
 
     @bp.route("/remote/bridge/install", methods=["POST"])
     @admin_only
@@ -216,6 +339,8 @@ def register_routes(bp):
                 pin=str(body.get("pin") or ""),
                 psn_account_id=str(body.get("psn_account_id") or ""),
                 host_type=str(body.get("host_type") or ""),
+                account_name=str(body.get("account_name") or ""),
+                another=bool(body.get("another")),
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
@@ -265,6 +390,7 @@ def register_routes(bp):
             sess = get_games_library().remote_hosts.start_session(
                 host_id,
                 host_profile_id=_profile_id(),
+                take_over=bool(body.get("take_over")) and _is_admin(),
                 app_id=str(body["app_id"]) if body.get("app_id") is not None else None,
                 app_title=str(body.get("app_title") or ""),
                 height=int(body["height"]) if body.get("height") else None,
@@ -275,6 +401,10 @@ def register_routes(bp):
                 prefer_hevc=bool(body.get("prefer_hevc", False)),
                 login_pin=str(body["login_pin"]) if body.get("login_pin") is not None else None,
             )
+        except HostInUse as exc:
+            who = _profile_names().get(exc.profile_id, "Someone else")
+            return jsonify({"error": f"{who} is playing on it right now.", "code": "in_use",
+                            "by": who, "can_take_over": _is_admin()}), 409
         except NotImplementedError as exc:
             return jsonify({"error": str(exc), "code": "streaming_not_implemented"}), 501
         except ValueError as exc:
@@ -451,7 +581,7 @@ def register_routes(bp):
         from . import get_games_library, json_object_body
 
         lib = get_games_library()
-        denied = _session_denied(lib, session_id)
+        denied = _session_denied(lib, session_id, ending=True)
         if denied is not None:
             return denied
         body, err = json_object_body()

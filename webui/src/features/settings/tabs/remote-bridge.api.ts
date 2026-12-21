@@ -5,6 +5,7 @@
  */
 
 import { apiClient, readJson } from '@/app/api-client';
+import { appURL } from '@/platform/url-base';
 
 export type RemoteHostKind = 'moonlight' | 'chiaki';
 
@@ -116,7 +117,15 @@ export function discoverRemoteHosts(
 
 export function pairRemoteHost(
   hostId: string,
-  body: { pin: string; psn_account_id?: string; host_type?: string },
+  body: {
+    pin: string;
+    psn_account_id?: string;
+    host_type?: string;
+    /** what to call the PSN account */
+    account_name?: string;
+    /** a second account for a console that's paired already */
+    another?: boolean;
+  },
 ): Promise<{ host: RemoteGameHost }> {
   return readJson(
     apiClient.post(`games/remote/hosts/${encodeURIComponent(hostId)}/pair`, {
@@ -148,6 +157,8 @@ export function startRemoteSession(
     prefer_hevc?: boolean;
     /** the PS5 user's sign-in passcode: kept with the pairing; '' clears it */
     login_pin?: string;
+    /** an admin's: end whoever is playing on it */
+    take_over?: boolean;
   } = {},
 ): Promise<{ session: RemotePlaySession }> {
   return readJson(
@@ -156,5 +167,85 @@ export function startRemoteSession(
       // a PS5 in rest mode is woken and waited for (up to 35 s) first
       timeout: 90_000,
     }),
+  );
+}
+
+/** a paired console or PC as the person playing sees it: no address */
+export interface PlayHost {
+  id: string;
+  kind: RemoteHostKind;
+  name: string;
+  /** PS5 | PS4 | PC */
+  model: string;
+  can_play: boolean;
+  /** who they sign in as, when it's paired for more than one */
+  account?: string;
+  playing?: { by: string; me: boolean; title: string; since: string; session_id?: string };
+}
+
+export function fetchPlayHosts(): Promise<{
+  hosts: PlayHost[];
+  can_manage?: boolean;
+  hevc?: boolean;
+}> {
+  return readJson(apiClient.get('games/remote/player'));
+}
+
+export interface HostState {
+  state: 'awake' | 'standby' | 'off';
+  /** the game that's on, when it says */
+  running: string;
+}
+
+export function fetchHostStates(): Promise<{ states: Record<string, HostState> }> {
+  return readJson(apiClient.get('games/remote/player/state'));
+}
+
+export const appArtURL = (hostId: string, appId: string) =>
+  appURL(
+    `/api/games/remote/hosts/${encodeURIComponent(hostId)}/apps/${encodeURIComponent(appId)}/art`,
+  );
+
+export function endRemoteSession(sessionId: string): Promise<unknown> {
+  return readJson(
+    apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+  );
+}
+
+export interface HostAccess {
+  /** '' is the first pairing */
+  accounts: { id: string; name: string }[];
+  profiles: {
+    id: number;
+    name: string;
+    avatar_color?: string | null;
+    avatar_url?: string | null;
+    is_admin: boolean;
+    allowed: boolean;
+    account_id: string;
+  }[];
+}
+
+const access = (hostId: string) => `games/remote/hosts/${encodeURIComponent(hostId)}/access`;
+
+export function fetchHostAccess(hostId: string): Promise<HostAccess> {
+  return readJson(apiClient.get(access(hostId)));
+}
+
+export function saveHostAccess(
+  hostId: string,
+  body: {
+    players?: { profile_id: number; account_id: string }[];
+    accounts?: { id: string; name: string }[];
+  },
+): Promise<HostAccess> {
+  return readJson(apiClient.put(access(hostId), { json: body }));
+}
+
+export function removeHostAccount(hostId: string, accountId: string): Promise<HostAccess> {
+  return readJson(
+    apiClient.delete(
+      `games/remote/hosts/${encodeURIComponent(hostId)}/accounts/${encodeURIComponent(accountId)}`,
+    ),
   );
 }

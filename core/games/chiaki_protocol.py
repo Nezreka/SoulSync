@@ -96,6 +96,8 @@ def _parse_discovery_response(data: bytes, sender_ip: str, default_type: str) ->
         "system_version": headers.get("system-version", ""),
         "status": "awake" if status_code == 200 else ("standby" if status_code == 620 else f"http_{status_code}"),
         "online": status_code in (200, 620),
+        # a PS4 names what's running. a PS5 mostly leaves it empty
+        "running": headers.get("running-app-name", "")[:120],
         "mac_address": "",
         "paired": False,
     }

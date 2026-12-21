@@ -425,10 +425,9 @@ class GamesSettings:
 
     @property
     def remote_play_devices(self) -> bool:
-        """may a paired tv or phone on an admin's profile play the PS5 and the
-        PC? off until the admin says so: whoever holds that remote gets the
-        console, and a PC's mouse and keyboard with it"""
-        return self._flag(KEY_REMOTE_PLAY_DEVICES, False)
+        """may paired tvs and phones play the PS5 and the PC, on the profiles
+        that may anyway (admins, and whoever a console is shared with)?"""
+        return self._flag(KEY_REMOTE_PLAY_DEVICES, True)
 
     @property
     def turn_url(self) -> str | None:

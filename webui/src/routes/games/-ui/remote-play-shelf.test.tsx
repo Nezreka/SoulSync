@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as remoteApi from '@/features/settings/tabs/remote-bridge.api';
@@ -8,56 +8,65 @@ import { createTestQueryClient } from '@/test/query-client';
 import { RemotePlayShelf } from './remote-play-shelf';
 
 const mockNavigate = vi.fn();
-let mockIsAdmin = true;
-
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }));
 
-vi.mock('@/platform/shell/my-permissions', () => ({
-  useMyPermissions: () => ({ isAdmin: mockIsAdmin }),
-}));
-
-const PS5_HOST: remoteApi.RemoteGameHost = {
+const PS5: remoteApi.PlayHost = {
   id: 'ps5-1',
   kind: 'chiaki',
   name: 'PS5-672',
-  host: '192.168.86.22',
-  port: 9295,
-  mac_address: '112233445566',
-  paired: true,
-  metadata: { host_type: 'PS5' },
+  model: 'PS5',
+  can_play: true,
 };
-
-const PC_HOST: remoteApi.RemoteGameHost = {
+const PC: remoteApi.PlayHost = {
   id: 'pc-1',
   kind: 'moonlight',
   name: 'Gaming PC',
-  host: '192.168.86.50',
-  port: 47989,
-  mac_address: 'AABBCCDDEEFF',
-  paired: true,
-  metadata: {},
+  model: 'PC',
+  can_play: true,
 };
+const on = { state: 'awake', running: '' } as const;
 
-const UNPAIRED_HOST: remoteApi.RemoteGameHost = {
-  ...PS5_HOST,
-  id: 'ps5-unpaired',
-  name: 'Unpaired PS5',
-  paired: false,
-};
+const SESSION = (over: Record<string, unknown> = {}) => ({
+  session: {
+    session_id: 'remote-ps5-sess',
+    host_id: 'ps5-1',
+    kind: 'chiaki' as const,
+    host_name: 'PS5-672',
+    app_id: null,
+    app_title: 'PS5 Remote Play',
+    host_profile_id: 1,
+    width: 1920,
+    height: 1080,
+    fps: 60,
+    bitrate_kbps: 15000,
+    native_bridge: true,
+    can_request_control: false,
+    can_join_coop: false,
+    created_at: '2026-12-20T12:00:00Z',
+    ...over,
+  },
+});
 
-const READY_BRIDGE: remoteApi.RemoteBridgeStatus = {
-  installed: true,
-  path: '/bin/soulsync-remote-bridge',
-  fingerprint: 'abc123',
-  installed_fingerprint: 'abc123',
-  outdated: false,
-  can_install: true,
-  platform: 'windows-x86_64',
-  caps: { webrtc: true, moonlight: true, chiaki: true, hevc: true },
-  download_url: 'https://example.test/bridge.zip',
-};
+/** what the server answers this person with */
+function serve(
+  hosts: remoteApi.PlayHost[],
+  { manage = true, states = {} as Record<string, remoteApi.HostState> } = {},
+) {
+  vi.spyOn(remoteApi, 'fetchPlayHosts').mockResolvedValue({
+    hosts,
+    can_manage: manage,
+    hevc: true,
+  });
+  vi.spyOn(remoteApi, 'fetchHostStates').mockResolvedValue({ states });
+  vi.spyOn(remoteApi, 'fetchRemoteHostApps').mockResolvedValue({
+    apps: [
+      { id: '101', title: 'Steam Big Picture' },
+      { id: '102', title: 'Desktop' },
+    ],
+  });
+}
 
 function renderShelf(variant: 'dashboard' | 'player' = 'dashboard') {
   const qc = createTestQueryClient();
@@ -72,149 +81,81 @@ describe('RemotePlayShelf', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mockNavigate.mockReset();
-    mockIsAdmin = true;
   });
 
-  it('hides tiles and makes zero API calls for non-admin profiles', () => {
-    mockIsAdmin = false;
-    const hostsSpy = vi.spyOn(remoteApi, 'fetchRemoteHosts');
-    const bridgeSpy = vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus');
-
+  it('is nothing at all for someone nothing is shared with', async () => {
+    serve([], { manage: false });
     const { container } = renderShelf();
-
+    await waitFor(() => expect(remoteApi.fetchPlayHosts).toHaveBeenCalled());
     expect(container.firstChild).toBeNull();
-    expect(hostsSpy).not.toHaveBeenCalled();
-    expect(bridgeSpy).not.toHaveBeenCalled();
+    expect(remoteApi.fetchHostStates).not.toHaveBeenCalled();
   });
 
-  it('shows paired PS5 and Moonlight PC tiles (excluding unpaired), wakes & launches into player', async () => {
-    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({
-      hosts: [PS5_HOST, PC_HOST, UNPAIRED_HOST],
-    });
-    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
-    const startSpy = vi.spyOn(remoteApi, 'startRemoteSession').mockResolvedValue({
-      session: {
-        session_id: 'remote-ps5-sess',
-        host_id: 'ps5-1',
-        kind: 'chiaki',
-        host_name: 'PS5-672',
-        app_id: null,
-        app_title: 'PS5 Remote Play',
-        host_profile_id: 1,
-        width: 1920,
-        height: 1080,
-        fps: 60,
-        bitrate_kbps: 15000,
-        native_bridge: true,
-        can_request_control: false,
-        can_join_coop: false,
-        created_at: '2026-12-20T12:00:00Z',
+  it('says what each is doing', async () => {
+    serve([PS5, { ...PS5, id: 'ps4', name: 'Kids PS4', model: 'PS4', account: 'Kid' }, PC], {
+      states: {
+        'ps5-1': { state: 'standby', running: '' },
+        ps4: { state: 'awake', running: 'Astro' },
       },
     });
-
     renderShelf();
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Play PS5-672' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Play Gaming PC' })).toBeInTheDocument();
-    });
-    expect(screen.queryByText('Unpaired PS5')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Play PS5-672' }));
-
-    await waitFor(() => {
-      expect(startSpy).toHaveBeenCalledWith('ps5-1', {
-        app_id: undefined,
-        app_title: undefined,
-        wake: true,
-        prefer_hevc: expect.any(Boolean),
-      });
-      expect(mockNavigate).toHaveBeenCalledWith({
-        to: '/games/play/$sessionId',
-        params: { sessionId: 'remote-ps5-sess' },
-      });
-    });
+    expect(await screen.findByText('Rest mode · wakes when you play')).toBeInTheDocument();
+    expect(screen.getByText('On · Astro')).toBeInTheDocument();
+    expect(screen.getByText('as Kid')).toBeInTheDocument();
+    // a PC that isn't known to be on isn't asked for its games
+    expect(remoteApi.fetchRemoteHostApps).not.toHaveBeenCalled();
   });
 
-  it('loads Moonlight PC apps on demand and launches the selected app', async () => {
-    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PC_HOST] });
-    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
-    const appsSpy = vi.spyOn(remoteApi, 'fetchRemoteHostApps').mockResolvedValue({
-      apps: [
-        { id: '101', title: 'Steam Big Picture' },
-        { id: '102', title: 'Desktop' },
-      ],
-    });
-    const startSpy = vi.spyOn(remoteApi, 'startRemoteSession').mockResolvedValue({
-      session: {
-        session_id: 'remote-pc-sess',
-        host_id: 'pc-1',
-        kind: 'moonlight',
-        host_name: 'Gaming PC',
-        app_id: '101',
-        app_title: 'Steam Big Picture',
-        host_profile_id: 1,
-        width: 1920,
-        height: 1080,
-        fps: 60,
-        bitrate_kbps: 15000,
-        native_bridge: true,
-        can_request_control: false,
-        can_join_coop: false,
-        created_at: '2026-12-20T12:00:00Z',
-      },
-    });
-
+  it('shows a PC’s own games and plays the one picked', async () => {
+    serve([PC], { states: { 'pc-1': on } });
+    const startSpy = vi.spyOn(remoteApi, 'startRemoteSession').mockResolvedValue(SESSION());
     renderShelf('player');
-
-    const appsBtn = await screen.findByRole('button', { name: 'Apps' });
-    fireEvent.click(appsBtn);
-
-    const steamChip = await screen.findByRole('button', { name: 'Steam Big Picture' });
-    expect(appsSpy).toHaveBeenCalledWith('pc-1');
-
-    fireEvent.click(steamChip);
-
-    await waitFor(() => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Games · 2' }));
+    const games = screen.getByRole('group', { name: 'Games on Gaming PC' });
+    fireEvent.click(within(games).getByRole('button', { name: 'Desktop' }));
+    await waitFor(() =>
       expect(startSpy).toHaveBeenCalledWith('pc-1', {
-        app_id: '101',
-        app_title: 'Steam Big Picture',
+        app_id: '102',
+        app_title: 'Desktop',
         wake: true,
         prefer_hevc: expect.any(Boolean),
-      });
-      // the player's tiles play on the player's own game page
-      expect(mockNavigate).toHaveBeenCalledWith({
-        to: '/player/games/play/$gameId',
-        params: { gameId: 'remote' },
-        search: { session: 'remote-pc-sess' },
-      });
-    });
+      }),
+    );
   });
 
-  const SESSION = (over: Record<string, unknown> = {}) => ({
-    session: {
-      session_id: 'remote-ps5-sess',
-      host_id: 'ps5-1',
-      kind: 'chiaki' as const,
-      host_name: 'PS5-672',
-      app_id: null,
-      app_title: 'PS5 Remote Play',
-      host_profile_id: 1,
-      width: 1920,
-      height: 1080,
-      fps: 60,
-      bitrate_kbps: 15000,
-      native_bridge: true,
-      can_request_control: false,
-      can_join_coop: false,
-      created_at: '2026-12-20T12:00:00Z',
-      ...over,
-    },
+  it('someone else on it: an admin takes over or stops it, nobody else does', async () => {
+    const busy = {
+      ...PS5,
+      playing: {
+        by: 'Kid',
+        me: false,
+        title: '',
+        since: new Date().toISOString(),
+        session_id: 's9',
+      },
+    };
+    serve([busy]);
+    const startSpy = vi.spyOn(remoteApi, 'startRemoteSession').mockResolvedValue(SESSION());
+    const endSpy = vi.spyOn(remoteApi, 'endRemoteSession').mockResolvedValue({});
+    const { unmount } = renderShelf();
+    expect(await screen.findByText('Kid is playing · just started')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(endSpy).toHaveBeenCalledWith('s9');
+    fireEvent.click(screen.getByRole('button', { name: 'Take over PS5-672' }));
+    await waitFor(() =>
+      expect(startSpy).toHaveBeenCalledWith('ps5-1', expect.objectContaining({ take_over: true })),
+    );
+    unmount();
+
+    serve([{ ...busy, playing: { ...busy.playing, session_id: undefined } }], { manage: false });
+    renderShelf();
+    expect(await screen.findByRole('button', { name: 'In use' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Who can play/ })).toBeNull();
   });
 
   it('in the player it opens on the player game page, like any game', async () => {
-    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST] });
-    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
+    serve([PS5]);
     vi.spyOn(remoteApi, 'startRemoteSession').mockResolvedValue(SESSION());
     renderShelf('player');
     fireEvent.click(await screen.findByRole('button', { name: 'Play PS5-672' }));
@@ -228,8 +169,7 @@ describe('RemotePlayShelf', () => {
   });
 
   it('asks for the PS5 passcode once when the console wants it, then plays', async () => {
-    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST] });
-    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
+    serve([PS5]);
     const startSpy = vi
       .spyOn(remoteApi, 'startRemoteSession')
       .mockResolvedValueOnce(
@@ -254,39 +194,24 @@ describe('RemotePlayShelf', () => {
   });
 
   it('every button in the player can be reached with a remote or a gamepad', async () => {
-    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST, PC_HOST] });
-    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
+    serve([PS5, PC], { states: { 'pc-1': on } });
     const { container } = renderShelf('player');
     await screen.findByText('PS5-672');
     const buttons = [...container.querySelectorAll('button')];
+    await screen.findByRole('button', { name: 'Games · 2' });
     expect(buttons.length).toBeGreaterThan(3);
     expect(buttons.filter((b) => !b.hasAttribute('data-nav'))).toEqual([]);
   });
 
-  it('shows Wake instead of Play when the bridge does not yet report chiaki capability', async () => {
-    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST] });
-    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue({
-      ...READY_BRIDGE,
-      caps: { webrtc: true, moonlight: true, chiaki: false, hevc: true },
-    });
-    const wakeSpy = vi.spyOn(remoteApi, 'wakeRemoteHost').mockResolvedValue({
-      ok: true,
-      method: 'ps5_udp_9302',
-    });
-
+  it('offers no play the bridge can’t do, and says what to do about it', async () => {
+    serve([{ ...PS5, can_play: false }]);
     renderShelf();
-
-    const wakeBtn = await screen.findByRole('button', { name: 'Wake' });
-    fireEvent.click(wakeBtn);
-
-    await waitFor(() => {
-      expect(wakeSpy).toHaveBeenCalledWith('ps5-1');
-    });
+    expect(await screen.findByText('Needs a bridge update in Settings')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play PS5-672' })).toBeDisabled();
   });
 
   it('surfaces console rejection errors (e.g. 0x80108b10 in use) in an alert banner', async () => {
-    vi.spyOn(remoteApi, 'fetchRemoteHosts').mockResolvedValue({ hosts: [PS5_HOST] });
-    vi.spyOn(remoteApi, 'fetchRemoteBridgeStatus').mockResolvedValue(READY_BRIDGE);
+    serve([PS5]);
     vi.spyOn(remoteApi, 'startRemoteSession').mockRejectedValue(
       new Error('Remote Play on Console is already in use [0x80108b10]'),
     );

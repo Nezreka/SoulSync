@@ -1,6 +1,7 @@
 """playing the paired PS5 or PC from the tv and phone apps: an admin's own
-device, only with the switch on, and only playing (never pairing, adding,
-removing, installing, or learning the console's address)."""
+device, or one on a profile it's shared with, never with the switch off, and
+only playing (never pairing, adding, removing, installing, or learning the
+console's address)."""
 
 from __future__ import annotations
 
@@ -23,6 +24,9 @@ def tv(tmp_path, monkeypatch):
     class _DB:
         def get_profile(self, pid):
             return {"id": pid, "is_admin": pid in who["admins"]}
+
+        def get_all_profiles(self):
+            return [{"id": i, "name": f"P{i}", "is_admin": i in who["admins"]} for i in (1, 7, 8)]
     import database.music_database as MDB
     monkeypatch.setattr(MDB, "get_database", lambda: _DB())
 
@@ -40,9 +44,11 @@ def _routes(host, sid="remote-x"):
             ("post", f"{s}/webrtc/ice"), ("post", f"{s}/end")]
 
 
-def test_off_until_the_admin_turns_it_on_even_on_the_first_admins_tv(tv):
+def test_the_switch_turns_every_tv_off_even_the_first_admins(tv):
     client, lib, ps5, _ = tv
-    assert lib.settings.remote_play_devices is False
+    assert lib.settings.remote_play_devices is True
+    lib.settings.update({"remote_play_devices": False})
+    lib.remote_hosts.set_players(ps5["id"], {1: ""}, admins={1})
     assert client.get("/api/games/remote/player").get_json() == {"hosts": []}
     for method, path in _routes(ps5["id"]):
         r = getattr(client, method)(path, **({"json": {}} if method == "post" else {}))
@@ -53,7 +59,7 @@ def test_an_admins_tv_plays_with_the_switch_on(tv):
     client, lib, ps5, _ = tv
     lib.settings.update({"remote_play_devices": True})
     body = client.get("/api/games/remote/player").get_json()
-    assert body == {"hosts": [{"id": ps5["id"], "kind": "chiaki", "name": "PS5-672", "model": "PS5", "can_play": True}]}
+    assert body["hosts"] == [{"id": ps5["id"], "kind": "chiaki", "name": "PS5-672", "model": "PS5", "can_play": True}]
     assert "192.168" not in json.dumps(body) and "11:22" not in json.dumps(body)
     r = client.post(f"/api/games/remote/hosts/{ps5['id']}/sessions", json={"wake": False})
     assert r.status_code == 201, r.get_data(as_text=True)

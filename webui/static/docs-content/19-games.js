@@ -174,6 +174,32 @@ Each game you play is a **session** on the server.
 `
         },
         {
+            id: 'games-remote-play',
+            title: 'Remote play: PS5, PS4 and PC',
+            lede: 'Play your own console or PC from the Games page, a TV or a phone.',
+            body: `
+## Setting it up
+
+::: steps
+1. In **Settings → Games → Remote play**, install the remote bridge.
+2. Turn on Remote Play on the PlayStation, or run Sunshine or Apollo on the PC. Then press **Find consoles and PCs** and add yours.
+3. Press **Pair** and follow the steps on the card. A PlayStation shows 8 digits and needs your PSN account ID (a long number, not your name). A PC takes a 4 digit PIN you make up and enter on its own page too.
+:::
+
+It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. **Play** wakes it first when it's asleep. A PC lists its games with their covers.
+
+## Who can play
+
+The cog on a paired console, on the Games page or in Settings, says who may play it. Admins always can. Switch on anyone else and it shows up for them everywhere, TVs and phones included. They can only play: pairing, sharing and removing stay with admins. On a PC, whoever plays has the whole PC, so share that one with care.
+
+**More than one PSN account?** Sign in on the console as the next person, press **Add another account** behind the cog and pair it for them. Then pick who plays as which account, and everyone gets their own games, saves and passcode.
+
+A console plays to one screen at a time. When someone's on it, an admin can stop them or take over, and nobody else can start.
+
+**Play on TV and phone apps** is on to begin with. Turn it off and no TV or phone plays, whoever it belongs to. A profile without a PIN is open to whoever holds that remote.
+`
+        },
+        {
             id: 'games-existing-metadata',
             title: 'Bringing in existing metadata',
             lede: 'Reuse what Batocera, EmulationStation, ES-DE or RomM already scraped, without scraping it all again.',

@@ -15,3 +15,10 @@ These parts of SoulSync are derived from chiaki-ng and are licensed AGPL-3.0-onl
 The rest of SoulSync talks to these parts as separate pieces (a Python module for pairing, and the bridge as its own program over a local connection) and stays MIT.
 
 The full AGPL-3.0 text is at https://www.gnu.org/licenses/agpl-3.0.txt. The source of every AGPL part is in this repository.
+
+## Console photos
+
+The consoles on the remote play cards, in `webui/static/img/consoles/photo/`, trimmed and resized:
+
+- `ps5.webp`: [PlayStation 5 and DualSense](https://commons.wikimedia.org/wiki/File:PlayStation_5_and_DualSense_with_transparent_background_(cropped).png) by Osh33m, retouched by Soberian, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The trimmed copy is under the same license.
+- `ps4.webp`: [PlayStation 4](https://commons.wikimedia.org/wiki/File:PS4-Console-wDS4.png) by Evan-Amos, public domain.

@@ -219,6 +219,11 @@ class GamesArtCache:
                 os.replace(tmp_path, path)
             except OSError as error:
                 tmp_path.unlink(missing_ok=True)
+                # windows refuses the move while another fetch of this same
+                # picture is finishing its own: theirs is as good
+                existing = self._existing(key)
+                if existing is not None:
+                    return existing
                 raise ArtFetchError(
                     redact(f"art download failed for {url}: {error}")
                 ) from error

@@ -2355,10 +2355,55 @@
   },
   {
    "defaults": null,
-   "endpoint": "games_api.games_remote_host_apps",
+   "endpoint": "games_api.games_remote_access",
    "marks": {
     "_soulsync_access": [
      "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/remote/hosts/<host_id>/access",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_remote_access_save",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "PUT"
+   ],
+   "rule": "/api/games/remote/hosts/<host_id>/access",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_remote_account_delete",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "DELETE"
+   ],
+   "rule": "/api/games/remote/hosts/<host_id>/accounts/<account_id>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_remote_host_apps",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
      null
     ],
     "_soulsync_device": "playback"
@@ -2367,6 +2412,22 @@
     "GET"
    ],
    "rule": "/api/games/remote/hosts/<host_id>/apps",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_remote_app_art",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/remote/hosts/<host_id>/apps/<app_id>/art",
    "strict_slashes": true
   },
   {
@@ -2389,7 +2450,7 @@
    "endpoint": "games_api.games_remote_session_start",
    "marks": {
     "_soulsync_access": [
-     "admin",
+     "signed_in",
      null
     ],
     "_soulsync_device": "playback"
@@ -2433,6 +2494,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_remote_player_state",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/remote/player/state",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_remote_sessions_list",
    "marks": {
     "_soulsync_access": [
@@ -2451,7 +2528,7 @@
    "endpoint": "games_api.games_remote_session_detail",
    "marks": {
     "_soulsync_access": [
-     "admin",
+     "signed_in",
      null
     ],
     "_soulsync_device": "playback"
@@ -2467,7 +2544,7 @@
    "endpoint": "games_api.games_remote_session_end",
    "marks": {
     "_soulsync_access": [
-     "admin",
+     "signed_in",
      null
     ],
     "_soulsync_device": "playback"
@@ -2515,7 +2592,7 @@
    "endpoint": "games_api.games_remote_session_ice",
    "marks": {
     "_soulsync_access": [
-     "admin",
+     "signed_in",
      null
     ],
     "_soulsync_device": "playback"
@@ -2531,7 +2608,7 @@
    "endpoint": "games_api.games_remote_session_ice_config",
    "marks": {
     "_soulsync_access": [
-     "admin",
+     "signed_in",
      null
     ],
     "_soulsync_device": "playback"
@@ -2547,7 +2624,7 @@
    "endpoint": "games_api.games_remote_session_offer",
    "marks": {
     "_soulsync_access": [
-     "admin",
+     "signed_in",
      null
     ],
     "_soulsync_device": "playback"

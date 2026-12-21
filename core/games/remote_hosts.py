@@ -39,6 +39,14 @@ NO_BRIDGE_REASON = (
 )
 
 
+class HostInUse(RuntimeError):
+    """someone else is playing on it. one console, one screen"""
+
+    def __init__(self, host_name: str, profile_id: int):
+        super().__init__(f"{host_name} is being played by someone else.")
+        self.profile_id = profile_id
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -299,6 +307,10 @@ class RemoteHostManager:
         self.settings = settings
         self._lock = threading.Lock()
         self._sessions: dict[str, RemoteBridgeSession] = {}
+        # what each host last said of itself, and a PC's app list and art
+        self._states: dict[str, tuple[float, dict[str, str]]] = {}
+        self._apps: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._art: dict[tuple[str, str], tuple[float, bytes | None]] = {}
         _managers.add(self)
 
     # ── Host CRUD ────────────────────────────────────────────────────────
@@ -378,9 +390,185 @@ class RemoteHostManager:
         for sess in to_stop:
             self.end_session(sess.session_id)
         with self.db.connect() as conn:
+            conn.execute("DELETE FROM game_remote_accounts WHERE host_id = ?", (str(host_id),))
+            conn.execute("DELETE FROM game_remote_players WHERE host_id = ?", (str(host_id),))
             cur = conn.execute("DELETE FROM game_remote_hosts WHERE id = ?", (str(host_id),))
             conn.commit()
             return cur.rowcount > 0
+
+    # ── Who plays, and as whom ───────────────────────────────────────────
+
+    def accounts(self, host_id: str) -> list[dict[str, Any]]:
+        """the pairings of a console, the first one ('') and any more: never a key"""
+        row = self._get_host_row(host_id)
+        if row is None:
+            raise ValueError("Remote host not found.")
+        meta = json.loads(row.get("metadata_json") or "{}")
+        out = []
+        if row.get("paired"):
+            out.append({"id": "", "name": str(meta.get("account_name") or "").strip() or "Main account"})
+        with self.db.connect() as conn:
+            for a in conn.execute("SELECT id, name FROM game_remote_accounts WHERE host_id = ? "
+                                  "ORDER BY created_at, name", (str(host_id),)):
+                out.append({"id": a["id"], "name": a["name"]})
+        return out
+
+    def rename_account(self, host_id: str, account_id: str, name: str) -> None:
+        name = str(name or "").strip()[:60]
+        if not name:
+            raise ValueError("Give the account a name.")
+        with self.db.connect() as conn:
+            if account_id:
+                conn.execute("UPDATE game_remote_accounts SET name = ? WHERE id = ? AND host_id = ?",
+                             (name, account_id, str(host_id)))
+            else:
+                row = conn.execute("SELECT metadata_json FROM game_remote_hosts WHERE id = ?", (str(host_id),)).fetchone()
+                if row is None:
+                    raise ValueError("Remote host not found.")
+                meta = {**json.loads(row["metadata_json"] or "{}"), "account_name": name}
+                conn.execute("UPDATE game_remote_hosts SET metadata_json = ? WHERE id = ?",
+                             (json.dumps(meta), str(host_id)))
+            conn.commit()
+
+    def remove_account(self, host_id: str, account_id: str) -> bool:
+        """forget one extra account. whoever played as it plays as the first
+        one no more: they are off the console until an admin picks again"""
+        if not account_id:
+            raise ValueError("The first account stays with the console. Remove the console to unpair it.")
+        with self.db.connect() as conn:
+            gone = [int(r["profile_id"]) for r in conn.execute(
+                "SELECT profile_id FROM game_remote_players WHERE host_id = ? AND account_id = ?",
+                (str(host_id), account_id))]
+            conn.execute("DELETE FROM game_remote_players WHERE host_id = ? AND account_id = ?", (str(host_id), account_id))
+            cur = conn.execute("DELETE FROM game_remote_accounts WHERE id = ? AND host_id = ?", (account_id, str(host_id)))
+            conn.commit()
+        self._end_for(host_id, gone)
+        return cur.rowcount > 0
+
+    def players(self, host_id: str) -> dict[int, str]:
+        """{profile id: the account it plays as}"""
+        with self.db.connect() as conn:
+            return {int(r["profile_id"]): str(r["account_id"]) for r in conn.execute(
+                "SELECT profile_id, account_id FROM game_remote_players WHERE host_id = ?", (str(host_id),))}
+
+    def set_players(self, host_id: str, players: dict[int, str], *, admins: set[int]) -> None:
+        """who plays it from now on. a stream of someone taken off it ends"""
+        known = {a["id"] for a in self.accounts(host_id)}
+        for account in players.values():
+            if account not in known:
+                raise ValueError("That account isn't paired with this console any more.")
+        before = self.players(host_id)
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM game_remote_players WHERE host_id = ?", (str(host_id),))
+            conn.executemany("INSERT INTO game_remote_players (host_id, profile_id, account_id) VALUES (?, ?, ?)",
+                             [(str(host_id), int(p), a) for p, a in players.items()])
+            conn.commit()
+        self._end_for(host_id, [p for p, a in before.items()
+                                if p not in admins and players.get(p) != a])
+
+    def _end_for(self, host_id: str, profile_ids: list[int]) -> None:
+        with self._lock:
+            sids = [s.session_id for s in self._sessions.values()
+                    if s.host_id == str(host_id) and int(s.host_profile_id) in profile_ids]
+        for sid in sids:
+            with contextlib.suppress(ValueError):
+                self.end_session(sid)
+
+    def may_play(self, profile_id: int, host_id: str | None = None) -> bool:
+        """is this console (any, without one) shared with the profile? admins
+        are the caller's business: they never need to be"""
+        q = "SELECT 1 FROM game_remote_players WHERE profile_id = ?"
+        args: list[Any] = [int(profile_id)]
+        if host_id is not None:
+            q, args = q + " AND host_id = ?", [*args, str(host_id)]
+        with self.db.connect() as conn:
+            return conn.execute(q + " LIMIT 1", args).fetchone() is not None
+
+    def forget_profile(self, profile_id: int) -> None:
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM game_remote_players WHERE profile_id = ?", (int(profile_id),))
+            conn.commit()
+
+    def _account_for(self, row: dict[str, Any], profile_id: int) -> tuple[str, dict[str, Any]]:
+        """the pairing this profile plays with: (account id, its credentials)"""
+        with self.db.connect() as conn:
+            hit = conn.execute(
+                "SELECT a.id, a.credentials_json FROM game_remote_players p JOIN game_remote_accounts a "
+                "ON a.id = p.account_id AND a.host_id = p.host_id WHERE p.host_id = ? AND p.profile_id = ?",
+                (str(row["id"]), int(profile_id))).fetchone()
+        if hit is not None:
+            return str(hit["id"]), json.loads(hit["credentials_json"] or "{}")
+        return "", json.loads(row.get("credentials_json") or "{}")
+
+    def playing(self, host_id: str) -> RemoteBridgeSession | None:
+        """the stream running on it now, if any"""
+        with self._lock:
+            return next((s for s in self._sessions.values() if s.host_id == str(host_id)
+                         and s.native_bridge and s.proc is not None and s.proc.poll() is None), None)
+
+    STATE_TTL_S = 8.0
+
+    def states(self, host_ids: list[str]) -> dict[str, dict[str, str]]:
+        """what each console or PC says of itself right now: {id: {state:
+        awake | standby | off, running: a game's name or ""}}. asked all at
+        once and remembered for a few seconds: every open Games page asks"""
+        now = time.monotonic()
+
+        def ask(host_id: str) -> None:
+            row = self._get_host_row(host_id)
+            if row is None:
+                return
+            state, running = "off", ""
+            with contextlib.suppress(Exception):
+                if row["kind"] == "chiaki":
+                    hit = next((h for h in CH.discover_playstation_hosts(timeout=1.0, target=row["host"])
+                                if h.get("host") == row["host"]), None)
+                    if hit is not None and hit.get("status") in ("awake", "standby"):
+                        state, running = str(hit["status"]), str(hit.get("running") or "")
+                else:
+                    info = ML.probe_sunshine_host(row["host"], http_port=int(row["port"] or ML.DEFAULT_HTTP_PORT), timeout=1.5)
+                    state = "awake"
+                    game = str(info.get("current_game") or 0)
+                    if game != "0":
+                        running = next((a["title"] for a in self._cached_apps(host_id) if str(a["id"]) == game), "")
+            self._states[host_id] = (time.monotonic(), {"state": state, "running": running})
+
+        stale = [h for h in host_ids if now - self._states.get(h, (-1e9, {}))[0] > self.STATE_TTL_S]
+        threads = [threading.Thread(target=ask, args=(h,), daemon=True) for h in stale]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=4.0)
+        return {h: self._states[h][1] for h in host_ids if h in self._states}
+
+    def _cached_apps(self, host_id: str) -> list[dict[str, Any]]:
+        at, apps = self._apps.get(host_id, (-1e9, []))
+        if time.monotonic() - at > 300:
+            apps = self.list_apps(host_id)
+        return apps
+
+    def app_art(self, host_id: str, app_id: str) -> bytes | None:
+        """a PC app's own box art, kept for a day (a miss for ten minutes)"""
+        key = (str(host_id), str(app_id))
+        at, data = self._art.get(key, (-1e9, None))
+        if time.monotonic() - at < (86_400 if data else 600):
+            return data
+        row = self._get_host_row(host_id)
+        if row is None or row["kind"] != "moonlight" or not row.get("paired"):
+            return None
+        creds = json.loads(row.get("credentials_json") or "{}")
+        meta = json.loads(row.get("metadata_json") or "{}")
+        data = None
+        with contextlib.suppress(ML.MoonlightError):
+            data = ML.fetch_app_art(
+                row["host"], creds.get("identity") or {}, str(app_id),
+                https_port=int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT),
+                pinned_cert_sha256=creds.get("server_cert_sha256"),
+                server_cert_pem=creds.get("server_cert_pem"))
+        if len(self._art) > 200:
+            self._art.clear()
+        self._art[key] = (time.monotonic(), data)
+        return data
 
     # ── Discovery, Pairing, Wakeup, App List ─────────────────────────────
 
@@ -430,11 +618,17 @@ class RemoteHostManager:
         pin: str,
         psn_account_id: str = "",
         host_type: str = "",
+        account_name: str = "",
+        another: bool = False,
     ) -> dict[str, Any]:
+        """pair it. another=True adds a second PSN account to a console that's
+        paired already, and leaves the first one alone"""
         row = self._get_host_row(host_id)
         if row is None:
             raise ValueError("Remote host not found.")
         kind = str(row["kind"])
+        if another and (kind != "chiaki" or not row.get("paired")):
+            raise ValueError("Only a console that's paired already takes another account.")
         creds = json.loads(row.get("credentials_json") or "{}")
         meta = json.loads(row.get("metadata_json") or "{}")
 
@@ -486,6 +680,10 @@ class RemoteHostManager:
                 meta["host_id"] = res["host_id"]
             new_name = res.get("host_name") or row["name"]
             new_mac = res.get("mac_address") or row.get("mac_address") or ""
+            if self._save_account(row, new_creds, account_name, another=another):
+                return self.get_host(host_id) or {}
+            if account_name.strip():
+                meta["account_name"] = account_name.strip()[:60]
 
         with self.db.connect() as conn:
             conn.execute(
@@ -496,6 +694,29 @@ class RemoteHostManager:
             )
             conn.commit()
         return self.get_host(host_id) or {}
+
+    def _save_account(self, row: dict[str, Any], creds: dict[str, Any], name: str, *, another: bool) -> bool:
+        """a pairing for an account this console knows already renews it, by
+        its PSN id, so pairing twice never makes two. True when it was kept as
+        an extra account; False: it's the console's first one"""
+        psn = creds.get("psn_account_id")
+        first = json.loads(row.get("credentials_json") or "{}")
+        with self.db.connect() as conn:
+            for a in conn.execute("SELECT id, name, credentials_json FROM game_remote_accounts WHERE host_id = ?",
+                                  (str(row["id"]),)).fetchall():
+                old = json.loads(a["credentials_json"] or "{}")
+                if old.get("psn_account_id") == psn:
+                    conn.execute("UPDATE game_remote_accounts SET name = ?, credentials_json = ? WHERE id = ?",
+                                 (name.strip()[:60] or a["name"], json.dumps({**old, **creds}), a["id"]))
+                    conn.commit()
+                    return True
+            if not another or first.get("psn_account_id") == psn:
+                return False
+            count = conn.execute("SELECT COUNT(*) FROM game_remote_accounts WHERE host_id = ?", (str(row["id"]),)).fetchone()[0]
+            conn.execute("INSERT INTO game_remote_accounts (id, host_id, name, credentials_json) VALUES (?, ?, ?, ?)",
+                         (uuid.uuid4().hex, str(row["id"]), name.strip()[:60] or f"Account {count + 2}", json.dumps(creds)))
+            conn.commit()
+        return True
 
     # a PS5 woken from rest mode answers discovery in 10-20 s and starts its
     # remote play service a moment after that
@@ -561,8 +782,8 @@ class RemoteHostManager:
         rung = max((h for h in rates if h <= out_h), default=None)
         return rates[rung] if rung is not None else None
 
-    def _save_login_pin(self, host_id: str, creds: dict[str, Any], pin: str) -> str:
-        """the console user's sign-in passcode, kept with the pairing; empty
+    def _save_login_pin(self, host_id: str, creds: dict[str, Any], pin: str, account_id: str = "") -> str:
+        """the console user's sign-in passcode, kept with their pairing; empty
         clears it"""
         pin = str(pin).strip()
         if pin and not (pin.isdigit() and 4 <= len(pin) <= 8):
@@ -573,10 +794,13 @@ class RemoteHostManager:
         else:
             saved.pop("login_pin", None)
         with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_remote_hosts SET credentials_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (json.dumps(saved), host_id),
-            )
+            if account_id:
+                conn.execute("UPDATE game_remote_accounts SET credentials_json = ? WHERE id = ?", (json.dumps(saved), account_id))
+            else:
+                conn.execute(
+                    "UPDATE game_remote_hosts SET credentials_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (json.dumps(saved), host_id),
+                )
             conn.commit()
         return pin
 
@@ -610,13 +834,15 @@ class RemoteHostManager:
             return [{"id": "remote_play", "title": f"{ht} Remote Play", "hdr_supported": ht == "PS5"}]
         creds = json.loads(row.get("credentials_json") or "{}")
         https_port = int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT)
-        return ML.fetch_applist(
+        apps = ML.fetch_applist(
             row["host"],
             creds.get("identity") or {},
             https_port=https_port,
             pinned_cert_sha256=creds.get("server_cert_sha256"),
             server_cert_pem=creds.get("server_cert_pem"),
         )
+        self._apps[str(host_id)] = (time.monotonic(), apps)
+        return apps
 
     # ── Streaming Sessions & WebRTC Bridge ───────────────────────────────
 
@@ -735,11 +961,19 @@ class RemoteHostManager:
                 logger.info("remote play %s: taken over by a new start", sid)
         return bool(old)
 
-    def start_session(self, host_id: str, *, host_profile_id: int, **options: Any) -> dict[str, Any]:
+    def start_session(self, host_id: str, *, host_profile_id: int, take_over: bool = False,
+                      **options: Any) -> dict[str, Any]:
         """start a stream (see _start_session for the options). one of this
         person's that was still running makes way, and the console gets the
-        time it needs to notice before "already in use" is believed"""
-        took = self._take_over(host_id, host_profile_id)
+        time it needs to notice before "already in use" is believed. someone
+        else's only makes way when take_over says so (HostInUse otherwise)"""
+        other = self.playing(host_id)
+        took = False
+        if other is not None and int(other.host_profile_id) != int(host_profile_id):
+            if not take_over:
+                raise HostInUse(other.host_name, int(other.host_profile_id))
+            took = self._take_over(host_id, other.host_profile_id)
+        took = self._take_over(host_id, host_profile_id) or took
         out = self._start_session(host_id, host_profile_id=host_profile_id, **options)
         tries = 0
         while took and out.get("quit_reason_code") == self.IN_USE_CODE and tries < self.RELEASE_TRIES:
@@ -749,6 +983,10 @@ class RemoteHostManager:
             time.sleep(self.RELEASE_WAIT_S)
             out = self._start_session(host_id, host_profile_id=host_profile_id, **{**options, "wake": False})
         return out
+
+    def _watch(self, session_id: str) -> None:
+        threading.Thread(target=self._end_when_abandoned, args=(session_id,), name="remote-play-abandoned",
+                         daemon=True).start()
 
     def _end_when_abandoned(self, session_id: str) -> None:
         last = time.monotonic()
@@ -804,11 +1042,11 @@ class RemoteHostManager:
             exe = bridge_install.resolve_bridge_binary()
             caps = bridge_install.probe_caps(exe) if exe is not None else {}
 
-        creds = json.loads(row.get("credentials_json") or "{}")
+        account_id, creds = self._account_for(row, host_profile_id)
         meta = json.loads(row.get("metadata_json") or "{}")
         is_ps5 = str(meta.get("host_type") or "PS5").upper() != "PS4"
         if kind == "chiaki" and login_pin is not None:
-            creds["login_pin"] = self._save_login_pin(host_id, creds, login_pin)
+            creds["login_pin"] = self._save_login_pin(host_id, creds, login_pin, account_id)
         out_h = int(height or self.settings.stream_resolution or 1080)
         if kind == "chiaki":
             # This chiaki-ng version caps video profiles at 1080p60.
@@ -1016,8 +1254,7 @@ class RemoteHostManager:
         with self._lock:
             self._sessions[sid] = sess
         if sess.native_bridge and sess.proc is not None:
-            threading.Thread(target=self._end_when_abandoned, args=(sid,), name="remote-play-abandoned",
-                             daemon=True).start()
+            self._watch(sid)
         return sess.public()
 
     def list_sessions(self) -> list[dict[str, Any]]:
