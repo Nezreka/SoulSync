@@ -24,11 +24,15 @@ describe('visiting a friend’s server', () => {
       '/api/player/settings',
       '/api/player/notifications?unread=1',
       '/api/player/home-layout',
-      '/api/player/presence',
       '/api/profiles/me',
       '/static/trans2.png',
     ])
       expect(placePath(path, ALEX, true)).toBe(path);
+  });
+
+  it('never tells this server the friend’s ids are playing here', () => {
+    for (const path of ['/api/player/presence', '/api/player/queue', '/api/player/parties'])
+      expect(placePath(path, ALEX, true)).toBe(`/api/friends/3${path}`);
   });
 
   it('is only the player, and only while visiting', () => {

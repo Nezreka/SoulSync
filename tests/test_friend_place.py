@@ -24,6 +24,9 @@ class Answer:
     def stream(self, size):
         yield self._data
 
+    def read(self):
+        return self._data
+
     def release_conn(self):
         pass
 
@@ -155,3 +158,30 @@ def test_a_player_without_headers_plays_by_the_friends_token(friend):
     # only the token routes open that way
     remote = {CONNECT_ENVIRON_KEY: True}
     assert anon.get(f"/api/friends/{fid}/api/player/libraries?ct=abc", environ_overrides=remote).status_code in (401, 403)
+
+
+def test_finishing_their_movie_is_recorded_once(friend, monkeypatch):
+    import api.friend_place as FP
+    calls = []
+    monkeypatch.setattr(FP, "_finished", lambda row, kind, iid, dur: calls.append((kind, iid)))
+    fid = friend["row"]["id"]
+    base = f"/api/friends/{fid}/api/player"
+    c = _client()
+    c.put(base + "/progress", json={"item_type": "movie", "item_id": "7", "position_seconds": 100,
+                                    "duration_seconds": 6000})
+    assert calls == []
+    c.post(base + "/progress/finish", json={"item_type": "movie", "item_id": "7", "duration_seconds": 6000})
+    c.post(base + "/progress/finish", json={"item_type": "movie", "item_id": "7", "duration_seconds": 6000})
+    c.put(base + "/progress", json={"item_type": "movie", "item_id": "7", "position_seconds": 5990,
+                                    "duration_seconds": 6000, "finished": True})
+    assert calls == [("movie", "7")]
+
+
+def test_your_checks_reach_their_catalog(friend):
+    fid = friend["row"]["id"]
+    c = _client()
+    c.post(f"/api/friends/{fid}/api/player/progress/finish", json={"item_type": "movie", "item_id": "12345"})
+    got = c.get(f"/api/friends/{fid}/api/player/video-catalog").get_json()
+    assert "12345" in got["watched"]["movie"]
+    # this server's own catalog doesn't carry it
+    assert "12345" not in (c.get("/api/player/video-catalog").get_json().get("watched") or {}).get("movie", [])

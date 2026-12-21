@@ -155,6 +155,9 @@ def _theirs(row, path: str):
         return jsonify({"success": False, "error": "friend_offline",
                         "message": f"{row['name']} isn't answering right now."}), 502
     _first(row, used)
+    if path == "/api/player/video-catalog" and resp.status == 200 and "guide=1" not in query:
+        # your checks and bars on their titles, from what is kept here
+        return _with_your_checks(row, resp, pid)
     headers = {k: v for k, v in resp.headers.items() if k.lower() in P.PASS_HEADERS}
 
     def body():
@@ -164,6 +167,55 @@ def _theirs(row, path: str):
         finally:
             resp.release_conn()
     return Response(stream_with_context(body()), status=resp.status, headers=headers)
+
+
+def _with_your_checks(row, resp, pid):
+    from core.friends import watches
+    from database.player_database import get_player_database
+    try:
+        data = json.loads(resp.read())
+    finally:
+        resp.release_conn()
+    if isinstance(data, dict) and pid is not None:
+        data = watches.overlay_catalog(data, watches.kept_rows(get_player_database(), pid, row["id"]))
+    return jsonify(data)
+
+
+def _ask(row):
+    """the friend's json for one path, or None"""
+    from core.connect.server_key import server_identity
+
+    def ask(path):
+        try:
+            resp, _used = W.fetch(server_identity(get_database(), config_manager), to_id=row["lookup_id"],
+                                  addresses=row["addresses"], pin=row["cert_fingerprint"], path=path,
+                                  headers={"Accept": "application/json"})
+        except W.Unreachable:
+            return None
+        try:
+            return json.loads(resp.read()) if resp.status == 200 else None
+        except ValueError:
+            return None
+        finally:
+            resp.release_conn()
+    return ask
+
+
+def _finished(row, kind, item_id, duration) -> None:
+    """a friend's movie or episode finished: your own copy and your history
+    (core/friends/watches.py)"""
+    if kind not in ("movie", "episode") or item_id in (None, ""):
+        return
+    from api.video import get_video_db
+    from core.friends import watches
+    from core.player import watched
+    from core.server_activity import store
+    try:
+        watches.record(row, get_database().get_profile(_pid()) or {}, kind, str(item_id), duration,
+                       ask=_ask(row), video_db=get_video_db(), mark=lambda k, i: watched.mark(k, i),
+                       write=store.apply_ops)
+    except Exception:  # noqa: BLE001 - the progress saved is what counts
+        logger.exception("friend watch not recorded")
 
 
 def _first(row, used: str) -> None:
@@ -193,10 +245,14 @@ def _kept(row, path: str):
             out = {"progress": PR.get(db, pid, kt(args.get("item_type")), args.get("item_id"))}
         elif path == "/api/player/progress" and request.method == "PUT":
             finished = body.get("finished")
-            out = {"progress": PR.save(db, pid, kt(body.get("item_type")), body.get("item_id"),
-                                       body.get("position_seconds"), body.get("duration_seconds"),
-                                       finished=finished if isinstance(finished, bool) else None,
-                                       meta=body.get("meta"))}
+            before = PR.get(db, pid, kt(body.get("item_type")), body.get("item_id"))
+            saved = PR.save(db, pid, kt(body.get("item_type")), body.get("item_id"),
+                            body.get("position_seconds"), body.get("duration_seconds"),
+                            finished=finished if isinstance(finished, bool) else None,
+                            meta=body.get("meta"))
+            out = {"progress": saved}
+            if saved and saved.get("finished") and not (before or {}).get("finished"):
+                _finished(row, body.get("item_type"), body.get("item_id"), saved.get("duration_seconds"))
         elif path == "/api/player/progress" and request.method == "DELETE":
             kind, iid = kt(args.get("item_type")), args.get("item_id")
             if args.get("dismiss") == "1":
@@ -207,8 +263,11 @@ def _kept(row, path: str):
         elif path == "/api/player/progress/lookup" and request.method == "POST":
             out = {"progress": PR.lookup(db, pid, kt(body.get("item_type")), body.get("item_ids"))}
         elif path == "/api/player/progress/finish" and request.method == "POST":
+            before = PR.get(db, pid, kt(body.get("item_type")), body.get("item_id"))
             out = {"progress": PR.finish(db, pid, kt(body.get("item_type")), body.get("item_id"),
                                          body.get("duration_seconds"), meta=body.get("meta")), "watched": True}
+            if not (before or {}).get("finished"):
+                _finished(row, body.get("item_type"), body.get("item_id"), body.get("duration_seconds"))
         elif path == "/api/player/continue" and request.method == "GET":
             wanted = [t for t in (args.get("item_type") or "movie,episode").split(",") if t.strip()]
             out = {"items": PR.continue_list(db, pid, [kt(t) for t in wanted], args.get("limit"))}

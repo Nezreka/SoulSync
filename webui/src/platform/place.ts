@@ -16,10 +16,10 @@ export interface Place {
   name: string;
 }
 
-/** the player's own things, never the friend's */
-const LOCAL = [
-  /^\/api\/player\/(settings|setup|notifications|presence|home-layout|page-layout|remote|queue|parties)(\/|\?|$)/,
-];
+/** the player's own things, never the friend's. what's playing (presence,
+ * the queue, watch parties, the remote) is not among them: those name a title
+ * by its id, and the friend's ids mean other titles here */
+const LOCAL = [/^\/api\/player\/(settings|setup|notifications|home-layout|page-layout)(\/|\?|$)/];
 
 export function currentPlace(): Place | null {
   try {
