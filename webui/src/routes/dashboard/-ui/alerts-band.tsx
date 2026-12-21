@@ -13,6 +13,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ServiceStatusPayload } from '../-dash.api';
 
 import { serviceAlerts } from '../-dash.alerts';
@@ -20,6 +22,7 @@ import { fetchServiceStatus } from '../-dash.api';
 import { useServiceStatusEvent } from '../-dash.events';
 
 export function AlertsBand() {
+  const { t } = useTranslation();
   const [payload, setPayload] = useState<ServiceStatusPayload | null>(null);
 
   useServiceStatusEvent(useCallback((p) => setPayload(p), []));
@@ -48,7 +51,7 @@ export function AlertsBand() {
             className="dash-alert-action"
             onClick={() => void window.navigateToPage?.('settings')}
           >
-            Open Settings
+            {t('dashboard.alerts.openSettings', { defaultValue: 'Open Settings' })}
           </button>
         </div>
       ))}

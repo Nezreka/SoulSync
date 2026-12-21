@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DashboardHeaderState } from './-dash.header';
 
-import { PILL_DEFAULTS, useDashboardHeader } from './-dash.header';
+import { pillDefaults, useDashboardHeader } from './-dash.header';
 
 const fetchMock = vi.fn();
 const showToast = vi.fn();
@@ -82,7 +82,7 @@ const calledUrls = () => fetchMock.mock.calls.map((call) => String(call[0]));
 describe('pill state', () => {
   it('starts from the markup defaults', async () => {
     await mount();
-    expect(state.pills).toEqual(PILL_DEFAULTS);
+    expect(state.pills).toEqual(pillDefaults());
     expect(state.repairBadge).toEqual({ count: 0, visible: false });
   });
 

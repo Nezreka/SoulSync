@@ -28,6 +28,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { EnrichEventId } from './-dash.events';
 import type { PillView, ProviderStatusPayload } from './-dash.types';
 
@@ -103,107 +105,57 @@ const PILL_REDUCERS: Record<EnrichEventId, (data: ProviderStatusPayload) => Pill
   soulid: soulidPill,
 };
 
-/** The markup's initial tooltip texts, per orb (index.html 2227-2624). */
-export const PILL_DEFAULTS: Record<HeaderPillId, HeaderPill> = {
-  musicbrainz: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  audiodb: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  deezer: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  jiosaavn: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  spotify: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  itunes: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  lastfm: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  genius: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  bandcamp: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  tidal: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  qobuz: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  discogs: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  amazon: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  similar_artists: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active matches',
-    progress: 'Progress: 0 / 0',
-  },
-  // Hydrabase's tooltip has only the status line; current/progress never render.
-  hydrabase: { stateClass: null, status: 'Active', current: '', progress: '' },
-  repair: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No active repairs',
-    progress: 'Progress: 0 / 0',
-  },
-  soulid: {
-    stateClass: null,
-    status: 'Idle',
-    current: 'No items processing',
-    progress: 'Progress: 0 pending',
-  },
-};
+/** The markup's initial tooltip texts, per orb (index.html 2227-2624), in the
+ *  interface language — shown until the first status event replaces them. */
+export function pillDefaults(): Record<HeaderPillId, HeaderPill> {
+  const idle = i18nT('dashboard.workers.statusIdle', { defaultValue: 'Idle' });
+  const nothing = i18nT('dashboard.workers.currentNoActiveMatches', {
+    defaultValue: 'No active matches',
+  });
+  const progress = i18nT('dashboard.workers.pillProgress', { defaultValue: 'Progress: 0 / 0' });
+  const provider: HeaderPill = { stateClass: null, status: idle, current: nothing, progress };
+  return {
+    musicbrainz: { ...provider },
+    audiodb: { ...provider },
+    deezer: { ...provider },
+    jiosaavn: { ...provider },
+    spotify: { ...provider },
+    itunes: { ...provider },
+    lastfm: { ...provider },
+    genius: { ...provider },
+    bandcamp: { ...provider },
+    tidal: { ...provider },
+    qobuz: { ...provider },
+    discogs: { ...provider },
+    amazon: { ...provider },
+    similar_artists: { ...provider },
+    // Hydrabase's tooltip has only the status line; current/progress never render.
+    hydrabase: {
+      stateClass: null,
+      status: i18nT('dashboard.workers.statusActive', { defaultValue: 'Active' }),
+      current: '',
+      progress: '',
+    },
+    repair: {
+      stateClass: null,
+      status: idle,
+      current: i18nT('dashboard.workers.currentNoActiveRepairs', {
+        defaultValue: 'No active repairs',
+      }),
+      progress,
+    },
+    soulid: {
+      stateClass: null,
+      status: idle,
+      current: i18nT('dashboard.workers.currentNoItemsProcessing', {
+        defaultValue: 'No items processing',
+      }),
+      progress: i18nT('dashboard.workers.pillProgressPending', {
+        defaultValue: 'Progress: 0 pending',
+      }),
+    },
+  };
+}
 
 /** The wording of each standard toggle's failure message, verbatim from its
  *  vanilla `throw new Error(...)`. Spotify/Discogs/Bandcamp/Hydrabase have
@@ -233,17 +185,34 @@ export function orbSheetAction(
   id: HeaderPillId,
   stateClass: HeaderPill['stateClass'],
 ): { label: string; closes?: boolean } | null {
-  if (id === 'repair') return { label: 'Open Library Maintenance', closes: true };
+  if (id === 'repair')
+    return {
+      label: i18nT('dashboard.header.openLibraryMaintenance', {
+        defaultValue: 'Open Library Maintenance',
+      }),
+      closes: true,
+    };
   if (id === 'soulid') return null;
-  if (id === 'hydrabase') return { label: stateClass === 'active' ? 'Stop' : 'Start' };
+  if (id === 'hydrabase')
+    return {
+      label:
+        stateClass === 'active'
+          ? i18nT('dashboard.header.stop', { defaultValue: 'Stop' })
+          : i18nT('dashboard.header.start', { defaultValue: 'Start' }),
+    };
   if (id === 'discogs') {
     // the inverted read: paused or complete resumes, anything else pauses
-    if (stateClass === 'paused' || stateClass === 'complete') return { label: 'Resume' };
-    return stateClass === 'active' ? { label: 'Pause' } : null;
+    if (stateClass === 'paused' || stateClass === 'complete')
+      return { label: i18nT('dashboard.header.resume', { defaultValue: 'Resume' }) };
+    return stateClass === 'active'
+      ? { label: i18nT('dashboard.header.pause', { defaultValue: 'Pause' }) }
+      : null;
   }
   if (id !== 'spotify' && id !== 'bandcamp' && !TOGGLE_LABELS[id]) return null;
-  if (stateClass === 'active') return { label: 'Pause' };
-  if (stateClass === 'paused') return { label: 'Resume' };
+  if (stateClass === 'active')
+    return { label: i18nT('dashboard.header.pause', { defaultValue: 'Pause' }) };
+  if (stateClass === 'paused')
+    return { label: i18nT('dashboard.header.resume', { defaultValue: 'Resume' }) };
   return null;
 }
 
@@ -290,7 +259,7 @@ export interface DashboardHeaderState {
  * The watchlist/wishlist counts are everyone's.
  */
 export function useDashboardHeader({ workers }: { workers: boolean }): DashboardHeaderState {
-  const [pills, setPills] = useState<Record<HeaderPillId, HeaderPill>>(PILL_DEFAULTS);
+  const [pills, setPills] = useState<Record<HeaderPillId, HeaderPill>>(pillDefaults);
   const [repairBadge, setRepairBadge] = useState({ count: 0, visible: false });
   const [jiosaavnVisible, setJiosaavnVisible] = useState<boolean>(
     () => window.isJiosaavnExperimentalEnabled?.() ?? false,
@@ -415,12 +384,23 @@ export function useDashboardHeader({ workers }: { workers: boolean }): Dashboard
             const response = await setProviderRunning('discogs', isPaused);
             if (response.ok) {
               window.showToast?.(
-                isPaused ? 'Discogs enrichment resumed' : 'Discogs enrichment paused',
+                isPaused
+                  ? i18nT('dashboard.header.discogsResumed', {
+                      defaultValue: 'Discogs enrichment resumed',
+                    })
+                  : i18nT('dashboard.header.discogsPaused', {
+                      defaultValue: 'Discogs enrichment paused',
+                    }),
                 'info',
               );
             }
           } catch {
-            window.showToast?.('Failed to toggle Discogs enrichment', 'error');
+            window.showToast?.(
+              i18nT('dashboard.header.discogsToggleFailed', {
+                defaultValue: 'Failed to toggle Discogs enrichment',
+              }),
+              'error',
+            );
           }
           // No refetch — Discogs is websocket-only (no status fetcher), as in
           // the vanilla toggle.
@@ -438,15 +418,33 @@ export function useDashboardHeader({ workers }: { workers: boolean }): Dashboard
                 rate_limited?: boolean;
               };
               if (data.rate_limited) {
-                window.showToast?.('Cannot resume — Spotify is rate limited', 'warning');
+                window.showToast?.(
+                  i18nT('dashboard.header.spotifyRateLimited', {
+                    defaultValue: 'Cannot resume — Spotify is rate limited',
+                  }),
+                  'warning',
+                );
                 return;
               }
-              throw new Error(`Failed to ${isRunning ? 'pause' : 'resume'} Spotify enrichment`);
+              throw new Error(
+                i18nT('dashboard.header.spotifyToggleFailed', {
+                  defaultValue: 'Failed to {{action}} Spotify enrichment',
+                  action: isRunning
+                    ? i18nT('dashboard.header.actionPause', { defaultValue: 'pause' })
+                    : i18nT('dashboard.header.actionResume', { defaultValue: 'resume' }),
+                }),
+              );
             }
             await refreshProvider('spotify');
           } catch (error) {
             console.error('Error toggling Spotify enrichment:', error);
-            window.showToast?.(`Error: ${(error as Error).message}`, 'error');
+            window.showToast?.(
+              i18nT('dashboard.header.errorMessage', {
+                defaultValue: 'Error: {{message}}',
+                message: (error as Error).message,
+              }),
+              'error',
+            );
           }
         })();
         return;
@@ -468,13 +466,26 @@ export function useDashboardHeader({ workers }: { workers: boolean }): Dashboard
             // the server says why when it refuses (amazon with no self-hosted url, #2631)
             const body = (await response.json().catch(() => null)) as { error?: string } | null;
             throw new Error(
-              body?.error || `Failed to ${isRunning ? 'pause' : 'resume'} ${label} enrichment`,
+              body?.error ||
+                i18nT('dashboard.header.toggleFailed', {
+                  defaultValue: 'Failed to {{action}} {{label}} enrichment',
+                  action: isRunning
+                    ? i18nT('dashboard.header.actionPause', { defaultValue: 'pause' })
+                    : i18nT('dashboard.header.actionResume', { defaultValue: 'resume' }),
+                  label,
+                }),
             );
           }
           await refreshProvider(id);
         } catch (error) {
           console.error(`Error toggling ${label} enrichment:`, error);
-          window.showToast?.(`Error: ${(error as Error).message}`, 'error');
+          window.showToast?.(
+            i18nT('dashboard.header.errorMessage', {
+              defaultValue: 'Error: {{message}}',
+              message: (error as Error).message,
+            }),
+            'error',
+          );
         }
       })();
     },
@@ -507,7 +518,12 @@ export function useDashboardHeader({ workers }: { workers: boolean }): Dashboard
           : '';
         return {
           count: data.count || 0,
-          title: countdownText ? `Next auto-scan in ${countdownText}` : prev.title,
+          title: countdownText
+            ? i18nT('dashboard.header.nextAutoScan', {
+                defaultValue: 'Next auto-scan in {{time}}',
+                time: countdownText,
+              })
+            : prev.title,
           countdown: countdownText || prev.countdown,
         };
       });

@@ -26,6 +26,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { RecentPlay, RecentPlayRow } from '../-dash.listening';
 
 import { addRecentPlayToPlaylist, queueRecentPlay } from '../-dash.card-actions';
@@ -45,6 +47,7 @@ const FETCH_ROWS = 50;
 const REFRESH_MS = 60_000;
 
 export function ListeningHistoryBand() {
+  const { t } = useTranslation();
   const [plays, setPlays] = useState<RecentPlay[]>([]);
 
   const load = useCallback(async () => {
@@ -79,12 +82,20 @@ export function ListeningHistoryBand() {
         <div className="dash-rail-titleblock">
           <h2 className="dash-rail-title">
             <button type="button" className="dash-rail-titlelink" onClick={openStats}>
-              Recently Played
+              {t('dashboard.history.title', { defaultValue: 'Recently Played' })}
             </button>
-            <span className="dash-rail-count">{plays.length} songs</span>
+            <span className="dash-rail-count">
+              {t('dashboard.history.count', {
+                count: plays.length,
+                defaultValue_one: '{{count}} song',
+                defaultValue_other: '{{count}} songs',
+              })}
+            </span>
           </h2>
           <span className="dash-rail-subtitle">
-            tap a song to play it again — the heading opens your full stats
+            {t('dashboard.history.sub', {
+              defaultValue: 'tap a song to play it again — the heading opens your full stats',
+            })}
           </span>
         </div>
       </div>
@@ -93,7 +104,11 @@ export function ListeningHistoryBand() {
           <div
             key={play.key}
             className="ya-card dash-rail-card"
-            title={`Play ${play.title} — ${play.artist}${play.source ? ` · ${play.source}` : ''}`}
+            title={`${t('dashboard.rail.playTitle', {
+              defaultValue: 'Play {{title}} — {{artist}}',
+              title: play.title,
+              artist: play.artist,
+            })}${play.source ? ` · ${play.source}` : ''}`}
             onClick={() =>
               void playTrackByMetadata(getShellBridge(), play.title, play.artist, play.album)
             }
@@ -123,7 +138,10 @@ export function ListeningHistoryBand() {
                 <button
                   type="button"
                   className="ya-card-sub ya-card-sub--link"
-                  title={`Open ${play.artist}`}
+                  title={t('dashboard.rail.openArtistLabel', {
+                    defaultValue: 'Open {{artist}}',
+                    artist: play.artist,
+                  })}
                   onClick={(event) => {
                     // The card body PLAYS; the artist line goes to the
                     // ARTIST — never both.

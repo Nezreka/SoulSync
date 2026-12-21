@@ -9,6 +9,8 @@
 
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 export interface RailCardActionsProps {
   /** what the buttons act on, for their labels: an album or a song title. */
   label: string;
@@ -20,6 +22,7 @@ export interface RailCardActionsProps {
 const ICON = { viewBox: '0 0 24 24', 'aria-hidden': true, fill: 'currentColor' } as const;
 
 export function RailCardActions({ label, onPlay, onQueue, onAddToPlaylist }: RailCardActionsProps) {
+  const { t } = useTranslation();
   // an album has to be fetched before it plays; a second tap meanwhile would
   // start it twice
   // per button: queueing while the play is still loading is fine
@@ -40,8 +43,11 @@ export function RailCardActions({ label, onPlay, onQueue, onAddToPlaylist }: Rai
       <button
         type="button"
         className="dash-card-action"
-        title="Add to queue"
-        aria-label={`Add ${label} to the queue`}
+        title={t('dashboard.rail.addToQueue', { defaultValue: 'Add to queue' })}
+        aria-label={t('dashboard.rail.addToQueueAria', {
+          defaultValue: 'Add {{label}} to the queue',
+          label,
+        })}
         disabled={busy.queue}
         aria-busy={busy.queue || undefined}
         onClick={run('queue', onQueue)}
@@ -53,8 +59,8 @@ export function RailCardActions({ label, onPlay, onQueue, onAddToPlaylist }: Rai
       <button
         type="button"
         className="dash-card-action dash-card-action--play"
-        title="Play"
-        aria-label={`Play ${label}`}
+        title={t('dashboard.rail.play', { defaultValue: 'Play' })}
+        aria-label={t('dashboard.rail.playAria', { defaultValue: 'Play {{label}}', label })}
         disabled={busy.play}
         aria-busy={busy.play || undefined}
         onClick={run('play', onPlay)}
@@ -66,8 +72,11 @@ export function RailCardActions({ label, onPlay, onQueue, onAddToPlaylist }: Rai
       <button
         type="button"
         className="dash-card-action"
-        title="Add to playlist"
-        aria-label={`Add ${label} to a playlist`}
+        title={t('dashboard.rail.addToPlaylist', { defaultValue: 'Add to playlist' })}
+        aria-label={t('dashboard.rail.addToPlaylistAria', {
+          defaultValue: 'Add {{label}} to a playlist',
+          label,
+        })}
         onClick={(event) => void onAddToPlaylist(event.currentTarget)}
       >
         <svg {...ICON} width={16} height={16}>

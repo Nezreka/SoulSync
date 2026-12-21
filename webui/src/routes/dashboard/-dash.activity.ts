@@ -5,6 +5,8 @@
  * handleDashboardToast repeats).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { ActivityItem } from './-dash.api';
 
 /**
@@ -19,14 +21,23 @@ export function activityTimeAgo(activity: ActivityItem | null | undefined, nowMs
     return (activity && activity.time) || '';
   }
   const diffMs = nowMs - ts * 1000;
-  if (diffMs < 60000) return 'Just now';
+  if (diffMs < 60000) return i18nT('dashboard.time.justNowCap', { defaultValue: 'Just now' });
   const mins = Math.floor(diffMs / 60000);
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60) {
+    return i18nT('dashboard.time.minutesAgo', { defaultValue: '{{count}}m ago', count: mins });
+  }
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) {
+    return i18nT('dashboard.time.hoursAgo', { defaultValue: '{{count}}h ago', count: hours });
+  }
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return `${Math.floor(days / 30)}mo ago`;
+  if (days < 30) {
+    return i18nT('dashboard.time.daysAgo', { defaultValue: '{{count}}d ago', count: days });
+  }
+  return i18nT('dashboard.time.monthsAgo', {
+    defaultValue: '{{count}}mo ago',
+    count: Math.floor(days / 30),
+  });
 }
 
 /** The toast type chain — icon first, then title keywords. */
