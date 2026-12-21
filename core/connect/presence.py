@@ -53,6 +53,28 @@ FEATURE_DEVICE_CODES = "device_codes"
 CLAIM_TIMEOUT = 10.0
 
 
+class _Busy(Exception):
+    """the service's 429, with how long it asked us to stay away"""
+
+    def __init__(self, resp):
+        super().__init__("rate limited")
+        try:
+            self.wait = float((resp.json().get("error") or {}).get("retry_after_seconds") or 0)
+        except Exception:  # noqa: BLE001 - a 429 without our envelope still means wait
+            self.wait = 0.0
+        self.wait = min(max(self.wait, 0.0), 600.0)
+
+
+def _pause(backoff: float, asked_to_wait: float = 0.0) -> float:
+    """how long to stay away before the next try. after a service restart
+    every server comes back at once, so the wait it asked for gets a wide
+    spread on top: all of them returning on the same second would fill the
+    next window too"""
+    if asked_to_wait:
+        return max(asked_to_wait, backoff) + random.uniform(0, 60.0)
+    return backoff + random.uniform(0, backoff / 2)
+
+
 class PresenceClient:
     def __init__(
         self,
@@ -84,6 +106,7 @@ class PresenceClient:
         # for Settings > Devices: is the service reachable right now, and if
         # not, the last reason in words (#2328)
         self.connected = False
+        self.welcomed = False
         self.last_error: str | None = None
         # what the service said it can do, from its welcome (section 11.8)
         self.features: list[str] = []
@@ -105,8 +128,14 @@ class PresenceClient:
     def _run_loop(self) -> None:
         backoff = 1.0
         while not self._stopped.is_set():
+            asked_to_wait = 0.0
             try:
                 self._connect_once()
+            except _Busy as exc:
+                self.connected = False
+                self.last_error = "The pairing service is busy. SoulSync tries again by itself."
+                asked_to_wait = exc.wait
+                log.warning("connect presence: the service asked to wait %.0fs", exc.wait)
             except Exception as exc:  # noqa: BLE001 - the loop must survive any transport failure
                 self.connected = False
                 self.last_error = _words(exc)
@@ -119,11 +148,20 @@ class PresenceClient:
                 return
             if self._stopped.is_set():
                 return
-            time.sleep(backoff + random.uniform(0, backoff / 2))
+            if self.welcomed:
+                # a connection that worked and dropped: back to short waits.
+                # the first is spread out, a service restart drops everyone at
+                # the same moment
+                self.welcomed, backoff = False, 1.0
+                time.sleep(random.uniform(1.0, 10.0))
+                continue
+            time.sleep(_pause(backoff, asked_to_wait))
             backoff = min(backoff * 2, 60.0)
 
     def _connect_once(self) -> None:
         resp = requests.get(f"{self._http_base}/v1/presence/challenge", timeout=10)
+        if resp.status_code == 429:
+            raise _Busy(resp)
         resp.raise_for_status()
         nonce = resp.json()["nonce"]
         headers = self._identity.sign_request("GET", "/v1/presence", b"", nonce=nonce)
@@ -170,7 +208,7 @@ class PresenceClient:
             self.observed_public_ip = data.get("observed_ip")
             feats = data.get("features")
             self.features = [str(f) for f in feats] if isinstance(feats, list) else []
-            self.connected = True
+            self.connected = self.welcomed = True
             self.last_error = None
             self._register_all()
         elif mtype == "lookup":

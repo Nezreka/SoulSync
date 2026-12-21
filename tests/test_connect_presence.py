@@ -72,3 +72,69 @@ def test_displaced_stands_down():
     client = make_client()
     client._on_close(None, 4000, "displaced")  # noqa: SLF001
     assert client._displaced is True  # noqa: SLF001
+
+
+def _run(monkeypatch, outcomes):
+    """drive the reconnect loop: each outcome is one attempt, the pauses come back"""
+    from core.connect import presence as P
+    client, pauses, left = make_client(), [], list(outcomes)
+
+    def attempt():
+        left.pop(0)(client)
+        if not left:
+            client._stopped.set()
+
+    class Clock:
+        @staticmethod
+        def sleep(seconds):
+            pauses.append(seconds)
+    monkeypatch.setattr(client, "_connect_once", attempt)
+    monkeypatch.setattr(P, "time", Clock)
+    client._run_loop()
+    return client, pauses
+
+
+def _busy(wait):
+    from core.connect.presence import _Busy
+
+    class R:
+        @staticmethod
+        def json():
+            return {"error": {"code": "rate_limited", "retry_after_seconds": wait}}
+
+    def fail(_client):
+        raise _Busy(R)
+    return fail
+
+
+def test_the_wait_the_service_asks_for_is_kept_and_spread_out(monkeypatch):
+    client, pauses = _run(monkeypatch, [_busy(46)] * 40 + [lambda c: None])
+    assert all(46 <= p <= 120 for p in pauses) and max(pauses) - min(pauses) > 15
+    assert "busy" in client.last_error
+
+
+def test_a_connection_that_worked_starts_the_backoff_over(monkeypatch):
+    def refused(_c):
+        raise OSError("no")
+
+    def worked(c):
+        c._dispatch({"type": "welcome", "observed_ip": "203.0.113.7"})
+    _client, pauses = _run(monkeypatch, [refused] * 8 + [worked] + [refused, lambda c: None])
+    assert pauses[7] >= 60 and 1 <= pauses[8] <= 10 and pauses[9] <= 1.5
+
+
+def test_a_429_is_read_from_the_challenge(monkeypatch):
+    import pytest
+
+    from core.connect import presence as P
+
+    class R:
+        status_code = 429
+
+        @staticmethod
+        def json():
+            return {"error": {"code": "rate_limited", "retry_after_seconds": 12}}
+    monkeypatch.setattr(P.requests, "get", lambda *a, **k: R)
+    with pytest.raises(P._Busy) as busy:
+        make_client()._connect_once()
+    assert busy.value.wait == 12
