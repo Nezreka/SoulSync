@@ -321,3 +321,44 @@ def test_stale_during_a_build_builds_once_more(monkeypatch):
         _time.sleep(0.05)
     assert b["channels"][0]["v"] == 2
     service.reset()
+
+
+def test_after_a_change_a_slow_build_answers_building_not_the_old_guide(monkeypatch):
+    import threading
+    import time as _time
+    service.reset()
+    gate = threading.Event()
+    gate.set()
+    version = [1]
+    _fake_guide(monkeypatch, version, build_gate=gate)
+    assert service.guide_for("p", lambda path: None, wait=5)["channels"][0]["v"] == 1
+    gate.clear()                     # the next build is slow
+    version[0] = 2
+    service.stale("p")               # the save marks the change
+    assert service.guide_for("p", lambda path: None, refresh=True, wait=0.3) is None
+    # the apps ask again on the 202, refresh still set: that moves nothing
+    assert service.guide_for("p", lambda path: None, refresh=True, wait=0.3) is None
+    gate.set()
+    deadline = _time.monotonic() + 5
+    got = None
+    while _time.monotonic() < deadline:
+        got = service.guide_for("p", lambda path: None, refresh=True, wait=1)
+        if got is not None:
+            break
+    assert got["channels"][0]["v"] == 2
+    service.reset()
+
+
+def test_a_failed_build_after_a_change_still_serves_the_last_guide(monkeypatch):
+    service.reset()
+    version = [1]
+    _fake_guide(monkeypatch, version)
+    assert service.guide_for("p", lambda path: None, wait=5)["channels"][0]["v"] == 1
+
+    def boom(fetch):
+        raise RuntimeError("inputs unreadable")
+    monkeypatch.setattr(service, "gather_inputs", boom)
+    service.stale("p")
+    got = service.guide_for("p", lambda path: None, wait=5)
+    assert got["channels"][0]["v"] == 1
+    service.reset()

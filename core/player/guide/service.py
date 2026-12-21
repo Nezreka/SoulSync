@@ -315,71 +315,78 @@ _state: Dict[str, Dict[str, Any]] = {}
 
 
 def stale(who: Optional[str] = None) -> None:
-    """a channel or the lineup changed: the next ask re-reads the inputs
-    instead of serving the last five minutes' build (who: one profile;
-    None: everyone, a server channel is on every guide). an app saving a
-    channel asks with ?refresh=1 and waits for the new build"""
+    """a channel or the lineup changed: the next ask waits for a build that
+    read the inputs after this (who: one profile; None: everyone, a server
+    channel is on every guide), answering "still building" rather than the
+    old guide when it takes longer than the ask can wait"""
+    now = time.time()
     with _lock:
         for key, st in _state.items():
             if who is None or key == who:
                 st["at"] = 0.0
+                st["dirty"] = now
                 # a build already reading the inputs may have read them before the change
                 st["again"] = True
 
 
+def _alive(st: Dict[str, Any]) -> bool:
+    return st["thread"] is not None and st["thread"].is_alive()
+
+
+def _current(st: Dict[str, Any]) -> bool:
+    """the build there read the inputs after the last change"""
+    return st["built"] is not None and st.get("fresh_from", 0.0) >= st.get("dirty", 0.0)
+
+
+def _start(who: str, st: Dict[str, Any], fetch: Fetch, now_ms: Optional[float]) -> None:
+    st["error"] = None
+    st["again"] = False
+    st["thread"] = threading.Thread(target=_refresh, args=(who, fetch, now_ms),
+                                    name="guide-build", daemon=True)
+    st["thread"].start()
+
+
 def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh: bool = False,
               wait: float = 0.0) -> Optional[Dict[str, Any]]:
-    """this caller's built guide, or None while the first one is still being
-    built (``wait`` seconds at most). inputs are re-read at most every five
-    minutes, in the background: an older build is served meanwhile, the
-    build redone only when they changed (a new day freezes a new pool)"""
+    """this caller's built guide, or None while a build is still being made
+    (``wait`` seconds at most): the day's first, or one after a change. inputs
+    are re-read at most every five minutes, in the background, an older build
+    served meanwhile; the build redone only when they changed (a new day
+    freezes a new pool). ``refresh`` (an app that just saved a channel) asks
+    for inputs read from now on; asked again while that is outstanding, as the
+    apps do on a 202, it moves nothing"""
     with _lock:
         st = _state.setdefault(who, {"built": None, "at": 0.0, "fingerprint": None,
                                      "thread": None, "error": None})
-        fresh = st["built"] is not None and time.time() - st["at"] < INPUTS_TTL and not refresh
-        if fresh:
+        if refresh and _current(st):
+            st["dirty"] = time.time()
+        current = _current(st)
+        if current and time.time() - st["at"] < INPUTS_TTL:
             return st["built"]
-        done_before = st.get("done", 0)
-        running = st["thread"] is not None and st["thread"].is_alive()
-        if running:
-            # the build under way may have read the inputs before this ask: one more after it
-            if refresh:
-                st["again"] = True
-        else:
-            st["error"] = None
-            st["again"] = False
-            st["thread"] = threading.Thread(target=_refresh, args=(who, fetch, now_ms),
-                                            name="guide-build", daemon=True)
-            st["thread"].start()
-        built = st["built"]
-    if built is not None and not refresh:
-        return built
-    # a refresh waits for a build begun after it asked (a channel just saved
-    # must be in it); the first ask waits for any build
-    # (a build under way finishes, then the one more it was asked for)
-    need = done_before + (2 if running else 1)
+        if not _alive(st):
+            _start(who, st, fetch, now_ms)
+        elif not current and st.get("started", 0.0) < st.get("dirty", 0.0):
+            # the build under way read the inputs before the change: one more after it
+            st["again"] = True
+        if current:
+            # only the five minutes ran out: the re-read goes on in the background
+            return st["built"]
     deadline = time.monotonic() + wait
     while True:
         with _lock:
             st = _state.get(who)
-            got = st["built"] if st else None
-            done = st.get("done", 0) if st else 0
-            alive = bool(st and st["thread"] is not None and st["thread"].is_alive())
-        ready = done >= need if refresh else got is not None
-        if ready or time.monotonic() >= deadline:
-            return got
-        if not alive:
-            if not refresh or st is None or st.get("error"):
-                return got
-            # the build finished just as this asked for one more: start it
-            with _lock:
-                st = _state.get(who)
-                if st is not None and not (st["thread"] is not None and st["thread"].is_alive()):
-                    need = st.get("done", 0) + 1
-                    st["again"] = False
-                    st["thread"] = threading.Thread(target=_refresh, args=(who, fetch, now_ms),
-                                                    name="guide-build", daemon=True)
-                    st["thread"].start()
+            if st is None:
+                return None
+            if _current(st):
+                return st["built"]
+            if not _alive(st):
+                if st.get("error"):
+                    # the build failed: the last guide beats none (None: the apps build it)
+                    return st["built"]
+                # it finished just before the change: build once more
+                _start(who, st, fetch, now_ms)
+        if time.monotonic() >= deadline:
+            return None
         time.sleep(0.05)
 
 
@@ -388,15 +395,18 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
     try:
         while True:
             with _lock:
-                if who not in _state:
+                st = _state.get(who)
+                if st is None:
                     return
-                _state[who]["again"] = False
+                st["again"] = False
+                started = st["started"] = time.time()
             built = _build_once(who, fetch, now_ms) or built
             with _lock:
                 st = _state.get(who)
                 if st is None:
                     return
-                st["done"] = st.get("done", 0) + 1
+                if st["built"] is not None:
+                    st["fresh_from"] = max(st.get("fresh_from", 0.0), started)
                 if not st.get("again"):
                     break
     except Exception as exc:  # noqa: BLE001 - the apps fall back to scheduling themselves
@@ -404,12 +414,11 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
         with _lock:
             if who in _state:
                 _state[who]["error"] = str(exc)
-                _state[who]["done"] = _state[who].get("done", 0) + 1
         return
     if built is not None:
         # the day's schedules are worked out now, off the build thread, so the
         # apps' pages come back cached instead of each one scheduling its 60
-        # channels while the tv waits, and a refresh asked meanwhile builds at once
+        # channels while the tv waits, and a change meanwhile builds at once
         threading.Thread(target=warm_days, args=(who, built, now_ms), name="guide-warm",
                          daemon=True).start()
 
