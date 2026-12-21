@@ -99,3 +99,39 @@ def test_an_awake_console_isnt_woken(tmp_path, monkeypatch):
     monkeypatch.setattr(lib.remote_hosts, "wake_host", lambda host_id: pytest.fail("woke an awake console"))
     lib.remote_hosts.start_session(ps5["id"], host_profile_id=1, wake=True)
     assert len(argvs) == 1
+
+
+def test_starting_again_takes_over_your_own_stream_not_someone_elses(tmp_path, monkeypatch):
+    """a tv app that was closed left its session running, and the console
+    answered "already in use" to every start after it"""
+    client, lib, ps5, _ = _paired_ps5(tmp_path, monkeypatch)
+    start = f"/api/games/remote/hosts/{ps5['id']}/sessions"
+    first = client.post(start, json={}).get_json()["session"]["session_id"]
+    second = client.post(start, json={}).get_json()["session"]["session_id"]
+    assert lib.remote_hosts.get_session(first) is None
+    assert lib.remote_hosts.get_session(second) is not None
+    lib.remote_hosts._sessions[second].host_profile_id = 9  # another admin is playing
+    client.post(start, json={})
+    assert lib.remote_hosts.get_session(second) is not None
+
+
+@pytest.mark.parametrize("connected, ended", [(False, True), (True, False)])
+def test_a_stream_nobody_is_connected_to_ends_itself(tmp_path, monkeypatch, connected, ended):
+    client, lib, ps5, _ = _paired_ps5(tmp_path, monkeypatch)
+    rh = lib.remote_hosts
+    monkeypatch.setattr(type(rh), "ABANDONED_EVERY_S", 0.0)
+    sid = client.post(f"/api/games/remote/hosts/{ps5['id']}/sessions", json={}).get_json()["session"]["session_id"]
+    sess = rh.get_session(sid)
+    import core.games.remote_hosts as RH
+    clock = {"t": 0.0, "asked": 0}
+
+    def stats(cmd, **kw):
+        clock["t"] += 50.0
+        clock["asked"] += 1
+        if clock["asked"] > 6:
+            rh._sessions.pop(sid, None)  # the test's own end
+        return {"ok": True, "webrtc_connected": connected}
+    monkeypatch.setattr(sess, "send_rpc", stats)
+    monkeypatch.setattr(RH.time, "monotonic", lambda: clock["t"])
+    rh._end_when_abandoned(sid)
+    assert (clock["asked"] <= 4) is ended

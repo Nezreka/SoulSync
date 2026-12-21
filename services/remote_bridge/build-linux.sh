@@ -94,6 +94,11 @@ if [ ! -f /usr/local/include/chiaki/session.h ]; then
     git checkout --quiet FETCH_HEAD
     git submodule update --init --depth 1 \
       third-party/nanopb third-party/gf-complete third-party/jerasure third-party/curl
+    # room for a whole busy picture (chiaki asks for 100 KB, one 30 Mbps burst
+    # is more): what doesn't fit is dropped and the picture breaks. linux gives
+    # up to net.core.rmem_max of it
+    sed -i 's/const int rcvbuf_val = takion->a_rwnd;/const int rcvbuf_val = 4194304;/' lib/src/takion.c
+    grep -q 'const int rcvbuf_val = 4194304;' lib/src/takion.c
   )
   cmake -S "$CH_SRC" -B "$CH_SRC/out" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \

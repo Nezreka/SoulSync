@@ -94,7 +94,11 @@ if (-not $haveChiaki) {
         "git fetch --quiet --depth 1 origin $ChiakiNgCommit && " +
         "git -c core.autocrlf=false -c core.eol=lf checkout --quiet FETCH_HEAD && " +
         "git -c core.autocrlf=false -c core.eol=lf submodule update --init --depth 1 " +
-        "third-party/nanopb third-party/gf-complete third-party/jerasure third-party/curl")
+        "third-party/nanopb third-party/gf-complete third-party/jerasure third-party/curl && " +
+        # room for a whole busy picture (chiaki asks for 100 KB, one 30 Mbps
+        # burst is more): what doesn't fit is dropped and the picture breaks
+        "sed -i 's/const int rcvbuf_val = takion->a_rwnd;/const int rcvbuf_val = 4194304;/' lib/src/takion.c && " +
+        "grep -q 'const int rcvbuf_val = 4194304;' lib/src/takion.c")
     Invoke-Msys ("cmake -S '$csrc' -B '$csrc/out' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 " +
         "-DBUILD_SHARED_LIBS=ON " +

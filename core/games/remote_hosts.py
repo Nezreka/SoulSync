@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import queue
 import subprocess
 import threading
@@ -64,6 +65,18 @@ def _public_host(row: dict[str, Any]) -> dict[str, Any]:
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
     }
+
+
+def _ahead_of_the_library(pid: int | None) -> None:
+    """the bridge takes in up to 30 Mbps in bursts of a few ms: behind a
+    library scan or an ai transcript it reads late, packets fall on the floor
+    and the picture breaks. windows only: elsewhere it takes root"""
+    if os.name != "nt" or not isinstance(pid, int):
+        return
+    with contextlib.suppress(Exception):
+        import psutil
+
+        psutil.Process(pid).nice(psutil.HIGH_PRIORITY_CLASS)
 
 
 @dataclass
@@ -664,9 +677,46 @@ class RemoteHostManager:
                 text=True,
                 bufsize=1,
             )
+            _ahead_of_the_library(getattr(proc, "pid", None))
             return proc, None
         except OSError as exc:
             return None, f"Failed to launch remote bridge: {exc}"
+
+    # a tv app that was closed or crashed never says goodbye: its session is
+    # ended once nobody has been connected this long (a phone in the
+    # background, a tv that changed its input, comes back well inside it)
+    ABANDONED_S = 120.0
+    ABANDONED_EVERY_S = 15.0
+
+    def _take_over(self, host_id: str, profile_id: int) -> None:
+        """a console plays to one screen: this person's own earlier stream of it
+        (another device, or an app that was closed) makes way for the new one,
+        where the console answered "already in use" """
+        with self._lock:
+            old = [s.session_id for s in self._sessions.values()
+                   if s.host_id == host_id and int(s.host_profile_id) == int(profile_id)]
+        for sid in old:
+            with contextlib.suppress(ValueError):
+                self.end_session(sid)
+                logger.info("remote play %s: taken over by a new start", sid)
+
+    def _end_when_abandoned(self, session_id: str) -> None:
+        last = time.monotonic()
+        while True:
+            time.sleep(self.ABANDONED_EVERY_S)
+            sess = self.get_session(session_id)
+            if sess is None or sess.proc is None or sess.proc.poll() is not None:
+                return
+            res = sess.send_rpc("stats", timeout=2.0, wait_turn=False)
+            now = time.monotonic()
+            # no answer (busy with another command) says nothing either way
+            if not isinstance(res, dict) or not res.get("ok") or res.get("webrtc_connected"):
+                last = now
+            elif now - last >= self.ABANDONED_S:
+                logger.info("remote play %s: nobody connected for %.0f s, ending it", session_id, now - last)
+                with contextlib.suppress(ValueError):
+                    self.end_session(session_id)
+                return
 
     def start_session(
         self,
@@ -688,6 +738,7 @@ class RemoteHostManager:
             raise ValueError("Remote host not found.")
         if not row.get("paired"):
             raise ValueError("Pair this remote host before starting a stream.")
+        self._take_over(host_id, host_profile_id)
 
         kind = str(row["kind"])
         exe: Path | None = None
@@ -911,6 +962,9 @@ class RemoteHostManager:
 
         with self._lock:
             self._sessions[sid] = sess
+        if sess.native_bridge and sess.proc is not None:
+            threading.Thread(target=self._end_when_abandoned, args=(sid,), name="remote-play-abandoned",
+                             daemon=True).start()
         return sess.public()
 
     def list_sessions(self) -> list[dict[str, Any]]:
