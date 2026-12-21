@@ -81,6 +81,7 @@ KEY_STREAM_RESOLUTION = "stream_resolution"
 KEY_REMOTE_PLAY_QUALITY = "remote_play_quality"
 KEY_ENHANCED_GRAPHICS = "enhanced_graphics"
 KEY_CONSOLE_INTRO = "console_intro"
+KEY_REMOTE_PLAY_DEVICES = "remote_play_devices"
 
 DEFAULT_REGION_PREFERENCE = "USA,World,Europe,Japan"
 DEFAULT_ORGANIZATION_TEMPLATE = "$system/$rom"
@@ -229,6 +230,7 @@ _API_FIELDS = {
     "high_quality_stream": KEY_HIGH_QUALITY_STREAM,
     "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
     "console_intro": KEY_CONSOLE_INTRO,
+    "remote_play_devices": KEY_REMOTE_PLAY_DEVICES,
 }
 
 
@@ -422,6 +424,13 @@ class GamesSettings:
         return self._flag(KEY_CONSOLE_INTRO, True)
 
     @property
+    def remote_play_devices(self) -> bool:
+        """may a paired tv or phone on an admin's profile play the PS5 and the
+        PC? off until the admin says so: whoever holds that remote gets the
+        console, and a PC's mouse and keyboard with it"""
+        return self._flag(KEY_REMOTE_PLAY_DEVICES, False)
+
+    @property
     def turn_url(self) -> str | None:
         return self._get(KEY_TURN_URL)
 
@@ -476,6 +485,7 @@ class GamesSettings:
             "high_quality_stream": self.high_quality_stream,
             "enhanced_graphics": self.enhanced_graphics,
             "console_intro": self.console_intro,
+            "remote_play_devices": self.remote_play_devices,
             "turn_url": self.turn_url,
             "turn_username": self.turn_username,
             "turn_credential_configured": bool(self.turn_credential),
@@ -726,7 +736,8 @@ def _normalize_setting_value(field: str, raw) -> str:
     if field in _CREDENTIAL_FIELDS:
         return "" if raw is None else str(raw)
     if field in ("seed_remove_data", "auto_clear_extracted_sets", "default_run_ahead_tier1",
-                 "high_quality_stream", "enhanced_graphics", "console_intro"):
+                 "high_quality_stream", "enhanced_graphics", "console_intro",
+                 "remote_play_devices"):
         if isinstance(raw, bool):
             return "true" if raw else "false"
         s = str(raw or "").strip().lower()

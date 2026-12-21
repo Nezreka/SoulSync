@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 
 import { appURL } from '@/platform/url-base';
 
-import { Btn, Card, Select, Tag, TextField } from '../ui/parts';
+import { Btn, Card, Select, Switch, Tag, TextField } from '../ui/parts';
 import {
   type RemoteApp,
   type RemoteBridgeStatus,
@@ -23,6 +23,7 @@ import {
   fetchRemoteHosts,
   installRemoteBridge,
   pairRemoteHost,
+  setRemotePlayDevices,
   startRemoteSession,
   wakeRemoteHost,
 } from './remote-bridge.api';
@@ -183,6 +184,15 @@ export default function RemoteBridgeCard() {
     }
   };
 
+  const onDevicesCanPlay = (on: boolean) => {
+    setError(null);
+    setBridge((b) => (b ? { ...b, devices_can_play: on } : b));
+    setRemotePlayDevices(on).catch((e: unknown) => {
+      setBridge((b) => (b ? { ...b, devices_can_play: !on } : b));
+      setError(e instanceof Error ? e.message : "Couldn't save that.");
+    });
+  };
+
   const ready = Boolean(bridge?.installed) && !bridge?.outdated;
   const chiakiLiveSupported = Boolean(bridge?.caps?.chiaki);
 
@@ -239,6 +249,31 @@ export default function RemoteBridgeCard() {
           </span>
         ) : null}
         {notice ? <span>{notice}</span> : null}
+
+        <label
+          htmlFor="remote-play-devices"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16,
+          }}
+        >
+          <span>
+            <strong style={{ color: 'var(--text-primary)', display: 'block' }}>
+              Play on TV and phone apps
+            </strong>
+            Your paired consoles and PCs show under Games in the Android app, on admin profiles
+            only. Whoever holds that TV&apos;s remote can wake and play them, so give the profile a
+            PIN. Pairing and removing stay here.
+          </span>
+          <Switch
+            id="remote-play-devices"
+            checked={Boolean(bridge?.devices_can_play)}
+            disabled={!bridge}
+            onChange={(e) => onDevicesCanPlay(e.target.checked)}
+          />
+        </label>
 
         {discovered.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

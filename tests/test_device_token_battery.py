@@ -306,6 +306,16 @@ OPTED_IN = {
     "games_api.games_session_hls_manifest": A.PLAYBACK,
     "games_api.games_session_hls_segment": A.PLAYBACK,
     "games_api.games_session_ping": A.PLAYBACK,
+    # playing the admin's paired console: refused inside the route unless the
+    # device's profile is an admin's and the server allows it (remote_driver)
+    "games_api.games_remote_player": A.PLAYBACK,
+    "games_api.games_remote_host_apps": A.PLAYBACK,
+    "games_api.games_remote_session_start": A.PLAYBACK,
+    "games_api.games_remote_session_detail": A.PLAYBACK,
+    "games_api.games_remote_session_ice_config": A.PLAYBACK,
+    "games_api.games_remote_session_offer": A.PLAYBACK,
+    "games_api.games_remote_session_ice": A.PLAYBACK,
+    "games_api.games_remote_session_end": A.PLAYBACK,
     "games_api.games_remote_session_watch_join": A.PLAYBACK,
     "games_api.games_remote_session_watch_rtc": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
@@ -446,10 +456,29 @@ def test_the_allow_list_is_exactly_the_marked_routes():
     assert _marks(web_server.app) == OPTED_IN
 
 
+# admin routes a device may still reach: playing the admin's paired PS5 or PC
+# from the tv. each asks api/games/remote.remote_driver, which turns every
+# device away unless the admin switched it on and the device's profile is an
+# admin's (tests/games/test_remote_play_on_devices.py). add nothing here that
+# sets anything up, or shows a setting
+REMOTE_DRIVER = {"games_api.games_remote_" + n for n in (
+    "host_apps", "session_start", "session_detail", "session_ice_config",
+    "session_offer", "session_ice", "session_end")}
+
+
 def test_no_admin_route_opts_in():
     from core.permissions import declared_access
-    for ep in OPTED_IN:
-        assert declared_access(web_server.app.view_functions[ep]) not in (("admin", None),), ep
+    admin = {ep for ep in OPTED_IN if declared_access(web_server.app.view_functions[ep]) == ("admin", None)}
+    assert admin == REMOTE_DRIVER
+
+
+def test_remote_play_turns_devices_away_until_its_switched_on(tokens):
+    """the real app, the real gate: the admin's own device token"""
+    client = web_server.app.test_client()
+    for method, path in (("GET", "/api/games/remote/hosts/x/apps"), ("POST", "/api/games/remote/hosts/x/sessions"),
+                         ("GET", "/api/games/remote/sessions/remote-x"), ("POST", "/api/games/remote/sessions/remote-x/end")):
+        r = client.open(path, method=method, headers={"X-Device-Token": tokens["admin"]}, json={})
+        assert r.status_code == 403, (path, r.get_data(as_text=True))
 
 
 def _refused(client, token, method, path):

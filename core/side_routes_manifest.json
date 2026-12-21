@@ -2360,7 +2360,8 @@
     "_soulsync_access": [
      "admin",
      null
-    ]
+    ],
+    "_soulsync_device": "playback"
    },
    "methods": [
     "GET"
@@ -2390,7 +2391,8 @@
     "_soulsync_access": [
      "admin",
      null
-    ]
+    ],
+    "_soulsync_device": "playback"
    },
    "methods": [
     "POST"
@@ -2415,6 +2417,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_remote_player",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/remote/player",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_remote_sessions_list",
    "marks": {
     "_soulsync_access": [
@@ -2435,7 +2453,8 @@
     "_soulsync_access": [
      "admin",
      null
-    ]
+    ],
+    "_soulsync_device": "playback"
    },
    "methods": [
     "GET"
@@ -2450,7 +2469,8 @@
     "_soulsync_access": [
      "admin",
      null
-    ]
+    ],
+    "_soulsync_device": "playback"
    },
    "methods": [
     "POST"
@@ -2497,7 +2517,8 @@
     "_soulsync_access": [
      "admin",
      null
-    ]
+    ],
+    "_soulsync_device": "playback"
    },
    "methods": [
     "POST"
@@ -2512,7 +2533,8 @@
     "_soulsync_access": [
      "admin",
      null
-    ]
+    ],
+    "_soulsync_device": "playback"
    },
    "methods": [
     "GET"
@@ -2527,7 +2549,8 @@
     "_soulsync_access": [
      "admin",
      null
-    ]
+    ],
+    "_soulsync_device": "playback"
    },
    "methods": [
     "POST"

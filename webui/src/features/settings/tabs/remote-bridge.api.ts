@@ -18,6 +18,8 @@ export interface RemoteBridgeStatus {
   platform: string | null;
   caps: { webrtc: boolean; moonlight: boolean; chiaki: boolean; hevc?: boolean };
   download_url: string;
+  /** a tv or phone on an admin's profile may play the paired consoles and PCs */
+  devices_can_play?: boolean;
 }
 
 export interface RemoteGameHost {
@@ -76,6 +78,10 @@ export interface RemotePlaySession {
 
 export function fetchRemoteBridgeStatus(): Promise<RemoteBridgeStatus> {
   return readJson(apiClient.get('games/remote/bridge'));
+}
+
+export function setRemotePlayDevices(on: boolean): Promise<unknown> {
+  return readJson(apiClient.post('games/settings', { json: { remote_play_devices: on } }));
 }
 
 export function installRemoteBridge(): Promise<RemoteBridgeStatus> {

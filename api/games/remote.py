@@ -29,6 +29,52 @@ def _profile_id() -> int:
         return 1
 
 
+def _device_may_drive() -> bool:
+    """a paired tv or phone whose profile is an admin's, with "Play on TV and
+    phone apps" on. a device is never an admin anywhere else (web_server's
+    _device_token_gate): this lets it play a paired console, and only the
+    routes marked @remote_driver ask"""
+    from flask import g
+
+    if not g.get("device_auth") or not g.get("device"):
+        return False
+    from . import get_games_library
+
+    if not get_games_library().settings.remote_play_devices:
+        return False
+    pid = _profile_id()
+    if pid == 1:
+        return True
+    from database.music_database import get_database
+
+    return bool((get_database().get_profile(pid) or {}).get("is_admin"))
+
+
+def _may_drive() -> bool:
+    """an admin in a browser, or an admin's device with the switch on. a device
+    answers to the switch even on profile 1, which reads as an admin anywhere"""
+    from flask import g
+
+    from core.profile_context import is_admin_request
+
+    return _device_may_drive() if g.get("device_auth") else bool(is_admin_request())
+
+
+def remote_driver(view_fn):
+    """admins, and an admin's own paired devices when the server allows it
+    (see _device_may_drive). playing only: pairing, adding, removing and
+    installing stay @admin_only"""
+    import functools
+
+    @functools.wraps(view_fn)
+    def wrapper(*args, **kwargs):
+        if not _may_drive():
+            return jsonify({"success": False, "error": "Admin access required", "code": "remote_play_admin_only"}), 403
+        return view_fn(*args, **kwargs)
+    wrapper._soulsync_access = ("admin", None)
+    return wrapper
+
+
 def _request_net_context() -> tuple[str, str, bool, bool]:
     from core.connect import public_url
     from core.games.stream_network import is_lan_client
@@ -57,7 +103,37 @@ def register_routes(bp):
     def games_remote_bridge_status():
         from core.games import bridge_install
 
-        return jsonify(bridge_install.status())
+        from . import get_games_library
+
+        return jsonify({**bridge_install.status(),
+                        "devices_can_play": get_games_library().settings.remote_play_devices})
+
+    # ── what the tv and phone apps' Games page shows ─────────────────────
+    @bp.route("/remote/player", methods=["GET"])
+    @device_playback
+    @signed_in
+    def games_remote_player():
+        """the paired consoles and PCs this person may play: {hosts: [{id,
+        kind, name, model, can_play}]}. nobody else's business is an empty
+        list, not an error, and no address or MAC ever leaves here"""
+        from core.games import bridge_install
+
+        from . import get_games_library
+
+        if not _may_drive():
+            return jsonify({"hosts": []})
+        hosts = [h for h in get_games_library().remote_hosts.list_hosts() if h["paired"]]
+        if not hosts:
+            return jsonify({"hosts": []})
+        bridge = bridge_install.status()
+        caps = bridge.get("caps") or {}
+        out = []
+        for h in hosts:
+            ps = h["kind"] == "chiaki"
+            model = str((h.get("metadata") or {}).get("host_type") or "PS5").upper() if ps else "PC"
+            out.append({"id": h["id"], "kind": h["kind"], "name": h["name"], "model": model,
+                        "can_play": bool(bridge.get("installed")) and bool(caps.get("chiaki" if ps else "moonlight"))})
+        return jsonify({"hosts": out})
 
     @bp.route("/remote/bridge/install", methods=["POST"])
     @admin_only
@@ -161,7 +237,8 @@ def register_routes(bp):
         return jsonify(res)
 
     @bp.route("/remote/hosts/<host_id>/apps", methods=["GET"])
-    @admin_only
+    @device_playback
+    @remote_driver
     def games_remote_host_apps(host_id: str):
         from . import get_games_library
 
@@ -175,7 +252,8 @@ def register_routes(bp):
 
     # ── Remote play sessions & WebRTC signaling (admin-only) ─────────────
     @bp.route("/remote/hosts/<host_id>/sessions", methods=["POST"])
-    @admin_only
+    @device_playback
+    @remote_driver
     def games_remote_session_start(host_id: str):
         from . import get_games_library, json_object_body
 
@@ -292,7 +370,8 @@ def register_routes(bp):
         ))
 
     @bp.route("/remote/sessions/<session_id>", methods=["GET"])
-    @admin_only
+    @device_playback
+    @remote_driver
     def games_remote_session_detail(session_id: str):
         from . import get_games_library
 
@@ -306,7 +385,8 @@ def register_routes(bp):
         return jsonify({"session": sess.public()})
 
     @bp.route("/remote/sessions/<session_id>/webrtc/ice-config", methods=["GET"])
-    @admin_only
+    @device_playback
+    @remote_driver
     def games_remote_session_ice_config(session_id: str):
         from . import get_games_library
 
@@ -318,7 +398,8 @@ def register_routes(bp):
         return jsonify(lib.remote_hosts.webrtc_config(session_id, client_is_lan=client_is_lan))
 
     @bp.route("/remote/sessions/<session_id>/webrtc/offer", methods=["POST"])
-    @admin_only
+    @device_playback
+    @remote_driver
     def games_remote_session_offer(session_id: str):
         from . import get_games_library, json_object_body
 
@@ -345,7 +426,8 @@ def register_routes(bp):
         return jsonify(res), status
 
     @bp.route("/remote/sessions/<session_id>/webrtc/ice", methods=["POST"])
-    @admin_only
+    @device_playback
+    @remote_driver
     def games_remote_session_ice(session_id: str):
         from . import get_games_library, json_object_body
 
@@ -363,7 +445,8 @@ def register_routes(bp):
         ))
 
     @bp.route("/remote/sessions/<session_id>/end", methods=["POST"])
-    @admin_only
+    @device_playback
+    @remote_driver
     def games_remote_session_end(session_id: str):
         from . import get_games_library, json_object_body
 
