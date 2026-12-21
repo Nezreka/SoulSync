@@ -426,7 +426,9 @@ export default function RemoteBridgeCard() {
                     <TextField
                       aria-label="Pairing PIN"
                       placeholder={
-                        h.kind === 'moonlight' ? '4-digit Sunshine PIN' : '8-digit PS5/PS4 PIN'
+                        h.kind === 'moonlight'
+                          ? '4 digits, then PIN pairing on Apollo (not OTP)'
+                          : '8-digit PS5/PS4 PIN'
                       }
                       value={pairPin}
                       onChange={(e) => setPairPin(e.target.value)}
