@@ -411,14 +411,11 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
     # what apps dial: the published port when docker maps it elsewhere
     dial_port = published_port(config_manager) or tls_port
 
-    service_url = ""
-    try:
-        service_url = config_manager.get("connect.service_url", "") or ""
-    except Exception:  # noqa: BLE001 - config shape varies in tests
-        service_url = ""
+    from core.friends import links as friend_links
+
     db = get_database()
     _client = PresenceClient(
-        service_url or DEFAULT_SERVICE_URL,
+        service_url(config_manager),
         identity,
         registrations_provider=lambda: _registrations(db),
         is_live=lambda code_hash: _is_live(db, code_hash),
@@ -431,6 +428,9 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
         ),
         # follows the listener: the local one, then the public one once issued
         cert_fingerprint_provider=store.serving_fingerprint,
+        links_provider=friend_links.live_hashes,
+        is_link=friend_links.is_ours,
+        on_link_registered=friend_links.registered,
     )
     _client.start()
     log.info("connect rendezvous: presence started for %s (https port %s)", identity.fingerprint, tls_port)
@@ -781,6 +781,21 @@ def _wait_words(wait: dict | None, *, now: float | None = None) -> str:
     return f"{who}, so SoulSync asks again in {span} ({when}). It does that by itself."
 
 
+def service_url(config_manager) -> str:
+    """the connect service this server uses: production unless
+    connect.service_url names another (staging)."""
+    try:
+        return config_manager.get("connect.service_url", "") or DEFAULT_SERVICE_URL
+    except Exception:  # noqa: BLE001 - config shape varies in tests
+        return DEFAULT_SERVICE_URL
+
+
+def serving_certificate(get_database, config_manager) -> str | None:
+    """the fingerprint of the certificate the connect port serves now."""
+    _, store = _identity_and_store(get_database, config_manager)
+    return store.serving_fingerprint()
+
+
 def _require_login(config_manager) -> bool:
     try:
         return bool(config_manager.get("security.require_login", False)) if config_manager is not None else False
@@ -944,16 +959,28 @@ def deny_short_code(short_code: str) -> None:
         _client.deny(short_code)
 
 
+# -- section 12: friend servers (core/friends/links.py) ---------------------------
+
+def server_links_available() -> bool:
+    """the service is connected and keeps link registrations"""
+    return _client is not None and _client.server_links_available()
+
+
+def register_link(link_hash_hex: str) -> None:
+    if _client is not None:
+        _client.register_link(link_hash_hex)
+
+
+def unregister_link(link_hash_hex: str) -> None:
+    if _client is not None:
+        _client.unregister_link(link_hash_hex)
+
+
 def ensure_certificate(get_database, config_manager) -> bool:
     """Obtain/renew the wildcard certificate (under 30 days left)."""
     identity, store = _identity_and_store(get_database, config_manager)
     http = RequestsHttp()
-    service_url = ""
-    try:
-        service_url = config_manager.get("connect.service_url", "") or ""
-    except Exception:  # noqa: BLE001
-        service_url = ""
-    broker = Dns01Broker(service_url or DEFAULT_SERVICE_URL, identity, http)
+    broker = Dns01Broker(service_url(config_manager), identity, http)
     return _acme_ensure(
         store,
         dns_id_value=dns_id(identity),

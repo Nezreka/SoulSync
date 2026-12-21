@@ -659,6 +659,21 @@ Nothing is opened on your router unless you ask. Pick one:
 > [!WARNING]
 > A remote address that starts with **http://** gets a loud warning. Over plain http, passwords, tokens and everything you play cross the internet readable by anyone on the way. Use https.
 
+## Friend servers
+
+Link your SoulSync with a friend's, in **Settings > Devices > Friend servers**. The two servers then talk straight to each other. **Linking shares nothing by itself**: for now it connects the two and shows whether the other one is online.
+
+1. One of you presses **Make a code** and sends the code to the other. It links one server, once, and runs out after ten minutes.
+2. The other presses **I have a code**, types it and presses **Find**.
+3. Compare the fingerprint it shows with the one your friend sees next to their code. If they match, press **It matches, link them**.
+
+- **Only one of the two needs to be reachable from outside.** If the friend's server can't be reached, do it the other way round: they type your code.
+- **Unlink** ends it for both of you right away. If the other server is off, it finds out the next time it says hello.
+- When a home gets a new address, the two find each other again through \`connect.ssync.net\`. It only passes on a sealed note it can't read: no media, no library and no list of friends goes through it.
+- A friend code can't pair a phone or a TV, and a device code can't link a server.
+
+The card shows up once this server is connected to \`connect.ssync.net\`. Only admins see it.
+
 ## Remote access certificates
 
 Home pairing works right away, and so does the app away from home. Until your server has its public certificate it serves a local one it made itself. The app is fine with that: it never trusts a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.

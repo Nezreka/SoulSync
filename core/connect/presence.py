@@ -18,6 +18,8 @@ a background thread (websocket-client). It:
 * reports redemptions so the service drops the registration at once;
 * claims, approves and denies device-started short codes (section 11)
   when the service advertises ``device_codes`` in its welcome;
+* keeps the friend servers' link hashes registered and answers lookups
+  for them (section 12) when the welcome advertises ``server_links``;
 * reconnects with backoff (1s doubling to 60s, with jitter) — except
   when displaced: if another connection for the same lookup_id takes
   over, this copy stands down for good and logs why (a restored backup
@@ -49,8 +51,32 @@ PROTOCOL_VERSIONS = [1]
 DISPLACED_CLOSE_CODE = 4000
 # section 11: the feature flag the service puts in its welcome
 FEATURE_DEVICE_CODES = "device_codes"
+# section 12: long-lived link registrations for friend servers
+FEATURE_SERVER_LINKS = "server_links"
 # how long a claim waits for claim_ok / claim_failed
 CLAIM_TIMEOUT = 10.0
+
+
+class _Busy(Exception):
+    """the service's 429, with how long it asked us to stay away"""
+
+    def __init__(self, resp):
+        super().__init__("rate limited")
+        try:
+            self.wait = float((resp.json().get("error") or {}).get("retry_after_seconds") or 0)
+        except Exception:  # noqa: BLE001 - a 429 without our envelope still means wait
+            self.wait = 0.0
+        self.wait = min(max(self.wait, 0.0), 600.0)
+
+
+def _pause(backoff: float, asked_to_wait: float = 0.0) -> float:
+    """how long to stay away before the next try. after a service restart
+    every server comes back at once, so the wait it asked for gets a wide
+    spread on top: all of them returning on the same second would fill the
+    next window too"""
+    if asked_to_wait:
+        return max(asked_to_wait, backoff) + random.uniform(0, 60.0)
+    return backoff + random.uniform(0, backoff / 2)
 
 
 class PresenceClient:
@@ -63,11 +89,16 @@ class PresenceClient:
         is_live,
         address_provider,
         cert_fingerprint_provider,
+        links_provider=None,
+        is_link=None,
+        on_link_registered=None,
     ):
         """service_url is the https base (e.g. https://connect.ssync.net).
         address_provider(observed_public_ip) -> list[str];
         cert_fingerprint_provider() -> lowercase hex SHA-256 of the
-        server's TLS certificate."""
+        server's TLS certificate.
+        links_provider() -> [link_hash]; is_link(link_hash) -> bool;
+        on_link_registered(link_hash): friend servers (section 12)."""
         self._http_base = service_url.rstrip("/")
         self._ws_base = "wss://" + self._http_base.split("://", 1)[1]
         self._identity = identity
@@ -75,6 +106,9 @@ class PresenceClient:
         self._is_live = is_live
         self._address_provider = address_provider
         self._cert_fingerprint_provider = cert_fingerprint_provider
+        self._links_provider = links_provider or (lambda: [])
+        self._is_link = is_link or (lambda _hash: False)
+        self._on_link_registered = on_link_registered or (lambda _hash: None)
         self.observed_public_ip: str | None = None
         self._ws: websocket.WebSocketApp | None = None
         self._send_lock = threading.Lock()
@@ -84,6 +118,7 @@ class PresenceClient:
         # for Settings > Devices: is the service reachable right now, and if
         # not, the last reason in words (#2328)
         self.connected = False
+        self.welcomed = False
         self.last_error: str | None = None
         # what the service said it can do, from its welcome (section 11.8)
         self.features: list[str] = []
@@ -105,8 +140,14 @@ class PresenceClient:
     def _run_loop(self) -> None:
         backoff = 1.0
         while not self._stopped.is_set():
+            asked_to_wait = 0.0
             try:
                 self._connect_once()
+            except _Busy as exc:
+                self.connected = False
+                self.last_error = "The pairing service is busy. SoulSync tries again by itself."
+                asked_to_wait = exc.wait
+                log.warning("connect presence: the service asked to wait %.0fs", exc.wait)
             except Exception as exc:  # noqa: BLE001 - the loop must survive any transport failure
                 self.connected = False
                 self.last_error = _words(exc)
@@ -119,11 +160,20 @@ class PresenceClient:
                 return
             if self._stopped.is_set():
                 return
-            time.sleep(backoff + random.uniform(0, backoff / 2))
+            if self.welcomed:
+                # a connection that worked and dropped: back to short waits.
+                # the first is spread out, a service restart drops everyone at
+                # the same moment
+                self.welcomed, backoff = False, 1.0
+                time.sleep(random.uniform(1.0, 10.0))
+                continue
+            time.sleep(_pause(backoff, asked_to_wait))
             backoff = min(backoff * 2, 60.0)
 
     def _connect_once(self) -> None:
         resp = requests.get(f"{self._http_base}/v1/presence/challenge", timeout=10)
+        if resp.status_code == 429:
+            raise _Busy(resp)
         resp.raise_for_status()
         nonce = resp.json()["nonce"]
         headers = self._identity.sign_request("GET", "/v1/presence", b"", nonce=nonce)
@@ -170,9 +220,15 @@ class PresenceClient:
             self.observed_public_ip = data.get("observed_ip")
             feats = data.get("features")
             self.features = [str(f) for f in feats] if isinstance(feats, list) else []
-            self.connected = True
+            self.connected = self.welcomed = True
             self.last_error = None
             self._register_all()
+            self._register_links()
+        elif mtype == "link_registered":
+            try:
+                self._on_link_registered(str(data.get("link_hash") or ""))
+            except Exception:  # noqa: BLE001 - the connection outlives a failed bookkeeping step
+                log.exception("connect presence: link registration not recorded")
         elif mtype == "lookup":
             self._send(self.handle_lookup(data))
         elif mtype in ("claim_ok", "claim_failed"):
@@ -184,13 +240,34 @@ class PresenceClient:
         for code_hash_hex, ttl_seconds in self._registrations_provider():
             self._send({"type": "register", "code_hash": code_hash_hex, "ttl_seconds": ttl_seconds})
 
+    def _register_links(self) -> None:
+        if not self.server_links_available():
+            return
+        try:
+            hashes = list(self._links_provider())
+        except Exception:  # noqa: BLE001 - codes still work without the links
+            log.exception("connect presence: friend links not registered")
+            return
+        for link_hash in hashes:
+            self.register_link(link_hash)
+
+    def _answers(self, hash_hex: str) -> bool:
+        """a live code first, then a link (12.5)"""
+        if self._is_live(hash_hex):
+            return True
+        try:
+            return bool(self._is_link(hash_hex))
+        except Exception:  # noqa: BLE001
+            log.exception("connect presence: link lookup failed")
+            return False
+
     def handle_lookup(self, data: dict) -> dict:
         """Build the reply to one lookup prompt: a sealed answer for a
-        live code, lookup_failed for anything else."""
+        live code or a friend's link, lookup_failed for anything else."""
         request_id = data.get("request_id", "")
         failed = {"type": "lookup_failed", "request_id": request_id}
         code_hash_hex = data.get("code_hash", "")
-        if not self._is_live(code_hash_hex):
+        if not self._answers(code_hash_hex):
             return failed
         try:
             app_public = b64url_decode(data.get("reply_key", ""))
@@ -225,6 +302,21 @@ class PresenceClient:
 
     def report_redeemed(self, code_hash_hex: str) -> None:
         self._send({"type": "redeemed", "code_hash": code_hash_hex})
+
+    # -- section 12: friend server links -------------------------------------
+
+    def server_links_available(self) -> bool:
+        return bool(self.connected and FEATURE_SERVER_LINKS in self.features)
+
+    def register_link(self, link_hash_hex: str) -> None:
+        """no-op while disconnected or when the service doesn't do links:
+        the next welcome that does registers every one"""
+        if self.server_links_available():
+            self._send({"type": "register_link", "request_id": secrets.token_hex(16), "link_hash": link_hash_hex})
+
+    def unregister_link(self, link_hash_hex: str) -> None:
+        if self.server_links_available():
+            self._send({"type": "unregister_link", "link_hash": link_hash_hex})
 
     # -- section 11: device-started short codes ------------------------------
 

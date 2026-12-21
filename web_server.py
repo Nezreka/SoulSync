@@ -1253,6 +1253,7 @@ _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
     "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
     "/api/player/token-stream/", "/api/player/token-transcode/", "/api/devices/whoami",
+    "/api/friend-servers/peer/",
 )
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
@@ -27200,6 +27201,11 @@ _cfg_dev(get_database=get_database, config_manager=config_manager,
          require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_dev())
 
+# friend servers (api/friend_servers.py): two servers linked by their admins
+from api.friend_servers import configure as _cfg_friends, create_blueprint as _bp_friends
+_cfg_friends(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_friends())
+
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
 from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra
@@ -28663,6 +28669,8 @@ def start_runtime_services():
         try:
             from core.connect import rendezvous as _connect_rendezvous
             _connect_rendezvous.start_runtime(app, get_database, config_manager)
+            from core.friends.links import start_keeper as _start_friend_keeper
+            _start_friend_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 

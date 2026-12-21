@@ -111,6 +111,12 @@ def is_open_profile_path(path: str, method: str) -> bool:
     # and the tunnel check fetch it with no profile (api/remote_access.py)
     if method == 'GET' and path == '/api/devices/whoami':
         return True
+    # another SoulSync server: linking with a code, or a linked friend saying
+    # hello. each request is signed by that server's key and the route checks
+    # it, and only answers on the connect port (api/friend_servers.py)
+    if method == 'POST' and path in ('/api/friend-servers/peer/link', '/api/friend-servers/peer/contact',
+                                     '/api/friend-servers/peer/unlink'):
+        return True
     # the video calendar's iCal feed: calendar apps fetch it with no cookie, and
     # the token in the path is the credential (the route refuses unknown ones)
     from core.video.calendar_feed import is_feed_path
