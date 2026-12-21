@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 import { Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { Assignment, EnrichedFile, EnrichedProvider, MatchResponse } from '../-basic.enriched';
 import type { DownloadTarget } from '../-basic.types';
@@ -36,7 +37,8 @@ function describeTarget(target: DownloadTarget) {
     const { album } = target;
     return {
       isAlbum: true,
-      title: album.album_title || 'Unknown album',
+      title:
+        album.album_title || i18nT('search.common.unknownAlbum', { defaultValue: 'Unknown album' }),
       artist: album.artist || '',
       query: [album.artist, album.album_title].filter(Boolean).join(' '),
       files: (album.tracks ?? []).map((t) => toEnrichedFile(t, album.album_title)),
@@ -47,7 +49,7 @@ function describeTarget(target: DownloadTarget) {
   const artist = track?.artist || (target.kind === 'albumTrack' ? target.album.artist : '') || '';
   return {
     isAlbum: false,
-    title: track?.title || 'Unknown title',
+    title: track?.title || i18nT('search.common.unknownTitle', { defaultValue: 'Unknown title' }),
     artist,
     query: [artist, track?.title].filter(Boolean).join(' '),
     files: track ? [toEnrichedFile(track, albumName)] : [],
@@ -63,11 +65,16 @@ function albumCandidates(albums: SearchAlbum[]): Candidate[] {
     .filter((a) => a.id != null)
     .map((a) => ({
       id: String(a.id),
-      name: a.name || 'Untitled',
+      name: a.name || i18nT('search.common.untitled', { defaultValue: 'Untitled' }),
       sub: [
         a.artist || a.artists?.map((x) => x.name).join(', '),
         year(a.release_date),
-        a.total_tracks ? `${a.total_tracks} tracks` : '',
+        a.total_tracks
+          ? i18nT('search.enrichedModal.trackCount', {
+              defaultValue: '{{count}} tracks',
+              count: a.total_tracks,
+            })
+          : '',
       ]
         .filter(Boolean)
         .join(' · '),
@@ -80,7 +87,7 @@ function trackCandidates(tracks: SearchTrack[]): Candidate[] {
     .filter((t) => t.id != null)
     .map((t) => ({
       id: String(t.id),
-      name: t.name || 'Untitled',
+      name: t.name || i18nT('search.common.untitled', { defaultValue: 'Untitled' }),
       sub: [t.artist, t.album, formatDuration(t.duration_ms)].filter(Boolean).join(' · '),
       image: t.image_url || '',
       track: t,
@@ -98,6 +105,7 @@ export function EnrichedModal({
   target: DownloadTarget | null;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const info = useMemo(() => (target ? describeTarget(target) : null), [target]);
   const [providers, setProviders] = useState<EnrichedProvider[]>([]);
   const [source, setSource] = useState('');
@@ -129,7 +137,15 @@ export function EnrichedModal({
         setProviders(list);
         setSource((current) => current || (list.find((p) => p.active) ?? list[0])?.source || '');
       })
-      .catch(() => live && setSearchError('Could not load your metadata sources.'));
+      .catch(
+        () =>
+          live &&
+          setSearchError(
+            i18nT('search.enrichedModal.sourcesLoadFailed', {
+              defaultValue: 'Could not load your metadata sources.',
+            }),
+          ),
+      );
     return () => {
       live = false;
     };
@@ -151,7 +167,12 @@ export function EnrichedModal({
           setCandidates(list);
           setPicked(list[0] ?? null);
           if (!list.length)
-            setSearchError(`Nothing on ${label(source)} for that. Try other words.`);
+            setSearchError(
+              i18nT('search.enrichedModal.nothingOnSource', {
+                defaultValue: 'Nothing on {{source}} for that. Try other words.',
+                source: label(source),
+              }),
+            );
         })
         .catch((err) => {
           if (controller.signal.aborted) return;
@@ -159,8 +180,13 @@ export function EnrichedModal({
           setPicked(null);
           setSearchError(
             err instanceof ProviderUnavailable
-              ? `${label(source)} isn't available right now. Pick another source.`
-              : 'Search failed. Try again.',
+              ? i18nT('search.enrichedModal.sourceUnavailable', {
+                  defaultValue: "{{source}} isn't available right now. Pick another source.",
+                  source: label(source),
+                })
+              : i18nT('search.enrichedModal.searchFailed', {
+                  defaultValue: 'Search failed. Try again.',
+                }),
           );
         })
         .finally(() => {
@@ -195,14 +221,23 @@ export function EnrichedModal({
         files,
       });
       if (!result.success) {
-        setError(result.error || 'Could not load that release.');
+        setError(
+          result.error ||
+            i18nT('search.enrichedModal.couldNotLoadRelease', {
+              defaultValue: 'Could not load that release.',
+            }),
+        );
         return;
       }
       setMatch(result);
       setAssignments(result.assignments ?? []);
       setStep('tracks');
     } catch {
-      setError('Could not load that release.');
+      setError(
+        i18nT('search.enrichedModal.couldNotLoadRelease', {
+          defaultValue: 'Could not load that release.',
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -229,26 +264,45 @@ export function EnrichedModal({
     try {
       const result = await startEnriched(payload);
       if (result.blocked && !ignoreBlocklist) {
-        const name = result.blocked_name || 'This artist';
+        const name =
+          result.blocked_name || i18nT('search.common.thisArtist', { defaultValue: 'This artist' });
         const ok = await window.showConfirmDialog?.({
-          title: 'On your blocklist',
-          message: `${name} is on your blocklist. Download this anyway?`,
-          confirmText: 'Download anyway',
-          cancelText: 'Skip',
+          title: i18nT('search.common.blocklistTitle', { defaultValue: 'On your blocklist' }),
+          message: i18nT('search.common.blocklistMessage', {
+            defaultValue: '{{name}} is on your blocklist. Download this anyway?',
+            name,
+          }),
+          confirmText: i18nT('search.common.blocklistDownloadAnyway', {
+            defaultValue: 'Download anyway',
+          }),
+          cancelText: i18nT('search.common.blocklistSkip', { defaultValue: 'Skip' }),
         });
         if (ok) return start(true);
         setBusy(false);
         return;
       }
       if (!result.success) {
-        setError(result.error || 'Could not start the download.');
+        setError(
+          result.error ||
+            i18nT('search.common.couldNotStartDownload', {
+              defaultValue: 'Could not start the download.',
+            }),
+        );
         setBusy(false);
         return;
       }
-      window.showToast?.(result.message || 'Download started', 'success');
+      window.showToast?.(
+        result.message ||
+          i18nT('search.common.downloadStarted', { defaultValue: 'Download started' }),
+        'success',
+      );
       onClose();
     } catch {
-      setError('Could not start the download.');
+      setError(
+        i18nT('search.common.couldNotStartDownload', {
+          defaultValue: 'Could not start the download.',
+        }),
+      );
       setBusy(false);
     }
   }
@@ -262,24 +316,41 @@ export function EnrichedModal({
         <div className={styles.meta}>
           <Dialog.Title className={styles.title}>
             {step === 'tracks'
-              ? 'Check the tracks'
+              ? t('search.enrichedModal.checkTracks', { defaultValue: 'Check the tracks' })
               : info.isAlbum
-                ? 'Which release is this?'
-                : 'Which track is this?'}
+                ? t('search.enrichedModal.whichRelease', {
+                    defaultValue: 'Which release is this?',
+                  })
+                : t('search.enrichedModal.whichTrack', { defaultValue: 'Which track is this?' })}
           </Dialog.Title>
           <div className={styles.sub}>
             {info.title}
             {info.isAlbum ? <span className={styles.sep}>·</span> : null}
-            {info.isAlbum ? `${files.length} files` : null}
+            {info.isAlbum
+              ? t('search.common.filesCount', {
+                  defaultValue: '{{count}} files',
+                  count: files.length,
+                })
+              : null}
           </div>
         </div>
         {info.isAlbum ? (
-          <ol className={styles.steps} aria-label="Steps">
-            <li data-on={step === 'release' || undefined}>Release</li>
-            <li data-on={step === 'tracks' || undefined}>Tracks</li>
+          <ol
+            className={styles.steps}
+            aria-label={t('search.enrichedModal.steps', { defaultValue: 'Steps' })}
+          >
+            <li data-on={step === 'release' || undefined}>
+              {t('search.enrichedModal.stepRelease', { defaultValue: 'Release' })}
+            </li>
+            <li data-on={step === 'tracks' || undefined}>
+              {t('search.enrichedModal.stepTracks', { defaultValue: 'Tracks' })}
+            </li>
           </ol>
         ) : null}
-        <Dialog.Close className={styles.close} aria-label="Close">
+        <Dialog.Close
+          className={styles.close}
+          aria-label={t('search.common.close', { defaultValue: 'Close' })}
+        >
           ×
         </Dialog.Close>
       </div>
@@ -287,7 +358,13 @@ export function EnrichedModal({
       <div className={styles.body}>
         {step === 'release' ? (
           <>
-            <div className={styles.providers} role="group" aria-label="Metadata source">
+            <div
+              className={styles.providers}
+              role="group"
+              aria-label={t('search.enrichedModal.metadataSource', {
+                defaultValue: 'Metadata source',
+              })}
+            >
               {providers.map((p) => (
                 <button
                   key={p.source}
@@ -310,14 +387,22 @@ export function EnrichedModal({
                 />
               </svg>
               <input
-                aria-label={info.isAlbum ? 'Search releases' : 'Search tracks'}
+                aria-label={
+                  info.isAlbum
+                    ? t('search.enrichedModal.searchReleases', { defaultValue: 'Search releases' })
+                    : t('search.enrichedModal.searchTracks', { defaultValue: 'Search tracks' })
+                }
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 autoComplete="off"
                 spellCheck={false}
               />
               {searching ? (
-                <Spinner className={styles.spinner} size={14} label="Searching" />
+                <Spinner
+                  className={styles.spinner}
+                  size={14}
+                  label={t('search.enrichedModal.searching', { defaultValue: 'Searching' })}
+                />
               ) : null}
             </label>
 
@@ -327,7 +412,11 @@ export function EnrichedModal({
               <div
                 className={styles.candidates}
                 role="radiogroup"
-                aria-label={info.isAlbum ? 'Releases' : 'Tracks'}
+                aria-label={
+                  info.isAlbum
+                    ? t('search.enrichedModal.releases', { defaultValue: 'Releases' })
+                    : t('search.enrichedModal.tracks', { defaultValue: 'Tracks' })
+                }
               >
                 {candidates.map((c, i) => (
                   <button
@@ -341,7 +430,11 @@ export function EnrichedModal({
                   >
                     <span className={styles.cover}>
                       {c.image ? <img src={c.image} alt="" loading="lazy" /> : null}
-                      {i === 0 ? <span className={styles.best}>Best match</span> : null}
+                      {i === 0 ? (
+                        <span className={styles.best}>
+                          {t('search.enrichedModal.bestMatch', { defaultValue: 'Best match' })}
+                        </span>
+                      ) : null}
                     </span>
                     <span className={styles.candName}>{c.name}</span>
                     <span className={styles.candSub}>{c.sub}</span>
@@ -354,22 +447,32 @@ export function EnrichedModal({
           <>
             <div className={styles.summary}>
               <b>
-                {chosen} of {files.length}
+                {t('search.enrichedModal.chosenOfFiles', {
+                  defaultValue: '{{chosen}} of {{total}}',
+                  chosen,
+                  total: files.length,
+                })}
               </b>{' '}
-              files will download.{' '}
+              {t('search.enrichedModal.filesWillDownload', {
+                defaultValue: 'files will download.',
+              })}{' '}
               {unsure
-                ? `${unsure} ${unsure === 1 ? 'needs' : 'need'} a look.`
+                ? t('search.enrichedModal.unsureCount', {
+                    count: unsure,
+                    defaultValue_one: '{{count}} needs a look.',
+                    defaultValue_other: '{{count}} need a look.',
+                  })
                 : sure
-                  ? 'All look right.'
+                  ? t('search.enrichedModal.allLookRight', { defaultValue: 'All look right.' })
                   : ''}
             </div>
             <div className={styles.tableWrap}>
               <table className={styles.map}>
                 <thead>
                   <tr>
-                    <th>File</th>
-                    <th>Track</th>
-                    <th>Match</th>
+                    <th>{t('search.enrichedModal.tableFile', { defaultValue: 'File' })}</th>
+                    <th>{t('search.enrichedModal.tableTrack', { defaultValue: 'Track' })}</th>
+                    <th>{t('search.enrichedModal.tableMatch', { defaultValue: 'Match' })}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -385,7 +488,10 @@ export function EnrichedModal({
                         <td>
                           <select
                             className={styles.pick}
-                            aria-label={`Track for ${name}`}
+                            aria-label={t('search.enrichedModal.trackForFile', {
+                              defaultValue: 'Track for {{name}}',
+                              name,
+                            })}
                             value={a.track_index ?? ''}
                             onChange={(event) => {
                               const value = event.target.value;
@@ -403,7 +509,11 @@ export function EnrichedModal({
                               );
                             }}
                           >
-                            <option value="">Skip this file</option>
+                            <option value="">
+                              {t('search.enrichedModal.skipThisFile', {
+                                defaultValue: 'Skip this file',
+                              })}
+                            </option>
                             {(match?.tracks ?? []).map((t) => (
                               <option key={t.index} value={t.index}>
                                 {(match?.tracks ?? []).some((x) => x.disc_number > 1)
@@ -421,9 +531,9 @@ export function EnrichedModal({
                           >
                             <i aria-hidden="true" />
                             {a.track_index == null
-                              ? 'Skipped'
+                              ? t('search.enrichedModal.skipped', { defaultValue: 'Skipped' })
                               : low
-                                ? 'Check'
+                                ? t('search.enrichedModal.check', { defaultValue: 'Check' })
                                 : `${Math.round(a.confidence * 100)}%`}
                           </span>
                         </td>
@@ -440,7 +550,12 @@ export function EnrichedModal({
 
       <div className={styles.foot}>
         <span className={styles.note}>
-          {source ? `Tags, cover art and folder come from ${label(source)}.` : ''}
+          {source
+            ? t('search.enrichedModal.tagsNote', {
+                defaultValue: 'Tags, cover art and folder come from {{source}}.',
+                source: label(source),
+              })
+            : ''}
         </span>
         {step === 'tracks' ? (
           <button
@@ -449,11 +564,11 @@ export function EnrichedModal({
             onClick={() => setStep('release')}
             disabled={busy}
           >
-            Back
+            {t('search.common.back', { defaultValue: 'Back' })}
           </button>
         ) : (
           <button type="button" className={styles.button} onClick={onClose}>
-            Cancel
+            {t('search.common.cancel', { defaultValue: 'Cancel' })}
           </button>
         )}
         {info.isAlbum && step === 'release' ? (
@@ -463,7 +578,9 @@ export function EnrichedModal({
             disabled={!picked || busy}
             onClick={() => void toTracks()}
           >
-            {busy ? 'Loading…' : 'Next'}
+            {busy
+              ? t('search.enrichedModal.loading', { defaultValue: 'Loading…' })
+              : t('search.common.next', { defaultValue: 'Next' })}
           </button>
         ) : (
           <button
@@ -473,10 +590,14 @@ export function EnrichedModal({
             onClick={() => void start()}
           >
             {busy
-              ? 'Starting…'
+              ? t('search.common.starting', { defaultValue: 'Starting…' })
               : info.isAlbum
-                ? `Download ${chosen} ${chosen === 1 ? 'track' : 'tracks'}`
-                : 'Download'}
+                ? t('search.enrichedModal.downloadTracks', {
+                    count: chosen,
+                    defaultValue_one: 'Download {{count}} track',
+                    defaultValue_other: 'Download {{count}} tracks',
+                  })
+                : t('search.common.download', { defaultValue: 'Download' })}
           </button>
         )}
       </div>

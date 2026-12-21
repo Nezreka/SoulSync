@@ -1,5 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { BasicAlbum, BasicResult, BasicTrack, DownloadTarget } from '../-basic.types';
 
 import {
@@ -34,6 +36,7 @@ export function BasicResults({
   placeholder: string;
   onDownload: (target: DownloadTarget) => void;
 }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
 
   // collapse everything when the list changes underneath. index 2 in a new
@@ -80,10 +83,14 @@ export function BasicResults({
               <Art seed={`${result.artist ?? ''}${result.album ?? result.title ?? ''}`} />
               <div className={styles.meta}>
                 <div className={styles.title}>
-                  <span className={styles.titleText}>{resultTitle(result) || 'Unknown title'}</span>
+                  <span className={styles.titleText}>
+                    {resultTitle(result) ||
+                      t('search.basic.unknownTitle', { defaultValue: 'Unknown title' })}
+                  </span>
                 </div>
                 <div className={styles.sub}>
-                  {result.artist || 'Unknown artist'}
+                  {result.artist ||
+                    t('search.basic.unknownArtist', { defaultValue: 'Unknown artist' })}
                   {result.album ? (
                     <>
                       <span className={styles.sep}>·</span>
@@ -94,7 +101,11 @@ export function BasicResults({
               </div>
               <Facts result={result} />
               <DownloadButton
-                label={`Download ${resultTitle(result) || 'track'}`}
+                label={t('search.basic.downloadAria', {
+                  defaultValue: 'Download {{title}}',
+                  title:
+                    resultTitle(result) || t('search.basic.trackWord', { defaultValue: 'track' }),
+                })}
                 onClick={() => onDownload({ kind: 'track', track: result })}
               />
             </div>
@@ -116,6 +127,7 @@ function AlbumItem({
   onToggle: () => void;
   onDownload: (target: DownloadTarget) => void;
 }) {
+  const { t } = useTranslation();
   const tracks = album.tracks ?? [];
   const count = tracks.length || album.track_count || 0;
   return (
@@ -128,7 +140,13 @@ function AlbumItem({
               type="button"
               className={styles.expand}
               aria-expanded={expanded}
-              aria-label={`${expanded ? 'Hide' : 'Show'} tracks of ${album.album_title || 'album'}`}
+              aria-label={t('search.basic.toggleTracksAria', {
+                defaultValue: '{{action}} tracks of {{album}}',
+                action: expanded
+                  ? t('search.basic.hide', { defaultValue: 'Hide' })
+                  : t('search.basic.show', { defaultValue: 'Show' }),
+                album: album.album_title || t('search.basic.albumWord', { defaultValue: 'album' }),
+              })}
               onClick={onToggle}
             >
               <svg className={styles.chevron} viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -139,13 +157,20 @@ function AlbumItem({
                   strokeLinecap="round"
                 />
               </svg>
-              <span className={styles.titleText}>{album.album_title || 'Unknown album'}</span>
+              <span className={styles.titleText}>
+                {album.album_title ||
+                  t('search.basic.unknownAlbum', { defaultValue: 'Unknown album' })}
+              </span>
             </button>
           </div>
           <div className={styles.sub}>
-            {album.artist || 'Unknown artist'}
+            {album.artist || t('search.basic.unknownArtist', { defaultValue: 'Unknown artist' })}
             <span className={styles.sep}>·</span>
-            {count} {count === 1 ? 'track' : 'tracks'}
+            {t('search.basic.trackCount', {
+              count,
+              defaultValue_one: '{{count}} track',
+              defaultValue_other: '{{count}} tracks',
+            })}
             {album.year ? (
               <>
                 <span className={styles.sep}>·</span>
@@ -156,7 +181,10 @@ function AlbumItem({
         </div>
         <Facts result={album} />
         <DownloadButton
-          label={`Download ${album.album_title || 'album'}`}
+          label={t('search.basic.downloadAria', {
+            defaultValue: 'Download {{title}}',
+            title: album.album_title || t('search.basic.albumWord', { defaultValue: 'album' }),
+          })}
           onClick={() => onDownload({ kind: 'album', album })}
         />
       </div>
@@ -172,12 +200,15 @@ function AlbumTracks({
   album: BasicAlbum;
   onDownload: (target: DownloadTarget) => void;
 }) {
+  const { t } = useTranslation();
   const tracks = album.tracks ?? [];
   const breaks = detectDiscBreaks(tracks);
   let disc = 1;
   return (
     <div className={styles.tracks}>
-      {breaks.size ? <div className={styles.disc}>Disc 1</div> : null}
+      {breaks.size ? (
+        <div className={styles.disc}>{t('search.basic.discOne', { defaultValue: 'Disc 1' })}</div>
+      ) : null}
       {tracks.map((track, trackIndex) => {
         const newDisc = breaks.has(trackIndex) ? ++disc : null;
         const artist = track.artist && track.artist !== album.artist ? track.artist : '';
@@ -209,14 +240,23 @@ function TrackLine({
   artist: string;
   onDownload: () => void;
 }) {
+  const { t } = useTranslation();
   const number = track.track_number || trackIndex + 1;
   return (
     <>
-      {disc ? <div className={styles.disc}>Disc {disc}</div> : null}
+      {disc ? (
+        <div className={styles.disc}>
+          {t('search.basic.discNumber', { defaultValue: 'Disc {{number}}', number: disc })}
+        </div>
+      ) : null}
       <div className={styles.track}>
         <span className={styles.trackNumber}>{String(number).padStart(2, '0')}</span>
         <span className={styles.trackTitle}>
-          {track.title || `Track ${trackIndex + 1}`}
+          {track.title ||
+            t('search.basic.trackFallback', {
+              defaultValue: 'Track {{number}}',
+              number: trackIndex + 1,
+            })}
           {artist ? <span className={styles.trackArtist}> · {artist}</span> : null}
         </span>
         <span className={`${styles.dim} ${styles.trackMeta}`}>
@@ -226,10 +266,18 @@ function TrackLine({
         <button
           type="button"
           className={styles.trackDownload}
-          aria-label={`Download ${track.title || `track ${trackIndex + 1}`}`}
+          aria-label={t('search.basic.downloadAria', {
+            defaultValue: 'Download {{title}}',
+            title:
+              track.title ||
+              t('search.basic.trackFallbackLower', {
+                defaultValue: 'track {{number}}',
+                number: trackIndex + 1,
+              }),
+          })}
           onClick={onDownload}
         >
-          Download
+          {t('search.basic.download', { defaultValue: 'Download' })}
         </button>
       </div>
     </>
@@ -260,13 +308,17 @@ function Facts({ result }: { result: BasicResult }) {
  * data-chat-msg-user and opens a message to them, so both stay.
  */
 function Uploader({ username }: { username: string }) {
+  const { t } = useTranslation();
   if (!username) return null;
   return (
     <button
       type="button"
       className={`${styles.uploader} chat-user-link`}
       data-chat-msg-user={username}
-      title={`Shared by ${username}. Message them on Soulseek`}
+      title={t('search.basic.uploaderTitle', {
+        defaultValue: 'Shared by {{username}}. Message them on Soulseek',
+        username,
+      })}
     >
       {username}
     </button>
@@ -274,6 +326,7 @@ function Uploader({ username }: { username: string }) {
 }
 
 function DownloadButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const { t } = useTranslation();
   return (
     <button type="button" className={styles.download} aria-label={label} onClick={onClick}>
       <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -285,7 +338,9 @@ function DownloadButton({ label, onClick }: { label: string; onClick: () => void
           strokeLinejoin="round"
         />
       </svg>
-      <span className={styles.downloadLabel}>Download</span>
+      <span className={styles.downloadLabel}>
+        {t('search.basic.download', { defaultValue: 'Download' })}
+      </span>
     </button>
   );
 }

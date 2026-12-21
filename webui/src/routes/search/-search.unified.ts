@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type {
   SearchAlbum,
   SearchArtist,
@@ -44,7 +46,9 @@ import { SOURCE_ORDER } from './-search.types';
 
 export const ALL_SOURCES = 'all';
 
-export const ALL_SOURCES_LABEL = 'All sources';
+export function allSourcesLabel(): string {
+  return i18nT('search.unified.allSources', { defaultValue: 'All sources' });
+}
 
 /** Not metadata providers: each is its own tab on the page. */
 const NOT_CATALOG = new Set(['youtube_videos', 'soulseek']);

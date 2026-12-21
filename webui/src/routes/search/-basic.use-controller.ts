@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { BasicResult, BasicSearchWarning, BasicSource, FilterState } from './-basic.types';
 
 import { fetchBasicSources, isSingleSourceMode, performBasicSearch } from './-basic.api';
@@ -65,6 +67,16 @@ const INITIAL: BasicSearchState = {
   filtersVisible: false,
 };
 
+function idleStatus(): string {
+  return i18nT('search.basic.search.idleStatus', {
+    defaultValue: 'Enter an artist, album, or track name to search',
+  });
+}
+
+function initialState(): BasicSearchState {
+  return { ...INITIAL, status: idleStatus() };
+}
+
 /**
  * What survives leaving the page.
  *
@@ -99,7 +111,22 @@ export function resetPersistedBasicSearch() {
 function foundStatus(results: BasicResult[]): string {
   const albums = results.filter((result) => result.result_type === 'album').length;
   const singles = results.length - albums;
-  return `✨ Found ${results.length} results • ${albums} albums, ${singles} singles`;
+  const found = i18nT('search.basic.search.foundResults', {
+    count: results.length,
+    defaultValue_one: '✨ Found {{count}} results',
+    defaultValue_other: '✨ Found {{count}} results',
+  });
+  const albumText = i18nT('search.basic.search.foundAlbums', {
+    count: albums,
+    defaultValue_one: '{{count}} albums',
+    defaultValue_other: '{{count}} albums',
+  });
+  const singleText = i18nT('search.basic.search.foundSingles', {
+    count: singles,
+    defaultValue_one: '{{count}} singles',
+    defaultValue_other: '{{count}} singles',
+  });
+  return `${found} • ${albumText}, ${singleText}`;
 }
 
 /**
@@ -115,7 +142,7 @@ function foundStatus(results: BasicResult[]): string {
  */
 export function useBasicSearchController(): BasicSearchController {
   const [state, setState] = useState<BasicSearchState>(() =>
-    persisted ? { ...INITIAL, ...persisted } : INITIAL,
+    persisted ? { ...initialState(), ...persisted } : initialState(),
   );
 
   // Mirrored on every change rather than on unmount: an unmount hook would not
@@ -180,7 +207,10 @@ export function useBasicSearchController(): BasicSearchController {
       results: [],
       warnings: [],
       searching: true,
-      status: `Searching for '${query}'...`,
+      status: i18nT('search.basic.search.searching', {
+        defaultValue: "Searching for '{{query}}'...",
+        query,
+      }),
     }));
 
     try {
@@ -203,27 +233,59 @@ export function useBasicSearchController(): BasicSearchController {
         // results were rendered, so a format filter from the last search never
         // silently hides the new one's results.
         filters: DEFAULT_FILTERS,
-        status: results.length ? foundStatus(results) : `No results found for '${query}'`,
+        status: results.length
+          ? foundStatus(results)
+          : i18nT('search.basic.search.noResultsFor', {
+              defaultValue: "No results found for '{{query}}'",
+              query,
+            }),
         filtersVisible: prev.filtersVisible || results.length > 0,
       }));
 
       if (results.length) {
-        window.showToast?.(`Found ${results.length} results`, 'success');
+        window.showToast?.(
+          i18nT('search.basic.search.foundToast', {
+            count: results.length,
+            defaultValue_one: 'Found {{count}} results',
+            defaultValue_other: 'Found {{count}} results',
+          }),
+          'success',
+        );
       } else {
-        window.showToast?.('No results found', 'error');
+        window.showToast?.(
+          i18nT('search.basic.search.noResultsToast', { defaultValue: 'No results found' }),
+          'error',
+        );
       }
     } catch (error) {
       if (!current()) return;
 
       if ((error as Error)?.name === 'AbortError') {
-        setState((prev) => ({ ...prev, results: [], status: 'Search was cancelled.' }));
-        window.showToast?.('Search cancelled', 'info');
+        setState((prev) => ({
+          ...prev,
+          results: [],
+          status: i18nT('search.basic.search.cancelledStatus', {
+            defaultValue: 'Search was cancelled.',
+          }),
+        }));
+        window.showToast?.(
+          i18nT('search.basic.search.cancelledToast', { defaultValue: 'Search cancelled' }),
+          'info',
+        );
       } else {
         setState((prev) => ({
           ...prev,
-          status: `Search failed: ${(error as Error)?.message ?? 'unknown error'}`,
+          status: i18nT('search.basic.search.failedStatus', {
+            defaultValue: 'Search failed: {{error}}',
+            error:
+              (error as Error)?.message ??
+              i18nT('search.basic.search.unknownError', { defaultValue: 'unknown error' }),
+          }),
         }));
-        window.showToast?.('Search failed', 'error');
+        window.showToast?.(
+          i18nT('search.basic.search.failedToast', { defaultValue: 'Search failed' }),
+          'error',
+        );
       }
     } finally {
       if (current()) {
@@ -237,7 +299,12 @@ export function useBasicSearchController(): BasicSearchController {
     (query: string) => {
       const trimmed = query.trim();
       if (!trimmed) {
-        window.showToast?.('Please enter a search term', 'error');
+        window.showToast?.(
+          i18nT('search.basic.search.emptyQueryToast', {
+            defaultValue: 'Please enter a search term',
+          }),
+          'error',
+        );
         return;
       }
       void runSearch(trimmed, stateRef.current.activeSource);
