@@ -181,3 +181,15 @@ def test_a_games_settings_win_over_the_emulators(cores):
     cores.set_game_override(game, {"crt_shader": "none"})
     assert cores.get_game_override(game)["core_settings"] == {"speed": "50%"}
     assert json.loads(json.dumps(cores.get_game_override(game)))["core_settings"]
+
+
+def test_the_games_page_is_told_what_was_picked(tmp_path):
+    """the save worked and the page still said Default: it wasn't told"""
+    from core.games.service import GamesLibrary
+    lib = GamesLibrary(str(tmp_path / "games.db"), art_cache_dir=tmp_path / "art")
+    lib.cores._cores_dir = tmp_path / "cores"
+    held = _daily(lib.cores, b"works")["version_hash"]
+    game = _game(lib.cores)
+    lib.cores.set_game_override(game, {"core_version_hash": held, "core_settings": {"speed": "50%"}})
+    told = lib.title_detail("ps2", str(game))["play_override"]
+    assert (told["core_version_hash"], told["core_settings"]) == (held, {"speed": "50%"})

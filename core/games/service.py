@@ -2424,6 +2424,8 @@ class GamesLibrary:
                         "core_id": override.get("core_id"),
                         "run_ahead_frames": override.get("run_ahead_frames"),
                         "crt_shader": override.get("crt_shader"),
+                        "core_version_hash": override.get("core_version_hash"),
+                        "core_settings": override.get("core_settings") or {},
                     }
                     if override
                     else None
