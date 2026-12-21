@@ -232,6 +232,8 @@ struct BridgeStats {
     std::atomic<uint64_t> video_frames{0};
     std::atomic<uint64_t> audio_packets{0};
     std::atomic<uint64_t> input_events{0};
+    std::atomic<uint64_t> mouse_events{0};
+    std::atomic<uint64_t> keyboard_events{0};
     std::atomic<uint64_t> touchpad_events{0};
     std::atomic<uint64_t> motion_events{0};
     std::atomic<uint64_t> rumble_events{0};
@@ -245,6 +247,9 @@ class WebRtcOut {
 public:
     using InputCb =
         std::function<void(uint32_t buttons, const std::array<int16_t, 4> &axes, uint8_t l2, uint8_t r2)>;
+    using MouseCb =
+        std::function<void(const std::string &kind, int a, int b, int c, int d, bool down)>;
+    using KeyboardCb = std::function<void(uint16_t vk, bool down, uint8_t mods)>;
     using TouchpadCb =
         std::function<void(const std::string &action, int pointer_id, uint16_t x, uint16_t y, bool pressed)>;
     using MotionCb = std::function<void(const std::array<float, 3> &gyro, const std::array<float, 3> &accel,
@@ -258,6 +263,16 @@ public:
     void set_input_cb(InputCb cb) {
         std::lock_guard<std::mutex> lk(mu_);
         input_cb_ = std::move(cb);
+    }
+
+    void set_mouse_cb(MouseCb cb) {
+        std::lock_guard<std::mutex> lk(mu_);
+        mouse_cb_ = std::move(cb);
+    }
+
+    void set_keyboard_cb(KeyboardCb cb) {
+        std::lock_guard<std::mutex> lk(mu_);
+        keyboard_cb_ = std::move(cb);
     }
 
     void set_touchpad_cb(TouchpadCb cb) {
@@ -369,6 +384,43 @@ public:
                         json msg = json::parse(std::get<std::string>(data));
                         const std::string mtype = msg.value("type", "");
                         if (mtype == "net") return;
+                        if (mtype == "mouse_move" || mtype == "mouse_pos" || mtype == "mouse_btn" ||
+                            mtype == "mouse_wheel") {
+                            MouseCb mcb;
+                            {
+                                std::lock_guard<std::mutex> clk(mu_);
+                                mcb = mouse_cb_;
+                            }
+                            if (mcb) {
+                                stats_.mouse_events++;
+                                if (mtype == "mouse_move") {
+                                    mcb(mtype, msg.value("dx", 0), msg.value("dy", 0), 0, 0, false);
+                                } else if (mtype == "mouse_pos") {
+                                    mcb(mtype, msg.value("x", 0), msg.value("y", 0),
+                                        msg.value("ref_w", 1920), msg.value("ref_h", 1080), false);
+                                } else if (mtype == "mouse_btn") {
+                                    mcb(mtype, msg.value("button", 1), 0, 0, 0, msg.value("down", false));
+                                } else {
+                                    mcb(mtype, msg.value("dx", 0), msg.value("dy", 0), 0, 0, false);
+                                }
+                            }
+                            return;
+                        }
+                        if (mtype == "key") {
+                            const int vk = msg.value("vk", 0);
+                            const bool down = msg.value("down", false);
+                            const int mods = msg.value("mods", 0);
+                            KeyboardCb kcb;
+                            {
+                                std::lock_guard<std::mutex> clk(mu_);
+                                kcb = keyboard_cb_;
+                            }
+                            if (kcb && vk > 0 && vk <= 0xFF) {
+                                stats_.keyboard_events++;
+                                kcb(static_cast<uint16_t>(vk), down, static_cast<uint8_t>(mods & 0x1F));
+                            }
+                            return;
+                        }
                         if (mtype == "touchpad") {
                             const std::string action = msg.value("action", "");
                             const int ptr_id = msg.value("pointer_id", 0);
@@ -659,6 +711,8 @@ private:
     bool track_driver_state_;
     std::mutex mu_;
     InputCb input_cb_;
+    MouseCb mouse_cb_;
+    KeyboardCb keyboard_cb_;
     TouchpadCb touchpad_cb_;
     MotionCb motion_cb_;
     KeyframeCb keyframe_cb_;
@@ -696,6 +750,8 @@ public:
     }
     WebRtcOut &driver() { return driver_; }
     void set_input_cb(WebRtcOut::InputCb cb) { driver_.set_input_cb(std::move(cb)); }
+    void set_mouse_cb(WebRtcOut::MouseCb cb) { driver_.set_mouse_cb(std::move(cb)); }
+    void set_keyboard_cb(WebRtcOut::KeyboardCb cb) { driver_.set_keyboard_cb(std::move(cb)); }
     void set_touchpad_cb(WebRtcOut::TouchpadCb cb) { driver_.set_touchpad_cb(std::move(cb)); }
     void set_motion_cb(WebRtcOut::MotionCb cb) { driver_.set_motion_cb(std::move(cb)); }
     void send_driver_json(const json &msg) { driver_.send_data_json(msg); }
@@ -879,6 +935,12 @@ public:
         audio_samples_per_frame_.store(240u);  // Moonlight default 5 ms at 48 kHz
         upstream_hevc_.store(false);
         out_.set_stream_is_hevc(false);
+        {
+            std::lock_guard<std::mutex> slk(chiaki_state_mu_);
+            quit_reason_.clear();
+            quit_reason_detail_.clear();
+            quit_reason_code_.clear();
+        }
 
         SERVER_INFORMATION sinfo{};
         LiInitializeServerInformation(&sinfo);
@@ -968,21 +1030,68 @@ public:
 
         CONNECTION_LISTENER_CALLBACKS cl{};
         LiInitializeConnectionCallbacks(&cl);
+        cl.stageFailed = [](int stage, int errorCode) {
+            if (!s_active_) return;
+            const char *sname = LiGetStageName(stage);
+            std::lock_guard<std::mutex> slk(s_active_->chiaki_state_mu_);
+            s_active_->quit_reason_ = std::string("PC stream failed during ") +
+                                      (sname ? sname : "connect");
+            s_active_->quit_reason_detail_ = "error " + std::to_string(errorCode);
+            s_active_->quit_reason_code_ = "moonlight_stage_failed_" + std::to_string(errorCode);
+        };
         cl.connectionStarted = []() {
             if (s_active_) {
                 s_active_->stats_.upstream_connected.store(true);
-                // Announce controller slot 0 immediately so Sunshine binds the virtual gamepad.
-                LiSendControllerArrivalEvent(0, 1, LI_CTYPE_XBOX, 0xFFFF, LI_CCAP_ANALOG_TRIGGERS);
+                // Announce controller slot 0 with analog triggers + rumble so Sunshine/Apollo
+                // binds the virtual gamepad and forwards controller vibration events.
+                LiSendControllerArrivalEvent(0, 1, LI_CTYPE_XBOX, 0xFFFF,
+                                             LI_CCAP_ANALOG_TRIGGERS | LI_CCAP_RUMBLE);
             }
         };
-        cl.connectionTerminated = [](int) {
-            if (s_active_) s_active_->stats_.upstream_connected.store(false);
+        cl.connectionTerminated = [](int errorCode) {
+            if (!s_active_) return;
+            s_active_->stats_.upstream_connected.store(false);
+            std::lock_guard<std::mutex> slk(s_active_->chiaki_state_mu_);
+            if (s_active_->quit_reason_.empty()) {
+                if (errorCode == 0 || errorCode == ML_ERROR_GRACEFUL_TERMINATION) {
+                    s_active_->quit_reason_ = "PC stream ended by host.";
+                    s_active_->quit_reason_code_ = "moonlight_ended";
+                } else if (errorCode == ML_ERROR_NO_VIDEO_TRAFFIC || errorCode == ML_ERROR_NO_VIDEO_FRAME) {
+                    s_active_->quit_reason_ =
+                        "No video received from PC (check Sunshine/Apollo UDP ports 47998-48000).";
+                    s_active_->quit_reason_detail_ = "error " + std::to_string(errorCode);
+                    s_active_->quit_reason_code_ = "moonlight_no_video";
+                } else if (errorCode == ML_ERROR_PROTECTED_CONTENT) {
+                    s_active_->quit_reason_ = "PC stream blocked by DRM / protected content.";
+                    s_active_->quit_reason_code_ = "moonlight_protected_content";
+                } else {
+                    s_active_->quit_reason_ = "PC stream disconnected unexpectedly.";
+                    s_active_->quit_reason_detail_ = "error " + std::to_string(errorCode);
+                    s_active_->quit_reason_code_ = "moonlight_terminated_" + std::to_string(errorCode);
+                }
+            }
+        };
+        cl.rumble = [](unsigned short controllerNumber, unsigned short lowFreqMotor,
+                       unsigned short highFreqMotor) {
+            if (!s_active_ || controllerNumber != 0) return;
+            s_active_->stats_.rumble_events++;
+            s_active_->out_.send_driver_json({
+                {"type", "rumble"},
+                {"strong", static_cast<double>(lowFreqMotor) / 65535.0},
+                {"weak", static_cast<double>(highFreqMotor) / 65535.0},
+                {"left", static_cast<int>(lowFreqMotor >> 8)},
+                {"right", static_cast<int>(highFreqMotor >> 8)},
+                {"source", "moonlight"},
+            });
         };
 
         out_.set_keyframe_cb([this]() { this->request_idr(); });
 
         if (LiStartConnection(&sinfo, &scfg, &cl, &vcb, &acb, nullptr, 0, nullptr, 0) != 0) {
-            err = "Moonlight LiStartConnection failed.";
+            std::string q_reason, q_detail, q_code;
+            get_quit_status(q_reason, q_detail, q_code);
+            err = q_reason.empty() ? "Moonlight LiStartConnection failed." : q_reason;
+            if (!q_detail.empty()) err += " (" + q_detail + ")";
             s_active_ = nullptr;
             return false;
         }
@@ -1003,8 +1112,37 @@ public:
             if (buttons & BIT_R) btn |= RB_FLAG;
             if (buttons & BIT_L3) btn |= LS_CLK_FLAG;
             if (buttons & BIT_R3) btn |= RS_CLK_FLAG;
+            if (buttons & BIT_PS) btn |= SPECIAL_FLAG;
+            if (buttons & BIT_TOUCHPAD) btn |= MISC_FLAG;
             LiSendMultiControllerEvent(0, 1, btn, l2, r2, axes[0], static_cast<short>(-axes[1]),
                                        axes[2], static_cast<short>(-axes[3]));
+        });
+        out_.set_mouse_cb([](const std::string &kind, int a, int b, int c, int d, bool down) {
+            if (kind == "mouse_move") {
+                const short dx = static_cast<short>(std::clamp(a, -32767, 32767));
+                const short dy = static_cast<short>(std::clamp(b, -32767, 32767));
+                if (dx != 0 || dy != 0) LiSendMouseMoveEvent(dx, dy);
+            } else if (kind == "mouse_pos") {
+                const short rw = static_cast<short>(std::clamp(c, 1, 32767));
+                const short rh = static_cast<short>(std::clamp(d, 1, 32767));
+                const short x = static_cast<short>(std::clamp(a, 0, static_cast<int>(rw)));
+                const short y = static_cast<short>(std::clamp(b, 0, static_cast<int>(rh)));
+                LiSendMousePositionEvent(x, y, rw, rh);
+            } else if (kind == "mouse_btn") {
+                if (a >= BUTTON_LEFT && a <= BUTTON_X2) {
+                    LiSendMouseButtonEvent(down ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, a);
+                }
+            } else if (kind == "mouse_wheel") {
+                const short dx = static_cast<short>(std::clamp(a, -32767, 32767));
+                const short dy = static_cast<short>(std::clamp(b, -32767, 32767));
+                if (dy != 0) LiSendHighResScrollEvent(dy);
+                if (dx != 0) LiSendHighResHScrollEvent(dx);
+            }
+        });
+        out_.set_keyboard_cb([](uint16_t vk, bool down, uint8_t mods) {
+            const short key_code = static_cast<short>(0x8000 | (vk & 0xFF));
+            LiSendKeyboardEvent2(key_code, down ? KEY_ACTION_DOWN : KEY_ACTION_UP,
+                                 static_cast<char>(mods & 0x1F), 0);
         });
         return true;
 #endif
@@ -1309,6 +1447,8 @@ public:
 
     void stop() {
         out_.set_input_cb(nullptr);
+        out_.set_mouse_cb(nullptr);
+        out_.set_keyboard_cb(nullptr);
         out_.set_touchpad_cb(nullptr);
         out_.set_motion_cb(nullptr);
         out_.set_keyframe_cb(nullptr);
@@ -1789,6 +1929,8 @@ int main(int argc, char **argv) {
                 {"video_frames", stats.video_frames.load()},
                 {"audio_packets", stats.audio_packets.load()},
                 {"input_events", stats.input_events.load()},
+                {"mouse_events", stats.mouse_events.load()},
+                {"keyboard_events", stats.keyboard_events.load()},
                 {"touchpad_events", stats.touchpad_events.load()},
                 {"motion_events", stats.motion_events.load()},
                 {"rumble_events", stats.rumble_events.load()},

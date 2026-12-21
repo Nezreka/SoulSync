@@ -287,7 +287,7 @@ export default function RemoteBridgeCard() {
             onChange={(e) => setNewKind(e.target.value as RemoteHostKind)}
           >
             <option value="moonlight">PC / Steam (Sunshine / Apollo)</option>
-            <option value="chiaki">PlayStation 5 / 4 (Pairing &amp; wake only)</option>
+            <option value="chiaki">PlayStation 5 / 4</option>
           </Select>
           <TextField
             aria-label="Host IP or hostname"
