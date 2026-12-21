@@ -169,6 +169,8 @@ OPTED_IN = {
     "player.test_notification": A.PLAYBACK,
     "player.guide_channels": A.PLAYBACK,
     "player.add_guide_channel": A.PLAYBACK,
+    # what a channel being made would air: saves nothing (the tv apps' editor)
+    "player.preview_guide_channel": A.PLAYBACK,
     "player.edit_guide_channel": A.PLAYBACK,
     "player.remove_guide_channel": A.PLAYBACK,
     "player.get_guide_lineup": A.PLAYBACK,
