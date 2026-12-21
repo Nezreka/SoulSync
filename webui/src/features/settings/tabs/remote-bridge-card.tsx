@@ -156,7 +156,7 @@ export default function RemoteBridgeCard() {
   const wrong = (e: unknown) => setError(e instanceof Error ? e.message : 'That didn’t work.');
   const loadHosts = () =>
     void fetchRemoteHosts()
-      .then((r) => setHosts(r.hosts))
+      .then((r) => setHosts(r.hosts ?? []))
       .catch(wrong);
   useEffect(() => {
     fetchRemoteBridgeStatus().then(setBridge).catch(wrong);

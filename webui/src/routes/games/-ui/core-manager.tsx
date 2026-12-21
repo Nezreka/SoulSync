@@ -7,7 +7,13 @@
  * game on it or for one game.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
 import { DialogBody, DialogFrame, DialogHeader } from '@/components/dialog';
@@ -69,12 +75,14 @@ export function SettingsEditor({
     queryKey: ['games', 'cores', coreId, 'settings', version ?? ''],
     queryFn: () => fetchCoreSettings(coreId, version),
     retry: false,
+    // Settings changes these with a client of its own: never trust a kept answer
+    refetchOnMount: 'always',
   });
   if (list.isLoading) return <p className={s.dim}>Reading the emulator&apos;s settings…</p>;
-  if (list.isError || !list.data)
+  if (list.isError || !list.data?.settings)
     return <Notice tone="warning">{words(list.error, 'Couldn’t read the settings.')}</Notice>;
 
-  const { settings, auto, saved } = list.data;
+  const { settings, auto = {}, saved = {} } = list.data;
   const shown = pickSettings(settings, value, query);
   const changed = Object.keys(value).length;
   const left = (o: CoreSetting) => (inherited && saved[o.key]) || auto[o.key] || o.default;
@@ -285,6 +293,16 @@ export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose
   );
 }
 
+/** for Settings, which has no query client of its own */
+export default function CoreManager(props: { coreId: string; onClose: () => void }) {
+  const [client] = useState(() => new QueryClient());
+  return (
+    <QueryClientProvider client={client}>
+      <CoreManagerDialog {...props} />
+    </QueryClientProvider>
+  );
+}
+
 /** on a game's page: the version it's held to, and settings of its own */
 export function GameEmulator({
   gameId,
@@ -303,6 +321,7 @@ export function GameEmulator({
     queryKey: versionsKey(coreId),
     queryFn: () => fetchCoreVersions(coreId),
     retry: false,
+    refetchOnMount: 'always',
   });
   const save = useMutation({
     mutationFn: (body: Parameters<typeof saveGameOverride>[1]) => saveGameOverride(gameId, body),

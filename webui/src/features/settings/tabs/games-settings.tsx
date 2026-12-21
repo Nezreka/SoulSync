@@ -49,6 +49,8 @@ import s from '../ui/settings.module.css';
 import { LibPath, checkAttrs, folderChecks, refreshChecks, useSettings } from './library-card';
 import { text } from './source-panels';
 
+const CoreManager = lazy(() => import('@/routes/games/-ui/core-manager'));
+
 interface GamesSettingsSnapshot {
   loaded: boolean;
   loading: boolean;
@@ -1827,6 +1829,7 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [coreFilter, setCoreFilter] = useState<'all' | 'installed' | 'missing'>('all');
+  const [managing, setManaging] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
 
   if (!open) return null;
@@ -2132,7 +2135,7 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
 
       <Card
         title="Emulator cores"
-        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder; updating keeps battery saves (SRAM) intact."
+        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder. Updating keeps the version before it: open Versions & settings to go back, or to change what the emulator does."
         actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <Tag accent={snap.cores.some((c) => c.status !== 'missing')}>
@@ -2372,6 +2375,11 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                               {isInstalled ? 'Update' : 'Download'}
                             </Btn>
                             {isInstalled ? (
+                              <Btn small kind="ghost" onClick={() => setManaging(core.core_id)}>
+                                Versions & settings
+                              </Btn>
+                            ) : null}
+                            {isInstalled ? (
                               <Btn
                                 small
                                 kind="ghost"
@@ -2391,6 +2399,18 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
           )}
         </div>
       </Card>
+      {managing ? (
+        <Suspense fallback={null}>
+          <CoreManager
+            key={managing}
+            coreId={managing}
+            onClose={() => {
+              setManaging(null);
+              void gamesSettingsStore.load(true);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

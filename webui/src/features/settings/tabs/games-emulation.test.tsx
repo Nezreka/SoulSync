@@ -129,6 +129,15 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     await waitFor(() => expect(screen.getByText(/It has no Vulkan/)).toBeTruthy());
   });
 
+  it('opens an installed core’s versions and settings', async () => {
+    render(<GamesEmulationAndBios open />);
+    // only the installed one has any
+    const open = await screen.findByRole('button', { name: 'Versions & settings' });
+    fireEvent.click(open);
+    expect(await screen.findByRole('region', { name: 'Versions' })).toBeTruthy();
+    expect(await screen.findByLabelText('An older release')).toBeTruthy();
+  });
+
   it('explains the firmware files and shows no MD5 for them', async () => {
     render(<GamesEmulationAndBios open />);
     expect(await screen.findByText('Microsoft Xbox')).toBeTruthy();
