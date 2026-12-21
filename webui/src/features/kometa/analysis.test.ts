@@ -37,7 +37,9 @@ it('inventories by source, inherits template keys, and keeps provider data local
   ]);
   expect(report.entries[2].unknown).toEqual(['mystery']);
   expect(report.entries[2].keys).toContain('trakt_list');
-  expect(report.issues).toHaveLength(2);
+  // what a source needs is its own list now, not a warning
+  expect(report.issues).toEqual([]);
+  expect(report.sources.map((s) => s.status)).toEqual(['found', 'unknown', 'found', 'remote']);
   expect(JSON.stringify(report)).not.toContain('private');
   expect(analyze(fixture)).toEqual(report);
 });

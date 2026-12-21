@@ -4,6 +4,7 @@ import { ReviewError } from './errors';
 
 const MB = 1024 * 1024;
 const yaml = /\.ya?ml$/i;
+export const LIMITS = { files: 512, total: 16 * MB };
 
 export interface Source {
   path: string;
@@ -33,7 +34,7 @@ export async function readSources(files: File[]): Promise<Source[]> {
       throw new ReviewError('Duplicate YAML path. Choose a single configuration tree.');
     names.add(path);
     total += size;
-    if (names.size > 512 || size > 2 * MB || total > 16 * MB || path.length > 512) {
+    if (names.size > LIMITS.files || size > 2 * MB || total > LIMITS.total || path.length > 512) {
       throw new ReviewError('Select up to 512 YAML files, 2 MiB each and 16 MiB total.');
     }
     return path;
@@ -66,7 +67,6 @@ export async function readSources(files: File[]): Promise<Source[]> {
       add(path, new Uint8Array(await file.arrayBuffer()));
     }
   }
-  if (!result.length)
-    throw new ReviewError('Choose a folder, a ZIP or YAML files containing config.yml.');
+  if (!result.length) throw new ReviewError('There are no YAML files in that.');
   return result.sort((a, b) => a.path.localeCompare(b.path, 'en'));
 }

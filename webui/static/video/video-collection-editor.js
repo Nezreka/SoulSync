@@ -131,6 +131,7 @@
     }
     function close() {
         if (!overlay) return;
+        if (serverUnmount) { serverUnmount(); serverUnmount = null; }
         overlay.classList.remove('vce-overlay--on');
         document.body.classList.remove('vdh-locked');
         setTimeout(function () { if (overlay) overlay.innerHTML = ''; }, 240);
@@ -163,7 +164,9 @@
         };
     }
 
+    var serverUnmount = null;     // takes the React list down before the page under it goes
     function shell(navKey) {
+        if (serverUnmount) { serverUnmount(); serverUnmount = null; }
         overlay.innerHTML = '';
         var bar = h('div', 'vce-topbar',
             '<div class="vce-brand"><div class="vce-brand-mark">' + I.brand + '</div>' +
@@ -1209,185 +1212,12 @@
         var hostEl = h('div');
         hostEl.innerHTML = '<div class="vce-loading">Reading the server…</div>';
         page.appendChild(hostEl);
-
-        api('/server', {}).then(function (d) {
-            if (view !== 'server') return;
-            if (!d || d.ok === false) {
-                hostEl.innerHTML = '<div class="vce-loading">' + esc((d && d.error) || 'Could not reach the server') + '</div>';
-                return;
-            }
-            var cols = d.collections || [];
-            if (!cols.length) {
-                hostEl.innerHTML = '<div class="vce-loading">No collections on the server.</div>';
-                return;
-            }
-            hostEl.innerHTML = '';
-            var picked = {};
-
-            var quick = h('div', 'vce-quick');
-            var selects = [['Not SoulSync’s', function (c) { return !c.managed; }]];
-            if (cols.some(function (c) { return c.kometa; })) {
-                selects.push(['Kometa’s', function (c) { return c.kometa; }]);
-            }
-            selects.concat([
-             ['All', function () { return true; }],
-             ['None', function () { return false; }]]).forEach(function (q) {
-                var b = h('button', 'vce-link', esc(q[0]));
-                b.type = 'button';
-                b.addEventListener('click', function () {
-                    picked = {};
-                    cols.forEach(function (c) { if (q[1](c)) picked[c.server_id] = true; });
-                    paintRows();
-                });
-                quick.appendChild(b);
-            });
-            hostEl.appendChild(quick);
-
-            var list = h('div', 'vce-entries vce-entries--rows');
-            hostEl.appendChild(list);
-
-            var foot = h('div', 'vce-picker-foot');
-            foot.appendChild(h('span', 'vce-selsum', ''));
-            foot.appendChild(h('div', 'vce-foot-spacer'));
-            var adoptBtn = h('button', 'vce-btn', I.brand + 'Adopt selected');
-            adoptBtn.type = 'button';
-            adoptBtn.title = 'Bring these collections under SoulSync management (keeps their members and artwork)';
-            adoptBtn.addEventListener('click', function () {
-                var ids = Object.keys(picked);
-                if (!ids.length) return;
-                var items = cols.filter(function (c) { return picked[c.server_id] && !c.managed; })
-                                .map(function (c) { return { server_id: c.server_id, name: c.name }; });
-                if (!items.length) { toast('Those are already managed by SoulSync'); return; }
-                ask({ title: 'Adopt ' + items.length + ' collection' + (items.length === 1 ? '' : 's') + '?',
-                      message: 'SoulSync takes over managing them — members and artwork are kept exactly ' +
-                               'as they are, and they join the daily sync. You can edit or delete them from ' +
-                               'the gallery afterwards.',
-                      confirmText: 'Adopt', cancelText: 'Cancel' }).then(function (ok) {
-                    if (!ok) return;
-                    adoptBtn.disabled = true;
-                    api('/server/adopt', { method: 'POST', body: JSON.stringify({ items: items }) }).then(function (r) {
-                        if (r && r.ok) {
-                            var n = (r.adopted || []).length;
-                            var bits = [n + ' adopted'];
-                            if (r.skipped && r.skipped.length) bits.push(r.skipped.length + ' skipped');
-                            toast(bits.join(' · '));
-                            showServer();                 // fresh read — they now show as SoulSync's
-                        } else {
-                            toast((r && r.error) || 'Adopt failed', true);
-                            adoptBtn.disabled = false;
-                        }
-                    }).catch(function () { toast('Adopt failed', true); adoptBtn.disabled = false; });
-                });
-            });
-            foot.appendChild(adoptBtn);
-            var delBtn = h('button', 'vce-btn vce-btn--danger', I.trash + 'Delete selected');
-            delBtn.type = 'button';
-            delBtn.addEventListener('click', function () {
-                var ids = Object.keys(picked);
-                if (!ids.length) return;
-                var managedN = cols.filter(function (c) { return picked[c.server_id] && c.managed; }).length;
-                var msg = (managedN ? (managedN + ' of these are SoulSync-managed and will be recreated on the next sync. ') : '') +
-                    'Titles themselves are never touched.';
-                ask({ title: 'Delete ' + ids.length + ' collection' + (ids.length === 1 ? '' : 's') + ' from the server?',
-                      message: msg, confirmText: 'Delete', cancelText: 'Cancel',
-                      destructive: true }).then(function (ok) {
-                    if (!ok) return;
-                    delBtn.disabled = true;
-                    api('/server/delete', { method: 'POST', body: JSON.stringify({ ids: ids }) }).then(function (r) {
-                        if (r && r.ok) {
-                            watchCleanup(foot);          // job started — follow it live
-                        } else if (r && /already running/i.test(r.error || '')) {
-                            toast('A cleanup is already running — showing its progress');
-                            watchCleanup(foot);
-                        } else {
-                            toast((r && r.error) || 'Delete failed', true);
-                            delBtn.disabled = false;
-                        }
-                    }).catch(function () {
-                        toast('Delete failed', true);
-                        delBtn.disabled = false;
-                    });
-                });
-            });
-            foot.appendChild(delBtn);
-            hostEl.appendChild(foot);
-
-            // A purge may already be running (view re-opened mid-cleanup).
-            api('/server/delete/status', {}).then(function (s) {
-                if (s && s.running && foot.isConnected) watchCleanup(foot);
-            });
-
-            function paintRows() {
-                list.innerHTML = '';
-                cols.forEach(function (c) {
-                    var on = !!picked[c.server_id];
-                    var row = h('label', 'vce-entry' + (on ? ' vce-entry--on' : ''),
-                        '<span class="vce-cb">' + I.check + '</span>' +
-                        '<span class="vce-entry-name">' + esc(c.name || '(unnamed)') + '</span>' +
-                        (c.media_type ? '<span class="vce-tag">' + esc(mediaWord(c.media_type, true)) + '</span>' : '') +
-                        (c.smart ? '<span class="vce-tag" title="Filter-based smart collection — not created by SoulSync">Smart</span>' : '') +
-                        (c.kometa ? '<span class="vce-tag vce-tag--warn" title="Carries a Kometa/PMM label">Kometa</span>' : '') +
-                        (c.managed ? '<span class="vce-tag vce-tag--ok" title="Managed by the definition “' + esc(c.definition_name || '') + '”">SoulSync</span>' : '') +
-                        '<span class="vce-entry-count">' + (c.count || 0) + '</span>');
-                    row.addEventListener('click', function () {
-                        if (picked[c.server_id]) delete picked[c.server_id]; else picked[c.server_id] = true;
-                        paintRows();
-                    });
-                    list.appendChild(row);
-                });
-                var n = Object.keys(picked).length;
-                var sum = foot.querySelector('.vce-selsum');
-                if (sum) sum.textContent = n ? (n + ' selected') : 'Nothing selected';
-                delBtn.disabled = !n;
-                adoptBtn.disabled = !n;
-            }
-            paintRows();
+        // the list itself is React (features/server-collections): filters, ranges, bulk actions
+        window.mountServerCollections(hostEl, toast).then(function (unmount) {
+            if (hostEl.isConnected) serverUnmount = unmount; else unmount();
+        }).catch(function () {
+            hostEl.innerHTML = '<div class="vce-loading">Could not open the list. Reload and try again.</div>';
         });
-    }
-
-    // Follow a running cleanup job: live over the 'collections:cleanup' socket
-    // event (server emits ~1/s), with status polling as the no-socket fallback.
-    // When it finishes, re-read the server list.
-    function watchCleanup(foot) {
-        foot.innerHTML =
-            '<div class="vce-prog"><div class="vce-prog-fill" data-prog-fill></div></div>' +
-            '<span class="vce-selsum" data-prog-label>Deleting…</span>';
-        var fill = foot.querySelector('[data-prog-fill]');
-        var label = foot.querySelector('[data-prog-label]');
-        var stopped = false;
-        var sockFn = null;
-        var hasSocket = (typeof socket !== 'undefined' && socket && socket.on);
-
-        function stop() {
-            if (stopped) return;
-            stopped = true;
-            if (sockFn && socket.off) socket.off('collections:cleanup', sockFn);
-            clearInterval(timer);
-        }
-        function paint(s) {
-            if (stopped || !s) return;
-            if (!foot.isConnected) { stop(); return; }   // view was left
-            var pct = s.total ? Math.round(100 * (s.done || 0) / s.total) : 0;
-            fill.style.width = pct + '%';
-            label.textContent = 'Deleting… ' + (s.done || 0) + ' / ' + (s.total || 0) +
-                (s.failed ? ' · ' + s.failed + ' failed' : '');
-            if (!s.running && s.phase !== 'starting') {
-                stop();
-                if (s.phase === 'error') toast(s.error || 'Cleanup failed', true);
-                else toast('Cleanup done — ' + (s.deleted || 0) + ' deleted' +
-                           (s.failed ? ' · ' + s.failed + ' failed' : ''), !!s.failed);
-                if (view === 'server') showServer();     // fresh read of the server
-            }
-        }
-        if (hasSocket) {
-            sockFn = function (d) { paint(d); };
-            socket.on('collections:cleanup', sockFn);
-        }
-        // Poll as fallback (and as insurance even with a socket — cheap).
-        var timer = setInterval(function () {
-            api('/server/delete/status', {}).then(paint);
-        }, hasSocket ? 5000 : 1500);
-        api('/server/delete/status', {}).then(paint);    // paint immediately
     }
 
     // ── editor ───────────────────────────────────────────────────────────────

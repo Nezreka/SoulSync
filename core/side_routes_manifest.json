@@ -4667,6 +4667,27 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.collections_kometa_folder",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/collections/kometa/folder": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/collections/kometa/folder",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.collections_posters_regenerate",
    "marks": {
     "_soulsync_access": [
