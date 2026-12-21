@@ -323,6 +323,8 @@ def stale(who: Optional[str] = None) -> None:
         for key, st in _state.items():
             if who is None or key == who:
                 st["at"] = 0.0
+                # a build already reading the inputs may have read them before the change
+                st["again"] = True
 
 
 def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh: bool = False,
@@ -337,58 +339,109 @@ def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh
         fresh = st["built"] is not None and time.time() - st["at"] < INPUTS_TTL and not refresh
         if fresh:
             return st["built"]
+        done_before = st.get("done", 0)
         running = st["thread"] is not None and st["thread"].is_alive()
-        if not running:
+        if running:
+            # the build under way may have read the inputs before this ask: one more after it
+            if refresh:
+                st["again"] = True
+        else:
             st["error"] = None
+            st["again"] = False
             st["thread"] = threading.Thread(target=_refresh, args=(who, fetch, now_ms),
                                             name="guide-build", daemon=True)
             st["thread"].start()
-        thread, built = st["thread"], st["built"]
+        built = st["built"]
     if built is not None and not refresh:
         return built
-    # the thread carries on warming the day's schedules once the build is
-    # published: wait for the build, not for the thread
+    # a refresh waits for a build begun after it asked (a channel just saved
+    # must be in it); the first ask waits for any build
+    # (a build under way finishes, then the one more it was asked for)
+    need = done_before + (2 if running else 1)
     deadline = time.monotonic() + wait
     while True:
         with _lock:
             st = _state.get(who)
             got = st["built"] if st else None
-        if got is not None or not thread.is_alive() or time.monotonic() >= deadline:
+            done = st.get("done", 0) if st else 0
+            alive = bool(st and st["thread"] is not None and st["thread"].is_alive())
+        ready = done >= need if refresh else got is not None
+        if ready or time.monotonic() >= deadline:
             return got
+        if not alive:
+            if not refresh or st is None or st.get("error"):
+                return got
+            # the build finished just as this asked for one more: start it
+            with _lock:
+                st = _state.get(who)
+                if st is not None and not (st["thread"] is not None and st["thread"].is_alive()):
+                    need = st.get("done", 0) + 1
+                    st["again"] = False
+                    st["thread"] = threading.Thread(target=_refresh, args=(who, fetch, now_ms),
+                                                    name="guide-build", daemon=True)
+                    st["thread"].start()
         time.sleep(0.05)
 
 
 def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
+    built = None
     try:
-        inputs = gather_inputs(fetch)
-        fingerprint = _fingerprint(inputs) + "|" + time.strftime("%Y-%m-%d")
-        with _lock:
-            st = _state[who]
-            if st["built"] is not None and st["fingerprint"] == fingerprint:
-                st["at"] = time.time()
-                return
-        started = time.monotonic()
-        built = build(inputs, now_ms)
-        with _lock:
-            previous = _state[who]["built"] if who in _state else None
-        kept = carry_days(previous, built)
-        logger.info("guide built for %s: %d channels in %.1fs (%d schedules kept)", who,
-                    len(built["channels"]), time.monotonic() - started, kept)
-        with _lock:
-            st = _state[who]
-            st.update(built=built, at=time.time(), fingerprint=fingerprint, error=None,
-                      inputs=inputs, catalog=None)
-            while len(_state) > KEEP_BUILDS:
-                _state.pop(next(iter(_state)))
-        # served from here on; the day's schedules are worked out now, in this
-        # background thread, so the apps' pages come back cached instead of
-        # each one scheduling its 60 channels while the tv waits
-        warm_days(who, built, now_ms)
+        while True:
+            with _lock:
+                if who not in _state:
+                    return
+                _state[who]["again"] = False
+            built = _build_once(who, fetch, now_ms) or built
+            with _lock:
+                st = _state.get(who)
+                if st is None:
+                    return
+                st["done"] = st.get("done", 0) + 1
+                if not st.get("again"):
+                    break
     except Exception as exc:  # noqa: BLE001 - the apps fall back to scheduling themselves
         logger.exception("guide: building the schedule for %s failed", who)
         with _lock:
             if who in _state:
                 _state[who]["error"] = str(exc)
+                _state[who]["done"] = _state[who].get("done", 0) + 1
+        return
+    if built is not None:
+        # the day's schedules are worked out now, off the build thread, so the
+        # apps' pages come back cached instead of each one scheduling its 60
+        # channels while the tv waits, and a refresh asked meanwhile builds at once
+        threading.Thread(target=warm_days, args=(who, built, now_ms), name="guide-warm",
+                         daemon=True).start()
+
+
+def _build_once(who: str, fetch: Fetch, now_ms: Optional[float]) -> Optional[Dict[str, Any]]:
+    """read the inputs and build when they changed: the new build, or None
+    when the last one still stands"""
+    inputs = gather_inputs(fetch)
+    fingerprint = _fingerprint(inputs) + "|" + time.strftime("%Y-%m-%d")
+    with _lock:
+        st = _state.get(who)
+        if st is None:
+            return None
+        if st["built"] is not None and st["fingerprint"] == fingerprint:
+            st["at"] = time.time()
+            return None
+    started = time.monotonic()
+    built = build(inputs, now_ms)
+    with _lock:
+        previous = _state[who]["built"] if who in _state else None
+    kept = carry_days(previous, built)
+    logger.info("guide built for %s: %d channels in %.1fs (%d schedules kept)", who,
+                len(built["channels"]), time.monotonic() - started, kept)
+    with _lock:
+        st = _state.get(who)
+        if st is None:
+            return None
+        st.update(built=built, at=time.time(), fingerprint=fingerprint, error=None,
+                  inputs=inputs, catalog=None)
+        while len(_state) > KEEP_BUILDS:
+            _state.pop(next(iter(_state)))
+    return built
 
 
 PREVIEW_HOURS = 6

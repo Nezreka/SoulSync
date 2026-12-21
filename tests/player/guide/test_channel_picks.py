@@ -247,3 +247,77 @@ def test_stale_makes_the_next_ask_read_the_inputs_again():
     service.stale(None)
     assert service._state["p2"]["at"] == 0.0
     service.reset()
+
+
+def _fake_guide(monkeypatch, version, warm_gate=None, build_gate=None):
+    """the build machinery stubbed: the inputs are a version number the test moves"""
+    import threading as _t
+    monkeypatch.setattr(service, "gather_inputs", lambda fetch: {"v": version[0]})
+    monkeypatch.setattr(service, "_fingerprint", lambda inputs: str(inputs["v"]))
+
+    def fake_build(inputs, now_ms):
+        if build_gate is not None:
+            build_gate.wait(5)
+        return {"channels": [{"v": inputs["v"]}]}
+    monkeypatch.setattr(service, "build", fake_build)
+    monkeypatch.setattr(service, "carry_days", lambda previous, built: 0)
+    monkeypatch.setattr(service, "warm_days",
+                        lambda who, built, now_ms=None: warm_gate.wait(5) if warm_gate else 0)
+    return _t
+
+
+def test_a_refresh_while_the_day_is_warming_builds_again(monkeypatch):
+    import threading
+    service.reset()
+    warm = threading.Event()
+    version = [1]
+    _fake_guide(monkeypatch, version, warm_gate=warm)
+    first = service.guide_for("p", lambda path: None, wait=5)
+    assert first["channels"][0]["v"] == 1
+    version[0] = 2          # a channel was saved; the day's schedules are still warming
+    again = service.guide_for("p", lambda path: None, refresh=True, wait=5)
+    warm.set()
+    assert again["channels"][0]["v"] == 2
+    service.reset()
+
+
+def test_a_refresh_during_a_build_waits_for_the_one_after_it(monkeypatch):
+    import threading
+    service.reset()
+    gate = threading.Event()
+    version = [1]
+    _fake_guide(monkeypatch, version, build_gate=gate)
+    service.guide_for("p", lambda path: None, wait=0)      # a build starts, held at the gate
+    version[0] = 2                                          # saved while it was reading
+    got = {}
+    t = threading.Thread(target=lambda: got.update(b=service.guide_for("p", lambda path: None,
+                                                                       refresh=True, wait=5)))
+    t.start()
+    import time as _time
+    _time.sleep(0.2)
+    gate.set()
+    t.join(6)
+    assert got["b"]["channels"][0]["v"] == 2
+    service.reset()
+
+
+def test_stale_during_a_build_builds_once_more(monkeypatch):
+    import threading
+    import time as _time
+    service.reset()
+    gate = threading.Event()
+    version = [1]
+    _fake_guide(monkeypatch, version, build_gate=gate)
+    service.guide_for("p", lambda path: None, wait=0)
+    version[0] = 2
+    service.stale("p")
+    gate.set()
+    deadline = _time.monotonic() + 5
+    while _time.monotonic() < deadline:
+        with service._lock:
+            b = service._state["p"]["built"]
+        if b and b["channels"][0]["v"] == 2:
+            break
+        _time.sleep(0.05)
+    assert b["channels"][0]["v"] == 2
+    service.reset()
