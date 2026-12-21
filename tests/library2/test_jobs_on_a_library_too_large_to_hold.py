@@ -109,3 +109,24 @@ def test_a_sweep_loads_only_the_albums_it_can_judge(library, monkeypatch):
     context, _findings = _context(library, album_changes=AlbumChanges(library[0], "album_completeness", {}))
     result = AlbumCompletenessJob().scan(context)
     assert loaded == [False] and result.errors == 0 and result.scanned == 1
+
+
+def test_the_next_turn_of_a_sweep_does_not_narrow_it_again(library, monkeypatch):
+    """the narrowing reads every file (12 min on a loaded disk): once a pass,
+    not once a turn"""
+    from core.library2 import completeness
+    from core.repair_jobs.album_completeness import AlbumCompletenessJob
+    _albums(library, {"Big": 3, "Other": 3, "Single": 1})
+    monkeypatch.setattr(completeness, "load_album_catalogue", lambda *a, **k: None)
+    reads, real = [], AlbumCompletenessJob._worth_loading
+    monkeypatch.setattr(AlbumCompletenessJob, "_worth_loading",
+                        staticmethod(lambda c, s: reads.append(1) or real(c, s)))
+    changes = AlbumChanges(library[0], "album_completeness", {})
+    context, _findings = _context(library, album_changes=changes)
+    context.slice_ends = 0.0
+    first = AlbumCompletenessJob().scan(context)
+    assert first.unfinished and reads == [1]
+    context, _findings = _context(library, album_changes=changes.left())
+    second = AlbumCompletenessJob().scan(context)
+    assert not second.unfinished and reads == [1]
+    assert first.scanned + second.scanned == 2
