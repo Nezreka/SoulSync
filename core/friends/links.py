@@ -394,6 +394,13 @@ def unlink(friend_id: int) -> bool:
         for h in S.own_hashes(row):
             RV.unregister_link(h)
         S.remove(db, friend_id)
+        # unpaired: where you were in their titles goes too (your history stays)
+        from core.friends.place import forget_titles
+        from database.player_database import get_player_database
+        try:
+            forget_titles(get_player_database(), friend_id)
+        except Exception:  # noqa: BLE001 - the unlink stands
+            logger.exception("places kept for friend %s not cleared", friend_id)
         from core.friends.place import forget as no_visitors
         from core.friends.sharing import forget
         forget(db, row["lookup_id"])

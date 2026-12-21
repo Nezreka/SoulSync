@@ -30,6 +30,10 @@ class Answer:
     def release_conn(self):
         pass
 
+    @property
+    def data(self):
+        return self._data
+
 
 @pytest.fixture
 def friend(monkeypatch):
@@ -45,8 +49,15 @@ def friend(monkeypatch):
         if monkeypatch_offline:
             raise W.Unreachable("refused")
         h = {**(headers or {}), **W.sign(identity, to_id, path, b"", method="GET")}
-        return Answer(web_server.app.test_client().get(path, headers=h,
-                                                       environ_overrides={CONNECT_ENVIRON_KEY: True})), addresses[0]
+
+        def there():
+            # its own thread: its own request, as another server's would be. in
+            # this one, the friend's sign-in would become this request's
+            return Answer(web_server.app.test_client().get(path, headers=h,
+                                                           environ_overrides={CONNECT_ENVIRON_KEY: True}))
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(1) as pool:
+            return pool.submit(there).result(), addresses[0]
     monkeypatch_offline = False
     monkeypatch.setattr(W, "fetch", fetch)
     SH.save_share(db, me.lookup_id, {**SH.NOTHING, "libraries": [1]})
@@ -130,9 +141,10 @@ def test_where_you_are_is_kept_here_and_apart(friend):
     assert [(i["item_type"], i["item_id"]) for i in rail] == [("movie", "42")]
     # this server's own movie 42 and its own rail know nothing of it
     assert c.get("/api/player/progress?item_type=movie&item_id=42").get_json()["progress"] is None
-    assert all(i.get("item_id") != "42" or i.get("item_type") != "movie"
-               for i in c.get("/api/player/continue").get_json()["items"])
-    assert all(not str(i.get("item_type", "")).startswith("f") for i in c.get("/api/player/continue").get_json()["items"])
+    own = c.get("/api/player/continue").get_json()["items"]
+    assert all(i.get("item_id") != "42" or i.get("item_type") != "movie" for i in own)
+    # it is on this server's rail only as the friend's, never as one of ours
+    assert all(i.get("friend") for i in own if str(i.get("item_type", "")).startswith("f"))
     assert not friend["sent"]                                   # the friend never heard of it
     c.post(base + "/progress/finish", json={"item_type": "movie", "item_id": "42"})
     assert c.get(base + "/watched?item_type=movie").get_json()["ids"] == ["42"]
@@ -185,3 +197,78 @@ def test_your_checks_reach_their_catalog(friend):
     assert "12345" in got["watched"]["movie"]
     # this server's own catalog doesn't carry it
     assert "12345" not in (c.get("/api/player/video-catalog").get_json().get("watched") or {}).get("movie", [])
+
+
+def test_your_home_rail_has_their_titles_marked_and_linked(friend):
+    fid = friend["row"]["id"]
+    c = _client()
+    c.put(f"/api/friends/{fid}/api/player/progress", json={
+        "item_type": "movie", "item_id": "42", "position_seconds": 600, "duration_seconds": 6000,
+        "meta": {"title": "Their movie", "artwork": "/api/video/poster/movie/42", "href": "/player/movies/42"}})
+    rail = c.get("/api/player/continue").get_json()["items"]
+    theirs = [i for i in rail if i.get("friend")]
+    assert len(theirs) == 1
+    one = theirs[0]
+    assert (one["kind"], one["item_id"], one["friend"]["name"]) == ("movie", "42", "Alex's place")
+    assert one["meta"]["artwork"] == f"/api/friends/{fid}/api/video/poster/movie/42"
+    assert one["meta"]["href"] == f"/player?visit={fid}&to=%2Fplayer%2Fmovies%2F42"
+    assert "at Alex's place" in one["meta"]["subtitle"]
+    # this server's own music rail doesn't get them
+    assert not [i for i in c.get("/api/player/continue?item_type=track").get_json()["items"] if i.get("friend")]
+
+
+def _part_way(c, fid, iid="42"):
+    c.put(f"/api/friends/{fid}/api/player/progress", json={
+        "item_type": "movie", "item_id": iid, "position_seconds": 600, "duration_seconds": 6000,
+        "meta": {"title": "Their movie", "href": f"/player/movies/{iid}"}})
+
+
+def _theirs_on_rail(c):
+    return [i for i in c.get("/api/player/continue").get_json()["items"] if i.get("friend")]
+
+
+def test_an_offline_friend_keeps_its_cards_marked(friend, monkeypatch):
+    from core.friends import links
+    fid, c = friend["row"]["id"], _client()
+    _part_way(c, fid)
+    monkeypatch.setattr(links, "view", lambda row, now=None: {"online": False})
+    card = _theirs_on_rail(c)[0]
+    assert card["friend"]["online"] is False and card["meta"]["subtitle"].endswith("offline")
+
+
+def test_unpairing_takes_their_cards_and_places_with_it(friend):
+    from core.friends import links
+    from database.player_database import get_player_database
+    fid, c = friend["row"]["id"], _client()
+    _part_way(c, fid)
+    assert _theirs_on_rail(c)
+    links.unlink(fid)
+    assert _theirs_on_rail(c) == []
+    from core.player import progress
+    with get_player_database()._get_connection() as conn:
+        left = conn.execute(f"SELECT COUNT(*) FROM {progress.TABLE} WHERE item_type GLOB ?", (f"f{fid}_*",)).fetchone()
+    assert left[0] == 0
+
+
+def test_a_title_gone_there_leaves_your_rail(friend, monkeypatch):
+    fid, c = friend["row"]["id"], _client()
+    _part_way(c, fid, "999999")
+    _part_way(c, fid, "999998")
+    # their server: no such title any more
+    r = c.get(f"/api/friends/{fid}/api/player/playable/movie/999999")
+    assert r.status_code in (403, 404)
+    assert [i["item_id"] for i in _theirs_on_rail(c)] == ["999998"]
+
+
+def test_a_share_emptied_hides_their_cards_until_it_is_back(friend):
+    from core.friends import sharing
+    db = web_server.get_database()
+    me = F._identity().lookup_id
+    fid, c = friend["row"]["id"], _client()
+    _part_way(c, fid)
+    sharing.save_share(db, me, {**sharing.NOTHING, "libraries": []})
+    assert c.get(f"/api/friends/{fid}/api/player/libraries").status_code == 403
+    assert _theirs_on_rail(c) == []
+    sharing.save_share(db, me, {**sharing.NOTHING, "libraries": [1]})
+    assert c.get(f"/api/friends/{fid}/api/player/libraries").status_code == 200
+    assert len(_theirs_on_rail(c)) == 1

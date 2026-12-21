@@ -313,6 +313,15 @@ def continue_rail():
         from core.player import card_art
         items = card_art.attach(items, get_video_db())
         items = _link_youtube(items)
+        if not types or any(t in ("movie", "episode") for t in types):
+            # what you're part way through at a friend's (core/friends/place.py)
+            try:
+                from core.friends.place import home_rows
+                from database.music_database import get_database as _music_db
+                items = sorted(items + home_rows(_music_db(), player_db(), pid, request.args.get("limit")),
+                               key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+            except Exception:  # noqa: BLE001 - this server's own rail stands without them
+                logger.debug("friend continue rows unreadable", exc_info=True)
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001

@@ -36,6 +36,18 @@ export function PlaceSwitcher({ homeName }: { homeName: string }) {
     retry: false,
   });
   const list = friends.data?.friends ?? [];
+  // a friend's title from this server's own rail: /player?visit=3&to=...
+  const asked = typeof location === 'object' ? new URLSearchParams(location.search) : null;
+  const visit = Number(asked?.get('visit') || 0);
+  useEffect(() => {
+    if (!visit || !friends.isSuccess) return;
+    const friend = list.find((f) => f.id === visit);
+    const to = asked?.get('to') || '/player';
+    setPlace(friend ? { id: friend.id, name: friend.name } : here);
+    window.location.replace(appURL(to.startsWith('/player') ? to : '/player'));
+    // once, when the list is in
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [visit, friends.isSuccess]);
   // a visit to a friend this profile may no longer see ends here
   const gone = here !== null && friends.isSuccess && !list.some((f) => f.id === here.id);
   useEffect(() => {

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
@@ -155,6 +156,7 @@ def _theirs(row, path: str):
         return jsonify({"success": False, "error": "friend_offline",
                         "message": f"{row['name']} isn't answering right now."}), 502
     _first(row, used)
+    _gone_there(row, path, resp, pid)
     if path == "/api/player/video-catalog" and resp.status == 200 and "guide=1" not in query:
         # your checks and bars on their titles, from what is kept here
         return _with_your_checks(row, resp, pid)
@@ -167,6 +169,27 @@ def _theirs(row, path: str):
         finally:
             resp.release_conn()
     return Response(stream_with_context(body()), status=resp.status, headers=headers)
+
+
+_TITLE = re.compile(r"^/api/(?:player/playable/(movie|episode)/(\d+)|video/detail/(movie)/(\d+))$")
+
+
+def _gone_there(row, path, resp, pid) -> None:
+    """what the friend said: a share that's empty now hides their cards; a
+    title it no longer has, or no longer shares, leaves your rail"""
+    error = None
+    if resp.status in (403, 404):
+        try:
+            error = (json.loads(resp.data) if resp.headers.get("Content-Type", "").startswith("application/json")
+                     else {}).get("error")
+        except Exception:  # noqa: BLE001 - an answer that isn't json says nothing more
+            error = None
+    P.note_answer(row["id"], resp.status, error)
+    m = _TITLE.match(path)
+    if m and resp.status in (403, 404) and error != "nothing_shared" and pid is not None:
+        from database.player_database import get_player_database
+        kind, iid = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        P.forget_titles(get_player_database(), row["id"], kind, iid, profile_id=pid)
 
 
 def _with_your_checks(row, resp, pid):

@@ -106,5 +106,69 @@ def their_type(item_type: str, friend_id: int) -> Optional[str]:
     return m.group(2) if m and int(m.group(1)) == int(friend_id) else None
 
 
-__all__ = ["KEPT", "PASS_HEADERS", "ensure_tables", "visitors", "set_visitors", "forget", "visible_to",
+# what a friend's server said last: its share is empty. checked on every
+# visit, so it holds only until they share something again
+_shares_nothing: Set[int] = set()
+
+
+def note_answer(friend_id: int, status: int, error: Optional[str]) -> None:
+    if status == 403 and error == "nothing_shared":
+        _shares_nothing.add(int(friend_id))
+    elif 200 <= status < 300:
+        _shares_nothing.discard(int(friend_id))
+
+
+def forget_titles(player_db, friend_id: int, item_type: Optional[str] = None, item_id: Optional[str] = None,
+                  profile_id: Optional[int] = None) -> int:
+    """the places kept here for a friend's titles: all of them (unpaired), or
+    one title that's gone there"""
+    from core.player import progress
+    progress.ensure_schema(player_db)
+    sql = f"DELETE FROM {progress.TABLE} WHERE item_type GLOB ?"
+    args: List[Any] = [f"f{int(friend_id)}_*"]
+    if item_type:
+        sql, args = f"DELETE FROM {progress.TABLE} WHERE item_type = ?", [kept_type(friend_id, item_type)]
+    if item_id is not None:
+        sql += " AND item_id = ?"
+        args.append(str(item_id))
+    if profile_id is not None:
+        sql += " AND profile_id = ?"
+        args.append(int(profile_id))
+    with player_db._get_connection() as conn:
+        n = conn.execute(sql, args).rowcount
+        conn.commit()
+    return n or 0
+
+
+def home_rows(db, player_db, profile_id: int, limit: Any = None) -> List[Dict[str, Any]]:
+    """the friends' titles you're part way through, for this server's own
+    Continue rail: marked with where they are, their pictures and links
+    pointing at the friend's place. a friend that's offline keeps its cards,
+    said so; one that shares nothing now shows none"""
+    from urllib.parse import quote
+
+    from core.friends.links import view
+    from core.player import progress
+    out: List[Dict[str, Any]] = []
+    for friend in visible_to(db, profile_id):
+        if friend["id"] in _shares_nothing:
+            continue
+        online = view(friend)["online"]
+        fid, base = friend["id"], f"/api/friends/{friend['id']}"
+        for row in progress.continue_list(player_db, profile_id, [kept_type(fid, k) for k in ("movie", "episode")],
+                                          limit):
+            meta = dict(row.get("meta") or {})
+            for key in ("artwork", "backdrop"):
+                if str(meta.get(key) or "").startswith("/api/"):
+                    meta[key] = base + meta[key]
+            where = f"at {friend['name']}" + ("" if online else ", offline")
+            meta["subtitle"] = " · ".join(x for x in (meta.get("subtitle"), where) if x)
+            if meta.get("href"):
+                meta["href"] = f"/player?visit={fid}&to={quote(str(meta['href']), safe='')}"
+            out.append({**row, "meta": meta, "kind": their_type(row["item_type"], fid),
+                        "friend": {"id": fid, "name": friend["name"], "online": online}})
+    return out
+
+
+__all__ = ["note_answer", "forget_titles", "home_rows", "KEPT", "PASS_HEADERS", "ensure_tables", "visitors", "set_visitors", "forget", "visible_to",
            "may_visit", "viewer_name", "kept_type", "their_type"]
