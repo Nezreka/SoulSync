@@ -11,8 +11,10 @@ from database.music_database import MusicDatabase
 
 
 @pytest.mark.parametrize("finding_type, details, index", [
-    # the pair has its own index and an id list: sqlite versions pick either
-    ("native_duplicate_releases", {"pair_key": "1:2"}, ("idx_rf_type", "idx_rf_entity", "PRIMARY KEY")),
+    # any of these reads one type's or one kind's rows: sqlite versions pick
+    # differently between them
+    ("native_duplicate_releases", {"pair_key": "1:2"},
+     ("idx_rf_type", "idx_rf_inbox", "idx_rf_entity", "PRIMARY KEY")),
     ("incomplete_album", {"owned": 3}, ("idx_rf_entity",)),
 ])
 def test_it_is_looked_up_by_its_subject(tmp_path, monkeypatch, finding_type, details, index):
@@ -20,8 +22,12 @@ def test_it_is_looked_up_by_its_subject(tmp_path, monkeypatch, finding_type, det
     with closing(db._get_connection()) as conn:
         conn.executemany(
             "INSERT INTO repair_findings(job_id,finding_type,severity,status,entity_type,entity_id,file_path,"
-            "title,description,details_json) VALUES('other','other','info','pending','album',?,?,'t','d','{}')",
-            [(f"lib2:{n}", None if n % 3 else f"/m/{n}.flac") for n in range(3000)])
+            "title,description,details_json,created_at) "
+            "VALUES('other','other','info','pending','album',?,?,'t','d','{}',?)",
+            # fixed times: left to the clock, a run that crossed a second got
+            # other statistics, and with them another index
+            [(f"lib2:{n}", None if n % 3 else f"/m/{n}.flac", f"2026-01-01 00:00:0{n % 2}")
+             for n in range(3000)])
         conn.commit()
         conn.execute("ANALYZE repair_findings")
         conn.execute("UPDATE sqlite_stat1 SET stat='1364002 3' WHERE idx='idx_rf_path'")
