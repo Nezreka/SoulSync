@@ -148,6 +148,25 @@ class _PinnedCertAdapter(HTTPAdapter):
         return super().init_poolmanager(*args, **kwargs)
 
 
+def _no_answer(exc: requests.RequestException) -> MoonlightError:
+    """why the PC didn't answer, in words that fit a TV. a port that opens and
+    then says nothing is a hung Apollo, often a second copy left running
+    beside the real one; a refused one means it isn't running."""
+    # the kind only: the text of some of these carries the whole launch url,
+    # and that has the stream's key in it
+    logger.info("the PC's streaming app didn't answer: %s", type(exc).__name__)
+    if isinstance(exc, requests.exceptions.ReadTimeout):
+        return MoonlightError("The PC is on, but Apollo or Sunshine isn't responding. Restart it on the PC "
+                              "(if two copies are running, close both first), then try again.")
+    if isinstance(exc, requests.exceptions.SSLError):
+        return MoonlightError("The PC's identity changed or couldn't be checked. If Apollo or Sunshine was "
+                              "reinstalled, pair this PC again in Settings.")
+    if isinstance(exc, requests.exceptions.HTTPError):
+        return MoonlightError("Apollo or Sunshine refused the request. Check on the PC that SoulSync is "
+                              "still paired.")
+    return MoonlightError("Couldn't reach the PC. Check that it's on and that Apollo or Sunshine is running.")
+
+
 def _http_get(
     url: str,
     *,
@@ -167,7 +186,7 @@ def _http_get(
             resp = session.get(url, params=params, cert=cert, verify=False, timeout=timeout)  # noqa: S501
             resp.raise_for_status()
         except requests.RequestException as exc:
-            raise MoonlightError(f"Could not reach Sunshine/Apollo host (TLS pin verified): {exc}") from exc
+            raise _no_answer(exc) from exc
         finally:
             session.close()
     else:
@@ -175,7 +194,7 @@ def _http_get(
             resp = requests.get(url, params=params, timeout=timeout)
             resp.raise_for_status()
         except requests.RequestException as exc:
-            raise MoonlightError(f"Could not reach Sunshine/Apollo host: {exc}") from exc
+            raise _no_answer(exc) from exc
     root = _parse_xml(resp.text)
     if root.attrib.get("status_code") not in (None, "200"):
         msg = root.attrib.get("status_message") or "Host rejected request"
@@ -520,7 +539,7 @@ def fetch_app_art(
                 cert=cert_pair, verify=False, timeout=timeout)  # noqa: S501 - pinned above
         data = resp.content if resp.ok else b""
     except requests.RequestException as exc:
-        raise MoonlightError(f"Could not reach Sunshine/Apollo host: {exc}") from exc
+        raise _no_answer(exc) from exc
     finally:
         session.close()
     return data if 0 < len(data) <= 8 * 1024 * 1024 else None
