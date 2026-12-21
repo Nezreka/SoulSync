@@ -18,6 +18,7 @@ import {
   ML_MOD_EXTENDED,
   ML_MOD_SHIFT,
   type PcKeyPayload,
+  pressSender,
   type PcMousePayload,
   buildPcModifiers,
   domButtonToMoonlight,
@@ -167,5 +168,30 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
       { type: 'key', vk: 0x57, down: true, mods: 0 },
       { type: 'key', vk: 0x57, down: false, mods: 0 },
     ]);
+  });
+});
+
+describe('pressSender', () => {
+  it('says a release again, unless the key is pressed again first', () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      const send = pressSender((m) => {
+        if (m.type === 'key') sent.push((m.down ? 'v' : '^') + m.vk);
+      });
+      const key = (vk: number, down: boolean) => send({ type: 'key', vk, down, mods: 0 });
+      key(87, true);
+      key(87, false);
+      vi.advanceTimersByTime(200);
+      expect(sent).toEqual(['v87', '^87', '^87', '^87']);
+      sent.length = 0;
+      key(87, false);
+      vi.advanceTimersByTime(30);
+      key(87, true);
+      vi.advanceTimersByTime(200);
+      expect(sent).toEqual(['^87', '^87', 'v87']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

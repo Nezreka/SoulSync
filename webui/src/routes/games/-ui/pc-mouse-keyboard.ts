@@ -270,3 +270,25 @@ export function buildPcModifiers(
   if (extended) mods |= ML_MOD_EXTENDED;
   return mods;
 }
+
+/**
+ * The input channel resends nothing and keeps no order: a release that's lost,
+ * or beats its own press, leaves a key held down on the PC. So each release is
+ * said twice more, unless the key is pressed again first.
+ */
+export function pressSender(send: (msg: PcKeyPayload | PcMousePayload) => void) {
+  const latest = new Map<string, number>();
+  let stamp = 0;
+  return (msg: PcKeyPayload | PcMousePayload) => {
+    send(msg);
+    if (msg.type !== 'key' && msg.type !== 'mouse_btn') return;
+    const id = msg.type === 'key' ? `k${msg.vk}` : `b${msg.button}`;
+    const mine = ++stamp;
+    latest.set(id, mine);
+    if (msg.down) return;
+    for (const wait of [25, 85])
+      setTimeout(() => {
+        if (latest.get(id) === mine) send(msg);
+      }, wait);
+  };
+}

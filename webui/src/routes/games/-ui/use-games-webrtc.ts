@@ -43,7 +43,7 @@ import {
   intervalLossPct,
 } from './input-latency';
 import { bindKeyRelease } from './key-release';
-import { type PcKeyPayload, type PcMousePayload } from './pc-mouse-keyboard';
+import { type PcKeyPayload, type PcMousePayload, pressSender } from './pc-mouse-keyboard';
 import { type TouchpadEventPayload, buildTouchpadClickMessage } from './ps5-touchpad';
 import { rightStick } from './right-stick';
 import { RumbleController, RumbleHold } from './rumble-controller';
@@ -866,7 +866,9 @@ export function useGamesWebRtc({
     sendTouchpad(buildTouchpadClickMessage(pressed));
   };
 
-  const sendMouse = (msg: PcMousePayload) => {
+  // one for the life of the page: it remembers what's pressed between renders
+  const pressRef = useRef<ReturnType<typeof pressSender> | null>(null);
+  pressRef.current ??= pressSender((msg) => {
     const ch = dcRef.current;
     if (!ch || ch.readyState !== 'open') return;
     try {
@@ -874,17 +876,9 @@ export function useGamesWebRtc({
     } catch {
       // Unreliable channel: drop silently if congested.
     }
-  };
-
-  const sendKey = (msg: PcKeyPayload) => {
-    const ch = dcRef.current;
-    if (!ch || ch.readyState !== 'open') return;
-    try {
-      ch.send(JSON.stringify(msg));
-    } catch {
-      // Unreliable channel: drop silently if congested.
-    }
-  };
+  });
+  const sendMouse = (msg: PcMousePayload) => pressRef.current?.(msg);
+  const sendKey = (msg: PcKeyPayload) => pressRef.current?.(msg);
 
   const connectDualSense = async (): Promise<boolean> => {
     if (!isWebHidSupported()) return false;

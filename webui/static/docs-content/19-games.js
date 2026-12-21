@@ -188,6 +188,15 @@ Each game you play is a **session** on the server.
 
 It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. **Play** wakes it first when it's asleep. A PC lists its games with their covers.
 
+## A PC from the app
+
+Open the in-game menu for two things a PC needs and a controller doesn't have:
+
+- **Keyboard** puts a small keyboard over the picture and stays up until you close it. Pick keys with the D-pad and **A**, or a TV remote, or tap them on a phone. **X** deletes, **Y** is space, **LB** is Shift, **RB** shows symbols and F keys, **Start** is Enter. The sticks and triggers still work as the mouse, so you can click into a text box while it's up.
+- **Mouse mode** turns the controller into a mouse: left stick moves (hold **LB** for fine control), right trigger clicks, left trigger right-clicks, right stick scrolls. On a phone without a controller, the screen becomes a trackpad. Turn it off to play with the controller again. Starting **Desktop** turns it on by itself.
+
+A real keyboard or mouse works too, over Bluetooth or USB: connect it to the TV or phone and it's the PC's while you play.
+
 ## Who can play
 
 The cog on a paired console, on the Games page or in Settings, says who may play it. Admins always can. Switch on anyone else and it shows up for them everywhere, TVs and phones included. They can only play: pairing, sharing and removing stay with admins. On a PC, whoever plays has the whole PC, so share that one with care.
