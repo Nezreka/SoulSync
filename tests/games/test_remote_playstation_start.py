@@ -160,3 +160,15 @@ def test_the_in_use_code_is_the_bridges():
     from core.games.remote_hosts import RemoteHostManager
     after = src.split("case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_IN_USE:", 1)[1]
     assert after.lstrip().startswith(f'return "{RemoteHostManager.IN_USE_CODE}"')
+
+
+def test_background_work_steps_aside_for_remote_play(tmp_path, monkeypatch):
+    """a loudness scan pulled 900 Mbps off the nas while the PS5's picture came
+    in on the same wire: the picture lost packets and skipped"""
+    from core.background_work import governor as G
+    client, lib, ps5, _ = _paired_ps5(tmp_path, monkeypatch)
+    before = G._streaming_games()
+    sid = client.post(f"/api/games/remote/hosts/{ps5['id']}/sessions", json={}).get_json()["session"]["session_id"]
+    assert G._streaming_games() == before + 1
+    lib.remote_hosts.end_session(sid)
+    assert G._streaming_games() == before

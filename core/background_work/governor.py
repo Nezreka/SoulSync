@@ -162,16 +162,21 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
 
 
 def _streaming_games() -> int:
-    """game sessions emulating on this server right now. only looks when the
-    games side is loaded at all: nothing imports it just to count none"""
+    """game sessions emulating on this server right now, and remote play from
+    a PS5 or PC: its picture comes in over the same network a library job
+    reads the nas on, and two lost packets are a visible skip. only looks when
+    the games side is loaded at all: nothing imports it just to count none"""
     import sys
-    mod = sys.modules.get("core.games.sessions")
-    if mod is None:
-        return 0
-    try:
-        return int(mod.streaming_session_count())
-    except Exception:  # noqa: BLE001 - a missing signal counts as none
-        return 0
+    count = 0
+    for name in ("core.games.sessions", "core.games.remote_hosts"):
+        mod = sys.modules.get(name)
+        if mod is None:
+            continue
+        try:
+            count += int(mod.streaming_session_count())
+        except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
+            pass
+    return count
 
 
 def games_streaming() -> int:

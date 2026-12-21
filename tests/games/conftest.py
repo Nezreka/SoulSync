@@ -78,3 +78,13 @@ def _no_live_shared_torrent_check(monkeypatch):
     import core.games.acquisition as acq_mod
 
     monkeypatch.setattr(acq_mod, "default_shared_ref_check", lambda ref: False)
+
+
+@pytest.fixture(autouse=True)
+def _remote_play_counts_its_own(monkeypatch):
+    """a test's fake PS5 stream never counts as one running in the next test
+    (core.games.remote_hosts.streaming_session_count is process wide)"""
+    import weakref
+
+    import core.games.remote_hosts as RH
+    monkeypatch.setattr(RH, "_managers", weakref.WeakSet())

@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 import uuid
+import weakref
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -263,6 +264,15 @@ class RemoteBridgeSession:
         return out
 
 
+_managers: weakref.WeakSet[RemoteHostManager] = weakref.WeakSet()
+
+
+def streaming_session_count() -> int:
+    """remote play streams running now (background work steps aside for them)"""
+    return sum(1 for m in list(_managers) for s in list(m._sessions.values())
+               if s.native_bridge and s.proc is not None and s.proc.poll() is None)
+
+
 class RemoteHostManager:
     """Manages PC/Steam (Moonlight) and PlayStation 5/4 (Chiaki) remote hosts & sessions."""
 
@@ -271,6 +281,7 @@ class RemoteHostManager:
         self.settings = settings
         self._lock = threading.Lock()
         self._sessions: dict[str, RemoteBridgeSession] = {}
+        _managers.add(self)
 
     # ── Host CRUD ────────────────────────────────────────────────────────
 
