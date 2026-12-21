@@ -44,7 +44,13 @@ def _utc_now() -> str:
 
 
 def _clean_host_str(raw: Any) -> str:
+    """the address alone. a pasted web address is what people have open for
+    Sunshine or Apollo (https://192.168.86.21:47990): its host is the one"""
     text = str(raw or "").strip()
+    if "://" in text:
+        from urllib.parse import urlsplit
+        with contextlib.suppress(ValueError):
+            text = urlsplit(text).hostname or ""
     if not text or len(text) > 255 or any(c in text for c in ("\r", "\n", "\x00", " ", "/", "\\")):
         raise ValueError("A valid hostname or IP address is required.")
     return text

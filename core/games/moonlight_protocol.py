@@ -263,6 +263,29 @@ def _extract_mdns_ips_and_ports(packet: bytes) -> tuple[set[str], set[int]]:
     return ips, ports
 
 
+def _own_addresses() -> list[str]:
+    """this machine's LAN addresses (the one a route out uses, and its name's)"""
+    out: list[str] = []
+    with contextlib.suppress(OSError):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("192.0.2.1", 9))  # nothing is sent: this only picks the route
+            out.append(s.getsockname()[0])
+        finally:
+            s.close()
+    with contextlib.suppress(OSError):
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            out.append(info[4][0])
+    return [ip for ip in dict.fromkeys(out) if ip and not ip.startswith(("127.", "169.254."))]
+
+
+def _answers(ip: str, port: int) -> bool:
+    with contextlib.suppress(OSError):
+        with socket.create_connection((ip, int(port)), timeout=0.3):
+            return True
+    return False
+
+
 def discover_sunshine_hosts(timeout: float = 1.5) -> list[dict[str, Any]]:
     """Discover Sunshine / Apollo PCs on the local LAN via mDNS ``_nvstream._tcp.local.``."""
     found_ips: dict[str, int] = {}
@@ -290,6 +313,11 @@ def discover_sunshine_hosts(timeout: float = 1.5) -> list[dict[str, Any]]:
                     found_ips.setdefault(ip, http_port)
     finally:
         sock.close()
+    # a machine never hears its own announcement: Sunshine or Apollo on the
+    # SoulSync server itself is asked for directly
+    for ip in _own_addresses():
+        if ip not in found_ips and _answers(ip, DEFAULT_HTTP_PORT):
+            found_ips[ip] = DEFAULT_HTTP_PORT
 
     hosts: list[dict[str, Any]] = []
     for ip, port in sorted(found_ips.items()):
