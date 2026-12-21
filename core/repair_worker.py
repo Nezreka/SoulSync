@@ -1687,6 +1687,27 @@ class RepairWorker:
         except Exception as e:
             logger.debug("Retired-findings prune skipped: %s", e)
 
+    @staticmethod
+    def _has_legacy_subject(conn, where: str, types: tuple) -> bool:
+        """whether any pending finding names a legacy row, asked of the index
+        on the subject. by type and status it read every pending finding, a
+        million of them, and the whole startup stood behind it for minutes"""
+        kinds = [None]
+        while True:
+            row = conn.execute("SELECT MIN(entity_type) FROM repair_findings WHERE entity_type > ?",
+                               (kinds[-1] or '',)).fetchone()
+            if row[0] is None:
+                break
+            kinds.append(row[0])
+        kinds.append('')
+        # 'lib2;' is the first text after everything that starts with 'lib2:'
+        return any(
+            conn.execute(
+                f"SELECT 1 FROM repair_findings INDEXED BY idx_rf_entity "
+                f"WHERE entity_type IS ? AND {span} AND {where} LIMIT 1", (kind, *types)).fetchone()
+            for kind in kinds
+            for span in ("entity_id > '' AND entity_id < 'lib2:'", "entity_id >= 'lib2;'"))
+
     def _prune_stale_legacy_findings(self):
         """Drop pending findings that name a legacy row instead of a lib2 one.
 
@@ -1715,9 +1736,11 @@ class RepairWorker:
                 # before it searches, and on a large findings table that search
                 # ran at every startup with the lock held (79 s once, behind the
                 # startup writers) to delete nothing
-                for where, params in ((legacy_subject, types), (file_subject, ())):
-                    if conn.execute(f"SELECT 1 FROM repair_findings WHERE {where} LIMIT 1",
-                                    params).fetchone() is None:
+                for where, params, held in (
+                        (legacy_subject, types, self._has_legacy_subject(conn, legacy_subject, types)),
+                        (file_subject, (), conn.execute(
+                            f"SELECT 1 FROM repair_findings WHERE {file_subject} LIMIT 1").fetchone())):
+                    if not held:
                         continue
                     pruned += conn.execute(f"DELETE FROM repair_findings WHERE {where}",
                                            params).rowcount

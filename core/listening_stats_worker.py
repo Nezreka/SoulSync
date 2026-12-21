@@ -133,14 +133,16 @@ class ListeningStatsWorker:
     def _run(self):
         logger.info("Listening stats worker thread started")
 
-        # Build cache from existing data immediately (before first poll)
+        # Build cache from existing data immediately (before first poll). one a
+        # previous run left serves the page meanwhile: the rebuild reads the
+        # whole library, and at startup everything else waits for the disk
         if interruptible_sleep(self._stop_event, 5):
             return
-        try:
-            self._build_stats_cache()
-            logger.info("Initial stats cache built from existing data")
-        except Exception as e:
-            logger.debug(f"Initial cache build skipped: {e}")
+        rebuild_at = None
+        if self._stored_stats_cache():
+            rebuild_at = time.monotonic() + self.REBUILD_AFTER_START_SECONDS
+        else:
+            self._build_initial_stats_cache()
 
         if self.should_stop:
             return
@@ -163,6 +165,9 @@ class ListeningStatsWorker:
                     continue
 
                 now = time.monotonic()
+                if rebuild_at is not None and now >= rebuild_at:
+                    rebuild_at = None
+                    self._build_initial_stats_cache()
 
                 # Media-server history polling. This is the ONLY thing the
                 # stats toggle gates.
@@ -195,6 +200,8 @@ class ListeningStatsWorker:
                 wake_in = next_scrobble_at - now
                 if stats_enabled:
                     wake_in = min(wake_in, next_poll_at - now)
+                if rebuild_at is not None:
+                    wake_in = min(wake_in, rebuild_at - now)
                 self._sleep_or_flush(max(0, wake_in))
 
             except Exception as e:
@@ -204,6 +211,24 @@ class ListeningStatsWorker:
 
         self.current_item = None
         logger.info("Listening stats worker thread finished")
+
+    #: how long a stored stats cache serves after a start before it is rebuilt
+    REBUILD_AFTER_START_SECONDS = 900.0
+
+    def _stored_stats_cache(self) -> bool:
+        """whether a previous run left the stats page its numbers"""
+        try:
+            return bool(self.db.get_metadata('stats_cache_all'))
+        except Exception as e:  # noqa: BLE001 - build one, as on a new install
+            logger.debug(f"Stored stats cache not readable: {e}")
+            return False
+
+    def _build_initial_stats_cache(self):
+        try:
+            self._build_stats_cache()
+            logger.info("Initial stats cache built from existing data")
+        except Exception as e:
+            logger.debug(f"Initial cache build skipped: {e}")
 
     _TAGGED_KEY = 'listening_plays_account_tagged_{server}'
 
