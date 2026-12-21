@@ -352,14 +352,13 @@ def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh
     (``wait`` seconds at most): the day's first, or one after a change. inputs
     are re-read at most every five minutes, in the background, an older build
     served meanwhile; the build redone only when they changed (a new day
-    freezes a new pool). ``refresh`` (an app that just saved a channel) asks
-    for inputs read from now on; asked again while that is outstanding, as the
-    apps do on a 202, it moves nothing"""
+    freezes a new pool). every change through the routes marks itself
+    (stale), so ``refresh`` (an app that just saved a channel) adds nothing:
+    marking again here would make each of the apps' asks after a 202 a new
+    change, and the build would never catch up"""
     with _lock:
         st = _state.setdefault(who, {"built": None, "at": 0.0, "fingerprint": None,
                                      "thread": None, "error": None})
-        if refresh and _current(st):
-            st["dirty"] = time.time()
         current = _current(st)
         if current and time.time() - st["at"] < INPUTS_TTL:
             return st["built"]

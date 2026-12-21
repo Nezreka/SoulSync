@@ -275,6 +275,7 @@ def test_a_refresh_while_the_day_is_warming_builds_again(monkeypatch):
     first = service.guide_for("p", lambda path: None, wait=5)
     assert first["channels"][0]["v"] == 1
     version[0] = 2          # a channel was saved; the day's schedules are still warming
+    service.stale("p")      # the save route marks the change
     again = service.guide_for("p", lambda path: None, refresh=True, wait=5)
     warm.set()
     assert again["channels"][0]["v"] == 2
@@ -289,6 +290,7 @@ def test_a_refresh_during_a_build_waits_for_the_one_after_it(monkeypatch):
     _fake_guide(monkeypatch, version, build_gate=gate)
     service.guide_for("p", lambda path: None, wait=0)      # a build starts, held at the gate
     version[0] = 2                                          # saved while it was reading
+    service.stale("p")
     got = {}
     t = threading.Thread(target=lambda: got.update(b=service.guide_for("p", lambda path: None,
                                                                        refresh=True, wait=5)))
@@ -346,6 +348,13 @@ def test_after_a_change_a_slow_build_answers_building_not_the_old_guide(monkeypa
         if got is not None:
             break
     assert got["channels"][0]["v"] == 2
+    # asked again with refresh, as an app's retry lands after the build: served, not rebuilt
+    with service._lock:
+        thread = service._state["p"]["thread"]
+    thread.join(5)
+    assert service.guide_for("p", lambda path: None, refresh=True, wait=0)["channels"][0]["v"] == 2
+    with service._lock:
+        assert not service._alive(service._state["p"])
     service.reset()
 
 
