@@ -51,6 +51,10 @@ def _clean_host_str(raw: Any) -> str:
         from urllib.parse import urlsplit
         with contextlib.suppress(ValueError):
             text = urlsplit(text).hostname or ""
+    elif text.count(":") == 1:
+        # an address with a port on it (Apollo's web page, :47990): the ports
+        # it streams on are its own, never this one
+        text = text.split(":", 1)[0]
     if not text or len(text) > 255 or any(c in text for c in ("\r", "\n", "\x00", " ", "/", "\\")):
         raise ValueError("A valid hostname or IP address is required.")
     return text

@@ -14,6 +14,8 @@ from core.games.remote_hosts import _clean_host_str
     ("https://192.168.86.21:47990/pin", "192.168.86.21"),
     ("http://gaming-pc.local", "gaming-pc.local"),
     (" 192.168.86.21 ", "192.168.86.21"),
+    ("192.168.86.21:47990", "192.168.86.21"),
+    ("gaming-pc:47989", "gaming-pc"),
 ])
 def test_a_pasted_web_address_is_its_host(raw, host):
     assert _clean_host_str(raw) == host
