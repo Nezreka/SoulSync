@@ -27,6 +27,7 @@ import {
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
+import { CoreManagerDialog } from './core-manager';
 import styles from './cores-bios.module.css';
 
 function biosTone(status: string): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -57,6 +58,7 @@ export function GamesCoresAndBiosPanels() {
   const [dragging, setDragging] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [coreFilter, setCoreFilter] = useState<'all' | 'installed' | 'missing'>('all');
+  const [managing, setManaging] = useState<string | null>(null);
   const [lastUpload, setLastUpload] = useState<GamesBiosUploadResult | null>(null);
 
   const coresQuery = useQuery({
@@ -496,8 +498,9 @@ export function GamesCoresAndBiosPanels() {
           </div>
           <p className={styles.sub}>
             SoulSync bundles zero emulator cores. Click Download to fetch any core from the libretro
-            buildbot into your persistent cores volume; updating a core retires old save states
-            cleanly while keeping battery saves (SRAM) intact.
+            buildbot into your persistent cores volume. Updating keeps the version before it: open
+            Versions & settings to go back, or hold one game to the version it runs best on. Save
+            states only load on the version that made them; battery saves work on all of them.
           </p>
           <div className={styles.coreGrid}>
             {cores
@@ -595,6 +598,11 @@ export function GamesCoresAndBiosPanels() {
                                 : 'Download'}
                           </Button>
                           {isInstalled ? (
+                            <Button variant="ghost" onClick={() => setManaging(core.core_id)}>
+                              Versions & settings
+                            </Button>
+                          ) : null}
+                          {isInstalled ? (
                             <Button
                               variant="ghost"
                               disabled={removeMut.isPending}
@@ -611,6 +619,9 @@ export function GamesCoresAndBiosPanels() {
               })}
           </div>
         </section>
+      ) : null}
+      {managing ? (
+        <CoreManagerDialog key={managing} coreId={managing} onClose={() => setManaging(null)} />
       ) : null}
     </div>
   );

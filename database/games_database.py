@@ -81,7 +81,7 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v21: game_remote_hosts for PC/Steam (Moonlight/Sunshine) and PS5/PS4 (Chiaki) bridges.
 # v22: game_remote_accounts and game_remote_players: a console paired for more
 #      than one PSN account, and who plays it as whom.
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -210,6 +210,14 @@ class GamesDatabase:
         }
         if "age_rating" not in cols:
             conn.execute("ALTER TABLE game_metadata ADD COLUMN age_rating TEXT")
+        # a game held to one version of its core, and its own core settings
+        ov_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_overrides)").fetchall()
+        }
+        for col in ("core_version_hash", "core_settings_json"):
+            if col not in ov_cols:
+                conn.execute(f"ALTER TABLE game_overrides ADD COLUMN {col} TEXT")
         wl_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(game_watchlist)").fetchall()

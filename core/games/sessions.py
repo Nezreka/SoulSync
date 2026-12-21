@@ -674,7 +674,7 @@ class GamesSessionManager:
         # probe only hosts that need a renderer decision
         import os
 
-        from core.games.core_options import declared_options, overrides_for
+        from core.games.core_options import declared_options, overrides_for, still_offered
         from core.games.emu_host import host_has_vulkan
 
         trial = core_id == "lrps2" and os.getenv("SOULSYNC_LRPS2_VULKAN") == "1"
@@ -686,14 +686,17 @@ class GamesSessionManager:
         options: dict[str, str] = {}
         if self._allow_native_host:
             try:
+                declared = declared_options(core_info["installed_path"], system_dir=staging_dir)
                 options = overrides_for(
                     core_id,
-                    declared_options(core_info["installed_path"], system_dir=staging_dir),
+                    declared,
                     stream_height=stream_height,
                     enhanced=self.settings.enhanced_graphics,
                     intro=self.settings.console_intro,
                     vulkan=vulkan, lrps2_vulkan=trial,
                 )
+                # the admin's own settings win over ours
+                options.update(still_offered(declared, core_info.get("settings") or {}))
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
 

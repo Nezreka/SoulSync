@@ -12,6 +12,8 @@ import type { RemotePlaySession } from '@/features/settings/tabs/remote-bridge.a
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
+  CoreSettings,
+  CoreVersions,
   GamesBlockedRelease,
   GamesBiosChecklist,
   GamesBiosUploadResult,
@@ -827,9 +829,60 @@ export async function deleteGameSaveState(
 
 export async function saveGameOverride(
   gameId: number,
-  body: { core_id?: string | null; run_ahead_frames?: number | null; crt_shader?: string },
+  body: {
+    core_id?: string | null;
+    run_ahead_frames?: number | null;
+    crt_shader?: string;
+    core_version_hash?: string | null;
+    core_settings?: Record<string, string>;
+  },
 ): Promise<{ override: Record<string, unknown> }> {
   return readJson(apiClient.post(`games/overrides/${gameId}`, { json: body }));
+}
+
+// ── versions of one core, and its own settings (admins) ──────────────────
+
+const coreUrl = (coreId: string) => `games/cores/${encodeURIComponent(coreId)}`;
+
+export function fetchCoreVersions(coreId: string): Promise<CoreVersions> {
+  return readJson(apiClient.get(`${coreUrl(coreId)}/versions`));
+}
+
+export function fetchCoreReleases(coreId: string): Promise<{ releases: string[] }> {
+  return readJson(apiClient.get(`${coreUrl(coreId)}/releases`));
+}
+
+export function addCoreRelease(coreId: string, release: string): Promise<unknown> {
+  return readJson(apiClient.post(`${coreUrl(coreId)}/versions`, { json: { release } }));
+}
+
+export function uploadCoreVersion(coreId: string, file: File): Promise<CoreVersions> {
+  const body = new FormData();
+  body.append('file', file);
+  return readJson(apiClient.post(`${coreUrl(coreId)}/versions/upload`, { body, timeout: false }));
+}
+
+export function setDefaultCoreVersion(coreId: string, hash: string): Promise<CoreVersions> {
+  return readJson(apiClient.put(`${coreUrl(coreId)}/versions/${hash}/default`));
+}
+
+export function removeCoreVersion(coreId: string, hash: string): Promise<CoreVersions> {
+  return readJson(apiClient.delete(`${coreUrl(coreId)}/versions/${hash}`));
+}
+
+export function fetchCoreSettings(coreId: string, version?: string | null): Promise<CoreSettings> {
+  return readJson(
+    apiClient.get(`${coreUrl(coreId)}/settings`, {
+      searchParams: version ? { version } : {},
+    }),
+  );
+}
+
+export function saveCoreSettings(
+  coreId: string,
+  settings: Record<string, string>,
+): Promise<{ saved: Record<string, string> }> {
+  return readJson(apiClient.put(`${coreUrl(coreId)}/settings`, { json: { settings } }));
 }
 
 // ── Play Sessions, Handoff, Co-op & Spectating (§6, §8) ───────────────────

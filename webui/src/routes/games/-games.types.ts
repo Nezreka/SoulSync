@@ -575,6 +575,48 @@ export interface GamesCoreItem {
   host_vulkan?: boolean | null;
 }
 
+/** one installed build of a core; games run on the default unless held to another */
+export interface CoreVersion {
+  hash: string;
+  label: string;
+  source: 'latest' | 'stable' | 'file';
+  installed_at: string;
+  size_bytes: number;
+  is_default: boolean;
+  games: { id: number; name: string }[];
+}
+
+export interface CoreVersions {
+  core_id: string;
+  display_name: string;
+  versions: CoreVersion[];
+  /** a release being fetched */
+  job: {
+    state: 'running' | 'done' | 'failed';
+    release: string;
+    progress: number;
+    error: string | null;
+  } | null;
+}
+
+export interface CoreSetting {
+  key: string;
+  label: string;
+  /** the core's own */
+  default: string;
+  values: string[];
+}
+
+export interface CoreSettings {
+  core_id: string;
+  display_name: string;
+  settings: CoreSetting[];
+  /** what SoulSync picks by itself (the resolution, the renderer) */
+  auto: Record<string, string>;
+  /** the admin's, for every game on the emulator */
+  saved: Record<string, string>;
+}
+
 export interface GamesBiosFile {
   filename: string;
   description: string;
@@ -1024,6 +1066,8 @@ export interface GamesTitleDetail {
     core_id: string | null;
     run_ahead_frames: number | null;
     crt_shader: string | null;
+    core_version_hash?: string | null;
+    core_settings?: Record<string, string>;
   } | null;
   dat_source?: string;
   allows_set_extraction?: boolean;

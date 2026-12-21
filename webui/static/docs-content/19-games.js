@@ -113,6 +113,23 @@ Play needs the **game host**, the program that runs a game on your server and st
 - It uses your graphics card's video encoder when there is one (NVIDIA, AMD or Intel) and the processor otherwise.
 - **3D systems** (PlayStation, N64, PlayStation 2, Dreamcast, GameCube, PSP) draw on your graphics card through OpenGL. On Windows that's the card's own driver. In Docker it needs the card passed to the container (the NVIDIA runtime, or \`/dev/dri\` for Intel and AMD).
 
+## Emulator versions and settings
+
+A new build of an emulator now and then breaks a game the one before played fine: black tracks, missing textures, a crash. So SoulSync keeps versions side by side, and an admin picks which game runs on which. Everyone who plays gets the choice.
+
+**One game on another version**
+
+1. In the emulator core list (**Emulation & BIOS**), open **Versions & settings** on the emulator.
+2. Pick **An older release** and press **Get it**, or **Use a file** for a core you have yourself.
+3. Open the game's page. Under **Per-Game Play Overrides**, pick the version in **Emulator version**.
+
+**Make default** moves every game that isn't held to a version of its own. **Update** gets today's build and makes it the default; the one before stays in the list to go back to. A version a game is held to can't be removed.
+
+**Settings.** The same window lists every setting the emulator has, for every game on it. **Show emulator settings for this game** on a game's page changes them for that one game, and wins over the emulator's. "Default" says what it is when you leave it alone. A setting the chosen version doesn't have is skipped, so a game always starts.
+
+> [!NOTE]
+> Save states and Instant Resume only load on the version that made them. Memory cards and battery saves work on all of them, so save inside the game before you switch.
+
 ## How a game looks
 
 **Quality → Games** sets it for every game:
@@ -278,6 +295,10 @@ The core for that system isn't installed. **Open Games settings** goes to the co
 ## "This game needs 3D rendering"
 
 The game's system draws in 3D and this server's game host can't yet. Update the game host (**Emulation & BIOS → Game host**). In Docker, pass the graphics card to the container.
+
+## A game has black or missing textures, or runs wrong
+
+Try another version of its emulator: see **Emulator versions and settings**. If every version shows the same, change one emulator setting at a time on the game's page, starting with the renderer.
 
 ## "The game couldn't start"
 

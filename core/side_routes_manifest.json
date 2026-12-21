@@ -1121,6 +1121,126 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_core_releases",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/cores/<core_id>/releases",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_core_settings",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/cores/<core_id>/settings",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_core_settings_save",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "PUT"
+   ],
+   "rule": "/api/games/cores/<core_id>/settings",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_core_version_add",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/cores/<core_id>/versions",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_core_versions",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/cores/<core_id>/versions",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_core_version_remove",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "DELETE"
+   ],
+   "rule": "/api/games/cores/<core_id>/versions/<version_hash>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_core_version_default",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "PUT"
+   ],
+   "rule": "/api/games/cores/<core_id>/versions/<version_hash>/default",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_core_version_upload",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/cores/<core_id>/versions/upload",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_dashboard",
    "marks": {
     "_soulsync_access": [

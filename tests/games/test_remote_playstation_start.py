@@ -71,7 +71,7 @@ def test_the_passcode_is_kept_with_the_pairing_and_given_to_the_bridge(tmp_path,
     lib.remote_hosts.start_session(ps5["id"], host_profile_id=1)
     assert _flag(argvs[-1], "--login-pin") == "4321"            # kept for next time
     listed = client.get("/api/games/remote/hosts").get_data(as_text=True)
-    assert "4321" not in listed                                 # never sent back out
+    assert '"4321"' not in listed                               # never sent back out (bare, an id can hold it)
     lib.remote_hosts.start_session(ps5["id"], host_profile_id=1, login_pin="")
     assert _flag(argvs[-1], "--login-pin") is None              # cleared
 

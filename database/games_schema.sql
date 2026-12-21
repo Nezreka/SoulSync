@@ -315,6 +315,24 @@ CREATE TABLE IF NOT EXISTS game_cores (
     updated_at             TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- every installed version of a core (core/games/core_versions.py); game_cores
+-- names the one games run on unless they're held to another
+CREATE TABLE IF NOT EXISTS game_core_versions (
+    id             INTEGER PRIMARY KEY,
+    core_id        TEXT NOT NULL,
+    version_hash   TEXT NOT NULL UNIQUE,
+    source         TEXT NOT NULL DEFAULT 'latest',
+    label          TEXT NOT NULL DEFAULT '',
+    installed_path TEXT NOT NULL,
+    installed_at   TEXT NOT NULL
+);
+
+-- an admin's own settings for a core, for every game on it
+CREATE TABLE IF NOT EXISTS game_core_settings (
+    core_id       TEXT PRIMARY KEY,
+    settings_json TEXT NOT NULL DEFAULT '{}'
+);
+
 CREATE TABLE IF NOT EXISTS game_overrides (
     game_id                   INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
     core_id                   TEXT,
