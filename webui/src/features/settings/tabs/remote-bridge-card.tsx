@@ -446,7 +446,11 @@ export default function RemoteBridgeCard() {
                       disabled={!pairPin.trim()}
                       onClick={() => void onPair(h)}
                     >
-                      {pairing ? 'Pairing…' : 'Confirm PIN'}
+                      {pairing
+                        ? h.kind === 'moonlight'
+                          ? 'Now type it on Apollo or Sunshine’s PIN page…'
+                          : 'Pairing…'
+                        : 'Confirm PIN'}
                     </Btn>
                   </div>
                 ) : null}

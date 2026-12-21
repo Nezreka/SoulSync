@@ -345,6 +345,7 @@ def pair_sunshine_host(
     http_port: int = DEFAULT_HTTP_PORT,
     https_port: int = DEFAULT_HTTPS_PORT,
     timeout: float = 15.0,
+    pin_wait: float = 120.0,
 ) -> dict[str, Any]:
     """Execute the Gen-7+ Sunshine / Apollo 4-digit PIN pairing handshake."""
     pin_str = str(pin or "").strip()
@@ -361,7 +362,7 @@ def pair_sunshine_host(
     salt = os.urandom(16)
     aes_key = hashlib.sha256(salt + pin_str.encode("ascii")).digest()[:16]
 
-    def pair_call(extra: dict[str, str]) -> ET.Element:
+    def pair_call(extra: dict[str, str], wait: float | None = None) -> ET.Element:
         params = {
             "devicename": "SoulSync",
             "updateState": "1",
@@ -369,14 +370,16 @@ def pair_sunshine_host(
             "uuid": uuid.uuid4().hex,
             **extra,
         }
-        return _http_get(base_http, params=params, timeout=timeout)
+        return _http_get(base_http, params=params, timeout=wait or timeout)
 
     # Step 1: Exchange salt + client cert -> receive server cert
+    # Sunshine / Apollo answer this one only once the PIN is typed on their
+    # own page: someone has to switch windows and type it first
     r1 = pair_call({
         "phrase": "getservercert",
         "salt": salt.hex(),
         "clientcert": ident["cert_pem"].encode("ascii").hex(),
-    })
+    }, wait=pin_wait)
     if _xml_text(r1, "paired") != "1":
         raise MoonlightError("Host refused pairing (check if another device is pairing or PIN prompt timed out).")
     plaincert_hex = _xml_text(r1, "plaincert")

@@ -121,7 +121,8 @@ export function pairRemoteHost(
   return readJson(
     apiClient.post(`games/remote/hosts/${encodeURIComponent(hostId)}/pair`, {
       json: body,
-      timeout: 30_000,
+      // a PC answers once its PIN is typed on Sunshine's or Apollo's own page
+      timeout: 150_000,
     }),
   );
 }
