@@ -228,7 +228,31 @@ inline bool parse_binary_input(const uint8_t *data, size_t size, uint32_t &butto
     return true;
 }
 
+// the seq of an input snapshot (0: it carries none), for InputOrder
+inline uint32_t binary_input_seq(const uint8_t *data, size_t size) {
+    if (!data || size < 24) return 0;
+    return static_cast<uint32_t>(data[16]) | (static_cast<uint32_t>(data[17]) << 8) |
+           (static_cast<uint32_t>(data[18]) << 16) | (static_cast<uint32_t>(data[19]) << 24);
+}
+
+// The input channel is unordered and says things twice. A "pressed" that
+// arrives after its "released" was a second press: only a snapshot newer than
+// the last one counts (the emulator host's own rule). One per channel, so a
+// new connection starts over; the comparison survives the seq wrapping.
+struct InputOrder {
+    uint32_t last = 0;
+    bool any = false;
+    bool fresh(uint32_t seq) {
+        if (seq == 0) return true;
+        if (any && static_cast<int32_t>(seq - last) <= 0) return false;
+        any = true;
+        last = seq;
+        return true;
+    }
+};
+
 struct BridgeStats {
+    std::atomic<uint64_t> stale_inputs{0};
     std::atomic<uint64_t> video_frames{0};
     std::atomic<uint64_t> audio_packets{0};
     std::atomic<uint64_t> input_events{0};
@@ -368,7 +392,8 @@ public:
                 std::lock_guard<std::mutex> dlk(mu_);
                 input_dc_ = dc;
             }
-            dc->onMessage([this](auto data) {
+            auto order = std::make_shared<InputOrder>();
+            dc->onMessage([this, order](auto data) {
                 uint32_t buttons = 0;
                 std::array<int16_t, 4> axes{0, 0, 0, 0};
                 uint8_t l2 = 0;
@@ -377,6 +402,10 @@ public:
                     const auto &bin = std::get<rtc::binary>(data);
                     if (!parse_binary_input(reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), buttons, axes,
                                             l2, r2)) {
+                        return;
+                    }
+                    if (!order->fresh(binary_input_seq(reinterpret_cast<const uint8_t *>(bin.data()), bin.size()))) {
+                        stats_.stale_inputs++;
                         return;
                     }
                 } else if (std::holds_alternative<std::string>(data)) {
@@ -463,6 +492,10 @@ public:
                                 stats_.motion_events++;
                                 mcb(gyro, accel, orient);
                             }
+                            return;
+                        }
+                        if (!order->fresh(static_cast<uint32_t>(msg.value("seq", uint64_t{0})))) {
+                            stats_.stale_inputs++;
                             return;
                         }
                         buttons = msg.value("buttons_mask", 0u);
@@ -1929,6 +1962,7 @@ int main(int argc, char **argv) {
                 {"video_frames", stats.video_frames.load()},
                 {"audio_packets", stats.audio_packets.load()},
                 {"input_events", stats.input_events.load()},
+                {"stale_inputs", stats.stale_inputs.load()},
                 {"mouse_events", stats.mouse_events.load()},
                 {"keyboard_events", stats.keyboard_events.load()},
                 {"touchpad_events", stats.touchpad_events.load()},

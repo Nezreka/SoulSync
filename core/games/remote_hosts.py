@@ -1008,6 +1008,10 @@ class RemoteHostManager:
             except queue.Empty:
                 sess.unavailable_reason = "Remote bridge did not report ready within 8 s."
                 sess.stop()
+            except ValueError:
+                # never left running behind an error: it holds the console
+                sess.unavailable_reason = "The remote bridge's answer didn't make sense."
+                sess.stop()
 
         with self._lock:
             self._sessions[sid] = sess
