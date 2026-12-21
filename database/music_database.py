@@ -6475,6 +6475,10 @@ class MusicDatabase:
             invite_codes.ensure_tables(cursor)
             from core.friends import store as friend_store
             friend_store.ensure_tables(cursor)
+            from core.friends import sharing as friend_sharing
+            friend_sharing.ensure_tables(cursor)
+            from core.friends import place as friend_place
+            friend_place.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
             subsonic_store.ensure_tables(cursor)
         except Exception as e:

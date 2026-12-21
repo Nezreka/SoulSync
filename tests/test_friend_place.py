@@ -1,0 +1,154 @@
+"""visiting a friend's place from here: the proxy, who may visit, and where
+you are in its titles kept on this server. this server is its own friend
+here, so a visit goes out through api/friend_place.py and comes back in
+through the friend gate in web_server; only the network between is a call."""
+
+from __future__ import annotations
+
+import pytest
+
+web_server = pytest.importorskip("web_server")
+
+from core.connect.rendezvous import CONNECT_ENVIRON_KEY  # noqa: E402
+from core.friends import links as F  # noqa: E402
+from core.friends import place as P  # noqa: E402
+from core.friends import sharing as SH  # noqa: E402
+from core.friends import store as S  # noqa: E402
+from core.friends import wire as W  # noqa: E402
+
+
+class Answer:
+    def __init__(self, r):
+        self.status, self.headers, self._data = r.status_code, dict(r.headers), r.get_data()
+
+    def stream(self, size):
+        yield self._data
+
+    def release_conn(self):
+        pass
+
+
+@pytest.fixture
+def friend(monkeypatch):
+    db = web_server.get_database()
+    me = F._identity()
+    row = S.save_link(db, lookup_id=me.lookup_id, public_key=me.public_key, name="Alex's place",
+                      addresses=[f"https://192-168-1-9.{me.lookup_id[:32]}.connect.ssync.net:8443"],
+                      cert_fingerprint="ab" * 32, own_secret=S.new_secret(), their_secret=S.new_secret())
+    sent = []
+
+    def fetch(identity, *, to_id, addresses, pin, path, headers=None):
+        sent.append((path, dict(headers or {})))
+        if monkeypatch_offline:
+            raise W.Unreachable("refused")
+        h = {**(headers or {}), **W.sign(identity, to_id, path, b"", method="GET")}
+        return Answer(web_server.app.test_client().get(path, headers=h,
+                                                       environ_overrides={CONNECT_ENVIRON_KEY: True})), addresses[0]
+    monkeypatch_offline = False
+    monkeypatch.setattr(W, "fetch", fetch)
+    SH.save_share(db, me.lookup_id, {**SH.NOTHING, "libraries": [1]})
+    P.set_visitors(db, row["id"], [1])
+    SH._reset_for_tests()
+    yield {"row": row, "sent": sent, "offline": lambda: monkeypatch.setattr(W, "fetch", _offline)}
+    S.remove(db, row["id"])
+    SH.forget(db, me.lookup_id)
+    P.forget(db, row["id"])
+
+
+def _offline(*a, **k):
+    raise W.Unreachable("refused")
+
+
+def _client(profile=1):
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        s.clear()
+        s["profile_id"] = profile
+    return c
+
+
+def test_the_friends_place_is_its_share(friend):
+    fid = friend["row"]["id"]
+    r = _client().get(f"/api/friends/{fid}/api/player/libraries")
+    assert r.status_code == 200, r.data
+    assert {lib["kind"] for lib in r.get_json()["libraries"]} == {"movie"}
+    path, headers = friend["sent"][-1]
+    assert path == "/api/player/libraries" and headers["X-Friend-Viewer"] == "Admin"
+
+
+def test_a_seek_reaches_the_friend(friend):
+    fid = friend["row"]["id"]
+    _client().get(f"/api/friends/{fid}/api/player/stream/movie/1?part=2", headers={"Range": "bytes=100-"})
+    path, headers = friend["sent"][-1]
+    assert path == "/api/player/stream/movie/1?part=2" and headers["Range"] == "bytes=100-"
+
+
+def test_what_isnt_shared_isnt_asked_for(friend):
+    fid = friend["row"]["id"]
+    for path in ("/api/profiles", "/api/player/settings", "/api/devices", "/api/friend-servers"):
+        assert _client().get(f"/api/friends/{fid}{path}").status_code == 404, path
+    assert _client().post(f"/api/friends/{fid}/api/player/libraries").status_code == 404
+    assert not friend["sent"]
+
+
+def test_only_people_the_admin_picked_visit(friend):
+    db = web_server.get_database()
+    fid = friend["row"]["id"]
+    pid = db.create_profile(name="Friend place visitor")
+    try:
+        assert _client(pid).get(f"/api/friends/{fid}/api/player/libraries").status_code == 404
+        assert _client(pid).get("/api/friends").get_json()["friends"] == []
+        assert [f["name"] for f in _client().get("/api/friends").get_json()["friends"]] == ["Alex's place"]
+        P.set_visitors(db, fid, [1, pid])
+        assert _client(pid).get(f"/api/friends/{fid}/api/player/libraries").status_code == 200
+    finally:
+        db.delete_profile(pid)
+
+
+def test_an_offline_friend_says_so(friend):
+    friend["offline"]()
+    r = _client().get(f"/api/friends/{friend['row']['id']}/api/player/libraries")
+    assert (r.status_code, r.get_json()["error"]) == (502, "friend_offline")
+
+
+def test_where_you_are_is_kept_here_and_apart(friend):
+    fid = friend["row"]["id"]
+    c = _client()
+    base = f"/api/friends/{fid}/api/player"
+    r = c.put(base + "/progress", json={"item_type": "movie", "item_id": "42", "position_seconds": 600,
+                                        "duration_seconds": 6000, "meta": {"title": "Their movie"}})
+    assert r.status_code == 200 and r.get_json()["progress"]["item_type"] == "movie", r.data
+    got = c.get(base + "/progress?item_type=movie&item_id=42").get_json()["progress"]
+    assert got["position_seconds"] == 600
+    rail = c.get(base + "/continue").get_json()["items"]
+    assert [(i["item_type"], i["item_id"]) for i in rail] == [("movie", "42")]
+    # this server's own movie 42 and its own rail know nothing of it
+    assert c.get("/api/player/progress?item_type=movie&item_id=42").get_json()["progress"] is None
+    assert all(i.get("item_id") != "42" or i.get("item_type") != "movie"
+               for i in c.get("/api/player/continue").get_json()["items"])
+    assert all(not str(i.get("item_type", "")).startswith("f") for i in c.get("/api/player/continue").get_json()["items"])
+    assert not friend["sent"]                                   # the friend never heard of it
+    c.post(base + "/progress/finish", json={"item_type": "movie", "item_id": "42"})
+    assert c.get(base + "/watched?item_type=movie").get_json()["ids"] == ["42"]
+
+
+def test_the_name_the_friend_sees():
+    assert P.viewer_name({"id": 4, "name": "Mia"}, tell=True) == "Mia"
+    hidden = P.viewer_name({"id": 4, "name": "Mia"}, tell=False)
+    assert "Mia" not in hidden and hidden == P.viewer_name({"id": 4, "name": "Mia"}, tell=False)
+    assert hidden != P.viewer_name({"id": 5, "name": "Leo"}, tell=False)
+
+
+def test_a_player_without_headers_plays_by_the_friends_token(friend):
+    fid = friend["row"]["id"]
+    anon = web_server.app.test_client()
+    path = f"/api/friends/{fid}/api/player/token-stream/movie/1"
+    # no token: nothing is fetched, at home or on the remote port
+    assert anon.get(path).status_code == 404
+    assert anon.get(path, environ_overrides={CONNECT_ENVIRON_KEY: True}).status_code == 404
+    assert not friend["sent"]
+    anon.get(path + "?ct=abc", environ_overrides={CONNECT_ENVIRON_KEY: True})
+    assert friend["sent"][-1][0] == "/api/player/token-stream/movie/1?ct=abc"
+    # only the token routes open that way
+    remote = {CONNECT_ENVIRON_KEY: True}
+    assert anon.get(f"/api/friends/{fid}/api/player/libraries?ct=abc", environ_overrides=remote).status_code in (401, 403)

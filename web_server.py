@@ -1065,7 +1065,65 @@ def _device_refusal(status, code, words):
 
 
 @app.before_request
+def _friend_server_gate():
+    """a linked friend's server (core/friends/sharing.py) asking for a title or
+    a stream: signed by its key, read only, a short list of routes, and the
+    share its admin was given. like a paired device, every gate below steps
+    aside for it (g.device_auth), and a credential of any other kind never
+    rides along"""
+    from core.friends import sharing
+    if not sharing.asks(request.headers, request.path):
+        return None
+    from core.connect.rendezvous import CONNECT_ENVIRON_KEY
+    from core.connect.server_key import server_identity
+    from database.player_database import get_player_database
+    try:
+        row, share, hidden, perms = sharing.enter(
+            request, is_connect=bool(request.environ.get(CONNECT_ENVIRON_KEY)),
+            rule=request.url_rule.rule if request.url_rule else None, player_db=get_player_database(),
+            db=get_database(), identity=server_identity(get_database(), config_manager))
+    except sharing.Turned as e:
+        return jsonify({"success": False, "error": e.code}), e.status
+    except Exception:
+        logger.exception("friend server gate failed")
+        return jsonify({"success": False, "error": "try_again"}), 503
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    g.friend_server = {"id": row["id"], "name": row["name"], "share": share, "hidden": hidden,
+                       "viewer": str(request.headers.get(sharing.VIEWER_HEADER) or "")[:80]}
+    g.device_auth = True
+    g.device = {"id": None, "name": row["name"], "platform": "", "app": "Friend server", "kind": "player",
+                "profile_id": sharing.virtual_id(row["id"]), "scope": "playback"}
+    g.profile_id = sharing.virtual_id(row["id"])
+    g.profile_name = row["name"]
+    g.is_admin = False
+    g.can_download = False
+    g.allowed_sides = 'video'
+    g.perms, g.perms_source = perms, 'friend'
+    if request.path.startswith(sharing.PLAY_PREFIXES):
+        args = request.view_args or {}
+        if not sharing.admit_play(g.friend_server, args.get("item_type"), args.get("item_id")):
+            return jsonify({"success": False, "error": "streams_taken",
+                            "message": "This friend's streams are all in use right now."}), 429
+    return None
+
+
+@app.after_request
+def _friend_server_scrub(response):
+    """no file paths or people in what a friend's server is told"""
+    if not g.get("friend_server"):
+        return response
+    if response.mimetype == "application/json" and not response.is_streamed:
+        from core.friends.sharing import scrub
+        response.set_data(json.dumps(scrub(json.loads(response.get_data() or b"null"))))
+    response.headers.pop("Set-Cookie", None)
+    return response
+
+
+@app.before_request
 def _device_token_gate():
+    if g.get("friend_server"):
+        return None
     from core.connect.device_access import OK, decide, device_access, request_token
     token = request_token(request.headers)
     # music apps (/rest, api/subsonic.py) sign in with their own parameters
@@ -1255,6 +1313,8 @@ _CONNECT_OPEN_PREFIXES = (
     "/api/player/token-stream/", "/api/player/token-transcode/", "/api/devices/whoami",
     "/api/friend-servers/peer/",
 )
+# a friend's title for a header-less player, with its signed token (api/friend_place.py)
+_CONNECT_OPEN_PATTERNS = (re.compile(r"^/api/friends/\d+/api/player/token-"),)
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
 # minus home pairing: that one answers the home network only
@@ -1272,6 +1332,8 @@ def _connect_port_gate():
     if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or request.method == 'OPTIONS':
         return None
     if request.path.startswith(_TUNNEL_OPEN_PREFIXES if tunnel else _CONNECT_OPEN_PREFIXES):
+        return None
+    if any(p.match(request.path) for p in _CONNECT_OPEN_PATTERNS):
         return None
     # the app's reachability probe before pairing (CandidateAddressRacer): a
     # tokenless GET here must answer 401 from the device check, not 403, or
@@ -27205,6 +27267,10 @@ app.register_blueprint(_bp_dev())
 from api.friend_servers import configure as _cfg_friends, create_blueprint as _bp_friends
 _cfg_friends(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_friends())
+# a friend's place, for the people here (api/friend_place.py)
+from api.friend_place import configure as _cfg_place, create_blueprint as _bp_place
+_cfg_place(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_place())
 
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices

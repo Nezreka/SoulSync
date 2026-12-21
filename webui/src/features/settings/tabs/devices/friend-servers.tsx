@@ -35,6 +35,7 @@ import {
   linkFriend,
   unlinkFriend,
 } from './friend-servers.api';
+import { FriendShareDialog } from './friend-share';
 import { groupFingerprint } from './server-fingerprint';
 
 type Shell = Window & {
@@ -62,7 +63,7 @@ function since(unixSeconds: number, now: number) {
 /** the one line under a friend's name */
 export function friendLine(f: FriendServer, now = Date.now()) {
   if (f.state === 'ended') return 'They ended the link.';
-  if (f.online) return 'Linked. Nothing is shared yet.';
+  if (f.online) return 'Linked and online.';
   return f.last_seen
     ? `Last seen ${since(f.last_seen, now)}. SoulSync keeps looking for it.`
     : 'Not seen yet. SoulSync keeps looking for it.';
@@ -342,6 +343,8 @@ function FriendItem({ f, onChanged }: { f: FriendServer; onChanged: () => void }
     onChanged();
   };
 
+  const [sharing, setSharing] = useState(false);
+
   return (
     <Item data-friend={f.id}>
       <span className={`${itemClass.main} ${css.deviceMain}`}>
@@ -354,6 +357,11 @@ function FriendItem({ f, onChanged }: { f: FriendServer; onChanged: () => void }
           </StatusWords>
         )}
         {ended ? null : (
+          <Btn small kind="ghost" onClick={() => setSharing(true)}>
+            Sharing
+          </Btn>
+        )}
+        {ended ? null : (
           <Btn small kind="ghost" busy={checking} onClick={() => void check()}>
             Check now
           </Btn>
@@ -362,6 +370,7 @@ function FriendItem({ f, onChanged }: { f: FriendServer; onChanged: () => void }
           {ended ? 'Remove' : 'Unlink'}
         </Btn>
       </span>
+      {sharing ? <FriendShareDialog f={f} onClose={() => setSharing(false)} /> : null}
     </Item>
   );
 }

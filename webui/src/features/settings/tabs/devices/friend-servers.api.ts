@@ -56,3 +56,39 @@ export const linkFriend = (find_id: string) =>
 export const checkFriend = (id: number) =>
   call<{ reached: boolean; friend: FriendServer | null }>(`${BASE}/${id}/check`, post());
 export const unlinkFriend = (id: number) => call<unknown>(`${BASE}/${id}`, { method: 'DELETE' });
+
+// ── what a friend gets, and who here visits it ──
+
+export interface FriendShare {
+  libraries: number[];
+  /** "G" | "PG" | "PG-13" | "R" | "any" */
+  max_rating: string;
+  /** 0: no limit */
+  max_kbps: number;
+  streams: number;
+}
+
+export interface ShareOptions {
+  share: FriendShare;
+  libraries: { id: number; kind: 'movie' | 'show'; name: string }[];
+  ages: string[];
+}
+
+export interface Visitors {
+  profiles: { id: number; name: string; is_admin: boolean }[];
+  visitors: number[];
+  tell_names: boolean;
+}
+
+export const getShare = (id: number) => call<ShareOptions>(`${BASE}/${id}/share`);
+export const saveShare = (id: number, share: FriendShare) =>
+  call<{ share: FriendShare }>(`${BASE}/${id}/share`, {
+    method: 'PUT',
+    body: JSON.stringify(share),
+  });
+export const getVisitors = (id: number) => call<Visitors>(`${BASE}/${id}/visitors`);
+export const saveVisitors = (id: number, profiles: number[], tell_names: boolean) =>
+  call<{ visitors: number[] }>(`${BASE}/${id}/visitors`, {
+    method: 'PUT',
+    body: JSON.stringify({ profiles, tell_names }),
+  });

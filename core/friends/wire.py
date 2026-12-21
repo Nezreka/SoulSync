@@ -66,21 +66,21 @@ def clean_addresses(raw: Any, lookup_id: str) -> List[str]:
 
 # ── signing ──────────────────────────────────────────────────────────────
 
-def _message(to_id: str, path: str, stamp: str, nonce: str, body: bytes) -> str:
-    return f"{LABEL}\n{to_id}\n" + canonical_request_string("POST", path, stamp, nonce, body)
+def _message(to_id: str, path: str, stamp: str, nonce: str, body: bytes, method: str = "POST") -> str:
+    return f"{LABEL}\n{to_id}\n" + canonical_request_string(method, path, stamp, nonce, body)
 
 
-def sign(identity, to_id: str, path: str, body: bytes) -> Dict[str, str]:
+def sign(identity, to_id: str, path: str, body: bytes = b"", *, method: str = "POST") -> Dict[str, str]:
     """section 1's headers. what is signed also names who it is for, so one
     friend can't pass our request on to another."""
     import secrets
     stamp, nonce = str(int(time.time())), secrets.token_urlsafe(16)
     return {"X-Server-Id": identity.lookup_id, "X-Server-Timestamp": stamp, "X-Server-Nonce": nonce,
-            "X-Server-Signature": identity.sign(_message(to_id, path, stamp, nonce, body))}
+            "X-Server-Signature": identity.sign(_message(to_id, path, stamp, nonce, body, method))}
 
 
 def signed_by(headers: Mapping[str, str], public_key: str, my_id: str, path: str, body: bytes,
-              *, now: Optional[float] = None) -> bool:
+              *, method: str = "POST", now: Optional[float] = None) -> bool:
     """this request was signed by ``public_key``, for this server."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -93,7 +93,7 @@ def signed_by(headers: Mapping[str, str], public_key: str, my_id: str, path: str
             return False
         Ed25519PublicKey.from_public_bytes(raw).verify(
             b64url_decode(str(headers.get("X-Server-Signature") or "")),
-            _message(my_id, path, stamp, nonce, body).encode("utf-8"))
+            _message(my_id, path, stamp, nonce, body, method).encode("utf-8"))
     except (InvalidSignature, ValueError, TypeError):
         return False
     return True
@@ -123,6 +123,43 @@ def _post(ip: str, port: int, host: str, pin: str, path: str, body: bytes, heade
             resp.release_conn()
 
 
+_pools: Dict[Tuple[str, int, str, str], Any] = {}
+
+
+def _pool(ip: str, port: int, host: str, pin: str):
+    """one pinned connection pool per address: a stream asks for many pieces"""
+    import urllib3
+    key = (ip, port, host, pin)
+    found = _pools.get(key)
+    if found is None:
+        found = _pools[key] = urllib3.HTTPSConnectionPool(
+            ip, port, server_hostname=host, assert_hostname=False, cert_reqs="CERT_NONE",
+            assert_fingerprint=pin, retries=False, maxsize=8, block=False,
+            timeout=urllib3.Timeout(connect=5.0, read=60.0))
+    return found
+
+
+def fetch(identity, *, to_id: str, addresses: List[str], pin: str, path: str,
+          headers: Optional[Dict[str, str]] = None) -> Tuple[Any, str]:
+    """a signed GET at the friend, its answer left to stream: (response, the
+    address that answered, best first next time). raises Unreachable"""
+    if not pin:
+        raise Unreachable("no certificate fingerprint")
+    last = "no usable address"
+    for url in clean_addresses(addresses, to_id):
+        ip, port, host = _split(url, to_id)  # type: ignore[misc]
+        try:
+            resp = _pool(ip, port, host, pin).request(
+                "GET", path, redirect=False, preload_content=False,
+                headers={**(headers or {}), **sign(identity, to_id, path, b"", method="GET"),
+                         "Host": f"{host}:{port}"})
+        except Exception as exc:  # noqa: BLE001 - try the next address
+            last = type(exc).__name__
+            continue
+        return resp, url
+    raise Unreachable(last)
+
+
 def send(identity, *, to_id: str, addresses: List[str], pin: str, path: str, payload: Dict[str, Any],
          timeout: float = 15.0) -> Tuple[int, Dict[str, Any]]:
     """(status, answer) from the first address where the friend answers.
@@ -145,5 +182,5 @@ def send(identity, *, to_id: str, addresses: List[str], pin: str, path: str, pay
     raise Unreachable(last)
 
 
-__all__ = ["PEER", "LINK_PATH", "CONTACT_PATH", "UNLINK_PATH", "MAX_BODY", "clean_addresses", "sign",
+__all__ = ["fetch", "PEER", "LINK_PATH", "CONTACT_PATH", "UNLINK_PATH", "MAX_BODY", "clean_addresses", "sign",
            "signed_by", "Unreachable", "send"]

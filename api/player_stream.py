@@ -747,7 +747,14 @@ def _is_remote_request() -> bool:
 
 
 def _remote_cap_kbps() -> int | None:
-    """admin's remote stream bitrate ceiling in kbps for this request, or None"""
+    """admin's remote stream bitrate ceiling in kbps for this request, or None.
+    a friend's server has its own on top (core/friends/sharing.py): the lower wins"""
+    from core.friends.sharing import cap_kbps as friend_cap
+    caps = [c for c in (friend_cap(), _household_cap_kbps()) if c]
+    return min(caps) if caps else None
+
+
+def _household_cap_kbps() -> int | None:
     if not _is_remote_request():
         return None
     from core.player import hwaccel
@@ -1041,9 +1048,27 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
+    over = _over_friend_cap(source)
+    if over is not None:
+        return over
     if item_type in VIDEO_TYPES and source.mode == "file" and not _is_preview():
         _note_served(None, item_type, item_id)
     return _send_source(item_type, source)
+
+
+def _over_friend_cap(source):
+    """a friend's server asking for the file itself when the file is bigger
+    than its share allows: playable offered it the converted one, and the raw
+    one isn't a way round the limit. an unknown size counts as too big"""
+    from core.friends.sharing import cap_kbps as friend_cap
+    cap = friend_cap()
+    if not cap:
+        return None
+    rate = _source_bitrate_kbps(source)
+    if rate and rate <= cap:
+        return None
+    return jsonify({"success": False, "error": "over_share_limit",
+                    "message": "That's bigger than this friend shares. Pick a lower quality."}), 403
 
 
 def _send_source(item_type, source):

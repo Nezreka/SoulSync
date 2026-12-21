@@ -377,6 +377,8 @@ def _end(row: Dict[str, Any]) -> None:
             RV.unregister_link(h)
         S.update(_db(), row["id"], state=S.ENDED, addresses=[], cert_fingerprint="",
                  **dict.fromkeys(S.SECRET_FIELDS))
+        from core.friends.sharing import forget
+        forget(_db(), row["lookup_id"])
     logger.info("friend server %s ended the link", row["lookup_id"][:12])
 
 
@@ -392,6 +394,10 @@ def unlink(friend_id: int) -> bool:
         for h in S.own_hashes(row):
             RV.unregister_link(h)
         S.remove(db, friend_id)
+        from core.friends.place import forget as no_visitors
+        from core.friends.sharing import forget
+        forget(db, row["lookup_id"])
+        no_visitors(db, friend_id)
     if row["state"] == S.LINKED:
         threading.Thread(target=_tell_unlinked, args=(row,), daemon=True, name="FriendUnlink").start()
     return True

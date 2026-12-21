@@ -1,0 +1,133 @@
+"""what a linked friend's server can reach here: the player's read routes, as
+a profile that exists only on its request, held to the share its admin gave."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+web_server = pytest.importorskip("web_server")
+
+from core.connect.identity import ServerIdentity  # noqa: E402
+from core.connect.rendezvous import CONNECT_ENVIRON_KEY  # noqa: E402
+from core.friends import links as F  # noqa: E402
+from core.friends import sharing as SH  # noqa: E402
+from core.friends import store as S  # noqa: E402
+from core.friends import wire as W  # noqa: E402
+
+REMOTE = {CONNECT_ENVIRON_KEY: True}
+FRIEND = ServerIdentity(key=bytes([11] * 32).hex())
+STRANGER = ServerIdentity(key=bytes([12] * 32).hex())
+
+
+@pytest.fixture
+def friend(monkeypatch):
+    db = web_server.get_database()
+    row = S.save_link(db, lookup_id=FRIEND.lookup_id, public_key=FRIEND.public_key, name="Alex's place",
+                      addresses=[], cert_fingerprint="ab" * 32, own_secret=S.new_secret(),
+                      their_secret=S.new_secret())
+    SH._reset_for_tests()
+    yield row
+    S.remove(db, row["id"])
+    SH.forget(db, FRIEND.lookup_id)
+
+
+def _share(**kw):
+    SH.save_share(web_server.get_database(), FRIEND.lookup_id, {**SH.NOTHING, **kw})
+
+
+def _ask(path, who=FRIEND, env=REMOTE, method="GET", viewer="Mia", sign_as=None):
+    headers = W.sign(who, sign_as or F._identity().lookup_id, path, b"", method="GET")
+    headers[SH.VIEWER_HEADER] = viewer
+    c = web_server.app.test_client()
+    return c.open(path, method=method, headers=headers, environ_overrides=env)
+
+
+def test_nothing_is_shared_until_the_admin_says(friend):
+    r = _ask("/api/player/libraries")
+    assert (r.status_code, r.get_json()["error"]) == (403, "nothing_shared")
+    _share(libraries=[1])
+    r = _ask("/api/player/libraries")
+    assert r.status_code == 200, r.data
+    names = {lib["kind"] for lib in r.get_json().get("libraries", [])}
+    assert names == {"movie"}            # the TV library wasn't given
+
+
+def test_only_the_shared_routes_and_only_to_read(friend):
+    _share(libraries=[1, 2])
+    for path in ("/api/profiles", "/api/settings", "/api/player/progress", "/api/games/sessions",
+                 "/api/devices", "/api/friend-servers"):
+        assert _ask(path).status_code in (403, 404), path
+    assert _ask("/api/player/libraries", method="POST").status_code == 404
+    assert _ask("/api/player/libraries", env={}).status_code == 404       # the web port
+
+
+def test_a_stranger_a_wrong_signature_and_an_ended_link_learn_nothing(friend):
+    _share(libraries=[1])
+    assert _ask("/api/player/libraries", who=STRANGER).get_json()["error"] == "not_linked"
+    assert _ask("/api/player/libraries", sign_as=STRANGER.lookup_id).status_code == 403
+    path = "/api/player/libraries"
+    headers = W.sign(FRIEND, F._identity().lookup_id, path + "?x=1", b"", method="GET")
+    r = web_server.app.test_client().get(path, headers=headers, environ_overrides=REMOTE)
+    assert r.status_code == 403                                            # signed for another address
+    S.update(web_server.get_database(), friend["id"], state=S.ENDED)
+    assert _ask("/api/player/libraries").get_json()["error"] == "not_linked"
+
+
+def test_it_is_a_profile_that_records_nothing_and_is_in_no_list(friend):
+    from core.guest import is_guest
+    _share(libraries=[1])
+    assert is_guest(SH.virtual_id(friend["id"]))
+    profiles = web_server.get_database().get_all_profiles()
+    assert all(p["id"] >= 0 for p in profiles)
+
+
+def test_streams_at_once(friend):
+    _share(libraries=[1], streams=1)
+    live = {"id": friend["id"], "share": {"streams": 1}, "viewer": "Mia"}
+    assert SH.admit_play(live, "movie", "1", now=0)
+    assert SH.admit_play(live, "movie", "1", now=10)                        # the same play, another range
+    assert not SH.admit_play({**live, "viewer": "Leo"}, "movie", "2", now=11)
+    assert SH.admit_play(live, "movie", "3", now=12)                        # Mia moved on
+    assert SH.admit_play({**live, "viewer": "Leo"}, "movie", "2", now=12 + SH.STREAM_QUIET + 1)
+
+
+def test_where_files_are_and_who_lives_here_never_leave():
+    out = SH.scrub({"title": "Up", "file_path": "D:/Movies/Up.mkv", "poster": "/api/video/poster/movie/1",
+                    "files": [{"path": "/mnt/media/up.mkv", "size": 1}], "note": "C:\\x", "watched_by": [1],
+                    "profile_id": 3, "server_url": "http://plex:32400", "share": "\\\\nas\\movies"})
+    assert out == {"title": "Up", "poster": "/api/video/poster/movie/1", "files": [{"size": 1}], "note": None,
+                   "share": None}
+
+
+def test_the_share_is_checked():
+    libs = [{"id": 1, "kind": "movie"}, {"id": 2, "kind": "show"}, {"id": 9, "kind": "home"}]
+    ok = SH.clean({"libraries": [2, 1, 1], "max_rating": "PG-13", "max_kbps": 6000, "streams": 2}, libs)
+    assert ok == {"libraries": [1, 2], "max_rating": "PG-13", "max_kbps": 6000, "streams": 2}
+    for bad in ({"libraries": [9]}, {"libraries": [1], "max_rating": "NC-17"}, {"libraries": [1], "streams": 0},
+                {"libraries": [1], "max_kbps": 100}, {"libraries": ["x"]}, None):
+        with pytest.raises(SH.ShareError):
+            SH.clean({"streams": 1, **bad} if isinstance(bad, dict) else bad, libs)
+    assert SH.perms(ok, libs) == {"movies.access": True, "tv.access": True, "video.library": True,
+                                  "movies.max_rating": "PG-13", "tv.max_rating": "follow"}
+
+
+def test_every_shared_route_is_real_and_reads(friend):
+    rules = {r.rule: r.methods for r in web_server.app.url_map.iter_rules()}
+    for rule in SH.ROUTES:
+        assert rule in rules, rule
+        assert "GET" in rules[rule], rule
+
+
+def test_the_admin_sets_the_share(friend):
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        s["profile_id"] = 1
+    got = c.get(f"/api/friend-servers/{friend['id']}/share").get_json()
+    assert got["share"]["libraries"] == [] and {"movie", "show"} <= {lib["kind"] for lib in got["libraries"]}
+    r = c.put(f"/api/friend-servers/{friend['id']}/share", json={"libraries": [1], "max_rating": "PG",
+                                                                  "max_kbps": 4000, "streams": 1})
+    assert r.status_code == 200, r.data
+    assert SH.share_of(web_server.get_database(), FRIEND.lookup_id)["max_rating"] == "PG"
+    assert c.put(f"/api/friend-servers/{friend['id']}/share", json={"libraries": [77]}).status_code == 400

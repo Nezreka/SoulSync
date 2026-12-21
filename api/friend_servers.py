@@ -157,6 +157,42 @@ def unlink_friend(friend_id):
     return jsonify({"success": True})
 
 
+@bp.route("/api/friend-servers/<int:friend_id>/share", methods=["GET"])
+@admin_only
+def friend_share(friend_id):
+    """what this friend gets from here, and the libraries there are to give"""
+    from core.friends import sharing
+    from core.player import libraries as libs
+    from database.player_database import get_player_database
+    row = S.get(get_database(), friend_id)
+    if row is None:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    every = [{"id": lib["id"], "kind": lib["kind"], "name": lib["name"]}
+             for lib in libs.libraries(get_player_database()) if lib["kind"] in ("movie", "show")]
+    return jsonify({"success": True, "share": sharing.share_of(get_database(), row["lookup_id"]),
+                    "libraries": every, "ages": list(sharing.AGES)})
+
+
+@bp.route("/api/friend-servers/<int:friend_id>/share", methods=["PUT"])
+@admin_only
+def friend_share_save(friend_id):
+    """{libraries, max_rating, max_kbps, streams}: in place at the friend's next request"""
+    from core.friends import sharing
+    from core.player import libraries as libs
+    from database.player_database import get_player_database
+    db = get_database()
+    row = S.get(db, friend_id)
+    if row is None or row["state"] != S.LINKED:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    try:
+        share = sharing.clean(request.get_json(silent=True), libs.libraries(get_player_database()))
+    except sharing.ShareError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    sharing.save_share(db, row["lookup_id"], share)
+    _audit("friend_server_share", detail=f"{row['name']}: {len(share['libraries'])} libraries")
+    return jsonify({"success": True, "share": share})
+
+
 # ── the friend's server ──────────────────────────────────────────────────
 
 def _peer(answer):

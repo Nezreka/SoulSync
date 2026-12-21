@@ -122,6 +122,6 @@ describe('friend servers', () => {
     const now = 1_800_000_000_000 + 3 * 3600 * 1000;
     expect(friendLine({ ...ALEX, online: false }, now)).toContain('3 hours ago');
     expect(friendLine({ ...ALEX, online: false, last_seen: null })).toContain('Not seen yet');
-    expect(friendLine(ALEX)).toContain('Nothing is shared yet');
+    expect(friendLine(ALEX)).toContain('online');
   });
 });

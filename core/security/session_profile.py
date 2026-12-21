@@ -111,6 +111,10 @@ def is_open_profile_path(path: str, method: str) -> bool:
     # and the tunnel check fetch it with no profile (api/remote_access.py)
     if method == 'GET' and path == '/api/devices/whoami':
         return True
+    # a header-less player on a friend's title: the friend's own signed ?ct=
+    # token is the credential (api/friend_place.py visit_by_token)
+    if method in ('GET', 'HEAD') and re.match(r'^/api/friends/\d+/api/player/token-', path or ''):
+        return True
     # another SoulSync server: linking with a code, or a linked friend saying
     # hello. each request is signed by that server's key and the route checks
     # it, and only answers on the connect port (api/friend_servers.py)

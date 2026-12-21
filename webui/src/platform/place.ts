@@ -1,0 +1,54 @@
+/**
+ * A friend's place in the web player (core/friends/place.py on the server).
+ *
+ * Visiting a friend's server, the player's calls for titles and streams go to
+ * /api/friends/<id>/api/... and this server answers them from the friend. Your
+ * own settings, notifications and home layout stay here. Only the player is a
+ * visit: anywhere else in SoulSync is always this server.
+ *
+ * The visit lasts as long as the tab: a new tab starts at home.
+ */
+
+const KEY = 'soulsync.place';
+
+export interface Place {
+  id: number;
+  name: string;
+}
+
+/** the player's own things, never the friend's */
+const LOCAL = [
+  /^\/api\/player\/(settings|setup|notifications|presence|home-layout|page-layout|remote|queue|parties)(\/|\?|$)/,
+];
+
+export function currentPlace(): Place | null {
+  try {
+    const raw = sessionStorage.getItem(KEY);
+    const place = raw ? (JSON.parse(raw) as Place) : null;
+    return place && Number.isInteger(place.id) ? place : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPlace(place: Place | null): void {
+  try {
+    if (place) sessionStorage.setItem(KEY, JSON.stringify({ id: place.id, name: place.name }));
+    else sessionStorage.removeItem(KEY);
+  } catch {
+    // no storage: there's no visit to keep
+  }
+}
+
+function inPlayer(): boolean {
+  if (typeof location === 'undefined') return false;
+  return /(^|\/)player(\/|$)/.test(location.pathname);
+}
+
+/** a path as the player asks for it, while visiting: the friend's */
+export function placePath(path: string, place = currentPlace(), player = inPlayer()): string {
+  if (!place || !player) return path;
+  if (!/^\/api\/(player|video)\//.test(path)) return path;
+  if (LOCAL.some((re) => re.test(path))) return path;
+  return `/api/friends/${place.id}${path}`;
+}

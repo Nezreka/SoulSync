@@ -81,7 +81,9 @@ def is_guest(profile_id: Any, db: Any = None) -> bool:
         pid = int(profile_id)
     except (TypeError, ValueError):
         return False
-    return pid in guest_ids(db)
+    # below zero: a friend's server (core/friends/sharing.py). it plays and
+    # records nothing, like the guest
+    return pid < 0 or pid in guest_ids(db)
 
 
 def guest_profile_id(db: Any = None) -> Optional[int]:

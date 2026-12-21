@@ -1,0 +1,256 @@
+"""what a linked friend's server may see and play here, and the gate its
+requests come through.
+
+a friend's request to an ordinary player route runs as a *virtual* profile:
+an id below zero that exists only on that request. it is in no table, so it
+is in no picker, no list of people and no statistics, and the id reads as a
+guest (core/guest.py), so nothing it does is recorded. everything that limits
+a person limits it the same way: which kinds, the age limit (api/video/kids),
+the libraries (core/player/libraries.hidden_for), the bitrate cap
+(api/player_stream._remote_cap_kbps).
+
+nothing is shared until the admin says so, and a library made later isn't
+either: the share names what is in, not what is out.
+
+a friend reads and plays. the routes are the ones named in ROUTES, GET only.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from typing import Any, Dict, List, Mapping, Optional
+
+from core.friends import store as S
+from core.friends import wire as W
+
+VIEWER_HEADER = "X-Friend-Viewer"
+AGES = ("G", "PG", "PG-13", "R", "any")
+DEFAULT_KBPS = 8000
+MAX_KBPS = 200_000
+MAX_STREAMS = 20
+# a play that asked for nothing in this long is over
+STREAM_QUIET = 60.0
+
+NOTHING: Dict[str, Any] = {"libraries": [], "max_rating": "any", "max_kbps": DEFAULT_KBPS, "streams": 2}
+
+# every rule a friend's server may ask for. tests/test_friend_sharing.py holds
+# this to routes that exist, read only
+ROUTES = frozenset({
+    "/api/player/video-catalog",
+    "/api/player/libraries",
+    "/api/player/collections",
+    "/api/player/collections/<int:collection_id>/poster",
+    "/api/player/playable/<item_type>/<path:item_id>",
+    "/api/player/stream/<item_type>/<path:item_id>",
+    "/api/player/transcode/<item_type>/<path:item_id>",
+    "/api/player/transcode/<item_type>/<path:item_id>/start",
+    "/api/player/token-transcode/<item_type>/<path:item_id>/index.m3u8",
+    "/api/player/token-transcode/<item_type>/<path:item_id>/master.m3u8",
+    "/api/player/token-transcode/<item_type>/<path:item_id>/media.m3u8",
+    "/api/player/token-transcode/<item_type>/<path:item_id>/sub/<sub_id>/index.m3u8",
+    "/api/player/token-transcode/<item_type>/<path:item_id>/sub/<sub_id>/seg/<int:seg_idx>.vtt",
+    "/api/player/token-transcode/<item_type>/<path:item_id>/seg/<int:seg_idx>.ts",
+    "/api/player/token-transcode/<item_type>/<path:item_id>",
+    "/api/player/token-transcode/<item_type>/<path:item_id>/start",
+    "/api/player/token-stream/<item_type>/<path:item_id>",
+    "/api/player/markers/<item_type>/<path:item_id>",
+    "/api/player/chapters/<item_type>/<path:item_id>",
+    "/api/player/chapter-thumb/<item_type>/<path:item_id>/<int:index>",
+    "/api/player/subtitle/<item_type>/<path:item_id>",
+    "/api/player/versions/<kind>/<int:item_id>",
+    "/api/player/up-next/<item_type>/<int:item_id>",
+    "/api/player/episode/<int:episode_id>/context",
+    "/api/player/logos",
+    "/api/player/speedtest",
+    "/api/video/detail/show/<int:show_id>",
+    "/api/video/detail/movie/<int:movie_id>",
+    "/api/video/poster/<kind>/<int:item_id>",
+    "/api/video/backdrop/<kind>/<int:item_id>",
+    "/api/video/img",
+})
+KINDS = ("movie", "episode")
+PLAY_PREFIXES = ("/api/player/stream/", "/api/player/transcode/", "/api/player/token-")
+
+
+# ── the share ────────────────────────────────────────────────────────────
+
+def ensure_tables(cursor) -> None:
+    cursor.execute("CREATE TABLE IF NOT EXISTS friend_shares ("
+                   "lookup_id TEXT PRIMARY KEY, share_json TEXT NOT NULL)")
+
+
+class ShareError(ValueError):
+    """the message is safe to show"""
+
+
+def clean(raw: Any, libraries: List[Mapping[str, Any]]) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ShareError("Send what to share.")
+    known = {int(lib["id"]) for lib in libraries if lib.get("kind") in ("movie", "show")}
+    try:
+        ids = sorted({int(i) for i in raw.get("libraries") or []})
+        kbps, streams = int(raw.get("max_kbps") or 0), int(raw.get("streams") or 0)
+    except (TypeError, ValueError):
+        raise ShareError("That share has something that isn't a number.") from None
+    if not set(ids) <= known:
+        raise ShareError("One of those libraries isn't here any more.")
+    if raw.get("max_rating", "any") not in AGES:
+        raise ShareError("Pick an age limit from the list.")
+    if not 0 <= kbps <= MAX_KBPS or (0 < kbps < 500):
+        raise ShareError("The speed limit is 0.5 to 200 Mbps, or none.")
+    if not 1 <= streams <= MAX_STREAMS:
+        raise ShareError(f"1 to {MAX_STREAMS} streams at once.")
+    return {"libraries": ids, "max_rating": raw.get("max_rating", "any"), "max_kbps": kbps, "streams": streams}
+
+
+def share_of(db, lookup_id: str) -> Dict[str, Any]:
+    with db._get_connection() as conn:
+        row = conn.execute("SELECT share_json FROM friend_shares WHERE lookup_id = ?", (lookup_id,)).fetchone()
+    try:
+        saved = json.loads(row[0]) if row else {}
+    except (TypeError, ValueError):
+        saved = {}
+    return {**NOTHING, **(saved if isinstance(saved, dict) else {})}
+
+
+def save_share(db, lookup_id: str, share: Mapping[str, Any]) -> None:
+    with db._get_connection() as conn:
+        conn.execute("INSERT OR REPLACE INTO friend_shares (lookup_id, share_json) VALUES (?, ?)",
+                     (lookup_id, json.dumps(dict(share), sort_keys=True)))
+        conn.commit()
+
+
+def forget(db, lookup_id: str) -> None:
+    """unlinked: linking again starts from nothing shared."""
+    with db._get_connection() as conn:
+        conn.execute("DELETE FROM friend_shares WHERE lookup_id = ?", (lookup_id,))
+        conn.commit()
+
+
+def perms(share: Mapping[str, Any], libraries: List[Mapping[str, Any]]) -> Dict[str, Any]:
+    """the virtual profile's permissions. can() refuses whatever isn't here."""
+    picked = set(share["libraries"])
+    kinds = {lib["kind"] for lib in libraries if lib["id"] in picked}
+    return {"movies.access": "movie" in kinds, "tv.access": "show" in kinds, "video.library": bool(kinds),
+            "movies.max_rating": share["max_rating"], "tv.max_rating": "follow"}
+
+
+# ── the request ──────────────────────────────────────────────────────────
+
+class Turned(Exception):
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+def asks(headers: Mapping[str, str], path: str) -> bool:
+    """is this a friend's server asking for a player route (its links and
+    hellos go to their own routes, core/friends/links.py)"""
+    return bool(headers.get("X-Server-Signature")) and not path.startswith(W.PEER)
+
+
+def signed_path(request) -> str:
+    """the path and query exactly as sent: what the friend signed"""
+    query = request.query_string.decode("latin-1")
+    return request.path + (f"?{query}" if query else "")
+
+
+def enter(request, *, is_connect: bool, rule: Optional[str], player_db, db, identity):
+    """who is asking and as what. (friend row, share, hidden libraries, perms).
+    raises Turned; a stranger, an ended link and a route that isn't shared
+    learn nothing from the difference."""
+    from core.player import libraries as libs
+    if not is_connect or request.method not in ("GET", "HEAD") or rule not in ROUTES:
+        raise Turned(404, "not_found")
+    row = S.by_lookup_id(db, str(request.headers.get("X-Server-Id") or ""))
+    if row is None or row["state"] != S.LINKED:
+        raise Turned(403, "not_linked")
+    if not W.signed_by(request.headers, row["public_key"], identity.lookup_id, signed_path(request), b"",
+                       method="GET"):
+        raise Turned(403, "not_linked")
+    kind = (request.view_args or {}).get("item_type")
+    if kind is not None and kind not in KINDS:
+        raise Turned(404, "not_found")
+    share = share_of(db, row["lookup_id"])
+    every = libs.libraries(player_db)
+    picked = set(share["libraries"])
+    if not picked:
+        raise Turned(403, "nothing_shared")
+    hidden = frozenset(int(lib["id"]) for lib in every if lib["id"] not in picked)
+    return row, share, hidden, perms(share, every)
+
+
+def virtual_id(friend_id: int) -> int:
+    return -(1000 + int(friend_id))
+
+
+def current() -> Optional[Dict[str, Any]]:
+    """the friend this request is for: {id, name, viewer, share, hidden}, or None"""
+    try:
+        from flask import g, has_request_context
+        return g.get("friend_server") if has_request_context() else None
+    except RuntimeError:
+        return None
+
+
+def cap_kbps() -> Optional[int]:
+    friend = current()
+    return (friend["share"]["max_kbps"] or None) if friend else None
+
+
+# ── streams at once ──────────────────────────────────────────────────────
+
+_plays: Dict[int, Dict[tuple, float]] = {}
+_plays_lock = threading.Lock()
+
+
+def admit_play(friend: Mapping[str, Any], item_type: Any, item_id: Any, *, now: Optional[float] = None) -> bool:
+    """count this play among the friend's; False when they are all taken. one
+    play is one viewer on one title: every range and segment of it is the
+    same one."""
+    now = time.monotonic() if now is None else now
+    key = (str(friend.get("viewer") or ""), str(item_type), str(item_id))
+    with _plays_lock:
+        mine = _plays.setdefault(int(friend["id"]), {})
+        for k in [k for k, at in mine.items() if now - at > STREAM_QUIET]:
+            del mine[k]
+        if key not in mine:
+            # the same viewer moving on to another title gives up the last one
+            for k in [k for k in mine if key[0] and k[0] == key[0]]:
+                del mine[k]
+            if len(mine) >= int(friend["share"]["streams"]):
+                return False
+        mine[key] = now
+    return True
+
+
+def _reset_for_tests() -> None:
+    with _plays_lock:
+        _plays.clear()
+
+
+# ── what leaves ──────────────────────────────────────────────────────────
+
+_PRIVATE_KEY = re.compile(r"(^|_)(path|paths|folder|folders|root|roots|dir|directory|file_?name|filename|"
+                          r"rating_key|server_id|server_url|token|requested_by|watched_by|profile_id)$", re.I)
+_LOOKS_LIKE_A_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/(?!api/|static/|/))")
+
+
+def scrub(value: Any) -> Any:
+    """a payload without where the files are or who lives here. these answers
+    were written for the household; a friend's server has no use for either."""
+    if isinstance(value, dict):
+        return {k: scrub(v) for k, v in value.items() if not _PRIVATE_KEY.search(str(k))}
+    if isinstance(value, list):
+        return [scrub(v) for v in value]
+    if isinstance(value, str) and _LOOKS_LIKE_A_PATH.match(value):
+        return None
+    return value
+
+
+__all__ = ["VIEWER_HEADER", "AGES", "NOTHING", "ROUTES", "KINDS", "PLAY_PREFIXES", "ensure_tables", "ShareError",
+           "clean", "share_of", "save_share", "forget", "perms", "Turned", "asks", "signed_path", "enter",
+           "virtual_id", "current", "cap_kbps", "admit_play", "scrub"]

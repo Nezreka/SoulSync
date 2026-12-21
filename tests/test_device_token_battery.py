@@ -22,6 +22,11 @@ from core.connect import device_tokens as T  # noqa: E402
 
 # endpoint -> mark. the whole allow-list: add here only with the route
 OPTED_IN = {
+    # a friend's place, visited from the app (api/friend_place.py): the list
+    # of places this profile may visit, and the visit itself, which only reaches
+    # what the friend shares and this profile was let in to
+    "friend_place.my_friends": A.PLAYBACK,
+    "friend_place.visit": A.PLAYBACK,
     # the apps' screensaver web view (its static files: /static/dist and
     # /static/screensaver only, see test_the_screensaver_page_loads_whole)
     "screensaver_embed": A.PLAYBACK,
