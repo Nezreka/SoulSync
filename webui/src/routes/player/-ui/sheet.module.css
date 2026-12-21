@@ -30,6 +30,12 @@
   width: min(100%, calc(var(--u) * 36));
 }
 
+.panel[data-large='true'] {
+  width: min(100%, calc(var(--u) * 80));
+  height: min(92vh, calc(var(--u) * 64));
+  max-height: 92vh;
+}
+
 .head {
   display: flex;
   align-items: flex-start;

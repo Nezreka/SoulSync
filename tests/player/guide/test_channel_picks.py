@@ -199,3 +199,51 @@ def test_the_preview_route_refuses_a_bad_spec(monkeypatch, tmp_path):
     body = ok.get_json()
     assert ok.status_code == 200 and body["who"] == "2" and body["channel_id"] == "made-9"
     assert body["spec"]["picks"] == [{"type": "movie", "id": 3, "weight": 2}]
+
+
+def test_saving_a_channel_makes_the_server_guide_read_it_again(monkeypatch, tmp_path):
+    """the tv apps play the server-built guide: a channel made, changed or
+    removed, or a lineup saved, must not wait out the five-minute build"""
+    from flask import Flask, g
+
+    import api.player as player_api
+    from database.player_database import PlayerDatabase
+    db = PlayerDatabase(str(tmp_path / "player.db"))
+    monkeypatch.setattr(player_api, "player_db", lambda: db)
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(player_api.create_blueprint())
+
+    @app.before_request
+    def _who():
+        g.is_admin = False
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["profile_id"] = 2
+    marked = []
+    monkeypatch.setattr(service, "stale", lambda who=None: marked.append(who))
+    spec = {"name": "mine", "picks": [{"type": "movie", "id": 3}]}
+    made = client.post("/api/player/guide/channels", json={"scope": "mine", "spec": spec}).get_json()
+    assert marked == ["2"]
+    cid = made["channel"]["id"]
+    assert client.put(f"/api/player/guide/channels/{cid}", json={"spec": {**spec, "name": "x"}}).status_code == 200
+    assert client.put("/api/player/guide/lineup", json={"entries": []}).status_code == 200
+    assert client.delete(f"/api/player/guide/channels/{cid}").status_code == 200
+    assert marked == ["2", None, "2", None]
+    # a refused spec changes nothing
+    client.post("/api/player/guide/channels", json={"scope": "mine", "spec": {"name": "x"}})
+    assert len(marked) == 4
+
+
+def test_stale_makes_the_next_ask_read_the_inputs_again():
+    service.reset()
+    with service._lock:
+        service._state["p1"] = {"built": {"channels": []}, "at": 9e18, "fingerprint": "f",
+                                "thread": None, "error": None}
+        service._state["p2"] = {"built": {"channels": []}, "at": 9e18, "fingerprint": "f",
+                                "thread": None, "error": None}
+    service.stale("p1")
+    assert service._state["p1"]["at"] == 0.0 and service._state["p2"]["at"] == 9e18
+    service.stale(None)
+    assert service._state["p2"]["at"] == 0.0
+    service.reset()

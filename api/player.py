@@ -2759,6 +2759,16 @@ def guide_channels():
     return jsonify({"success": True, **out, "can_edit_server": _is_player_admin()})
 
 
+def _guide_stale(pid) -> None:
+    """a channel or the lineup changed: the server-built guide re-reads it on
+    the next ask (pid None: every profile's, for a channel on everyone's)"""
+    try:
+        from core.player.guide import service
+        service.stale(None if pid is None else str(pid))
+    except Exception:  # noqa: BLE001 - the five-minute re-read still catches it
+        logger.debug("guide: marking stale failed", exc_info=True)
+
+
 @bp.route("/api/player/guide/channels", methods=["POST"])
 @device_playback
 @self_only
@@ -2779,6 +2789,7 @@ def add_guide_channel():
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("channel save", "Couldn't make that channel.")
+    _guide_stale(None if server else pid)
     return jsonify({"success": True, "channel": ch})
 
 
@@ -2824,6 +2835,7 @@ def edit_guide_channel(channel_id):
         return _bad(e)
     if ch is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such channel of yours."}), 404
+    _guide_stale(None)
     return jsonify({"success": True, "channel": ch})
 
 
@@ -2837,6 +2849,7 @@ def remove_guide_channel(channel_id):
         return _signed_out()
     if not lineup.remove_channel(player_db(), pid, channel_id, admin=_is_player_admin()):
         return jsonify({"success": False, "error": "not_found", "message": "No such channel of yours."}), 404
+    _guide_stale(None)
     return jsonify({"success": True})
 
 
@@ -2974,6 +2987,7 @@ def put_guide_lineup():
         entries = lineup.put_lineup(player_db(), pid, (request.get_json(silent=True) or {}).get("entries"))
     except lineup.LineupError as e:
         return _bad(e)
+    _guide_stale(pid)
     return jsonify({"success": True, "entries": entries})
 
 

@@ -202,7 +202,7 @@
   z-index: 3;
   display: flex;
   flex-direction: column;
-  max-height: calc(var(--u) * 14);
+  max-height: min(50vh, calc(var(--u) * 28));
   overflow-y: auto;
   padding: calc(var(--u) * 0.3);
   border: 1px solid var(--line-a15);
@@ -235,7 +235,7 @@
 
 .editor {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) calc(var(--u) * 17);
+  grid-template-columns: minmax(0, 1fr) calc(var(--u) * 24);
   align-items: start;
   gap: calc(var(--u) * 1.4);
 }

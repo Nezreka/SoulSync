@@ -731,7 +731,7 @@ export function ChannelForm({
   const order = spec.order === 'in_order' ? 'in_order' : air.rotate === false ? 'shuffle' : 'turns';
   return (
     <Sheet
-      wide
+      large
       title={editing ? `Change ${editing.spec.name}` : 'Make a channel'}
       subtitle="It airs around the clock in the guide, made from your library."
       onClose={onCancel}

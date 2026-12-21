@@ -314,6 +314,17 @@ def warm_days(who: str, built: Dict[str, Any], now_ms: Optional[float] = None) -
 _state: Dict[str, Dict[str, Any]] = {}
 
 
+def stale(who: Optional[str] = None) -> None:
+    """a channel or the lineup changed: the next ask re-reads the inputs
+    instead of serving the last five minutes' build (who: one profile;
+    None: everyone, a server channel is on every guide). an app saving a
+    channel asks with ?refresh=1 and waits for the new build"""
+    with _lock:
+        for key, st in _state.items():
+            if who is None or key == who:
+                st["at"] = 0.0
+
+
 def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh: bool = False,
               wait: float = 0.0) -> Optional[Dict[str, Any]]:
     """this caller's built guide, or None while the first one is still being
