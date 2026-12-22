@@ -15,6 +15,7 @@ from core.media_server.types import TrackInfo
 # from the new location.
 from core.download_plugins.types import TrackResult, AlbumResult
 # Pure text helpers, no cycle back here (core.text imports only core.text).
+from core.text.normalize import spell_out_umlauts
 from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
 from core.matching.artist_aliases import symbol_name_in, symbol_names_match
@@ -1204,6 +1205,13 @@ class MusicMatchingEngine:
             if original_track_clean not in [q.split(' ', 1)[1] for q in queries if ' ' in q]:
                 queries.append(f"{artist} {original_track_clean}".strip())
                 logger.debug(f"PRIORITY 3: Original query: '{artist} {original_track_clean}'")
+
+        # "\u00dcber den Wolken" is filed as "Ueber den Wolken" as often, and the
+        # queries above only say "uber"
+        as_written = (spotify_track.artists[0], original_title)
+        spelled_out = tuple(spell_out_umlauts(text) for text in as_written)
+        if spelled_out != as_written:
+            queries.append(f"{self.clean_artist(spelled_out[0])} {self.clean_title(spelled_out[1])}".strip())
 
         # PRIORITY 4: Clean title without artist (broadens results when artist name limits matches)
         if original_track_clean and original_track_clean not in [q.lower() for q in queries]:

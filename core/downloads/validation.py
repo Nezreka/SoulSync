@@ -14,6 +14,7 @@ from core.downloads import decisions as _decisions
 from core.downloads.decisions import format_duration as _fmt_dur
 from core.downloads.soulseek_identity import match_track
 from core.matching_engine import _romanize_kana_only
+from core.text.normalize import spell_out_umlauts
 from core.imports.file_integrity import (
     _LONGER_VERSION_TOLERANCE_S,
     resolve_duration_tolerance,
@@ -347,9 +348,11 @@ def _artist_word_sets(artists, alias_words=()):
     for by its romaji, so a folder spelled "nunununu" names it (#2392)."""
     sets = []
     for artist_name in artists or ():
-        words = set(matching_engine.normalize_string(artist_name).split())
-        if words:
-            sets.append((words - _ARTIST_FILLER_WORDS) or words)
+        # "Die \u00c4rzte" is also filed under "Die Aerzte"
+        for spelled in dict.fromkeys((artist_name, spell_out_umlauts(artist_name))):
+            words = set(matching_engine.normalize_string(spelled).split())
+            if words:
+                sets.append((words - _ARTIST_FILLER_WORDS) or words)
         romaji = _romanize_kana_only(str(artist_name or ''))
         if romaji:
             romaji_words = set(matching_engine.normalize_string(romaji).split())

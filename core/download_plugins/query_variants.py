@@ -29,6 +29,8 @@ from typing import List
 
 from unidecode import unidecode
 
+from core.text.normalize import spell_out_umlauts
+
 _OPENERS = {"(": ")", "[": "]"}
 _CLOSERS = {")", "]"}
 
@@ -133,8 +135,8 @@ def _token_key(text: str) -> List[str]:
 
 
 def other_spellings(query: str) -> List[str]:
-    """The same search without its punctuation and accents, or nothing when it
-    has none.
+    """The same search without its punctuation and accents, and with "\u00fc" spelled
+    "ue", or nothing when it has none of them.
 
     An indexer matches the words of a release name, and "AC/DC Back in Black"
     is filed as "AC-DC-Back_In_Black": searched as it is written it finds a
@@ -142,14 +144,18 @@ def other_spellings(query: str) -> List[str]:
     besides the original, not after it: the original often finds something, only
     not the one wanted. Bracket groups are the ladder's, they are left out."""
     base = strip_bracket_groups(query) or _collapse_whitespace(query)
-    # an apostrophe joins ("Dont_Stop"), every other mark splits. accents come
-    # off latin letters only: a mark is part of the letter elsewhere
-    text = re.sub(r"(?<=\w)['\u2019\u2018`\u00b4](?=\w)", "", unicodedata.normalize("NFC", base))
-    plain = _collapse_whitespace("".join(
-        unidecode(char) if unicodedata.name(char, "").startswith("LATIN ")
-        else char if char == "$" or unicodedata.category(char)[0] in "LMN" else " "
-        for char in text))
-    return [plain] if plain and _token_key(plain) != _token_key(base) else []
+    out: List[str] = []
+    for spelled in (base, spell_out_umlauts(base)):
+        # an apostrophe joins ("Dont_Stop"), every other mark splits. accents come
+        # off latin letters only: a mark is part of the letter elsewhere
+        text = re.sub(r"(?<=\w)['\u2019\u2018`\u00b4](?=\w)", "", unicodedata.normalize("NFC", spelled))
+        plain = _collapse_whitespace("".join(
+            unidecode(char) if unicodedata.name(char, "").startswith("LATIN ")
+            else char if char == "$" or unicodedata.category(char)[0] in "LMN" else " "
+            for char in text))
+        if plain and plain not in out and _token_key(plain) != _token_key(base):
+            out.append(plain)
+    return out
 
 
 def indexer_query_variants(query: str, max_variants: int = 5) -> List[str]:
