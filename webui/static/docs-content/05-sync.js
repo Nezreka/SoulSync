@@ -402,6 +402,27 @@ M3U files reference the actual file paths in your library, so they work with any
 `
         },
         {
+            id: 'sync-lidarr-list',
+            title: 'Lidarr list',
+            lede: 'Let Lidarr follow a playlist and add the artists on it.',
+            body: `
+If you also run Lidarr, it can follow any playlist of yours.
+
+1. Open the playlist, then **⋯ > Lidarr list > Make a link**, and copy the link.
+2. In Lidarr go to **Settings > Import Lists**, add a **Custom List** and paste the link as its **List URL**.
+
+Lidarr reads it every six hours. The list holds the artists of the **songs you don't have**, or of **every song** if you pick that. Lidarr's lists work by artist, so it never gets single songs, and how much of an artist it downloads is set in Lidarr.
+
+New artists are looked up on MusicBrainz one a second, so a long playlist takes a few minutes to fill in. The sheet says how many are on it, how many are still being looked up, which ones MusicBrainz can't place, and when it was last read.
+
+- **New link** swaps the secret in the link: the old one stops working.
+- **Turn off** ends it. Lidarr keeps what it already added.
+
+> [!NOTE]
+> Lidarr has to be able to reach the address in the link, so open SoulSync by its network address (not localhost) when you copy it. If **Clean library level** is on in Lidarr, pick **every song**: with songs you don't have, an artist leaves the list once you have them.
+`
+        },
+        {
             id: 'sync-discovery',
             title: 'Discovery Pipeline',
             lede: 'How raw playlist titles become matched, official metadata ready to download.',

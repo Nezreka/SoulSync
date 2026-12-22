@@ -25,7 +25,7 @@ from core.api_validation import parse_strict_bool, parse_strict_int
 from core.playlists import user_playlists as _up
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
-from core.permissions import requires
+from core.permissions import public, requires
 
 logger = get_logger("web_server")
 
@@ -1430,6 +1430,71 @@ def mirrored_playlist_flow_order(playlist_id):
     except Exception as e:
         logger.error(f"Error working out a flow for playlist {playlist_id}: {e}")
         return jsonify({"error": "Could not work out an order"}), 500
+
+
+# ── a playlist lidarr can follow (core/playlists/lidarr_feed.py) ────────────
+
+def _feed_answer(database, playlist):
+    """what the playlist's owner sees about its link. secret included: only
+    ever for someone who may change the playlist"""
+    from core.musicbrainz_service import get_musicbrainz_service
+    from core.playlists import lidarr_feed as feeds
+    feed = feeds.get(database, playlist["id"])
+    if not feed:
+        return {"success": True, "on": False}
+    found = feeds.artists_for(database, get_musicbrainz_service(), feed, playlist.get("profile_id"))
+    return {"success": True, "on": True, "path": feeds.feed_path(feed["token"]), "songs": feed["songs"],
+            "read_at": feed["read_at"], "artists": len(found["artists"]), "waiting": len(found["waiting"]),
+            "unknown": found["unknown"]}
+
+
+@bp.route('/api/mirrored-playlists/<int:playlist_id>/lidarr-feed', methods=['GET', 'POST', 'DELETE'])
+@requires("music.access")
+def mirrored_playlist_lidarr_feed(playlist_id):
+    """the playlist as a list lidarr's Custom List can follow. POST {songs?:
+    missing|all, new_link?} makes the link or changes it, DELETE takes it away"""
+    from core.playlists import lidarr_feed as feeds
+    database = get_database()
+    playlist = _owned_mirrored_playlist(database, playlist_id)
+    if not playlist:
+        return jsonify({"success": False, "error": "Playlist not found"}), 404
+    try:
+        if request.method == 'DELETE':
+            feeds.remove(database, playlist_id)
+        elif request.method == 'POST':
+            body = request.get_json(silent=True) or {}
+            try:
+                feeds.save(database, playlist_id, songs=body.get("songs"), new_link=body.get("new_link") is True)
+            except ValueError as e:
+                return jsonify({"success": False, "error": str(e)}), 400
+        return jsonify(_feed_answer(database, playlist))
+    except Exception:
+        logger.exception("lidarr list of playlist %s failed", playlist_id)
+        return jsonify({"success": False, "error": "Could not work out this list"}), 500
+
+
+@bp.route('/api/playlist-feed/<token>.json', methods=['GET'])
+@public
+def playlist_lidarr_feed(token):
+    """what lidarr reads: [{MusicBrainzId, ArtistName}]. no session here, the
+    secret in the link says which playlist. never an empty list for an error:
+    lidarr may drop artists that left its lists"""
+    from core.musicbrainz_service import get_musicbrainz_service
+    from core.playlists import lidarr_feed as feeds
+    try:
+        database = get_database()
+        feed = feeds.by_token(database, token)
+        playlist = database.get_mirrored_playlist(feed["playlist_id"]) if feed else None
+        if not playlist:
+            return jsonify({"error": "unknown list"}), 404
+        found = feeds.artists_for(database, get_musicbrainz_service(), feed, playlist.get("profile_id"))
+        feeds.note_read(database, feed["playlist_id"])
+        res = jsonify(feeds.import_list(found["artists"]))
+        res.headers["Cache-Control"] = "no-store"
+        return res
+    except Exception:
+        logger.exception("a playlist's lidarr list failed")
+        return jsonify({"error": "could not work out this list"}), 500
 
 
 # ── a playlist's own downloads can go with it ───────────────────────────────

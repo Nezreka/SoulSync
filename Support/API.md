@@ -887,6 +887,15 @@ In the request app, set the Lidarr URL to `http://<host>:8008/lidarr` and paste 
 
 All under `/lidarr/api/v1`: `system/status`, `qualityprofile`, `metadataprofile`, `rootfolder`, `tag`, `artist` (list, lookup, add, edit, editor, delete), `album` (list, lookup, add, edit, monitor, delete), `track`, `trackfile`, `command` (`AlbumSearch`, `ArtistSearch`, `RefreshArtist`; other commands are accepted and do nothing), `queue`, `history` and `wanted/missing`.
 
+### A playlist as a Lidarr list
+
+The other way round: Lidarr can follow a playlist and add the artists on it. Open the playlist, **⋯ > Lidarr list > Make a link**, then in Lidarr add **Settings > Import Lists > Custom List** and paste the link as its **List URL**. It works whether the Lidarr compatible API above is on or off.
+
+- `GET /api/playlist-feed/<secret>.json` is that link. No sign-in: the secret in it is the key, and it only reads this one list. `[{"MusicBrainzId": "<artist id>", "ArtistName": "..."}]`. Lidarr's Custom List reads artists only, never single albums or songs. A wrong or turned off link is `404`. A list that can't be worked out is `500` and never an empty list, so a Lidarr that cleans up after its lists doesn't drop artists over a busy database.
+- `GET /api/mirrored-playlists/<id>/lidarr-feed` (the playlist's owner, or an admin): `{on: false}`, or `{on: true, path, songs, read_at, artists, waiting, unknown}`. `waiting` counts the credits MusicBrainz hasn't been asked about yet (one a second, in the background), `unknown` names the ones it can't place.
+- `POST` the same address `{songs?: "missing" | "all", new_link?: true}` makes the link or changes it, `DELETE` turns it off. `missing` (the default) means the artists of songs nobody on the server has, so an artist leaves the list once you have their songs. If Lidarr's own **Clean library level** is on, use `all`.
+- Artists you blocked stay off it. Deleting the playlist ends its link.
+
 ---
 
 ## Seerr compatible API

@@ -59,6 +59,7 @@ import {
   renewsWithMix,
 } from '../../../features/smart-playlists/smart-playlists';
 import { CoverArtSheet } from './cover-art-sheet';
+import { LidarrFeedSheet } from './lidarr-feed-sheet';
 import { LikedArt } from './playlist-art';
 import { PlaylistSongList } from './playlist-song-list';
 import { ShareSheet } from './share-sheet';
@@ -487,6 +488,7 @@ export function MirroredDetailModal({
   const addedBy = (t: MirroredTrack): ProfileFace | null =>
     people.find((p) => p.id === t.added_by_profile_id) ?? null;
   const [shareOpen, setShareOpen] = useState(false);
+  const [lidarrOpen, setLidarrOpen] = useState(false);
   const leave = async () => {
     const me = sharing?.me;
     if (!me) return;
@@ -1320,6 +1322,15 @@ export function MirroredDetailModal({
                       ...(manage && onExport
                         ? [{ label: 'Export playlist', onSelect: onExport }]
                         : []),
+                      ...(manage
+                        ? [
+                            {
+                              label: 'Lidarr list',
+                              hint: 'a link Lidarr follows to get the artists you miss',
+                              onSelect: () => setLidarrOpen(true),
+                            },
+                          ]
+                        : []),
                       // a live beatport list follows the chart, so last week's
                       // tracks drop out. a snapshot keeps today's as its own
                       // playlist that never refreshes
@@ -1389,6 +1400,13 @@ export function MirroredDetailModal({
             &times;
           </button>
         </div>
+        {lidarrOpen ? (
+          <LidarrFeedSheet
+            playlistId={playlistId}
+            name={data.display_name || data.name || 'this playlist'}
+            onClose={() => setLidarrOpen(false)}
+          />
+        ) : null}
         {shareOpen ? (
           <ShareSheet
             playlistId={playlistId}

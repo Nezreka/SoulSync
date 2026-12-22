@@ -2160,6 +2160,9 @@ class MusicDatabase:
             # pinned playlists and each person's own order of them
             from core.playlists.shelf_order import ensure_schema as _ensure_playlist_order
             _ensure_playlist_order(cursor)
+            # the links lidarr follows a playlist by
+            from core.playlists.lidarr_feed import ensure_schema as _ensure_playlist_feeds
+            _ensure_playlist_feeds(cursor)
 
             # Add notification columns to automations (migration)
             self._add_automation_notify_columns(cursor)

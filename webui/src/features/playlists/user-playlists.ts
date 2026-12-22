@@ -380,6 +380,39 @@ export function isSharedWithMe(row: { my_role?: string | null } | null | undefin
   return playlistRole(row) !== 'owner';
 }
 
+/** a playlist as a list lidarr can follow (core/playlists/lidarr_feed.py) */
+export type LidarrFeed =
+  | { on: false }
+  | {
+      on: true;
+      /** the link's path, secret included */
+      path: string;
+      songs: 'missing' | 'all';
+      read_at: string | null;
+      artists: number;
+      /** artists musicbrainz hasn't been asked about yet */
+      waiting: number;
+      /** credits musicbrainz can't place */
+      unknown: string[];
+    };
+
+const feedUrl = (playlistId: number) => `/api/mirrored-playlists/${playlistId}/lidarr-feed`;
+
+export async function fetchLidarrFeed(playlistId: number): Promise<LidarrFeed> {
+  return send(feedUrl(playlistId));
+}
+
+export async function saveLidarrFeed(
+  playlistId: number,
+  change: { songs?: 'missing' | 'all'; new_link?: true },
+): Promise<LidarrFeed> {
+  return send(feedUrl(playlistId), json('POST', change));
+}
+
+export async function removeLidarrFeed(playlistId: number): Promise<LidarrFeed> {
+  return send(feedUrl(playlistId), { method: 'DELETE' });
+}
+
 export async function fetchPlaylistSharing(playlistId: number): Promise<PlaylistSharing> {
   return send(`/api/user-playlists/${playlistId}/members`);
 }

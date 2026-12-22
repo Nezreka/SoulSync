@@ -171,7 +171,10 @@ def _forget_matches() -> None:
     _matches.clear()
 
 
-def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: bool, playlist_id: int):
+def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: bool, playlist_id: int,
+             strict: bool = False):
+    """``strict``: a lookup that fails raises, for a caller that acts on
+    what's missing"""
     import time
     key = (str(getattr(db, "database_path", id(db))), str(scope), bool(hide_explicit),
            tuple((r.get("track_name"), r.get("artist_name"), r.get("album_name"),
@@ -189,12 +192,16 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
                       hide_explicit=hide_explicit)
         from core.subsonic.library import stamped_tracks
         ids: List[Optional[int]] = stamped_tracks(conn, rows)
+        whole = True
         # the rest by name, in a few batched lookups
         todo = [n for n, tid in enumerate(ids) if tid is None]
         try:
             found = lib.find_tracks([(rows[n].get("track_name") or "", rows[n].get("artist_name") or "",
                                       rows[n].get("album_name") or "") for n in todo])
         except Exception:  # noqa: BLE001 - unmatched songs never sink the list
+            if strict:
+                raise
+            whole = False
             logger.warning("playlist %s: matching songs by name failed", playlist_id, exc_info=True)
             found = [None] * len(todo)
         for n, tid in zip(todo, found, strict=True):
@@ -217,10 +224,22 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
             explicit = {n for n, t in maybe.items() if t and t in open_ok}
         facts = _facts(conn, [i for i in ids if i in ok])
     out = (ids, ok, explicit, facts)
+    if not whole:
+        # half an answer isn't kept: the next open asks again
+        return out
     if len(_matches) >= _MATCH_MAX:
         _matches.pop(next(iter(_matches)))
     _matches[key] = (time.monotonic(), out)
     return out
+
+
+def in_library(db: Any, rows: List[Dict[str, Any]], *, playlist_id: int) -> List[bool]:
+    """for each of a playlist's rows: does the server have the song, in
+    anybody's library. raises when that can't be read"""
+    from core.library_scope import library_scope
+    with library_scope(None):
+        ids, ok, _, _ = _matched(db, rows, scope=None, hide_explicit=False, playlist_id=playlist_id, strict=True)
+    return [tid is not None and tid in ok for tid in ids]
 
 
 def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,

@@ -453,6 +453,7 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 - **Smart playlists**: rules over your library (genre, year, plays, last played, rating, BPM, key, file type and more, all or any, with groups, plus up to five songs it should sound like) that keep a playlist filled by themselves, with the songs shown as you write them.
 - **Several songs at once**: tick songs to play, queue, move, copy or remove them together, with one **Undo** for all of it.
 - **Get another copy** of a song right from the playlist when the file is bad or the wrong version. It keeps its place everywhere.
+- **Lidarr can follow a playlist**: each playlist can have a private link for Lidarr's Custom List, with the artists of the songs you don't have (or all of them).
 - **Pins and your own order**: keep playlists at the top and drag the rest where you want them, per person, the same in the player.
 - **Says when a playlist is gone**: deleted, private or signed out at its service, in words on the card. The songs stay.
 - **Delete a playlist with the songs it downloaded**, when nothing else wants them. They go to the deleted files, not for good.
