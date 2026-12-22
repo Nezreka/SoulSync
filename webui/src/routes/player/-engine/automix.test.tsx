@@ -287,4 +287,40 @@ describe('Wave 2 AutoMix rules', () => {
     expect(await engine.flowQueue()).toBe(true);
     expect(engine.getState().queue.items.map((q) => q.id)).toEqual(['10', '30', '20', '20', '10']);
   });
+
+  describe('while the order is on its way', () => {
+    async function waiting() {
+      let land!: (ids: string[]) => void;
+      const engine = flowEngine(() => new Promise((r) => (land = r)));
+      engine.playItems(['10', '20', '30', '40'].map((id) => makeTrack(id)));
+      await new Promise((r) => setTimeout(r, 0));
+      const done = engine.flowQueue();
+      const ids = () => engine.getState().queue.items.map((q) => q.id);
+      return { engine, ids, answer: () => (land(['10', '40', '30', '20']), done) };
+    }
+
+    it('songs added stay, and a play next stays next', async () => {
+      const { engine, ids, answer } = await waiting();
+      engine.append([makeTrack('90')]);
+      engine.playNext([makeTrack('91')]);
+      expect(await answer()).toBe(true);
+      expect(ids()).toEqual(['10', '91', '40', '30', '20', '90']);
+    });
+
+    it('a song taken out stays out, and the one playing by then stays where it is', async () => {
+      const { engine, ids, answer } = await waiting();
+      engine.remove(3);
+      engine.jump(1);
+      expect(await answer()).toBe(true);
+      expect(ids()).toEqual(['10', '20', '30']);
+      expect(engine.getState().queue.index).toBe(1);
+    });
+
+    it('another queue keeps its own order', async () => {
+      const { engine, ids, answer } = await waiting();
+      engine.playItems(['50', '20', '30', '40'].map((id) => makeTrack(id)));
+      expect(await answer()).toBe(false);
+      expect(ids()).toEqual(['50', '20', '30', '40']);
+    });
+  });
 });

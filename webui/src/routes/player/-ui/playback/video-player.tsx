@@ -24,7 +24,7 @@ import { ReportIssueButton } from '../report-issue';
 import { MomentsLayer, ReactButton, SendMomentButton, useMomentsFor } from '../social/moments';
 import { inPlayer } from '../trailer';
 import { ChaptersPanel } from './chapters-panel';
-import { useSpacePressesButton } from './clicked-button';
+import { isKeyCombo, useSpacePressesButton } from './clicked-button';
 import {
   AudioMenu,
   PictureMenu,
@@ -152,6 +152,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
   // the keys, ahead of the page's own (remote) navigation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isKeyCombo(e)) return;
       const typing = (e.target as HTMLElement | null)?.closest(
         'input, textarea, select, [role="menu"]',
       );

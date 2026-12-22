@@ -7,6 +7,10 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 
+/** ctrl+f, cmd+s, alt+left: the browser's own, never a player shortcut */
+export const isKeyCombo = (e: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey'>) =>
+  e.ctrlKey || e.metaKey || e.altKey;
+
 /** whether space on this element is a press of its button (it was tabbed to) */
 export function useSpacePressesButton(): (target: EventTarget | null) => boolean {
   const clicked = useRef<Element | null>(null);

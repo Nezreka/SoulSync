@@ -34,7 +34,7 @@ import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
 import { RetryImg } from '../retry-img';
 import { inPlayer } from '../trailer';
-import { useSpacePressesButton } from './clicked-button';
+import { isKeyCombo, useSpacePressesButton } from './clicked-button';
 import { SleepMenu, SpeedMenu, VolumeControl } from './controls';
 import { EqPanel } from './eq-panel';
 import {
@@ -52,8 +52,8 @@ import { LyricsPanel } from './lyrics-panel';
 import { MarkButton, useMarks } from './marks';
 import s from './music-view.module.css';
 import { PlayOnMenu } from './play-on-menu';
-import { SeekBar } from './seek-bar';
 import { startsSimilar } from './queue-panel';
+import { SeekBar } from './seek-bar';
 import { StatsOverlay } from './stats';
 import { ChannelButtons } from './tuner';
 import { useLoading } from './use-loading';
@@ -245,6 +245,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isKeyCombo(e)) return;
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select');
       if (
         typing ||

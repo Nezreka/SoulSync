@@ -12,6 +12,7 @@ import type { SeekMark } from './seek-bar';
 
 import { clock } from '../../-engine/timeline';
 import { noteEdits, notesQuery } from '../../-player.api';
+import { isKeyCombo } from './clicked-button';
 import { MarkIcon } from './icons';
 import s from './playback.module.css';
 import { getEngine } from './use-player';
@@ -51,8 +52,8 @@ export function MarkButton({ item, className }: { item: PlayItem; className?: st
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'b' || (e.target as HTMLElement | null)?.closest('input, textarea, select'))
-        return;
+      if (e.key !== 'b' || isKeyCombo(e)) return;
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
       if (!MARKABLE.has(item.type)) return;
       e.preventDefault();
       start();

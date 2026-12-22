@@ -57,6 +57,24 @@ function mouseClick(el: HTMLElement) {
 
 afterEach(() => vi.clearAllMocks());
 
+describe('shortcuts in now playing', () => {
+  it.each([{ ctrlKey: true }, { metaKey: true }, { altKey: true }])(
+    'leaves %o combinations to the browser',
+    (held) => {
+      render(<MusicView />);
+      for (const key of ['n', 'p', 'm', 'k', 'ArrowLeft']) {
+        // true: nobody took it
+        expect(fireEvent.keyDown(document.body, { key, ...held })).toBe(true);
+      }
+      expect(engine.next).not.toHaveBeenCalled();
+      expect(engine.previous).not.toHaveBeenCalled();
+      expect(engine.toggle).not.toHaveBeenCalled();
+      expect(fireEvent.keyDown(document.body, { key: 'n' })).toBe(false);
+      expect(engine.next).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
 describe('space in now playing', () => {
   it('pauses after a click on next, instead of skipping again', () => {
     render(<MusicView />);

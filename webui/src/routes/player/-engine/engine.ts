@@ -1573,7 +1573,10 @@ export class PlayerEngine {
     let more: PlayItem[];
     try {
       more = await this.deps.moreLike(
-        played.slice(-KEEP_SEEDS).map((x) => x.id).reverse(),
+        played
+          .slice(-KEEP_SEEDS)
+          .map((x) => x.id)
+          .reverse(),
         tracks,
       );
     } catch {
@@ -1697,12 +1700,11 @@ export class PlayerEngine {
   /** Reorder upcoming music tracks in the queue so they flow like a DJ set. */
   async flowQueue(): Promise<boolean> {
     if (!this.deps.flowOrder) return false;
-    const q = this.state.queue;
-    if (q.index < 0 || q.index >= q.items.length) return false;
-    const current = q.items[q.index];
+    const asked = this.state.queue;
+    const current = Q.current(asked);
     if (!current || current.type !== 'track') return false;
-    const ahead = q.items.slice(q.index + 1);
-    const aheadTracks = ahead.filter((it) => it.type === 'track');
+    const askedAhead = asked.items.slice(asked.index + 1);
+    const aheadTracks = askedAhead.filter((it) => it.type === 'track');
     if (aheadTracks.length < 2) return false;
 
     const orderedIds = await this.deps.flowOrder(
@@ -1710,6 +1712,17 @@ export class PlayerEngine {
       current.id,
     );
     if (!orderedIds || orderedIds.length < 2) return false;
+
+    // the queue as it is now: songs came, went and played while the answer was
+    // on its way. another queue altogether keeps its own order
+    const q = this.state.queue;
+    const inAsked = new Set(askedAhead);
+    const rest = q.items.slice(q.index + 1);
+    // a "play next" from meanwhile still plays next
+    const firstAsked = rest.findIndex((it) => inAsked.has(it));
+    if (firstAsked < 0) return false;
+    const asksFirst = rest.slice(0, firstAsked);
+    const ahead = rest.slice(firstAsked);
 
     // by place in the queue, not by id: a song queued twice is two rows. the
     // order names it once; the other copy goes after, with what wasn't placed
@@ -1729,7 +1742,7 @@ export class PlayerEngine {
       if (!placed.has(place)) reordered.push(it);
     });
 
-    const nextItems = [...q.items.slice(0, q.index + 1), ...reordered];
+    const nextItems = [...q.items.slice(0, q.index + 1), ...asksFirst, ...reordered];
     this.set({
       queue: {
         ...q,
