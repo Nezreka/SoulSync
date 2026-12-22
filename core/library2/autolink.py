@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from contextlib import closing
 from typing import Any, Dict, Optional
 
@@ -874,13 +875,36 @@ def _warm_new_artwork(database, conn, album_id: Optional[int]) -> None:
         logger.debug("autolink artwork warm-up skipped: %s", e)
 
 
-def _split_artist_title(stem: str) -> tuple[Optional[str], str]:
+# the end of a peeled numbering when it is a number with only a space after it,
+# which may be a word of the name: "99 Problems", "07 - 50 Cent - Many Men". not
+# "01 Song", which nobody calls a song, nor "12 - Song" or "1-12 Song"
+_BARE_NUMBER = re.compile(r"(?:^|\s)([1-9]\d{0,2})\s+$")
+_FRONT_NUMBER = re.compile(r"\s*(\d{1,3})(?!\d)")
+
+
+def _folder_counts(folder: str, number: int) -> bool:
+    """whether the files of a folder are numbered, so ``number`` at the front of
+    one is its place: the one before or after it is there, or a "01"."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return False
+    fronts = (m.group(1) for m in map(_FRONT_NUMBER.match, names) if m)
+    return any(front.startswith("0") or abs(int(front) - number) == 1 for front in fronts)
+
+
+def _split_artist_title(stem: str, folder: str = "") -> tuple[Optional[str], str]:
     """Read ``Artist - Title`` out of a bare filename stem.
 
     A leading track/disc numbering is peeled first, so ``01 - Song`` yields a
-    title and no artist rather than an artist literally called "01".
+    title and no artist rather than an artist literally called "01". A number
+    that may be a word of the name ("99 Problems") is only peeled when the
+    files next to it in ``folder`` are numbered too, and it is the first one.
     """
     _number, rest = split_track_numbering(stem)
+    bare = _BARE_NUMBER.search(stem[:len(stem) - len(rest)])
+    if bare and (stem[:bare.start(1)].strip() or not _folder_counts(folder, int(bare.group(1)))):
+        rest = stem[bare.start(1):]
     rest = rest.strip()
     for separator in (" - ", " – ", " — "):
         if separator in rest:
@@ -933,7 +957,7 @@ def _fallback_identity(context: Dict[str, Any],
         stem = os.path.splitext(name)[0].strip()
         if not stem:
             return None
-        parsed_artist, parsed_title = _split_artist_title(stem)
+        parsed_artist, parsed_title = _split_artist_title(stem, os.path.dirname(str(file_path or "")))
         title = title or parsed_title or stem
         artist = artist or parsed_artist or UNKNOWN_ARTIST
 
