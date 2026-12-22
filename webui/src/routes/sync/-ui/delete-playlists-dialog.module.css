@@ -1,6 +1,7 @@
-/* the shared confirm (static/style.css), which carries these on its ids */
+/* the shared confirm (static/style.css), which carries these on its ids. on
+   the top layer it's last in the page, so it covers the others there */
 .overlay {
-  z-index: calc(var(--z-float) + 1);
+  z-index: var(--z-float);
 }
 
 .title {

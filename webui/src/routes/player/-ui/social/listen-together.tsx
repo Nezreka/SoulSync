@@ -77,12 +77,12 @@ const useAsk = () =>
 export const canListenTogether = () => !visiting() && currentPlace() === null;
 
 const ADDS: { value: PartyAdds; label: string }[] = [
-  { value: 'host', label: 'Only the host' },
+  { value: 'host', label: 'Host' },
   { value: 'suggest', label: 'Others suggest' },
   { value: 'everyone', label: 'Everyone' },
 ];
 const CONTROL: { value: 'host' | 'everyone'; label: string }[] = [
-  { value: 'host', label: 'Only the host' },
+  { value: 'host', label: 'Host' },
   { value: 'everyone', label: 'Everyone' },
 ];
 
@@ -122,6 +122,7 @@ function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void })
       title="Listen together"
       subtitle="Everyone hears the same song at the same time, each on their own device."
       onClose={onClose}
+      wide
       footer={
         <>
           {error ? (
@@ -317,6 +318,7 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
       title={party.title}
       subtitle={`Hosted by ${party.is_host ? 'you' : party.host_profile.name}`}
       onClose={onClose}
+      wide
       calm
       footer={
         <>

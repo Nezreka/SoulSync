@@ -101,7 +101,7 @@ export function DiscordCard() {
             </>
           }
         >
-          <div className={k.toolbar}>
+          <div className={p.buttons}>
             <a className={k.btnPrimary} href={helperURL()} download="soulsync_discord.py" data-nav>
               Download the file
             </a>
@@ -151,18 +151,18 @@ function ApplicationId({
       help={
         <>
           {builtIn
-            ? "Empty uses SoulSync's own. "
-            : 'Discord wants one before it shows anything. It takes a minute, for everyone here. '}
-          Make an application in{' '}
+            ? 'SoulSync has its own, so leave this empty. For another name on everyone’s profile, make'
+            : 'Discord wants one before it shows anything. Make'}{' '}
+          an application in{' '}
           <a href={PORTAL} target="_blank" rel="noreferrer">
             Discord&apos;s developer portal
           </a>{' '}
-          and paste its Application ID. Discord shows its name.
+          and paste its Application ID.
         </>
       }
     >
       <form
-        className={k.toolbar}
+        className={p.buttons}
         onSubmit={(e) => {
           e.preventDefault();
           if (fine && id !== value) onSave(id);

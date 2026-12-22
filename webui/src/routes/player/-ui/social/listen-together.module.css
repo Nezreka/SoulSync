@@ -82,6 +82,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: calc(var(--u) * 0.6) calc(var(--u) * 1.1);
+  padding-bottom: calc(var(--u) * 0.9);
 }
 
 .people li {

@@ -210,7 +210,7 @@ describe('the room', () => {
       ['room', 9, 'dismiss', undefined],
     ]);
     const who = within(sheet).getByRole('radiogroup', { name: 'Who adds songs' });
-    fireEvent.click(within(who).getByRole('radio', { name: 'Only the host' }));
+    fireEvent.click(within(who).getByRole('radio', { name: 'Host' }));
     expect(h.api.state).toHaveBeenLastCalledWith('room', { adds: 'host' });
     await act(async () => {
       fireEvent.click(within(sheet).getByRole('button', { name: 'End for everyone' }));

@@ -21,12 +21,12 @@
   transform: translateY(-50%);
 }
 
-/* the title makes room for it */
-:global(.mm-row:hover) .main:has(.copy) {
+/* the row's (its parent's) hover: the title makes room for it */
+:hover > .main:has(.copy) {
   padding-right: 36px;
 }
 
-:global(.mm-row:hover) .copy,
+:hover > .main .copy,
 .copy:focus-visible {
   opacity: 1;
 }
