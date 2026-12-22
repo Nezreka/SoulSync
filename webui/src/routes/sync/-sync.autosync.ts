@@ -289,6 +289,7 @@ export function autoSyncSourceLabel(source: string | null | undefined): string {
     lastfm: 'Last.fm Radio',
     soulsync_discovery: 'SoulSync Discovery',
     soulsync_smart: 'Smart',
+    soulsync_mix: 'Mix',
   };
   return labels[source as string] || source || 'Other';
 }

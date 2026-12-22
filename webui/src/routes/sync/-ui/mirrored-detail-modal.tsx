@@ -56,7 +56,12 @@ import {
   uploadPlaylistCover,
 } from '../../../features/playlists/user-playlists';
 import { SmartLine } from '../../../features/smart-playlists/smart-line';
-import { isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
+import {
+  isMadeHere,
+  isMixPlaylist,
+  isSmartPlaylist,
+  renewsWithMix,
+} from '../../../features/smart-playlists/smart-playlists';
 import { CoverArtSheet } from './cover-art-sheet';
 import { LikedArt } from './playlist-art';
 import { ShareSheet } from './share-sheet';
@@ -648,6 +653,8 @@ export function MirroredDetailModal({
   const own = isUserPlaylist(data);
   // filled by its rules (core/playlists/smart.py), so nothing upstream to point at
   const smart = isSmartPlaylist(data);
+  const made = isMadeHere(data);
+  const renews = renewsWithMix(data);
   const liked = isLikedPlaylist(data);
   // shared playlists (core/playlists/collab.py): the owner runs everything,
   // an editor changes the songs, a viewer plays it
@@ -1065,7 +1072,7 @@ export function MirroredDetailModal({
             </div>
             <div className="mm-hero-info">
               <span className="mm-eyebrow">
-                {own || smart ? null : (
+                {own || made ? null : (
                   <span className={`mm-source-pill ${source}`}>{srcLabel}</span>
                 )}
                 {own
@@ -1074,7 +1081,11 @@ export function MirroredDetailModal({
                     : `Shared by ${sharing?.owner.name ?? 'someone'}`
                   : smart
                     ? 'Smart Playlist'
-                    : 'Mirrored Playlist'}
+                    : renews
+                      ? 'Your Mix'
+                      : made
+                        ? 'Saved Mix'
+                        : 'Mirrored Playlist'}
               </span>
               <h2 className="mm-title">{data.name}</h2>
               {smart ? <SmartLine playlistId={playlistId} onEdit={onEditRules} /> : null}
@@ -1156,7 +1167,7 @@ export function MirroredDetailModal({
                 ) : null}
                 <span className="mm-dot">&middot;</span>
                 <span className="mm-meta-item">
-                  {own ? 'Edited' : smart ? 'Changed' : 'Mirrored'}{' '}
+                  {own ? 'Edited' : made ? 'Changed' : 'Mirrored'}{' '}
                   {timeAgo(data.updated_at || data.mirrored_at, now)}
                 </span>
                 {sourceLink ? (
@@ -1447,20 +1458,25 @@ export function MirroredDetailModal({
                           ]
                         : []),
                       // no source behind a user playlist, so nothing to pull or point
-                      ...(!own && onRefreshFromSource
+                      // the songs of one day of a mix have nothing to refresh from
+                      ...(!own && onRefreshFromSource && (renews || !isMixPlaylist(data))
                         ? [
                             {
                               label: smart
                                 ? 'Check your library again'
-                                : `Refresh from ${srcLabel === 'unknown' ? 'source' : srcLabel}`,
+                                : renews
+                                  ? 'Check for a new mix'
+                                  : `Refresh from ${srcLabel === 'unknown' ? 'source' : srcLabel}`,
                               hint: smart
                                 ? 'songs that stopped fitting leave, new ones come in'
-                                : 'pull the latest tracks, nothing pushed or downloaded',
+                                : renews
+                                  ? 'it gets a new one by itself when its time comes'
+                                  : 'pull the latest tracks, nothing pushed or downloaded',
                               onSelect: onRefreshFromSource,
                             },
                           ]
                         : []),
-                      ...(!own && !smart
+                      ...(!own && !made
                         ? [{ label: 'Edit source link', onSelect: onEditSource }]
                         : []),
                       ...(manage && onExport
@@ -1509,7 +1525,7 @@ export function MirroredDetailModal({
                         : []),
                       manage
                         ? {
-                            label: own || smart ? 'Delete playlist' : 'Delete mirror',
+                            label: own || made ? 'Delete playlist' : 'Delete mirror',
                             danger: true,
                             separated: true,
                             // 1148 closes first, then asks, so the confirm is not

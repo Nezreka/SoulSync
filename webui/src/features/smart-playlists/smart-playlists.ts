@@ -156,6 +156,19 @@ export function isSmartPlaylist(row: { source?: string | null } | null | undefin
   return row?.source === SMART_SOURCE;
 }
 
+/** a mix of yours kept as a playlist (core/personalized/recipe_playlist.py) */
+export const isMixPlaylist = (row: { source?: string | null } | null | undefined) =>
+  row?.source === 'soulsync_mix';
+
+/** it goes on renewing with its mix; the others are the songs of one day */
+export const renewsWithMix = (
+  row: { source?: string | null; source_playlist_id?: string | null } | null | undefined,
+) => isMixPlaylist(row) && /^recipe-\d+$/.test(row?.source_playlist_id ?? '');
+
+/** made here out of your own rules or mix: yours, with nothing upstream to follow */
+export const isMadeHere = (row: { source?: string | null } | null | undefined) =>
+  isSmartPlaylist(row) || isMixPlaylist(row);
+
 export const isGroup = (r: SmartRule | SmartGroup): r is SmartGroup => 'rules' in r;
 
 export const newSeed = () => Math.floor(Math.random() * 100000);

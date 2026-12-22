@@ -116,7 +116,7 @@ import {
   uploadPlaylistCover,
 } from '../../../features/playlists/user-playlists';
 import { SmartEditor } from '../../../features/smart-playlists/smart-editor';
-import { isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
+import { isMadeHere, isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
 import { AutoSyncWeeklyEditor } from './autosync-weekly';
 import { CoverArtSheet } from './cover-art-sheet';
 import { ExportModal, ExportStatusSpan } from './export-modal';
@@ -209,9 +209,9 @@ function rowsForScope<T extends { source?: string | null; is_request_list?: bool
   if (scope === 'requests') {
     return rows.filter((r) => Boolean(r.is_request_list));
   }
-  // a smart playlist is yours too: the rules are, and the songs are your own
+  // a smart playlist or a kept mix is yours too: you said what's in it
   return rows.filter(
-    (r) => !r.is_request_list && (isUserPlaylist(r) || isSmartPlaylist(r)) === (scope === 'user'),
+    (r) => !r.is_request_list && (isUserPlaylist(r) || isMadeHere(r)) === (scope === 'user'),
   );
 }
 
@@ -330,7 +330,7 @@ function MirroredCardMenu({
 
 /** the card's meta tail: when it changed, and who it's shared with or by */
 export function cardWhen(row: MirroredPlaylistRow, userScope: boolean, now = Date.now()): string {
-  const did = isSmartPlaylist(row) ? 'Changed' : userScope ? 'Edited' : 'Mirrored';
+  const did = isMadeHere(row) ? 'Changed' : userScope ? 'Edited' : 'Mirrored';
   const ago = `${did} ${timeAgo(row.updated_at || row.mirrored_at, now)}`;
   if (isSharedWithMe(row)) {
     const by = row.owner_profile?.name ? `Shared by ${row.owner_profile.name}` : 'Shared with you';
@@ -614,7 +614,7 @@ export function MirroredTab({
         title: 'Delete Playlist',
         // a mirror can be mirrored again; a user playlist is gone for good
         message:
-          isUserPlaylist(row) || isSmartPlaylist(row)
+          isUserPlaylist(row) || isMadeHere(row)
             ? `Delete "${name}"? This can't be undone.`
             : `Delete mirrored playlist "${name}"?`,
         confirmText: 'Delete',
@@ -628,9 +628,7 @@ export function MirroredTab({
           return;
         }
         window.showToast?.(
-          isUserPlaylist(row) || isSmartPlaylist(row)
-            ? `Deleted ${name}`
-            : `Deleted mirror: ${name}`,
+          isUserPlaylist(row) || isMadeHere(row) ? `Deleted ${name}` : `Deleted mirror: ${name}`,
           'success',
         );
         await load();

@@ -4,12 +4,12 @@
  */
 
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 import { playPlaylist } from '@/features/playlists/play-playlist';
-import { thumb } from '@/platform/artwork-thumb';
 
+import { findArtists, findSongs, useSettled } from './finding';
 import s from './smart-editor.module.css';
 import {
   askable,
@@ -39,34 +39,13 @@ import {
   suggestedName,
   updateSmart,
 } from './smart-playlists';
+import { SongRows } from './song-rows';
 import { type Choice, TokenPicker } from './token-picker';
 
 const PREVIEW_AFTER_MS = 300;
 const KEYS = Array.from({ length: 24 }, (_, i) => `${Math.floor(i / 2) + 1}${i % 2 ? 'B' : 'A'}`);
 
 const counted = (n?: number) => (n === undefined ? undefined : n.toLocaleString());
-
-async function librarySearch(
-  what: 'artists' | 'songs',
-  term: string,
-  signal: AbortSignal,
-): Promise<Choice[]> {
-  const q = new URLSearchParams({ search: term, limit: '25' });
-  const response = await fetch(`/api/library/v2/${what}?${q}`, { signal });
-  const data = (await response.json()) as {
-    artists?: { name: string }[];
-    songs?: { id: number; title: string; artist_name?: string; artist?: string }[];
-  };
-  if (what === 'artists')
-    return (data.artists ?? []).map((a) => ({ value: a.name, label: a.name }));
-  return (data.songs ?? []).map((x) => ({
-    value: x.id,
-    label: x.title,
-    note: x.artist_name ?? x.artist,
-  }));
-}
-const findArtists = (term: string, signal: AbortSignal) => librarySearch('artists', term, signal);
-const findSongs = (term: string, signal: AbortSignal) => librarySearch('songs', term, signal);
 
 function NumberBox({
   label,
@@ -442,15 +421,6 @@ function Rules({
   );
 }
 
-function useSettled<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const t = window.setTimeout(() => setSettled(value), ms);
-    return () => window.clearTimeout(t);
-  }, [value, ms]);
-  return settled;
-}
-
 function Preview({ spec, name }: { spec: SmartSpec; name: string }) {
   const asked = useMemo(() => JSON.stringify(askable(spec)), [spec]);
   const settled = useSettled(asked, PREVIEW_AFTER_MS);
@@ -522,26 +492,15 @@ function Preview({ spec, name }: { spec: SmartSpec; name: string }) {
         </button>
       </div>
       {data.tracks.length ? (
-        <ol className={isPlaceholderData ? `${s.songs} ${s.old}` : s.songs}>
-          {data.tracks.map((t) => (
-            <li key={t.lib2_track_id}>
-              {t.image_url ? (
-                <img src={thumb(t.image_url, 'card')} alt="" loading="lazy" />
-              ) : (
-                <span className={s.noArt} aria-hidden="true">
-                  ♪
-                </span>
-              )}
-              <span className={s.songText}>
-                <b>{t.track_name}</b>
-                <i>
-                  {t.artist_name}
-                  {t.album_name ? ` · ${t.album_name}` : ''}
-                </i>
-              </span>
-            </li>
-          ))}
-        </ol>
+        <SongRows
+          old={isPlaceholderData}
+          songs={data.tracks.map((t) => ({
+            key: t.lib2_track_id,
+            title: t.track_name,
+            line: `${t.artist_name}${t.album_name ? ` · ${t.album_name}` : ''}`,
+            image: t.image_url,
+          }))}
+        />
       ) : (
         <div className={s.nothing}>
           <strong>Nothing fits yet</strong>

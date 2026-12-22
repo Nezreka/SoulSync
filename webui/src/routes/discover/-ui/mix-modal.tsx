@@ -146,7 +146,10 @@ function CompactTrackRow({
       </div>
       <div className="track-compact-info">
         <div className="track-compact-name">{row.name}</div>
-        <div className="track-compact-artist">{row.artist}</div>
+        <div className="track-compact-artist">
+          {row.artist}
+          {row.why ? ` · ${row.why}` : null}
+        </div>
       </div>
       <div className="track-compact-album">{row.album}</div>
       {/* EMPTY for an unknown length — "0:00" claims a fact we do not have. */}

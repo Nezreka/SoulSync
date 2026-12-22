@@ -512,6 +512,7 @@ p.quiet {
   color: var(--text-3);
 }
 .songText {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -530,6 +531,13 @@ p.quiet {
   color: var(--text-3);
   font-size: 12.5px;
   font-style: normal;
+}
+.songNote {
+  flex: none;
+  color: var(--accent-ink);
+  font-size: 12.5px;
+  font-style: normal;
+  font-weight: 600;
 }
 .nothing {
   flex: 1;

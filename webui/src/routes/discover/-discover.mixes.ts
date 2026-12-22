@@ -16,6 +16,7 @@
  * `Object.values(registry)` would leak three other sections onto the shelf.
  */
 
+import { type SongWhy, whyLine } from './-discover.explanation';
 import { normalizeTrack } from './-discover.helpers';
 
 /** `while (covers.length < 4)` — the mosaic is always a full 2x2 (4850). */
@@ -358,6 +359,8 @@ export interface CompactRow {
   /** the raw length, 0 when unknown. the header adds these up. */
   durationMs: number;
   selectable: boolean;
+  /** why it's in the mix, when the mix knows song by song */
+  why?: string;
 }
 
 /**
@@ -373,6 +376,7 @@ export function compactRows(tracks: unknown[], selectable = false): CompactRow[]
     const ms = t.durationMs;
     const min = Math.floor(ms / 60000);
     const sec = Math.floor((ms % 60000) / 1000);
+    const why = whyLine((track as { why?: SongWhy } | null)?.why);
     return {
       index,
       position: index + 1,
@@ -383,6 +387,7 @@ export function compactRows(tracks: unknown[], selectable = false): CompactRow[]
       duration: ms > 0 ? `${min}:${sec.toString().padStart(2, '0')}` : '',
       durationMs: ms > 0 ? ms : 0,
       selectable,
+      ...(why ? { why } : {}),
     };
   });
 }

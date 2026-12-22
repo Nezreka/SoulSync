@@ -37,6 +37,7 @@ const SOURCE_ICON_CLASSES: Readonly<Record<string, string>> = {
   mirrored: 'mirrored-icon',
   soulsync: 'my-playlists-icon',
   soulsync_smart: 'my-playlists-icon',
+  soulsync_mix: 'my-playlists-icon',
   'my-playlists': 'my-playlists-icon',
   file: 'import-file-icon',
   'import-file': 'import-file-icon',

@@ -1,24 +1,269 @@
-import { useEffect, useId, useState } from 'react';
+/**
+ * build or change a mix: what it starts from on the left, the songs it would
+ * give on the right, changing as you go. nothing is saved until you say so,
+ * and what's saved is what was shown. the server makes the mix
+ * (core/personalized/recipes.py); this only asks.
+ */
 
-import type { RecipeForm, RecipeMixCard, RecipeStarter } from '../-discover.recipes';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useId, useMemo, useState } from 'react';
 
+import { DialogFrame } from '@/components/dialog';
+import { playPlaylist } from '@/features/playlists/play-playlist';
+import { findArtists, findSongs, useSettled } from '@/features/smart-playlists/finding';
+import s from '@/features/smart-playlists/smart-editor.module.css';
+import { fetchSmartOptions } from '@/features/smart-playlists/smart-playlists';
+import { SongRows } from '@/features/smart-playlists/song-rows';
+import { type Choice, TokenPicker } from '@/features/smart-playlists/token-picker';
+
+import { whyLine } from '../-discover.explanation';
 import {
   deleteRecipe,
   fetchStarters,
   formFromRecipe,
+  previewRecipe,
   RECIPE_FORM_DEFAULTS,
   RECIPE_SCHEDULES,
+  type RecipeForm,
   recipeFormProblem,
   recipeFromForm,
+  type RecipeMixCard,
+  type RecipePreview,
   saveRecipe,
+  SHARES,
+  songsFrom,
+  suggestedMixName,
   WEEKDAYS,
 } from '../-discover.recipes';
+import { fetchPickerArtists } from '../-discover.starter';
+import r from './recipe-editor.module.css';
+
+const PREVIEW_AFTER_MS = 450;
+const LENGTHS = [20, 30, 40, 50, 75, 100];
+
+const chips = (names: string[]): Choice[] => names.map((n) => ({ value: n, label: n }));
+const words = (picked: Choice[]) => picked.map((c) => c.label);
+const newDraw = () => Math.random().toString(36).slice(2, 12);
+
+/** yours first, then anybody else by that name: a mix can start from an
+ *  artist you have nothing by */
+async function anyArtist(term: string, signal: AbortSignal): Promise<Choice[]> {
+  const [mine, theirs] = await Promise.all([
+    findArtists(term, signal).catch(() => []),
+    fetchPickerArtists({ query: term }).catch(() => ({ artists: [], genres: [] })),
+  ]);
+  const has = new Set(mine.map((c) => c.label.toLowerCase()));
+  return [
+    ...mine.map((c) => ({ ...c, note: 'in your library' })),
+    ...theirs.artists.filter((a) => !has.has(a.name.toLowerCase())).map((a) => chips([a.name])[0]),
+  ];
+}
+
+async function askForMix(question: string, signal: AbortSignal): Promise<RecipePreview> {
+  const answer = await previewRecipe(
+    JSON.parse(question) as Parameters<typeof previewRecipe>[0],
+    signal,
+  );
+  if (!answer.mix) throw new Error(answer.error || "Couldn't make a mix of that.");
+  return answer.mix;
+}
 
 /**
- * Build or edit a mix recipe: what it's made of, how much of each source,
- * how long, how often it renews. The server applies the rules (one song per
- * artist, shortfalls redistributed, a reserve for failed downloads).
+ * the songs for the latest question, asked one at a time: a mix takes the
+ * server a second or two, and every step of a slider would start another
  */
+function usePreview(question: string) {
+  const [asked, setAsked] = useState('');
+  const { data, error, isFetching, isPlaceholderData, refetch } = useQuery({
+    queryKey: ['recipe-preview', asked],
+    queryFn: ({ signal }) => askForMix(asked, signal),
+    enabled: asked !== '',
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+    retry: false,
+  });
+  useEffect(() => {
+    if (!isFetching) setAsked(question);
+  }, [isFetching, question]);
+  const old = asked !== question || isPlaceholderData || isFetching;
+  return { data, old, error: old ? null : error, again: refetch };
+}
+
+/** what the filters had to give, in words */
+function loosened(mix: RecipePreview, form: RecipeForm): string {
+  const said: Record<string, string> = {
+    year_range: `Nothing fits ${[form.yearFrom, form.yearTo].filter(Boolean).join(' to ') || 'those years'}, so the years are wider`,
+    tags: 'no song has those tags, so they don’t count',
+    genres: 'nothing in those genres, so they don’t count',
+  };
+  const text = mix.broadened
+    .map((b) => said[b])
+    .filter(Boolean)
+    .join('; ');
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : '';
+}
+
+function Preview({
+  form,
+  recipeId,
+  draw,
+  onOthers,
+}: {
+  form: RecipeForm;
+  recipeId?: number;
+  draw?: string;
+  onOthers: () => void;
+}) {
+  const problem = recipeFormProblem(form);
+  const asking = useMemo(() => {
+    if (problem) return '';
+    // the name and when it renews change no song
+    const recipe = {
+      ...recipeFromForm(form),
+      name: 'Mix',
+      schedule: 'manual' as const,
+      weekdays: [],
+      hour: null,
+    };
+    return JSON.stringify({ recipe, recipe_id: recipeId, seed: draw });
+  }, [draw, form, problem, recipeId]);
+  const { data, error, old, again } = usePreview(useSettled(asking, PREVIEW_AFTER_MS));
+
+  if (problem)
+    return (
+      <div className={s.nothing}>
+        <strong>Your songs show up here</strong>
+        <span>{problem}</span>
+      </div>
+    );
+  if (error)
+    return (
+      <div className={s.nothing} role="alert">
+        <strong>{error.message}</strong>
+        <button type="button" className={r.others} onClick={() => void again()}>
+          Try again
+        </button>
+      </div>
+    );
+  if (!data) return <div className={s.nothing}>Putting it together…</div>;
+
+  const { tracks } = data;
+  const mine = tracks.filter((t) => t.owned).length;
+  const note = loosened(data, form);
+  return (
+    <>
+      <div className={s.previewHead} aria-busy={old}>
+        <div>
+          <strong>
+            {tracks.length} {tracks.length === 1 ? 'song' : 'songs'}
+          </strong>
+          <span>
+            {!tracks.length
+              ? ''
+              : mine === tracks.length
+                ? 'all yours'
+                : mine
+                  ? `${mine} yours, ${tracks.length - mine} new to you`
+                  : 'all new to you'}
+          </span>
+        </div>
+        <div className={r.headButtons}>
+          <button type="button" className={r.others} disabled={!tracks.length} onClick={onOthers}>
+            Show others
+          </button>
+          <button
+            type="button"
+            className={s.play}
+            disabled={!mine || old}
+            title={mine ? undefined : 'You have none of these yet'}
+            onClick={() =>
+              void playPlaylist(
+                tracks.map((t) => ({
+                  track_name: t.name,
+                  artist_name: t.artists[0]?.name,
+                  album_name: t.album?.name,
+                  image_url: t.album?.images?.[0]?.url,
+                  library_track_id: t.library_track_id,
+                })),
+                form.name || suggestedMixName(form),
+              )
+            }
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 5.5v13l11-6.5z" />
+            </svg>
+            Play
+          </button>
+        </div>
+      </div>
+      {note ? <p className={r.note}>{note}</p> : null}
+      {tracks.length ? (
+        <SongRows
+          old={old}
+          songs={tracks.map((t) => {
+            const who = t.artists.map((a) => a.name).join(', ');
+            const why = whyLine(t.why);
+            return {
+              key: `${who}|${t.name}`,
+              title: t.name,
+              line: why ? `${who} · ${why}` : who,
+              image: t.album?.images?.[0]?.url,
+              note: t.owned ? undefined : 'New',
+            };
+          })}
+        />
+      ) : (
+        <div className={s.nothing}>
+          <strong>Nothing fits yet</strong>
+          <span>Add another artist or genre, or loosen what narrows it down.</span>
+        </div>
+      )}
+      {tracks.length && tracks.length < form.length ? (
+        <p className={r.note}>
+          That&apos;s all there is: one song per artist, and {tracks.length} artists fit. Add an
+          artist or a genre for more.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function Range({
+  label,
+  from,
+  to,
+  onChange,
+}: {
+  label: string;
+  from: string;
+  to: string;
+  onChange: (from: string, to: string) => void;
+}) {
+  return (
+    <>
+      <input
+        type="number"
+        inputMode="numeric"
+        className={`${s.number} ${s.wide}`}
+        aria-label={`${label} from`}
+        placeholder="Any"
+        value={from}
+        onChange={(e) => onChange(e.target.value, to)}
+      />
+      <span className={s.quiet}>to</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        className={`${s.number} ${s.wide}`}
+        aria-label={`${label} to`}
+        placeholder="Any"
+        value={to}
+        onChange={(e) => onChange(from, e.target.value)}
+      />
+    </>
+  );
+}
+
 export function RecipeEditor({
   editing,
   onClose,
@@ -30,123 +275,157 @@ export function RecipeEditor({
   /** Saved or deleted: the caller refreshes the mixes. */
   onSaved: (message: string) => void;
 }) {
-  const titleId = useId();
-  const [form, setForm] = useState<RecipeForm>(() =>
-    editing ? formFromRecipe(editing.recipe) : RECIPE_FORM_DEFAULTS,
+  return (
+    <DialogFrame
+      open
+      onOpenChange={(open) => !open && onClose()}
+      aria-label={editing ? 'Edit mix' : 'Build a mix'}
+      viewportClassName={s.back}
+      className={s.dialog}
+    >
+      <Form editing={editing ?? null} onClose={onClose} onSaved={onSaved} />
+    </DialogFrame>
   );
+}
+
+function Form({
+  editing,
+  onClose,
+  onSaved,
+}: {
+  editing: RecipeMixCard | null;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const id = useId();
+  const [form, setForm] = useState<RecipeForm>(() =>
+    editing ? formFromRecipe(editing.recipe, editing.sounds) : RECIPE_FORM_DEFAULTS,
+  );
+  // a mix you're changing keeps its songs until you ask for others
+  const [draw, setDraw] = useState<string | undefined>(() => (editing ? undefined : newDraw()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  // one-tap starters, filled in from your own listening (a new mix only)
-  const [starters, setStarters] = useState<RecipeStarter[]>([]);
-  useEffect(() => {
-    if (editing) return;
-    let live = true;
-    fetchStarters()
+  const [sure, setSure] = useState(false);
+  const starters = useQuery({
+    queryKey: ['recipe-starters'],
+    queryFn: fetchStarters,
+    enabled: !editing,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const library = useQuery({
+    queryKey: ['smart-options'],
+    queryFn: fetchSmartOptions,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const genres = useMemo<Choice[]>(
+    () =>
+      (library.data?.genres ?? []).map((g) => ({
+        value: g.name,
+        label: g.name,
+        note: g.songs?.toLocaleString(),
+      })),
+    [library.data],
+  );
+  const set = (change: Partial<RecipeForm>) => setForm((was) => ({ ...was, ...change }));
+  const suggested = suggestedMixName(form);
+  const problem = recipeFormProblem(form);
+  const timed = form.bpmFrom !== '' || form.bpmTo !== '';
+  const { songs, with_bpm: heard } = library.data ?? {};
+
+  const run = (what: Promise<{ success?: boolean; error?: string }>, failed: string) => {
+    setBusy(true);
+    setError('');
+    return what
       .then((res) => {
-        if (live && res.starters) setStarters(res.starters);
+        if (res.success === false) throw new Error(res.error || failed);
+        return res;
       })
-      .catch(() => {
-        /* no starters: the form still works */
-      });
-    return () => {
-      live = false;
-    };
-  }, [editing]);
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : failed);
+        return null;
+      })
+      .finally(() => setBusy(false));
+  };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  const set = <K extends keyof RecipeForm>(key: K, value: RecipeForm[K]) =>
-    setForm((f) => ({ ...f, [key]: value }));
-
-  const save = () => {
-    const problem = recipeFormProblem(form);
+  const save = async () => {
     if (problem) {
       setError(problem);
       return;
     }
-    setBusy(true);
-    setError('');
-    saveRecipe(recipeFromForm(form), editing?.recipe_id)
-      .then((res) => {
-        if (res.success === false) throw new Error(res.error || "Couldn't save the mix.");
-        const name = form.name.trim();
-        if (res.mix?.building) onSaved(`Saved ${name}. It's still building`);
-        else onSaved(editing ? `Updated ${name}` : `Built ${name}`);
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't save the mix."))
-      .finally(() => setBusy(false));
+    const recipe = recipeFromForm(form);
+    const res = (await run(
+      saveRecipe(recipe, editing?.recipe_id, draw),
+      "Couldn't save the mix.",
+    )) as { mix?: RecipeMixCard } | null;
+    if (!res) return;
+    if (res.mix?.building) onSaved(`Saved ${recipe.name}. It's still building`);
+    else onSaved(editing ? `Updated ${recipe.name}` : `Built ${recipe.name}`);
   };
 
-  const remove = () => {
+  const remove = async () => {
     if (!editing) return;
-    if (!confirmDelete) {
-      setConfirmDelete(true);
+    if (!sure) {
+      setSure(true);
       return;
     }
-    setBusy(true);
-    deleteRecipe(editing.recipe_id)
-      .then((res) => {
-        if (res.success === false) throw new Error(res.error || "Couldn't delete the mix.");
-        onSaved(`Deleted ${editing.name}`);
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't delete the mix."))
-      .finally(() => setBusy(false));
+    if (await run(deleteRecipe(editing.recipe_id), "Couldn't delete the mix."))
+      onSaved(`Deleted ${editing.name}`);
   };
 
-  const share = (
-    key: 'library' | 'discovery' | 'trending' | 'newReleases' | 'recent' | 'charts',
+  const names = (
+    key: 'artists' | 'genres' | 'tags' | 'excludeTags',
     label: string,
+    placeholder: string,
     hint: string,
+    more: Partial<Parameters<typeof TokenPicker>[0]> = {},
   ) => (
-    <label className="recipe-share">
-      <span className="recipe-share-label">
-        {label} <span className="recipe-share-value">{form[key]}%</span>
-      </span>
-      <input
-        type="range"
-        min={0}
-        max={100}
-        step={5}
-        value={form[key]}
-        aria-label={`${label} share`}
-        onChange={(e) => set(key, Number(e.target.value))}
+    <div className={r.field}>
+      <span>{label}</span>
+      <TokenPicker
+        label={label}
+        placeholder={placeholder}
+        picked={chips(form[key])}
+        freeText
+        onChange={(picked) => set({ [key]: words(picked) })}
+        {...more}
       />
-      <span className="recipe-hint">{hint}</span>
-    </label>
+      {hint}
+    </div>
   );
 
   return (
-    <div
-      className="modal-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <form
+      className={s.form}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
       }}
     >
-      <div className="recipe-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="recipe-modal-header">
-          <h2 id={titleId}>{editing ? 'Edit mix' : 'Build a mix'}</h2>
-          <p>
-            It renews on its own, one song per artist, and keeps spares for downloads that fail.
-          </p>
-          <button type="button" className="watch-all-close" aria-label="Close" onClick={onClose}>
-            &times;
-          </button>
-        </div>
-        <div className="recipe-modal-body">
-          {starters.length ? (
-            <div className="recipe-starters" role="group" aria-label="Start from">
-              {starters.map((st) => (
+      <header className={s.head}>
+        <input
+          className={s.name}
+          aria-label="Name"
+          maxLength={80}
+          placeholder={suggested || 'Name your mix'}
+          value={form.name}
+          onChange={(e) => set({ name: e.target.value })}
+        />
+        <button type="button" className={s.close} aria-label="Close" onClick={onClose}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </header>
+      <div className={s.sides}>
+        <div className={s.left}>
+          {starters.data?.starters?.length ? (
+            <div className={s.starters} role="group" aria-label="Start from an idea">
+              {starters.data.starters.map((st) => (
                 <button
                   key={st.key}
                   type="button"
-                  className="recipe-starter"
                   onClick={() => setForm(formFromRecipe(st.recipe))}
                 >
                   <b>{st.recipe.name}</b>
@@ -155,211 +434,266 @@ export function RecipeEditor({
               ))}
             </div>
           ) : null}
-          <label className="recipe-field">
-            <span>Name</span>
-            <input
-              type="text"
-              value={form.name}
-              maxLength={80}
-              placeholder="Late night prog"
-              onChange={(e) => set('name', e.target.value)}
-            />
-          </label>
-          <label className="recipe-field">
-            <span>Seed artists</span>
-            <input
-              type="text"
-              value={form.seeds}
-              placeholder="Tool, Deftones"
-              onChange={(e) => set('seeds', e.target.value)}
-            />
-            <span className="recipe-hint">
-              Comma-separated. The mix draws on them and artists like them.
-            </span>
-          </label>
-          <label className="recipe-field">
-            <span>Genres</span>
-            <input
-              type="text"
-              value={form.genres}
-              placeholder="progressive metal, shoegaze"
-              onChange={(e) => set('genres', e.target.value)}
-            />
-          </label>
-          <label className="recipe-field">
-            <span>Tags</span>
-            <input
-              type="text"
-              value={form.tags}
-              placeholder="progressive metal"
-              onChange={(e) => set('tags', e.target.value)}
-            />
-            <span className="recipe-hint">
-              Comma-separated. Only tracks tagged this way make the mix.
-            </span>
-          </label>
-          <label className="recipe-field">
-            <span>Never these</span>
-            <input
-              type="text"
-              value={form.excludeTags}
-              placeholder="christmas, metalcore"
-              onChange={(e) => set('excludeTags', e.target.value)}
-            />
-            <span className="recipe-hint">
-              Comma-separated genres the mix never has. A genre takes its sub-genres too (metal
-              takes black metal).
-            </span>
-          </label>
-          <label className="recipe-check">
+
+          <section>
+            <h3>Starts from</h3>
+            <div className={r.pair}>
+              {names(
+                'artists',
+                'Artists',
+                'Type an artist, in your library or not',
+                'Them, and artists like them.',
+                { search: anyArtist, max: 20 },
+              )}
+              {names('genres', 'Genres', 'Rock, metal, jazz…', '', { choices: genres, max: 10 })}
+              <div className={r.field}>
+                <span>Songs it should sound like</span>
+                <TokenPicker
+                  label="Songs it should sound like"
+                  placeholder="Up to five songs of yours"
+                  max={5}
+                  picked={form.sounds.map((x) => ({ value: x.id, label: x.title, note: x.artist }))}
+                  search={findSongs}
+                  onChange={(picked) =>
+                    set({
+                      sounds: picked.map((c) => ({
+                        id: Number(c.value),
+                        title: c.label,
+                        artist: c.note,
+                      })),
+                    })
+                  }
+                />
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <h3>Where the songs come from</h3>
+            <div className={r.shares}>
+              {SHARES.map(({ key, label, hint }) => {
+                const n = songsFrom(form, key);
+                return (
+                  <label key={key} className={form.shares[key] ? r.share : `${r.share} ${r.off}`}>
+                    {label}
+                    <output htmlFor={`${id}-${key}`}>
+                      {form.shares[key] ? `${n} ${n === 1 ? 'song' : 'songs'}` : 'none'}
+                    </output>
+                    <i>{hint}</i>
+                    <input
+                      id={`${id}-${key}`}
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={form.shares[key]}
+                      aria-label={`${label} share`}
+                      onChange={(e) =>
+                        set({ shares: { ...form.shares, [key]: Number(e.target.value) } })
+                      }
+                    />
+                  </label>
+                );
+              })}
+            </div>
+            <p className={s.quiet}>One that comes up short hands its share to the others.</p>
+          </section>
+
+          <section>
+            <h3>Narrow it down</h3>
+            <div className={r.pair}>
+              <div className={r.field}>
+                <span>Years</span>
+                <div className={r.line}>
+                  <Range
+                    label="Years"
+                    from={form.yearFrom}
+                    to={form.yearTo}
+                    onChange={(yearFrom, yearTo) => set({ yearFrom, yearTo })}
+                  />
+                </div>
+                {library.data?.decades?.length ? (
+                  <div className={s.decades} role="group" aria-label="Decades">
+                    {library.data.decades
+                      .filter((d) => d.year >= 1950)
+                      .map((d) => {
+                        const on =
+                          form.yearFrom === String(d.year) && form.yearTo === String(d.year + 9);
+                        return (
+                          <button
+                            key={d.year}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() =>
+                              set(
+                                on
+                                  ? { yearFrom: '', yearTo: '' }
+                                  : { yearFrom: String(d.year), yearTo: String(d.year + 9) },
+                              )
+                            }
+                          >
+                            {d.year < 2000 ? `${d.year % 100}s` : `${d.year}s`}
+                          </button>
+                        );
+                      })}
+                  </div>
+                ) : null}
+              </div>
+              <div className={r.field}>
+                <span>Tempo</span>
+                <div className={r.line}>
+                  <Range
+                    label="Tempo"
+                    from={form.bpmFrom}
+                    to={form.bpmTo}
+                    onChange={(bpmFrom, bpmTo) => set({ bpmFrom, bpmTo })}
+                  />
+                  <span className={s.quiet}>beats a minute</span>
+                </div>
+                {timed
+                  ? `Only songs of yours: SoulSync has to hear a song to know how fast it is${
+                      heard != null && songs && heard < songs * 0.9
+                        ? `, and it has heard ${heard.toLocaleString()} of ${songs.toLocaleString()} so far`
+                        : ''
+                    }.`
+                  : null}
+              </div>
+              {names(
+                'tags',
+                'Only with these tags',
+                'Any',
+                'A song needs one of them, whoever it’s by.',
+                { choices: genres, max: 10 },
+              )}
+              {names(
+                'excludeTags',
+                'Never these',
+                'Christmas, metalcore…',
+                'A genre takes its own kinds along: metal takes black metal.',
+                { choices: genres, max: 10 },
+              )}
+            </div>
+          </section>
+
+          <label className={s.toggle}>
             <input
               type="checkbox"
               checked={form.deepCuts}
-              onChange={(e) => set('deepCuts', e.target.checked)}
+              onChange={(e) => set({ deepCuts: e.target.checked })}
             />
             <span>
-              Deep cuts <span className="recipe-hint">the songs an artist isn’t known for</span>
+              <b>Deep cuts</b>
+              <i>The songs an artist isn’t known for.</i>
             </span>
           </label>
-          <label className="recipe-field">
-            <span>Related artists</span>
-            <input
-              type="text"
-              value={form.relatedArtists}
-              placeholder="Soen, Karnivool"
-              onChange={(e) => set('relatedArtists', e.target.value)}
-            />
-            <span className="recipe-hint">
-              Comma-separated names or artist IDs — an ID you have resolves to its artist.
-            </span>
-          </label>
-          <div className="recipe-row">
-            <label className="recipe-field">
-              <span>From year</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                value={form.yearFrom}
-                placeholder="Any"
-                onChange={(e) => set('yearFrom', e.target.value)}
-              />
-            </label>
-            <label className="recipe-field">
-              <span>To year</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                value={form.yearTo}
-                placeholder="Any"
-                onChange={(e) => set('yearTo', e.target.value)}
-              />
-            </label>
-          </div>
-          <fieldset className="recipe-shares">
-            <legend>What it's made of</legend>
-            {share('library', 'Your library', 'Tracks you already have.')}
-            {share('discovery', 'Discovery', 'New tracks by artists like your seeds.')}
-            {share('trending', 'Trending', 'The most popular new tracks in the mix.')}
-            {share('newReleases', 'New releases', 'Out in the last 60 days.')}
-            {share(
-              'recent',
-              'Recent listening',
-              'Artists you’ve played lately, songs you haven’t.',
-            )}
-            {share('charts', 'Charts', 'Your country’s most played today.')}
-            <span className="recipe-hint">
-              A source that comes up short hands its share to the others.
-            </span>
-          </fieldset>
-          <div className="recipe-row">
-            <label className="recipe-field">
-              <span>Length</span>
-              <input
-                type="number"
-                min={10}
-                max={100}
-                value={form.length}
-                onChange={(e) => set('length', Number(e.target.value) || 10)}
-              />
-            </label>
-            <label className="recipe-field">
-              <span>Renews</span>
+
+          <section className={s.shape}>
+            <label className={s.pick}>
+              <span>Songs</span>
               <select
-                value={form.schedule}
-                onChange={(e) => set('schedule', e.target.value as RecipeForm['schedule'])}
+                className={s.select}
+                value={form.length}
+                onChange={(e) => set({ length: Number(e.target.value) })}
               >
-                {RECIPE_SCHEDULES.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
+                {[...new Set([...LENGTHS, form.length])]
+                  .sort((a, b) => a - b)
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className={s.pick}>
+              <span>A new one</span>
+              <select
+                className={s.select}
+                value={form.schedule}
+                onChange={(e) => set({ schedule: e.target.value as RecipeForm['schedule'] })}
+              >
+                {RECIPE_SCHEDULES.map((x) => (
+                  <option key={x.value} value={x.value}>
+                    {x.label}
                   </option>
                 ))}
               </select>
             </label>
-          </div>
-          {form.schedule !== 'manual' ? (
-            <div className="recipe-row">
-              {form.schedule === 'weekly' ? (
-                <label className="recipe-field">
-                  <span>On</span>
-                  <select value={form.weekday} onChange={(e) => set('weekday', e.target.value)}>
-                    <option value="">A week after the last</option>
-                    {WEEKDAYS.map((d, i) => (
-                      <option key={d} value={String(i)}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              {form.schedule === 'daily' || form.weekday !== '' ? (
-                <label className="recipe-field">
-                  <span>At</span>
-                  <select value={form.hour} onChange={(e) => set('hour', e.target.value)}>
-                    <option value="">
-                      {form.schedule === 'daily' ? 'When the day turns' : 'Morning (06:00)'}
+            {form.schedule === 'weekly' ? (
+              <div className={s.pick}>
+                <span>On</span>
+                <div className={r.days} role="group" aria-label="Days it renews">
+                  {WEEKDAYS.map((day, n) => (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-label={day}
+                      aria-pressed={form.weekdays.includes(n)}
+                      onClick={() =>
+                        set({
+                          weekdays: form.weekdays.includes(n)
+                            ? form.weekdays.filter((d) => d !== n)
+                            : [...form.weekdays, n],
+                        })
+                      }
+                    >
+                      {day.slice(0, 3)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {form.schedule === 'daily' || (form.schedule === 'weekly' && form.weekdays.length) ? (
+              <label className={s.pick} title="By the server’s clock">
+                <span>At</span>
+                <select
+                  className={s.select}
+                  value={form.hour}
+                  onChange={(e) => set({ hour: e.target.value })}
+                >
+                  <option value="">{form.schedule === 'daily' ? 'midnight' : '06:00'}</option>
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={String(h)}>
+                      {`${String(h).padStart(2, '0')}:00`}
                     </option>
-                    {Array.from({ length: 24 }, (_, h) => (
-                      <option key={h} value={String(h)}>
-                        {`${String(h).padStart(2, '0')}:00`}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="recipe-hint">By the server’s clock.</span>
-                </label>
-              ) : null}
-            </div>
-          ) : null}
-          {error ? (
-            <p className="recipe-error" role="alert">
-              {error}
-            </p>
-          ) : null}
+                  )).filter(
+                    (_o, h) => h !== (form.schedule === 'daily' ? 0 : 6) || form.hour === String(h),
+                  )}
+                </select>
+              </label>
+            ) : null}
+          </section>
         </div>
-        <div className="recipe-modal-footer">
-          {editing ? (
-            <button
-              type="button"
-              className={`watch-all-btn recipe-delete${confirmDelete ? ' armed' : ''}`}
-              disabled={busy}
-              onClick={remove}
-              onBlur={() => setConfirmDelete(false)}
-            >
-              {confirmDelete ? 'Delete this mix?' : 'Delete'}
-            </button>
-          ) : null}
-          <button type="button" className="watch-all-btn watch-all-btn-cancel" onClick={onClose}>
-            Cancel
-          </button>
+        <aside className={s.right} aria-label="The songs it would give">
+          <Preview
+            form={form}
+            recipeId={editing?.recipe_id}
+            draw={draw}
+            onOthers={() => setDraw(newDraw())}
+          />
+        </aside>
+      </div>
+      <footer className={s.foot}>
+        {editing ? (
           <button
             type="button"
-            className="watch-all-btn watch-all-btn-primary"
+            className={sure ? `${r.remove} ${r.armed}` : r.remove}
             disabled={busy}
-            onClick={save}
+            onClick={() => void remove()}
+            onBlur={() => setSure(false)}
           >
-            {busy ? 'Saving…' : editing ? 'Save' : 'Build it'}
+            {sure ? 'Delete this mix?' : 'Delete'}
           </button>
-        </div>
-      </div>
-    </div>
+        ) : null}
+        <span className={s.problem} role={error ? 'alert' : undefined}>
+          {error}
+        </span>
+        <button type="button" className={s.cancel} onClick={onClose}>
+          Cancel
+        </button>
+        <button type="submit" className={s.save} disabled={busy || (!editing && !!problem)}>
+          {busy ? 'Saving…' : editing ? 'Save' : 'Build it'}
+        </button>
+      </footer>
+    </form>
   );
 }

@@ -25,7 +25,7 @@ import {
   LIKED_SOURCE_ID,
   removePlaylistWishlist,
 } from '../../../features/playlists/user-playlists';
-import { isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
+import { isMadeHere } from '../../../features/smart-playlists/smart-playlists';
 import styles from './playlists.module.css';
 
 export interface PlaylistSettingsSheetProps {
@@ -572,7 +572,7 @@ export function PlaylistSettingsSheet({
           ) : null}
         </div>
 
-        {!own && !isSmartPlaylist(row) && onEditSource ? (
+        {!own && !isMadeHere(row) && onEditSource ? (
           <>
             <div className={styles.groupLabel}>Source</div>
             <div className={styles.group}>

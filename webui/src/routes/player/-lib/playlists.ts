@@ -86,6 +86,7 @@ const SOURCES: Record<string, string> = {
   lastfm: 'Last.fm',
   soundcloud: 'SoundCloud',
   soulsync_smart: 'your rules',
+  soulsync_mix: 'your mix',
   file: 'a file',
   m3u: 'a file',
 };

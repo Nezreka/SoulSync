@@ -70,8 +70,14 @@ export function TokenPicker({
     const has = new Set(picked.map((p) => String(p.value).toLowerCase()));
     const want = term.toLowerCase();
     let out: Choice[];
-    if (search) out = term.length >= 2 ? (found?.rows ?? []) : [];
-    else {
+    if (search) {
+      out = term.length >= 2 ? (found?.rows ?? []) : [];
+      // still the answer to a shorter word: enter mustn't take somebody else
+      if (found?.term !== term) out = out.filter((c) => c.label.toLowerCase().includes(want));
+      // the very one you typed goes first
+      const same = out.findIndex((c) => c.label.toLowerCase() === want);
+      if (same > 0) out = [out[same], ...out.slice(0, same), ...out.slice(same + 1)];
+    } else {
       const all = choices ?? [];
       // the ones that start with it first, then the ones that hold it
       out = want
@@ -115,8 +121,9 @@ export function TokenPicker({
         setOpen(false);
         // leaving with a word typed means it, when any word will do
         if (freeText && term && !full) {
-          const same = rows.find((r) => r.label.toLowerCase() === term.toLowerCase());
-          onChange([...picked, same ?? { value: term, label: term }]);
+          const is = (c: Choice) => c.label.toLowerCase() === term.toLowerCase();
+          if (!picked.some(is))
+            onChange([...picked, rows.find(is) ?? { value: term, label: term }]);
           setText('');
         }
       }}

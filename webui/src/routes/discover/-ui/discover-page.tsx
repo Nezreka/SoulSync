@@ -61,7 +61,13 @@ import { syncBubbleImage, toSyncTracks } from '../-discover.playlist-sync';
 import { pickConcert, pickPosterAlbum, posterDay } from '../-discover.posters';
 import { profileKey, useProfileScope } from '../-discover.profile-scope';
 import { pickSpotlight, releaseKind, shortDate, tasteGap, weekSummary } from '../-discover.pulse';
-import { keepRecipe, recipeVerb, refreshRecipe, type RecipeMixCard } from '../-discover.recipes';
+import {
+  followRecipe,
+  keepRecipe,
+  recipeVerb,
+  refreshRecipe,
+  type RecipeMixCard,
+} from '../-discover.recipes';
 import { recSource, recommendedVisible } from '../-discover.recommended';
 import {
   fetchStations,
@@ -610,13 +616,37 @@ export function DiscoverPage() {
               toast(`New tracks in ${mix.title}`, 'success');
             })
             .catch(() => toast("Couldn't renew the mix. Try again.", 'error'));
+        } else if (rverb === 'recipe-open') {
+          modal.close();
+          void window.openMirroredPlaylistModal?.(recipeId);
+        } else if (rverb === 'recipe-follow' || rverb === 'recipe-unfollow') {
+          const follow = rverb === 'recipe-follow';
+          void followRecipe(recipeId, follow)
+            .then((res) => {
+              if (res.success === false) throw new Error(res.error);
+              void queryClient.invalidateQueries({ queryKey: ['discover', 'recipes'] });
+              toast(
+                follow
+                  ? `${mix.title} is a playlist now, and renews with the mix`
+                  : `The playlist stays as it is, and ${mix.title} goes on without it`,
+                'success',
+              );
+            })
+            .catch(() =>
+              toast(
+                follow
+                  ? "Couldn't make it a playlist. Try again."
+                  : "Couldn't stop that. Try again.",
+                'error',
+              ),
+            );
         } else {
           void keepRecipe(recipeId)
             .then((res) => {
               if (res.success === false) throw new Error(res.error);
-              toast(`Kept as a playlist: find it on the Sync page`, 'success');
+              toast('Saved these songs as a playlist: find it on the Playlists page', 'success');
             })
-            .catch(() => toast("Couldn't keep this one. Try again.", 'error'));
+            .catch(() => toast("Couldn't save these. Try again.", 'error'));
         }
         return;
       }

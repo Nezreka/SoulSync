@@ -154,3 +154,46 @@ export function sourceMixLine(explanation: Explanation | null | undefined): stri
   const label = SOURCE_LABEL[top] ?? top;
   return share >= 0.5 ? `More from ${label}` : `Some from ${label}`;
 }
+
+// ── one song of a mix ───────────────────────────────────────────────────────
+
+/** what put a song in the mix */
+export interface SongWhy {
+  kind:
+    | 'seed'
+    | 'similar'
+    | 'further'
+    | 'sound'
+    | 'library'
+    | 'discovery'
+    | 'trending'
+    | 'new_releases'
+    | 'recent'
+    | 'charts';
+  /** the artist of yours it goes back to */
+  to?: string;
+}
+
+/** why a song is in the mix, in a few words */
+export function whyLine(why: SongWhy | undefined): string {
+  switch (why?.kind) {
+    case 'seed':
+      return 'you picked them';
+    case 'similar':
+      return `like ${why.to}`;
+    case 'further':
+      return `around ${why.to}`;
+    case 'sound':
+      return 'sounds like your songs';
+    case 'trending':
+      return 'popular now';
+    case 'new_releases':
+      return 'just out';
+    case 'recent':
+      return 'you play them lately';
+    case 'charts':
+      return 'in the charts';
+    default:
+      return '';
+  }
+}

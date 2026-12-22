@@ -12,7 +12,7 @@ import pytest
 
 from core.personalized import recipe_library
 from core.personalized import recipes as R
-from core.personalized.recipe_library import Library
+from core.personalized.recipe_library import Library, Pool
 from core.personalized.recipes import Recipe, build_mix, quotas, replace_failing
 from database.music_database import MusicDatabase
 
@@ -561,20 +561,20 @@ def test_deep_cuts_skip_the_song_you_always_play(db):
 
 
 def test_deep_cuts_prefer_the_less_popular_from_discovery(db):
-    rows = R._pool_rows(db, 1)
+    pool = Pool(db, 1)
     deep = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal'], 'deep_cuts': True})
     plain = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal']})
-    got = [t['artists'][0]['name'] for t in R.discovery_pool(db, deep, 1, [], set(), rows, random.Random(0))]
+    got = [t['artists'][0]['name'] for t in R.discovery_pool(db, deep, [], set(), pool, random.Random(0))]
     assert got == ['Soen', 'Karnivool']   # popularity 40 before 90
-    assert len(R.discovery_pool(db, plain, 1, [], set(), rows, random.Random(0))) == 2
+    assert len(R.discovery_pool(db, plain, [], set(), pool, random.Random(0))) == 2
 
 
 def test_new_releases_are_the_last_sixty_days_newest_first(db):
-    rows = R._pool_rows(db, 1)
+    pool = Pool(db, 1)
     r = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal', 'pop'], 'mix': {'new_releases': 1}})
-    got = R.new_releases_pool(r, set(), rows, [], today='2022-02-15')
+    got = R.new_releases_pool(r, set(), pool, [], today='2022-02-15')
     assert [t['artists'][0]['name'] for t in got] == ['Taylor Swift']   # 2022-01-01 only
-    assert R.new_releases_pool(r, set(), rows, [], today='2030-01-01') == []
+    assert R.new_releases_pool(r, set(), pool, [], today='2030-01-01') == []
 
 
 def test_recent_listening_brings_artists_you_play_but_not_the_songs(db):
@@ -743,14 +743,14 @@ def test_release_radar_has_your_own_artists_new_music(db):
                      "'spotify', '{}')")
         conn.commit()
     r = Recipe.from_dict({'name': 'Radar', 'seeds': ['Tool', 'Deftones'], 'mix': {'new_releases': 1}})
-    got = R.new_releases_pool(r, {'tool', 'deftones'}, R._pool_rows(db, 1), ['tool', 'deftones'],
+    got = R.new_releases_pool(r, {'tool', 'deftones'}, Pool(db, 1), ['tool', 'deftones'],
                               today='2026-12-02', lib=Library(db, 1))
     names = [(t['artists'][0]['name'], t['name']) for t in got]
     assert names[0] == ('Deftones', 'Deftones new'), "newest first, an owned artist the recipe is about"
     assert ('Tool', 'Tool 0') in names, "your own new album counts"
     # an owned artist the recipe isn't about stays out of the pool's side
     other = Recipe.from_dict({'name': 'x', 'seeds': ['Tool'], 'mix': {'new_releases': 1}})
-    got = R.new_releases_pool(other, {'tool', 'deftones'}, R._pool_rows(db, 1), ['tool'], today='2026-12-02')
+    got = R.new_releases_pool(other, {'tool', 'deftones'}, Pool(db, 1), ['tool'], today='2026-12-02')
     assert all(t['artists'][0]['name'] != 'Deftones' for t in got)
 
 
@@ -1055,3 +1055,65 @@ def test_sound_and_tempo_are_kept_and_make_a_recipe():
     assert r.sounds_like == [5, 6, 7, 8, 9]
     assert Recipe.from_dict(r.to_dict()) == r
     assert Recipe.from_dict({'name': 'x', 'bpm_from': 120, 'bpm_to': 9000}).bpm_to is None
+
+
+def test_the_preview_and_playlist_routes(client, db):
+    body = {'seeds': ['Tool'], 'length': 10, 'mix': {'library': 0.5, 'discovery': 0.5}, 'seed': 'abc'}
+    shown = client.post('/api/discover/recipes/preview', json=body).get_json()['mix']
+    assert set(_names(shown['tracks'])) == {'Tool', 'Soen'} and set(shown) == {'tracks', 'counts', 'broadened'}
+    assert client.get('/api/discover/recipes').get_json()['mixes'] == []
+    assert client.post('/api/discover/recipes/preview', json={'mix': {'library': 1}}).status_code == 400
+    # a blocked artist is in no answer, the preview's either
+    db.add_blocklist_entry(1, 'artist', 'Soen')
+    shown = client.post('/api/discover/recipes/preview', json=body).get_json()['mix']
+    assert _names(shown['tracks']) == ['Tool']
+
+    rid = client.post('/api/discover/recipes', json={'name': 'Prog', **body}).get_json()['mix']['recipe_id']
+    assert client.delete(f'/api/discover/recipes/{rid}/playlist').status_code == 404
+    pid = client.post(f'/api/discover/recipes/{rid}/playlist').get_json()['playlist_id']
+    assert db.get_mirrored_playlist(pid)['name'] == 'Prog'
+    assert client.get('/api/discover/recipes').get_json()['mixes'][0]['playlist_id'] == pid
+    assert client.post(f'/api/discover/recipes/{rid}/refresh').get_json()['mix']['playlist_id'] == pid
+    assert client.delete(f'/api/discover/recipes/{rid}/playlist').get_json() == {'success': True, 'playlist_id': pid}
+    assert client.get('/api/discover/recipes').get_json()['mixes'][0]['playlist_id'] is None
+    assert client.post('/api/discover/recipes/999/playlist').status_code == 400
+
+
+def test_the_card_says_what_it_had_to_loosen(client, db):
+    made = client.post('/api/discover/recipes', json={
+        'name': 'x', 'genres': ['metal'], 'year_from': 2021, 'year_to': 2022, 'length': 10,
+        'mix': {'library': 1}}).get_json()['mix']
+    assert made['broadened'] == ['year_range'] and made['tracks']
+
+
+def test_what_was_previewed_is_what_is_saved(client, db):
+    """a new mix, then "show me others" while changing it"""
+    _shelf(db, [f'K{i}' for i in range(40)])
+    body = {'name': 'Kosmische', 'genres': ['krautrock'], 'length': 10, 'mix': ONLY_LIBRARY, 'seed': 'first'}
+    shown = client.post('/api/discover/recipes/preview', json=body).get_json()['mix']['tracks']
+    made = client.post('/api/discover/recipes', json=body).get_json()['mix']
+    assert _names(made['tracks']) == _names(shown)
+    edit = {**body, 'recipe_id': made['recipe_id']}
+    others = client.post('/api/discover/recipes/preview', json={**edit, 'seed': 'second'}).get_json()['mix']['tracks']
+    assert _names(others) != _names(shown)
+    # nothing else changed, and it's still another draw
+    again = client.put(f"/api/discover/recipes/{made['recipe_id']}", json={**body, 'seed': 'second'}).get_json()['mix']
+    assert _names(again['tracks']) == _names(others)
+    # and without one it stays as it is
+    del body['seed']
+    kept = client.put(f"/api/discover/recipes/{made['recipe_id']}", json={**body, 'name': 'Other'}).get_json()['mix']
+    assert _names(kept['tracks']) == _names(others)
+
+
+def test_the_card_names_the_songs_it_sounds_like(client, db):
+    with db._get_connection() as conn:
+        tid = conn.execute("SELECT id FROM lib2_tracks WHERE title = 'Tool 1'").fetchone()[0]
+    made = client.post('/api/discover/recipes', json={
+        'name': 'x', 'sounds_like': [tid, 987654], 'length': 10}).get_json()['mix']
+    assert made['sounds'] == [{'id': tid, 'title': 'Tool 1', 'artist': 'Tool'}]
+
+
+def test_a_seed_may_be_an_id_you_have(db):
+    """"related artists" took one, and that's the same list now"""
+    got = R.generate(db, 1, 1, Recipe.from_dict({'name': 'x', 'seeds': ['sp-tool'], 'length': 10}))
+    assert 'Tool' in _names(got['tracks']) and 'Soen' in _names(got['tracks'])

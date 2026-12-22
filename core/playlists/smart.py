@@ -474,6 +474,8 @@ def refresh(db: Any, playlist: Dict[str, Any], *, even_off: bool = False) -> Dic
                 _set(db, pid, checked_at=time.time(), problem=None)
                 return same
         _set(db, pid, checked_at=time.time(), changed_at=time.time(), problem=None)
+        from core.playlists.materialize_service import rebuild_after_refill
+        rebuild_after_refill(db, playlist)
         return {"changed": True, "count": len(now), "added": len(set(now) - set(had)),
                 "removed": len(set(had) - set(now))}
 

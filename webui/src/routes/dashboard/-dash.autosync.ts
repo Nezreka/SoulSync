@@ -153,6 +153,7 @@ export const AUTOSYNC_SOURCE_LABELS: Record<string, string> = {
   lastfm: 'Last.fm Radio',
   soulsync_discovery: 'SoulSync Discovery',
   soulsync_smart: 'Smart playlist',
+  soulsync_mix: 'Your mix',
 };
 
 export function sourceLabel(source: string | undefined): string {
@@ -175,6 +176,7 @@ export const AUTOSYNC_SOURCE_LOGOS: Record<string, string> = {
   listenbrainz: '/static/img/brands/listenbrainz.png',
   soulsync_discovery: '/static/favicon.png',
   soulsync_smart: '/static/favicon.png',
+  soulsync_mix: '/static/favicon.png',
 };
 
 /** The automations table stamps next_run as UTC 'YYYY-MM-DD HH:MM:SS'

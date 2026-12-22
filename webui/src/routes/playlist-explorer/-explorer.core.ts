@@ -37,6 +37,7 @@ const SOURCE_NAMES: Record<string, string> = {
   soulsync: 'SoulSync',
   soulsync_discovery: 'SoulSync Discovery',
   soulsync_smart: 'Smart playlists',
+  soulsync_mix: 'Your mixes',
 };
 
 export function explorerSourceKey(playlist: MirroredPlaylist): string {

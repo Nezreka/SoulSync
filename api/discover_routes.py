@@ -3133,8 +3133,10 @@ def refresh_discovery_inbox():
 
 # ── renewable mixes: recipes (plan 7) ──
 
-def _recipe_card(row, payload, building=False):
-    """One recipe as a mix card, in the daily-mix shape the page renders."""
+def _recipe_card(row, payload, building=False, playlist_id=None):
+    """One recipe as a mix card, in the daily-mix shape the page renders.
+    ``playlist_id`` is the playlist that renews with it, when there is one."""
+    from core.playlists.smart import songs_named
     from core.discovery.explain import explanation as _expl
     recipe = row.get('recipe') or {}
     payload = payload or {}
@@ -3149,8 +3151,14 @@ def _recipe_card(row, payload, building=False):
         "tracks": payload.get('tracks') or [],
         "counts": payload.get('counts') or {},
         "replaced": payload.get('replaced') or 0,
+        # the filters it had to loosen to find anything
+        "broadened": payload.get('broadened') or [],
         "generated_at": payload.get('generated_at'),
         "building": building,
+        "playlist_id": playlist_id,
+        # the songs it should sound like, for the editor: ids alone say nothing
+        "sounds": songs_named(get_database(), recipe['sounds_like'], get_current_profile_id())
+        if recipe.get('sounds_like') else [],
     }
 
 
@@ -3160,20 +3168,12 @@ def _recipe_card(row, payload, building=False):
 def list_mix_recipes():
     """Every recipe with its current mix, renewed if its schedule says so."""
     try:
-        from core.personalized import recipes as _recipes
+        from core.personalized import recipe_playlist, recipes as _recipes
         database, pid = get_database(), get_current_profile_id()
-        mixes = []
-        for row in _recipes.list_recipes(database, pid):
-            if _recipes.is_building(pid, row['id']):
-                # just saved: what it had until now (nothing, when it's new)
-                mixes.append(_recipe_card(row, _recipes.stored(database, pid, row['id']), building=True))
-                continue
-            try:
-                payload = _recipes.get_or_build(database, pid, row['id'])
-            except Exception as exc:  # noqa: BLE001 - one bad recipe never hides the rest
-                logger.warning("recipe %s failed to build: %s", row['id'], exc)
-                payload = None
-            mixes.append(_recipe_card(row, payload))
+        kept, rows = recipe_playlist.followed(database, pid), _recipes.list_recipes(database, pid)
+        now = _recipes.current(database, pid, rows)
+        mixes = [_recipe_card(row, now.get(row['id']), building=_recipes.is_building(pid, row['id']),
+                              playlist_id=kept.get(row['id'])) for row in rows]
         return jsonify({"success": True, "mixes": mixes})
     except Exception as e:
         logger.error(f"Error listing mix recipes: {e}")
@@ -3183,6 +3183,38 @@ def list_mix_recipes():
 def _recipe_from_request():
     from core.personalized.recipes import Recipe
     return Recipe.from_dict(request.get_json() or {})
+
+
+def _playlist_of_recipe(database, pid, recipe_id):
+    from core.personalized.recipe_playlist import followed
+    return followed(database, pid).get(int(recipe_id))
+
+
+def _recipe_seed():
+    """the draw a preview was made with, so what's built is what was shown"""
+    seed = (request.get_json(silent=True) or {}).get('seed')
+    return seed if isinstance(seed, str) and 0 < len(seed) <= 40 else None
+
+
+@bp.route('/api/discover/recipes/preview', methods=['POST'])
+@requires("music.discover")
+@_hide_blocked({'mix.tracks': WORKS})
+def preview_mix_recipe():
+    """The songs a recipe would give, before it's saved. Nothing is kept."""
+    try:
+        from core.personalized import recipes as _recipes
+        body = request.get_json(silent=True) or {}
+        try:
+            recipe = _recipes.Recipe.from_dict({**body, 'name': body.get('name') or 'Mix'})
+        except ValueError as ve:
+            return jsonify({"success": False, "error": str(ve)}), 400
+        recipe_id = body.get('recipe_id')
+        payload = _recipes.preview(get_database(), get_current_profile_id(), recipe,
+                                   recipe_id if isinstance(recipe_id, int) else None, _recipe_seed())
+        return jsonify({"success": True, "mix": {k: payload[k] for k in ('tracks', 'counts', 'broadened')}})
+    except Exception as e:
+        logger.error(f"Error previewing mix recipe: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 @bp.route('/api/discover/recipes/starters', methods=['GET'])
@@ -3211,7 +3243,7 @@ def create_mix_recipe():
         database, pid = get_database(), get_current_profile_id()
         rid = _recipes.save_recipe(database, pid, recipe)
         row = _recipes.get_recipe(database, pid, rid)
-        payload = _recipes.build_soon(database, pid, rid)
+        payload = _recipes.build_soon(database, pid, rid, seed=_recipe_seed())
         return jsonify({"success": True, "mix": _recipe_card(row, payload, _recipes.is_building(pid, rid))})
     except Exception as e:
         logger.error(f"Error creating mix recipe: {e}")
@@ -3231,9 +3263,10 @@ def update_mix_recipe(recipe_id):
         if not _recipes.save_recipe(database, pid, recipe, recipe_id):
             return jsonify({"success": False, "error": "no such recipe"}), 404
         row = _recipes.get_recipe(database, pid, recipe_id)
-        payload = _recipes.build_soon(database, pid, recipe_id)
+        payload = _recipes.build_soon(database, pid, recipe_id, seed=_recipe_seed())
         return jsonify({"success": True,
-                        "mix": _recipe_card(row, payload, _recipes.is_building(pid, recipe_id))})
+                        "mix": _recipe_card(row, payload, _recipes.is_building(pid, recipe_id),
+                                            _playlist_of_recipe(database, pid, recipe_id))})
     except Exception as e:
         logger.error(f"Error updating mix recipe: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -3258,13 +3291,37 @@ def refresh_mix_recipe(recipe_id):
     try:
         from core.personalized import recipes as _recipes
         database, pid = get_database(), get_current_profile_id()
-        payload = _recipes.get_or_build(database, pid, recipe_id, force=True)
+        payload = _recipes.get_or_build(database, pid, recipe_id, force=True,
+                                        patience=_recipes.recipe_circle.SECONDS)
         if payload is None:
             return jsonify({"success": False, "error": "no such recipe"}), 404
         return jsonify({"success": True,
-                        "mix": _recipe_card(_recipes.get_recipe(database, pid, recipe_id), payload)})
+                        "mix": _recipe_card(_recipes.get_recipe(database, pid, recipe_id), payload,
+                                            playlist_id=_playlist_of_recipe(database, pid, recipe_id))})
     except Exception as e:
         logger.error(f"Error refreshing mix recipe: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/recipes/<int:recipe_id>/playlist', methods=['POST', 'DELETE'])
+@requires("music.discover")
+def follow_mix_recipe(recipe_id):
+    """POST keeps the mix as one playlist that renews with it. DELETE stops
+    that: the playlist stays, with the songs it has now."""
+    try:
+        from core.personalized import recipe_playlist
+        database, pid = get_database(), get_current_profile_id()
+        if request.method == 'DELETE':
+            playlist_id = recipe_playlist.let_go(database, pid, recipe_id)
+            if not playlist_id:
+                return jsonify({"success": False, "error": "this mix has no playlist"}), 404
+        else:
+            playlist_id = recipe_playlist.follow(database, pid, recipe_id)
+            if not playlist_id:
+                return jsonify({"success": False, "error": "nothing to keep yet"}), 400
+        return jsonify({"success": True, "playlist_id": playlist_id})
+    except Exception as e:
+        logger.error(f"Error keeping mix recipe as a playlist: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 
