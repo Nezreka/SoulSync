@@ -1837,7 +1837,8 @@ class TidalClient:
             logger.error(f"Error getting tracks batch: {e}")
             return []
 
-    def _parse_iso_duration(self, duration: str) -> int:
+    @staticmethod
+    def _parse_iso_duration(duration: str) -> int:
         """Convert ISO-8601 duration string (e.g., 'PT3M36S' or 'PT1H30M45S') to milliseconds"""
         if not duration or not duration.startswith("PT"):
             return 0

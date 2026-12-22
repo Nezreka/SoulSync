@@ -164,6 +164,14 @@ def _int(value: Any) -> Optional[int]:
     return n if n > 0 else None
 
 
+def track_isrc(track_data: Any) -> Optional[str]:
+    """the isrc a download task's track came with, wherever its source put it"""
+    if not isinstance(track_data, dict):
+        return None
+    external = track_data.get("external_ids") if isinstance(track_data.get("external_ids"), dict) else {}
+    return str(track_data.get("isrc") or external.get("isrc") or "").strip().upper() or None
+
+
 def _album_download_info(track_data: Dict[str, Any]) -> Dict[str, Any]:
     """what a catalogue source needs to take the song from its album (#2443):
     whether the task is part of an album download (the artist page's album
@@ -177,18 +185,17 @@ def _album_download_info(track_data: Dict[str, Any]) -> Dict[str, Any]:
     plain_album = track_data.get("album") if isinstance(track_data.get("album"), dict) else {}
     artist_ctx = track_data.get("_explicit_artist_context") if explicit else None
     album_artist = _artist_name(artist_ctx) if artist_ctx else ""
-    external = track_data.get("external_ids") if isinstance(track_data.get("external_ids"), dict) else {}
-    isrc = str(track_data.get("isrc") or external.get("isrc") or "").strip().upper() or None
     out: Dict[str, Any] = {
         "album_download": explicit,
         "album_artist": album_artist,
         "album_tracks": _int(album_ctx.get("total_tracks") or plain_album.get("total_tracks")),
         "track_number": _int(track_data.get("track_number")),
-        "isrc": isrc,
+        "isrc": track_isrc(track_data),
     }
     if explicit and album_ctx.get("name"):
         out["album_name"] = str(album_ctx["name"]).strip()
     return out
 
 
-__all__ = ["track_hint_context", "current_track_hint", "hint_from_track", "deezer_track_id", "tidal_track_id"]
+__all__ = ["track_hint_context", "current_track_hint", "hint_from_track", "deezer_track_id", "tidal_track_id",
+           "track_isrc"]

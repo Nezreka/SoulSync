@@ -671,6 +671,34 @@ def test_user_manual_pick_injects_acoustid_bypass_into_post_process_context():
     assert ctx["_user_manual_pick"] is True
 
 
+def _with_blocklist(monkeypatch, blocked):
+    from core.downloads import failed_blocklist
+    monkeypatch.setattr(failed_blocklist, "is_blocked",
+                        lambda db, **who: failed_blocklist.fingerprint(**who) in blocked)
+    monkeypatch.setattr(failed_blocklist, "remove", lambda db, fp: blocked.discard(fp) or True)
+
+
+def test_a_file_that_failed_for_good_is_only_downloaded_when_picked_by_hand(monkeypatch):
+    from core.downloads import failed_blocklist
+    failed = _Candidate(filename="Artist - Song.flac", confidence=0.99)
+    failed.artist, failed.title = "Artist", "Song"
+    blocked = {failed_blocklist.fingerprint("soulseek", "Artist", "Song", failed.size)}
+    _with_blocklist(monkeypatch, blocked)
+
+    _seed_task("t_auto")
+    deps = _build_deps()
+    assert dc.attempt_download_with_candidates("t_auto", [failed], _Track(), batch_id="b1", deps=deps) is False
+    assert deps.download_orchestrator.download_calls == [] and blocked
+
+    _seed_task("t_hand")
+    download_tasks["t_hand"]["_user_manual_pick"] = True
+    assert dc.attempt_download_with_candidates("t_hand", [failed], _Track(), batch_id="b1", deps=deps) is True
+    assert not blocked, "the retry takes the block off, so the next search finds the file too"
+    # what a give-up blocks the file by
+    picked = download_tasks["t_hand"]["picked_candidate"]
+    assert (picked["artist"], picked["title"]) == ("Artist", "Song")
+
+
 def test_quality_override_on_a_manual_pick_also_skips_the_quality_guard():
     """The inspector's "grab anyway" on a below-profile row: without this
     the file downloads, the import quality guard quarantines it, and the

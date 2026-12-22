@@ -23,7 +23,7 @@ from functools import lru_cache
 from typing import Any, Sequence
 
 from core.text.normalize import normalize_for_comparison
-from core.text.title_match import numbers_conflict
+from core.text.title_match import numbers_conflict, strip_with_credits
 from core.text.track_prefix import parse_track_prefix
 
 
@@ -72,6 +72,7 @@ def _title_key(text: str) -> str:
     text = _REMASTER_SUFFIX.sub(' ', text)
     text = _ORIGINAL_MIX_TAG.sub(' ', text)
     text = _FEAT_TAG.sub(' ', text)
+    text = strip_with_credits(text)
     text = _TRAILING_FEAT.sub(' ', text)
     text = _CLEAN_TAG.sub(' ', text)
     text = _VERSION_WORD_TAG.sub(' ', text)

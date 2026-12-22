@@ -741,8 +741,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
         # Failed-download blocklist — skip files that terminally failed import
         # before (quarantine retries exhausted). Fail-open, like the check above.
         try:
-            from core.downloads.failed_blocklist import is_candidate_blocked
-            if is_candidate_blocked(deps.get_database(), candidate):
+            from core.downloads.failed_blocklist import is_candidate_blocked, unblock_candidate
+            if user_manual_pick:
+                # picked by hand is a retry of this very file
+                unblock_candidate(deps.get_database(), candidate)
+            elif is_candidate_blocked(deps.get_database(), candidate):
                 logger.info(f"[Modal Worker] Skipping failed-blocklisted file: {source_key}")
                 _note_start_failure(task_id, 'on the failed-download blocklist')
                 continue
@@ -1253,6 +1256,9 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                                     'quality': getattr(candidate, 'quality', '') or '',
                                     'bitrate': getattr(candidate, 'bitrate', None),
                                     'size': getattr(candidate, 'size', None),
+                                    # the file's own names: a give-up blocks it by them
+                                    'artist': getattr(candidate, 'artist', None),
+                                    'title': getattr(candidate, 'title', None),
                                     'confidence': round(float(getattr(candidate, 'confidence', 0) or 0), 2),
                                     'queue_length': getattr(candidate, 'queue_length', None),
                                     'free_upload_slots': getattr(candidate, 'free_upload_slots', None),

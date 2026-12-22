@@ -156,7 +156,8 @@ def _refuse_blocked(db, row, decision):
     """A file the download worker would skip is a rejection whatever the
     judge said: one you blacklisted, or one that failed import before (the
     candidate inspector's rule, core/downloads/candidate_pool.py). The window
-    refuses to override either (#2751)."""
+    refuses to override the first (#2751). The second can be tried again by
+    hand, which takes its block off."""
     if not decision.accepted:
         return decision
     from core.downloads.candidate_pool import _safe_blacklisted, _safe_failed_blocked
@@ -171,7 +172,7 @@ def _refuse_blocked(db, row, decision):
         return is_candidate_blocked(db, candidate, getattr(candidate, "source", "") or "")
 
     if db is not None and _safe_failed_blocked(failed_before, row):
-        return reject("blacklisted", "this file failed import before", decision.score)
+        return reject("quarantined", "this file failed import before", decision.score)
     return decision
 
 

@@ -968,6 +968,21 @@ def test_nzbget_remove_uses_groupfinal_when_deleting_files() -> None:
     assert cmds == ['GroupFinalDelete', 'GroupDelete']
 
 
+def test_nzbget_remove_takes_a_finished_job_out_of_the_history() -> None:
+    """a finished or failed job is in the history, not in the queue: the group
+    command doesn't find it there, so nothing was removed (and Remove Completed
+    kept the job's folder, since the client hadn't confirmed)."""
+    adapter = _nzbget_with_config()
+    for in_history, delete_files, want in (
+            (True, True, ['GroupFinalDelete', 'HistoryFinalDelete']),
+            (True, False, ['GroupDelete', 'HistoryDelete']),
+            (False, False, ['GroupDelete', 'HistoryDelete'])):
+        with patch.object(adapter, '_rpc_sync',
+                          side_effect=lambda method, params: in_history and params[0].startswith('History')) as rpc:
+            assert adapter._remove_sync('42', delete_files=delete_files) is in_history
+        assert [c.args for c in rpc.call_args_list] == [('editqueue', [cmd, 0, '', [42]]) for cmd in want]
+
+
 def test_nzbget_parse_group_computes_progress() -> None:
     adapter = _nzbget_with_config()
     status = adapter._parse_group({

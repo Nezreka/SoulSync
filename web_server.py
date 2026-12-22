@@ -10412,8 +10412,8 @@ def get_task_candidates(task_id):
 
         # #2751: the Interactive Search shows these at once; a file you
         # blacklisted or one that failed import before is marked the way the
-        # fresh search marks it, so the window refuses it instead of letting
-        # a pick fail quietly
+        # fresh search marks it, so the window refuses the first instead of
+        # letting a pick fail quietly, and asks before the second
         from types import SimpleNamespace
         from core.downloads.decisions import accept
         from core.library2.entity_search import _refuse_blocked

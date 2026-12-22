@@ -137,6 +137,21 @@ def is_compilation_album_context(album_ctx: Optional[Dict[str, Any]]) -> bool:
     return False
 
 
+def tagged_album_artist(tags: Dict[str, Any], file_path: str) -> str:
+    """Whose release a file found by a scan says it is on: its album artist
+    tag, or Various Artists when it names none but carries the compilation flag
+    (TCMP, COMPILATION, cpil). Players keep a flagged album together by that
+    flag; filed by performer it became one album per song. "" when the tags
+    don't say."""
+    named = str(tags.get("album_artist") or "").strip()
+    if named or not (tags.get("album") and tags.get("artist")):
+        return named
+    from core.library.file_tags import read_embedded_tags
+    from core.metadata.tagfields import _flag_off
+    flag = (read_embedded_tags(file_path).get("tags") or {}).get("compilation")
+    return "" if _flag_off(flag) else VARIOUS_ARTISTS
+
+
 def _detect_enabled() -> bool:
     """The same switch the reorganize planner reads, so one setting governs
     both halves of "this is a compilation"."""
