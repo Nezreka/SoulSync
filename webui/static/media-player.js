@@ -1997,6 +1997,7 @@ function initExpandedPlayer() {
 
     // Keyboard shortcuts (global)
     document.addEventListener('keydown', handlePlayerKeyboardShortcuts);
+    document.addEventListener('click', npNoteClickedControl, true);
 
     // Make sidebar media player clickable to open modal
     const mediaPlayer = document.getElementById('media-player');
@@ -3096,6 +3097,8 @@ function npFocusQueueAction(index, action) {
     if (button && !button.disabled) button.focus();
     else if (row) row.querySelector('[data-queue-action="play"]')?.focus();
     else if (list) { list.tabIndex = -1; list.focus(); }
+    // a clicked row button was drawn again: this one stands in for it
+    if (npClickedControl) npClickedControl = document.activeElement;
 }
 
 function npAnnounceQueue(message) {
@@ -3426,23 +3429,48 @@ function npAddToPlaylistTrack(track) {
     return { track_name: title, artist_name: artist, album_name: String(track.album || '').trim() };
 }
 
+// the button or link clicked last. it keeps the focus after the click, and
+// space would press it again (skip another song) instead of pausing. one you
+// tabbed to is still pressed with space
+let npClickedControl = null;
+const NP_PRESSABLE = 'button, a[href], summary, [role="button"]';
+
+function npNoteClickedControl(event) {
+    // detail 0 is a press from the keyboard
+    if (event.detail > 0) npClickedControl = event.target.closest?.(NP_PRESSABLE) || null;
+}
+
+// whether a focused field needs this key itself: one you type in needs them
+// all, a slider only the arrows that move it
+function npFieldTakesKey(field, key) {
+    const tag = (field?.tagName || '').toLowerCase();
+    if (tag === 'input' && field.type === 'range') return key.startsWith('Arrow');
+    return tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(field?.isContentEditable);
+}
+
 function handlePlayerKeyboardShortcuts(event) {
+    if (event.key === 'Tab') npClickedControl = null;
+    // ctrl+p, cmd+left and the like belong to the browser
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const focused = document.activeElement;
     // a popover over the player (add to playlist) owns its own keys
-    if (document.activeElement?.closest?.('[data-popover-layer]')) return;
+    if (focused?.closest?.('[data-popover-layer]')) return;
     // Don't intercept when typing in inputs or when non-player modals are open
-    const tag = document.activeElement.tagName.toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement.isContentEditable) return;
+    if (npFieldTakesKey(focused, event.key)) return;
 
     // Only handle when player modal is open OR when no other modal is visible
     const otherModals = document.querySelectorAll('.modal-overlay:not(.hidden):not(#np-modal-overlay)');
     if (otherModals.length > 0 && !npModalOpen) return;
 
     switch (event.key) {
-        case ' ':
+        case ' ': {
             if (!currentTrack) return;
+            const control = focused?.closest?.(NP_PRESSABLE);
+            if (control && control !== npClickedControl) return;
             event.preventDefault();
             togglePlayback();
             break;
+        }
         case 'ArrowLeft':
             if (!audioPlayer || !audioPlayer.duration) return;
             event.preventDefault();
@@ -3454,6 +3482,7 @@ function handlePlayerKeyboardShortcuts(event) {
             audioPlayer.currentTime = Math.min(audioPlayer.duration, audioPlayer.currentTime + 5);
             break;
         case 'ArrowUp':
+            if (!currentTrack) return;   // the page scrolls
             event.preventDefault();
             if (audioPlayer) {
                 const newVol = Math.min(1, audioPlayer.volume + 0.05);
@@ -3462,6 +3491,7 @@ function handlePlayerKeyboardShortcuts(event) {
             }
             break;
         case 'ArrowDown':
+            if (!currentTrack) return;
             event.preventDefault();
             if (audioPlayer) {
                 const newVol = Math.max(0, audioPlayer.volume - 0.05);
