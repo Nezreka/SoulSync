@@ -139,6 +139,7 @@ export function usePlayerSync() {
         autoplayNext: s.autoplay_next,
         stillWatchingAfter: s.still_watching_after,
         askResume: s.ask_resume ?? false,
+        keepMusicGoing: s.keep_music_going ?? true,
       });
       getEngine().configureLevelling(levelPrefsFrom(s));
     }

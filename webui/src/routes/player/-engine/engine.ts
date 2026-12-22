@@ -230,6 +230,8 @@ export interface EngineDeps {
   trackAnalysisBatch?: (ids: readonly string[]) => Promise<Record<string, TrackAnalysis>>;
   /** reorder upcoming tracks for DJ flow (sonic embedding + Camelot + BPM) */
   flowOrder?: (trackIds: readonly string[], seedId: string) => Promise<string[] | null>;
+  /** songs to go on with (track ids: the ones just played, newest first, and all in the queue) */
+  moreLike?: (recent: readonly string[], inQueue: readonly string[]) => Promise<PlayItem[]>;
   /** the lock screen / media keys (navigator.mediaSession), when there is one */
   mediaSession?: MediaSession | null;
   setInterval: (fn: () => void, ms: number) => unknown;
@@ -306,6 +308,9 @@ export interface LevelInfo {
 
 /** this many videos in a row with nobody touching anything, then ask before the next */
 export const STILL_WATCHING_AFTER = 3;
+/** music is topped up with this many songs or fewer to go, from the last few played */
+const KEEP_AHEAD = 2;
+const KEEP_SEEDS = 5;
 
 /** a movie or episode counts as watched this far through (into the credits, like plex) */
 export const WATCHED_AT = 0.92;
@@ -1361,6 +1366,7 @@ export class PlayerEngine {
     el.addEventListener('playing', () => {
       if (!mine()) return;
       this.set({ status: 'playing' });
+      void this.keepGoing();
       this.setPhase(null);
       this.startSaving();
     });
@@ -1529,11 +1535,72 @@ export class PlayerEngine {
     autoplayNext: true,
     stillWatchingAfter: STILL_WATCHING_AFTER,
     askResume: false,
+    /** music goes on with songs like it when the queue runs out */
+    keepMusicGoing: false,
   };
 
-  configure(next: { autoplayNext?: boolean; stillWatchingAfter?: number; askResume?: boolean }) {
+  configure(next: {
+    autoplayNext?: boolean;
+    stillWatchingAfter?: number;
+    askResume?: boolean;
+    keepMusicGoing?: boolean;
+  }) {
     this.prefsAuto = { ...this.prefsAuto, ...next };
     this.set({ autoplayNext: this.prefsAuto.autoplayNext });
+    void this.keepGoing();
+  }
+
+  /** the song the queue was last topped up from: one try each */
+  private toppedUpFrom: PlayItem | null = null;
+
+  /**
+   * a song or two from the end of the music: more like the last few played
+   * goes on the end, so it never stops. a radio always does, anything else
+   * when the profile wants it. not on repeat, and not past a queue that ends
+   * in something that isn't music
+   */
+  private async keepGoing(): Promise<void> {
+    const q = this.state.queue;
+    const now = Q.current(q);
+    if (!this.deps.moreLike || !now || now !== this.state.item || now.type !== 'track') return;
+    if (!this.prefsAuto.keepMusicGoing && !now.radio) return;
+    if (q.repeat !== 'off' || this.toppedUpFrom === now) return;
+    const ahead = q.items.slice(q.index + 1);
+    if (ahead.length > KEEP_AHEAD || ahead.some((x) => x.type !== 'track')) return;
+    this.toppedUpFrom = now;
+    const tracks = q.items.filter((x) => x.type === 'track').map((x) => x.id);
+    const played = q.items.slice(0, q.index + 1).filter((x) => x.type === 'track');
+    let more: PlayItem[];
+    try {
+      more = await this.deps.moreLike(
+        played.slice(-KEEP_SEEDS).map((x) => x.id).reverse(),
+        tracks,
+      );
+    } catch {
+      return;
+    }
+    // the queue is someone else's by now, or was put on repeat meanwhile
+    const cur = this.state.queue;
+    if (!cur.items.includes(now) || cur.repeat !== 'off') return;
+    const there = new Set(cur.items.map((x) => x.id));
+    const fresh = more
+      .filter((x) => !there.has(x.id))
+      .map((x) => ({
+        ...x,
+        ...(now.radio ? { radio: true } : { similar: true }),
+        // from a playlist whose plays don't count, these don't either
+        ...(now.playlistId ? { playlistId: now.playlistId } : {}),
+      }));
+    if (!fresh.length) return;
+    this.set({ queue: Q.append(cur, fresh) });
+    // it ran out while the answer was on its way: on with the first of them
+    if (this.state.status === 'ended' && Q.current(this.state.queue) === this.state.item) {
+      const to = Q.nextIndex(this.state.queue, true);
+      if (to !== null) {
+        this.set({ queue: Q.goTo(this.state.queue, to) });
+        void this.load({ live: this.state.live, auto: true });
+      }
+    }
   }
 
   /** the answer to "are you still watching?": yes, play the next one */

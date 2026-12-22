@@ -675,6 +675,16 @@ a.fromName:hover {
   list-style: none;
 }
 
+/* where the songs you picked end and the ones like them begin */
+.upNextLabel {
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 0.6) calc(var(--u) * 0.3);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.72);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .upNextRow {
   display: grid;
   grid-template-columns: calc(var(--u) * 2.8) minmax(0, 1fr) auto;

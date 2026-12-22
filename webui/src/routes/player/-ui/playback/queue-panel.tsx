@@ -4,6 +4,7 @@
  */
 
 import type { PlayerState } from '../../-engine/engine';
+import type { PlayItem } from '../../-engine/types';
 
 import { current, upcoming } from '../../-engine/queue';
 import { RetryImg } from '../retry-img';
@@ -11,10 +12,16 @@ import { CloseIcon } from './icons';
 import s from './playback.module.css';
 import { getEngine } from './use-player';
 
+/** the first of the songs nobody picked: they're there to keep the music going */
+export function startsSimilar(next: readonly { item: PlayItem }[], n: number): boolean {
+  return Boolean(next[n].item.similar) && !next[n - 1]?.item.similar;
+}
+
 export function QueuePanel({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const engine = getEngine();
   const now = current(state.queue);
   const next = upcoming(state.queue);
+  const picked = next.filter((x) => !x.item.similar).length;
   return (
     <div className={s.queue} role="dialog" aria-label="Queue">
       <div className={s.queueHead}>
@@ -46,10 +53,19 @@ export function QueuePanel({ state, onClose }: { state: PlayerState; onClose: ()
         </>
       ) : null}
       <div className={s.queueLabel}>
-        {next.length ? `Next up · ${next.length}` : 'Nothing after this'}
+        {!next.length
+          ? 'Nothing after this'
+          : picked
+            ? `Next up · ${picked}`
+            : 'Your queue is done'}
       </div>
       <ol className={s.queueList}>
-        {next.map(({ item, index }) => (
+        {next.map(({ item, index }, n) => [
+          startsSimilar(next, n) ? (
+            <li key="similar" className={s.queueLabel}>
+              More like this
+            </li>
+          ) : null,
           <li key={`${item.type}:${item.id}:${index}`} className={s.queueRow}>
             <button
               type="button"
@@ -95,8 +111,8 @@ export function QueuePanel({ state, onClose }: { state: PlayerState; onClose: ()
                 ×
               </button>
             </span>
-          </li>
-        ))}
+          </li>,
+        ])}
       </ol>
     </div>
   );

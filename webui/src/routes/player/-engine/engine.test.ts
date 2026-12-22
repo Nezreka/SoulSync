@@ -69,6 +69,7 @@ function setup(opts: {
   listened?: EngineDeps['listened'];
   counted?: EngineDeps['counted'];
   level?: EngineDeps['level'];
+  moreLike?: EngineDeps['moreLike'];
 }) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const saves: { id: string; position: number; finished: boolean }[] = [];
@@ -89,6 +90,7 @@ function setup(opts: {
     listened: opts.listened,
     counted: opts.counted,
     level: opts.level,
+    moreLike: opts.moreLike,
     store: { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v) },
     now: () => now,
     mediaSession: null,
@@ -1559,5 +1561,107 @@ describe('resume or start over', () => {
       expect(t.engine.getState().resumeAsk).toMatchObject({ key: 'episode:2' });
       expect(t.engine.getState().resumeAsk?.auto).toBeUndefined();
     });
+  });
+});
+
+describe('keeping the music going', () => {
+  const like = (...ids: string[]) => vi.fn(async (_r: readonly string[], _q: readonly string[]) => ids.map(track));
+  const ids = (t: ReturnType<typeof setup>) => t.engine.getState().queue.items.map((x) => x.id);
+
+  it('two songs from the end, more like the last few go on the end', async () => {
+    const moreLike = like('8', '9', '2');
+    const t = setup({ moreLike });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems(['1', '2', '3', '4'].map(track), 0);
+    await t.flush();
+    expect(moreLike).not.toHaveBeenCalled(); // three to go
+    t.engine.jump(1);
+    await t.flush();
+    expect(moreLike).toHaveBeenCalledTimes(1);
+    expect(moreLike).toHaveBeenCalledWith(['2', '1'], ['1', '2', '3', '4']);
+    expect(ids(t)).toEqual(['1', '2', '3', '4', '8', '9']); // never one that's there
+    const added = t.engine.getState().queue.items.slice(4);
+    expect(added.every((x) => x.similar && !x.radio)).toBe(true);
+    // a stall and back isn't another ask
+    t.media.audio!.emit('waiting');
+    t.media.audio!.emit('playing');
+    await t.flush();
+    expect(moreLike).toHaveBeenCalledTimes(1);
+  });
+
+  it('off, it ends where the queue does; a radio goes on anyway', async () => {
+    const moreLike = like('8');
+    const off = setup({ moreLike });
+    off.engine.configure({ keepMusicGoing: false });
+    off.engine.playItems([track('1')]);
+    await off.flush();
+    off.media.audio!.finish();
+    await off.flush();
+    expect(off.engine.getState().status).toBe('ended');
+    expect(moreLike).not.toHaveBeenCalled();
+    off.engine.playItems([{ ...track('1'), radio: true }]);
+    await off.flush();
+    expect(off.engine.getState().queue.items[1]).toMatchObject({ id: '8', radio: true });
+    expect(off.engine.getState().queue.items[1].similar).toBeUndefined();
+  });
+
+  it('never on repeat, for a video, or before something that isn’t music', async () => {
+    const moreLike = like('8');
+    const t = setup({ moreLike });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.engine.playItems([track('1'), { type: 'audiobook', id: 'b', title: 'b' }]);
+    await t.flush();
+    t.engine.cycleRepeat();
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    expect(moreLike).not.toHaveBeenCalled();
+  });
+
+  it('an answer after the last song ended plays on from there', async () => {
+    let answer: (x: PlayItem[]) => void = () => {};
+    const t = setup({ moreLike: () => new Promise((r) => (answer = r)) });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    t.media.audio!.finish();
+    await t.flush();
+    expect(t.engine.getState().status).toBe('ended');
+    answer([track('8')]);
+    await t.flush();
+    await t.flush();
+    expect(t.engine.getState().item?.id).toBe('8');
+    expect(t.engine.getState().status).toBe('playing');
+  });
+
+  it('an answer for a queue that was replaced changes nothing', async () => {
+    let answer: (x: PlayItem[]) => void = () => {};
+    const t = setup({ moreLike: () => new Promise((r) => (answer = r)) });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    const old = answer;
+    t.engine.playItems([movie('5')]);
+    await t.flush();
+    old([track('8')]);
+    await t.flush();
+    expect(ids(t)).toEqual(['5']);
+  });
+
+  it('from a playlist that doesn’t count plays, these don’t either', async () => {
+    const t = setup({ moreLike: like('8') });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([{ ...track('1'), playlistId: 7 }]);
+    await t.flush();
+    expect(t.engine.getState().queue.items[1]).toMatchObject({ id: '8', playlistId: 7 });
+  });
+
+  it('no answer leaves the queue as it is', async () => {
+    const t = setup({ moreLike: () => Promise.reject(new Error('offline')) });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    expect(ids(t)).toEqual(['1']);
   });
 });

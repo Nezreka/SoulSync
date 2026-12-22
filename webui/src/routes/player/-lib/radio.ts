@@ -46,7 +46,32 @@ export function radioItem(t: RadioTrack): PlayItem {
 /** the queue a radio plays: the seed first (never twice), then its songs */
 export function radioQueue(seed: PlayItem, answer: RadioAnswer): PlayItem[] {
   const rest = answer.tracks.filter((t) => String(t.track_id) !== seed.id).map(radioItem);
-  return [seed, ...rest];
+  // marked, so the engine keeps it going when it runs low
+  return [seed, ...rest].map((x) => ({ ...x, radio: true }));
+}
+
+/** how many it goes on with at a time, and the most a request says are in the queue */
+const MORE = 10;
+const KNOWN = 250;
+
+/** what to go on with after `recent` (newest first): songs like those, none of `inQueue` */
+export async function moreLike(
+  recent: readonly string[],
+  inQueue: readonly string[],
+): Promise<PlayItem[]> {
+  const ids = (xs: readonly string[]) => xs.filter((x) => /^\d+$/.test(x));
+  const [from, ...before] = ids(recent);
+  if (!from) return [];
+  const answer = await apiClient
+    .get(`player/music/radio/${from}`, {
+      searchParams: {
+        count: MORE,
+        recent: before.join(','),
+        exclude: ids(inQueue).slice(-KNOWN).join(','),
+      },
+    })
+    .json<RadioAnswer>();
+  return answer.tracks.filter((t) => String(t.track_id) !== from).map(radioItem);
 }
 
 /** what the toast says */

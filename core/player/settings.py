@@ -141,6 +141,8 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
     "share_activity": (True, _bool,
                        "others on this server see what you're watching or listening to, and can join"),
     "autoplay_next": (True, _bool, "the next episode plays on its own"),
+    "keep_music_going": (True, _bool,
+                         "music goes on with songs like the last ones when the queue runs out"),
     "still_watching_after": (3, _int(0, 20),
                              "episodes in a row nobody touched before asking (0: never ask)"),
     "skip_intro": ("ask", _skip_mode,

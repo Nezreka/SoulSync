@@ -52,6 +52,7 @@ import { MarkButton, useMarks } from './marks';
 import s from './music-view.module.css';
 import { PlayOnMenu } from './play-on-menu';
 import { SeekBar } from './seek-bar';
+import { startsSimilar } from './queue-panel';
 import { StatsOverlay } from './stats';
 import { ChannelButtons } from './tuner';
 import { useLoading } from './use-loading';
@@ -97,8 +98,13 @@ function UpNextList({ state }: { state: PlayerState }) {
         </div>
       ) : null}
       <ol className={s.upNext}>
-        {ahead.slice(0, 200).map(({ item, index }) => {
-          return (
+        {ahead.slice(0, 200).map(({ item, index }, n) => {
+          return [
+            startsSimilar(ahead, n) ? (
+              <li key="similar" className={s.upNextLabel}>
+                More like this
+              </li>
+            ) : null,
             <li key={`${item.type}:${item.id}:${index}`}>
               <button type="button" className={s.upNextRow} onClick={() => engine.jump(index)}>
                 {item.artwork ? <RetryImg src={item.artwork} alt="" loading="lazy" /> : <span />}
@@ -108,8 +114,8 @@ function UpNextList({ state }: { state: PlayerState }) {
                 </span>
                 <span className={s.upNextTime}>{item.duration ? clock(item.duration) : ''}</span>
               </button>
-            </li>
-          );
+            </li>,
+          ];
         })}
       </ol>
     </div>

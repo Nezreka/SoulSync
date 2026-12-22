@@ -46,6 +46,10 @@ export interface PlayItem {
   discNumber?: number | null;
   /** the playlist it was started from: one set to "don't count plays" keeps it out of history */
   playlistId?: number;
+  /** a radio's song: the radio never runs out */
+  radio?: boolean;
+  /** added by itself to keep the music going, not picked by anyone */
+  similar?: boolean;
 }
 
 export const MEDIA_KIND: Record<ItemType, MediaKind> = {

@@ -505,6 +505,8 @@ export interface PlayerSettings {
   share_activity: boolean;
   autoplay_next: boolean;
   still_watching_after: number;
+  /** music goes on with songs like it when the queue runs out */
+  keep_music_going?: boolean;
   skip_intro?: SkipMode;
   skip_credits?: SkipMode;
   skip_recap?: SkipMode;

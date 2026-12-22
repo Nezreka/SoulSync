@@ -124,6 +124,17 @@ export function PlaybackSection() {
         />
       </Row>
       <Row
+        label="Keep the music going"
+        help="When your queue runs out, go on with songs like the ones you just heard."
+      >
+        <Switch
+          label="Keep the music going"
+          on={mine?.keep_music_going ?? true}
+          busy={busy}
+          onChange={(v) => save.mutate({ keep_music_going: v })}
+        />
+      </Row>
+      <Row
         label="Play next episode at credits"
         help="Up next counts down when the credits start, not in the last seconds. A scene after the credits holds it."
       >
