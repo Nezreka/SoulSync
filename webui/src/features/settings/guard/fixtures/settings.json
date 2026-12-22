@@ -241,7 +241,7 @@
     "retries_per_query": 7,
     "retry_exhaustive": true,
     "retry_next_candidate_on_mismatch": true,
-    "verify_flac_decode": true,
+    "verify_decode": true,
     "version_mismatch_min_count": 3
   },
   "prowlarr": {

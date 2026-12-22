@@ -886,6 +886,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'truncated broken files ffmpeg',
   },
   {
+    label: 'Check every download for damage',
+    tab: 'quality',
+    anchor: id('verify-decode'),
+    file: 'quality-tab.tsx',
+    hint: 'Audio Verification',
+    keywords: 'damaged corrupt broken cut off truncated decode flac mp3',
+  },
+  {
     label: 'Video quality profiles',
     tab: 'quality',
     anchor: id('vq-profile-select'),

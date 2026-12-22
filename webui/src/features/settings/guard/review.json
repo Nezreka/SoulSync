@@ -278,6 +278,7 @@
     "youtube.cookies_file": "shown read-only as the name of the saved cookies file; the paste box (#youtube-cookies-paste) writes cookies_paste and is never filled from the payload"
   },
   "auditOnly": {
+    "verify-flac-decode": "it became #verify-decode, a check of every format that is on by default",
     "folders-music-tab": "the Library tab's old media tab strips (Folders, Organization) went with settings-bic phase 4: the Library page's kind switch per pill (#stg-library-<pill>-kind) replaced them",
     "folders-audiobooks-tab": "the Library tab's old media tab strips (Folders, Organization) went with settings-bic phase 4: the Library page's kind switch per pill (#stg-library-<pill>-kind) replaced them",
     "folders-podcasts-tab": "the Library tab's old media tab strips (Folders, Organization) went with settings-bic phase 4: the Library page's kind switch per pill (#stg-library-<pill>-kind) replaced them",
