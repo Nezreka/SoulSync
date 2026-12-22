@@ -1176,8 +1176,15 @@ def _song_picker(wanted_track, quality_profile_id):
     if profile.get('release_import_mode') == 'album_tracks':
         return None
     artist = str((wanted_track or {}).get('artist') or '')
-    from core.downloads.torrent_file_pick import pick_requested_files
-    return lambda files: pick_requested_files(files, title, artist)
+    from core.downloads.torrent_file_pick import pick_requested_files, song_is_missing
+    from core.torrent_clients.base import WrongContents
+
+    def _pick(files):
+        keep = pick_requested_files(files, title, artist)
+        if keep is None and song_is_missing(files, title, artist):
+            raise WrongContents(f'"{title}" is not among the songs in the torrent')
+        return keep
+    return _pick
 
 
 def _only_picked(audio_files: List[Path], picked: Dict[str, int]) -> List[Path]:

@@ -416,6 +416,8 @@ async def add_torrent_smart(
             if listed:
                 try:
                     keep = pick_files(listed)
+                except ReleaseRejected:   # the song isn't in it
+                    raise
                 except Exception as e:
                     logger.warning("Torrent file pick failed, downloading it whole: %s", e)
                     keep = None
