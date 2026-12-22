@@ -15,6 +15,7 @@ import {
   streak,
   watermill,
 } from './city-life';
+import { CityMotion } from './city-motion';
 import {
   section,
   celestial,
@@ -1225,8 +1226,10 @@ export class Journey {
    * moves on.
    */
   private skyCache: { key: string; image: Baked } | null = null;
+  private readonly motion = new CityMotion();
   /** let the baked sky and caption go (the renderer stopped or resumed) */
   releaseCaches() {
+    this.motion.clear();
     release(this.skyCache?.image);
     this.skyCache = null;
     release(this.captionShadow?.image);
@@ -1325,6 +1328,9 @@ export class Journey {
       Math.min(1, ease(Math.min(progress, 1 - progress) * 25) * (1 - clouds * 0.78)),
     );
     this.sky(w, hour, clouds, h);
+    const winter = h === 'christmas';
+    const night = day ? 0 : Math.max(0, 1 - clouds * 0.85);
+    this.motion.draw(c, 'sky', 'sky', 0, w, t, night, winter);
     this.probe?.mark('sky');
     c.save();
     for (let j = 0; j < 2; j++) {
@@ -1459,8 +1465,10 @@ export class Journey {
         (d === 'beacon' || d === 'cruise') &&
         x < w + plan.coastOverlap &&
         x + block > -plan.coastOverlap
-      )
+      ) {
         this.bay(x, d === 'beacon', w, calm && !day ? i : undefined);
+        this.motion.draw(c, 'water', d, x, w, t, night, winter);
+      }
     }
     this.probe?.mark('bay');
     const lap = Math.floor(scroll / (spacing * (route.length + Number(!!h))));
@@ -1542,6 +1550,9 @@ export class Journey {
     }
     this.probe?.mark('greenway');
     this.road(w, scroll);
+    for (let i = first - 1; i <= last; i++) {
+      this.motion.draw(c, 'street', district(i, h), i * spacing - scroll, w, t, night, winter);
+    }
     this.probe?.mark('road');
     for (let i = first; i <= last; i++) {
       const zone = district(i, h);
