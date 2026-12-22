@@ -23659,6 +23659,18 @@ def mirror_playlist_endpoint():
 
         database = get_database()
 
+        # one spotify playlist, two ways in: from the account it is kept by its
+        # id, from a pasted link by a hash of the link. when it's already here
+        # the other way, that mirror is the answer, left as it is (a pasted
+        # link can carry fewer songs than the account does)
+        from core.playlists.source_refs import spotify_twin_ref
+        twin = spotify_twin_ref(source, source_playlist_id, data.get('description'))
+        if twin and not database.get_mirrored_playlist_by_source(
+                source, str(source_playlist_id), profile_id):
+            already = database.get_mirrored_playlist_by_source(*twin, profile_id)
+            if already:
+                return jsonify({"success": True, "playlist_id": already['id'], "already_mirrored": True})
+
         # #1656: refuse to REPLACE a non-empty mirror with an empty track
         # list. An empty payload is what a failed client-side fetch looks
         # like, and storing it deletes every track the mirror had — the
