@@ -409,8 +409,41 @@ class SeerrBridge:
             row = db.get_video_request(rid)
             if row and row.get("status") == "pending":
                 db.delete_video_request(rid)
+        self._withdraw_wish(link)
         self.links.update(srid, outcome=GONE, seerr_status=SEERR_DECLINED)
         return {"message": "Declined in Seerr.", "outcome": GONE}
+
+    def _withdraw_wish(self, link: dict) -> None:
+        """Take back what the declined request put on the wishlist.
+
+        A request from a profile allowed to download is added to the wishlist
+        straight away, with no request row of its own to withdraw. Left there,
+        the row keeps the title looking like it is on its way, so the next
+        request for it is refused as "already exists" and answered as EXISTS:
+        seerr waits on a request soulsync will never show (#2922).
+
+        Only a row still ``wanted`` is withdrawn. Once the wishlist engine has
+        picked the title up (searching, downloading, downloaded), a decline in
+        seerr is not ours to cancel here. Movies only for now: a show's wishes
+        are episode rows, and the wishlist api cannot yet remove just the ones
+        nobody has started on.
+        """
+        pid = _int(link.get("profile_id"))
+        tmdb = _int(link.get("tmdb_id"))
+        if pid is None or link.get("kind") != "movie" or not tmdb:
+            return
+        db = self.svc._db()
+        try:
+            row = (db.wishlist_row_diagnostics("movie", tmdb, profile_id=pid) or {}).get("row") or {}
+        except Exception:  # noqa: BLE001 - a failed read must not lose the decline
+            logger.debug("seerr bridge: no wishlist row read for movie %s", tmdb, exc_info=True)
+            return
+        if row.get("status", "wanted") != "wanted":
+            return
+        removed = db.remove_from_wishlist("movie", tmdb_id=tmdb, profile_id=pid)
+        if removed:
+            logger.info("seerr bridge: seerr declined movie %s, withdrew %s wishlist row(s)",
+                        tmdb, removed)
 
     # ---- out: what soulsync tells seerr ------------------------------------------------
 
