@@ -137,6 +137,69 @@
   text-align: right;
 }
 
+/* the number gives way to play where you point, and to pause where it plays */
+.num:has(.play) {
+  display: grid;
+  height: 28px;
+  align-items: center;
+}
+
+.num:has(.play) > * {
+  grid-area: 1 / 1;
+}
+
+.play {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background: none;
+  color: var(--text-1);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.play:disabled {
+  cursor: default;
+}
+
+.row:hover .play:enabled,
+.row[data-on] .play,
+.play:focus-visible,
+.play[data-busy] {
+  opacity: 1;
+}
+
+.row:hover:has(.play:enabled) .numText,
+.row[data-on] .numText,
+.num:has(.play:focus-visible) .numText,
+.num:has(.play[data-busy]) .numText {
+  opacity: 0;
+}
+
+.play:enabled:hover,
+.play:focus-visible {
+  background: var(--elev-a10);
+}
+
+.row[data-on] .play,
+.row[data-on] .trackName {
+  color: rgb(var(--accent-light-rgb));
+}
+
+@media (hover: none) {
+  .play {
+    opacity: 1;
+  }
+
+  .num:has(.play) .numText {
+    opacity: 0;
+  }
+}
+
 .track {
   display: grid;
   min-width: 0;
