@@ -2535,6 +2535,7 @@ function npStartCrossfade(next, playedAt) {
         (next.lib2_track_id ? `&lib2_track_id=${encodeURIComponent(next.lib2_track_id)}` : '');
     xa.src = `/stream/library-audio?path=${encodeURIComponent(next.file_path)}${_xfTid}&t=${Date.now()}`;
     xa.volume = 0;
+    if (typeof npv2LevelFade === 'function') npv2LevelFade(xa, next);
     xa.play().then(() => {
         const fadeMs = npCrossfadeSeconds() * 1000;
         const step = 60; // ms between volume steps

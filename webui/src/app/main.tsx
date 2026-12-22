@@ -20,6 +20,12 @@ import {
   canSearchDownloadTask,
   openDownloadTaskSearch,
 } from '@/routes/library/-ui/interactive-search-host';
+import {
+  dbToLinear,
+  inAlbumContext,
+  levelPrefsFrom,
+  songLevelDb,
+} from '@/routes/player/-engine/loudness';
 
 import { createAppQueryClient } from './query-client';
 import { AppRouterProvider, createAppRouter } from './router';
@@ -104,6 +110,8 @@ window.mountServerCollections = async (host, toast) => {
 };
 // which speakers the dock player plays through (window.SoulSyncAudioOutput)
 installDockOutput();
+// and how loud each song: /player's rules, on the same measurements
+window.SoulSyncLevelling = { dbToLinear, inAlbumContext, levelPrefsFrom, songLevelDb };
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings

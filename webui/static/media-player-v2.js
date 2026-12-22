@@ -2045,7 +2045,7 @@ const NPV2 = {
     reduceMotion: false,    // slow the visuals down for sensitive viewers
     speed: 1,
     loop: { mode: 'off', a: 0, b: 0 },
-    eq: { attached: false, bands: null, comp: null, on: false, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preset: 'Flat', normalize: false },
+    eq: { attached: false, level: null, bands: null, comp: null, fade: null, on: false, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preset: 'Flat', normalize: false, compress: false },
     wake: false,
     wakeLock: null,
     tab: 'queue',
@@ -2870,20 +2870,23 @@ function npv2AttachAudioGraph() {
             bq.gain.value = 0;
             return bq;
         });
+        const level = AC.createGain();
         const comp = AC.createDynamicsCompressor();
-        comp.threshold.value = 0;   // transparent until normalization is on
+        comp.threshold.value = 0;   // transparent until compression is on
         comp.ratio.value = 1;
         comp.attack.value = 0.003;
         comp.release.value = 0.25;
-        // Rewire: source -> bands -> compressor -> analyser -> destination.
+        // Rewire: source -> level -> bands -> compressor -> analyser -> destination.
         // v1 connected source->analyser directly; disconnect() with no args
         // drops only that edge (it has no other outgoing connections).
         src.disconnect();
-        src.connect(bands[0]);
+        src.connect(level);
+        level.connect(bands[0]);
         for (let i = 0; i < bands.length - 1; i++) bands[i].connect(bands[i + 1]);
         bands[bands.length - 1].connect(comp);
         comp.connect(analyser);
         NPV2.eq.attached = true;
+        NPV2.eq.level = level;
         NPV2.eq.bands = bands;
         NPV2.eq.comp = comp;
         npv2ApplyEq();
@@ -2905,16 +2908,97 @@ function npv2ApplyEq() {
             E.bands[i].gain.value = E.on ? npv2ClampDb(E.gains[i]) : 0;
         }
         if (E.comp) {
-            E.comp.threshold.value = E.normalize ? -18 : 0;
-            E.comp.ratio.value = E.normalize ? 4 : 1;
+            E.comp.threshold.value = E.compress ? -18 : 0;
+            E.comp.ratio.value = E.compress ? 4 : 1;
         }
     } catch (e) {}
+}
+
+// ---------------------------------------------------------------------------
+// Volume levelling: each song at the gain its file was measured to need, by
+// /player's rules (src/routes/player/-engine/loudness.ts, through window)
+// ---------------------------------------------------------------------------
+
+const npv2Loudness = new Map();   // library song id -> its gains, null: not measured
+let npv2LevelPrefs = null;        // {at, prefs}: the profile's target and mode
+
+// the dB a song plays at, by its place in the queue: songs of an album played
+// in order keep their differences
+function npv2LevelDb(track) {
+    const rules = window.SoulSyncLevelling;
+    if (!NPV2.eq.normalize || !rules || !track) return 0;
+    const id = npRadioTrackId(track);
+    const at = npQueue.findIndex((t) => npRadioTrackId(t) === id);
+    const items = (at < 0 ? [] : npQueue.slice(Math.max(0, at - 1), at + 2)).map((t) => ({
+        type: 'track',
+        id: String(npRadioTrackId(t)),
+        parentId: t.lib2_album_id ? String(t.lib2_album_id) : undefined,
+        trackNumber: t.track_number,
+        discNumber: t.disc_number,
+    }));
+    const inAlbum = rules.inAlbumContext({ items, index: at > 0 ? 1 : 0, shuffle: npShuffleOn });
+    const prefs = npv2LevelPrefs ? npv2LevelPrefs.prefs : rules.levelPrefsFrom(null);
+    // switched on here, whatever /player does
+    return rules.songLevelDb(npv2Loudness.get(Number(id)), prefs.mode === 'off' ? { ...prefs, mode: 'smart' } : prefs, inAlbum);
+}
+
+// at once before a song plays, a glide while it does
+function npv2SetLevel(node, track, glide) {
+    if (!node) return;
+    const db = npv2LevelDb(track);
+    const now = node.context.currentTime;
+    const gain = db ? window.SoulSyncLevelling.dbToLinear(db) : 1;
+    node.gain.cancelScheduledValues(now);
+    node.gain.setValueAtTime(glide ? node.gain.value : gain, now);
+    if (glide) node.gain.setTargetAtTime(gain, now, 0.12);
+}
+
+async function npv2LoadLoudness(tracks) {
+    const ids = tracks.map((t) => Number(npRadioTrackId(t))).filter((id) => id > 0 && !npv2Loudness.get(id));
+    const jobs = [];
+    if (ids.length) {
+        jobs.push(fetch('/api/player/loudness?ids=' + ids.join(',')).then((r) => r.json()).then((data) => {
+            Object.keys(data.tracks || {}).forEach((id) => npv2Loudness.set(Number(id), data.tracks[id]));
+        }));
+    }
+    // changed in /player's settings meanwhile: heard within a minute
+    if (!npv2LevelPrefs || Date.now() - npv2LevelPrefs.at > 60000) {
+        jobs.push(fetch('/api/player/settings').then((r) => r.json()).then((data) => {
+            npv2LevelPrefs = { at: Date.now(), prefs: window.SoulSyncLevelling.levelPrefsFrom(data.settings) };
+        }));
+    }
+    await Promise.allSettled(jobs);
+}
+
+async function npv2LevelTrack(track, glide = false) {
+    if (!NPV2.eq.normalize || !window.SoulSyncLevelling || !track) return;
+    npInitVisualizer();
+    if (!npv2AttachAudioGraph()) return;
+    npv2SetLevel(NPV2.eq.level, track, glide);
+    const next = npNextUp();
+    await npv2LoadLoudness([track, next && npQueue[next.index]].filter(Boolean));
+    if (currentTrack === track) npv2SetLevel(NPV2.eq.level, track, true);
+}
+
+// crossfade's second element, onto the same equalizer and at its own song's level
+function npv2LevelFade(el, track) {
+    const E = NPV2.eq;
+    if (!E.attached) return;
+    try {
+        if (!E.fade) {
+            E.fade = npAudioContext.createGain();
+            npAudioContext.createMediaElementSource(el).connect(E.fade);
+            E.fade.connect(E.bands[0]);
+        }
+        npv2SetLevel(E.fade, track, false);
+    } catch (e) { /* it plays on its own, as loud as it is */ }
 }
 
 function npv2LoadEqSettings() {
     const E = NPV2.eq;
     E.on = npv2Get('eq-on', '0') === '1';
     E.normalize = npv2Get('eq-normalize', '0') === '1';
+    E.compress = npv2Get('eq-compress', '0') === '1';
     E.preset = npv2Get('eq-preset', 'Flat') || 'Flat';
     try {
         const saved = JSON.parse(npv2Get('eq-gains', '[]') || '[]');
@@ -2931,6 +3015,7 @@ function npv2PersistEq() {
     const E = NPV2.eq;
     npv2Set('eq-on', E.on ? '1' : '0');
     npv2Set('eq-normalize', E.normalize ? '1' : '0');
+    npv2Set('eq-compress', E.compress ? '1' : '0');
     npv2Set('eq-preset', E.preset);
     npv2Set('eq-gains', JSON.stringify(E.gains));
 }
@@ -2971,11 +3056,20 @@ function npv2SetEqOn(on) {
 
 function npv2SetNormalize(on) {
     NPV2.eq.normalize = !!on;
+    npv2PersistEq();
+    npv2RenderEqUI();
+    if (on) void npv2LevelTrack(currentTrack, true);
+    else npv2SetLevel(NPV2.eq.level, null, true);
+    npv2Toast(on ? 'Volume levelling on' : 'Volume levelling off', 'info');
+}
+
+function npv2SetCompress(on) {
+    NPV2.eq.compress = !!on;
     npv2AttachAudioGraph();
     npv2ApplyEq();
     npv2PersistEq();
     npv2RenderEqUI();
-    npv2Toast(on ? 'Loudness normalization on' : 'Loudness normalization off', 'info');
+    npv2Toast(on ? 'Compression on' : 'Compression off', 'info');
 }
 
 function npv2SyncEqBtn() {
@@ -3313,6 +3407,7 @@ function npv2RenderDetails() {
             ['Bitrate', t && t.bitrate ? t.bitrate + ' kbps' : '—'],
             ['Sample rate', t && t.sample_rate ? (Number(t.sample_rate) / 1000).toFixed(1) + ' kHz' : '—'],
             ['Speed', npv2FormatSpeed(NPV2.speed)],
+            ['Volume levelling', NPV2.eq.normalize ? npv2LevelDb(t).toFixed(1) + ' dB' : 'Off'],
             ['Source', (t && (t.source || t.metadata_source)) || (t && t.is_library ? 'Library' : '—')],
             ['File', (t && (t.file_path || t.filename)) || '—'],
         ];
@@ -3501,6 +3596,8 @@ function npv2RenderEqUI() {
         if (tgl) tgl.checked = E.on;
         const norm = document.getElementById('np-v2-normalize-toggle');
         if (norm) norm.checked = E.normalize;
+        const compress = document.getElementById('np-v2-compress-toggle');
+        if (compress) compress.checked = E.compress;
         const preset = document.getElementById('np-v2-eq-preset');
         if (preset) {
             if (!preset.options.length) {
@@ -3592,7 +3689,7 @@ function npv2OnTrackChanged(track) {
         if (NPV2.vizAutocycle === 'track' && npv2ModalOpen() && NPV2.bgOn) npv2CycleTheme(true);
         // The Web Audio context is created lazily on first play; if EQ was
         // switched on before that, this is where the graph finally exists.
-        if (NPV2.eq.on || NPV2.eq.normalize) npv2AttachAudioGraph();
+        if (NPV2.eq.on || NPV2.eq.compress) npv2AttachAudioGraph();
         // Palette follows the album-art glow v1 extracts (may lag one frame).
         setTimeout(npv2RefreshPalette, 350);
     } catch (e) {}
@@ -3720,6 +3817,7 @@ function npv2WireTransport() {
     bindToggle('np-v2-bg-toggle', (on) => npv2SetBgOn(on));
     bindToggle('np-v2-eq-toggle', (on) => npv2SetEqOn(on));
     bindToggle('np-v2-normalize-toggle', (on) => npv2SetNormalize(on));
+    bindToggle('np-v2-compress-toggle', (on) => npv2SetCompress(on));
     bindToggle('np-v2-wake-toggle', (on) => npv2SetWake(on));
     bindToggle('np-v2-reduce-motion', (on) => npv2SetReduceMotion(on));
 
@@ -3915,6 +4013,7 @@ function npv2Init() {
         } catch (e) {}
 
         npv2WatchTrackTitle();
+        window.addEventListener('ss:now-playing', (e) => void npv2LevelTrack(e.detail));
         npv2WatchModal();
         npv2MiniInit();
         npv2WatchQueue();
@@ -3944,13 +4043,13 @@ function npv2Init() {
 
         // The Web Audio graph only exists after v1 builds it on first play;
         // keep trying (cheaply) until the EQ chain is attached. Only needed
-        // when EQ/normalize was persisted on; the toggle handlers attach
+        // when EQ/compression was persisted on; the toggle handlers attach
         // directly when the user switches it on later.
         let eqPollTries = 0;
         const eqPoll = setInterval(() => {
             try {
                 eqPollTries++;
-                if (NPV2.eq.attached || (!NPV2.eq.on && !NPV2.eq.normalize) || eqPollTries > 60) {
+                if (NPV2.eq.attached || (!NPV2.eq.on && !NPV2.eq.compress) || eqPollTries > 60) {
                     clearInterval(eqPoll);
                     return;
                 }

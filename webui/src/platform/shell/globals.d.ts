@@ -237,6 +237,11 @@ declare global {
       | void
       | { status: string; error?: string }
       | Promise<void | { status: string; error?: string }>;
+    /** routes/player/-engine/loudness.ts — the levelling rules, for the dock player. */
+    SoulSyncLevelling?: Pick<
+      typeof import('@/routes/player/-engine/loudness'),
+      'dbToLinear' | 'inAlbumContext' | 'levelPrefsFrom' | 'songLevelDb'
+    >;
     /** platform/audio-output.ts — the output picker, for the dock player. */
     SoulSyncAudioOutput?: Pick<
       typeof import('@/platform/audio-output'),
