@@ -2736,7 +2736,12 @@ def _similar_songs(ctx) -> List[Dict[str, Any]]:
     owned: List[Dict[str, Any]] = []
     if seed is not None:
         try:
-            got = ctx.db.get_radio_tracks(str(seed), limit=count) or {}
+            from core.radio.smart import radio_tracks
+
+            def allow(track_ids):
+                return {int(r["id"]) for r in ctx.lib.song_rows(track_ids)}
+            got = radio_tracks(ctx.db, [str(seed)], limit=count, profile_id=ctx.profile_id, allow=allow,
+                               analyse=True) or {}
         except Exception:  # noqa: BLE001
             logger.debug("radio for %s failed", seed, exc_info=True)
             got = {}

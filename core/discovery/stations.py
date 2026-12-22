@@ -35,8 +35,9 @@ SNAPSHOT_LIMIT = 40
 # v2 = cover urls pass through normalize_image_url (a raw media-server thumb
 # path is not loadable from a browser, so every row rendered art-less)
 # v3 discards older snapshots that may have cached a failed radio selection.
-SNAPSHOT_SCHEMA = 3
-SNAPSHOT_ALGORITHM = "station-v1"
+# v4 = picked by sound, similar artists and what this profile plays (core/radio/smart)
+SNAPSHOT_SCHEMA = 4
+SNAPSHOT_ALGORITHM = "station-v2"
 
 
 def snapshot_key(artist_id: Any) -> str:
@@ -318,11 +319,12 @@ def build_station_snapshot(database, artist_id: Any, profile_id: int = 1,
     rows = [_snapshot_row(seed)]
     selection_failed = False
     try:
-        radio = database.get_radio_tracks(seed["id"], limit=max(0, limit - 1))
+        from core.radio.smart import radio_tracks
+        radio = radio_tracks(database, [seed["id"]], limit=max(0, limit - 1), profile_id=profile_id)
         # a refusal is not an exception, and a preview that silently contains
         # only its seed track looks like a small library rather than a broken
         # selection. say which one it was.
-        if not radio.get("success"):
+        if not radio.get("success") or radio.get("partial"):
             selection_failed = True
             logger.warning("station radio selection refused for %s: %s",
                            artist["name"], radio.get("error"))

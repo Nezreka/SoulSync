@@ -13825,10 +13825,20 @@ def library_radio():
         exclude_ids = [eid.strip() for eid in exclude_raw.split(',') if eid.strip()] if exclude_raw else None
 
         database = get_database()
+        from core.radio.smart import radio_tracks, visible_to_me
+        allow = visible_to_me(database)
         if track_id:
-            result = database.get_radio_tracks(track_id, limit=limit, exclude_ids=exclude_ids)
+            # recent: what played before this song, newest first. from: the song
+            # the radio started from. both optional, both steer it
+            recent = [r.strip() for r in request.args.get('recent', '').split(',') if r.strip()]
+            result = radio_tracks(database, [track_id, *recent], limit=limit, exclude=exclude_ids or (),
+                                  anchor=request.args.get('from'), profile_id=get_current_profile_id(),
+                                  allow=allow, analyse=True)
         else:
             result = database.get_library_radio_tracks(limit=limit, exclude_ids=exclude_ids)
+            if allow is not None and result.get('success'):
+                ok = allow([t['id'] for t in result['tracks']])
+                result['tracks'] = [t for t in result['tracks'] if t['id'] in ok]
 
         if not result.get('success'):
             return jsonify(result), 404

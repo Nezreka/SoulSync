@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -344,6 +344,25 @@ def _flow_nudge(idx: Index, i: int) -> np.ndarray:
     return 0.10 * harm + 0.06 * tempo
 
 
+Allow = Callable[[List[int]], Set[int]]
+WALK = 400
+
+
+def _walk(idx: Index, order: np.ndarray, allow: Optional[Allow], known: Dict[int, bool]) -> Iterator[int]:
+    """rows in this order, only songs ``allow`` lets through. it's asked for a
+    few hundred at a time as they're needed, never about the whole library"""
+    if allow is None:
+        yield from (int(j) for j in order)
+        return
+    for i in range(0, len(order), WALK):
+        part = [(int(j), int(idx.ids[j])) for j in order[i:i + WALK]]
+        new = [t for _j, t in part if t not in known]
+        if new:
+            ok = allow(new)
+            known.update((t, t in ok) for t in new)
+        yield from (j for j, t in part if known[t])
+
+
 def similar_tracks(db: Any, track_id: int, *, limit: int = 20, per_artist: int = PER_ARTIST,
                    other_artists_only: bool = False,
                    allowed_ids: Optional[Set[int]] = None,
@@ -387,7 +406,8 @@ def similar_tracks(db: Any, track_id: int, *, limit: int = 20, per_artist: int =
 
 def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int = 2,
           exclude: Iterable[int] = (), allowed_ids: Optional[Set[int]] = None,
-          skip_artists: Iterable[int] = (), blend: bool = False) -> List[Dict[str, Any]]:
+          skip_artists: Iterable[int] = (), blend: bool = False,
+          allow: Optional[Allow] = None) -> List[Dict[str, Any]]:
     """songs that sound like a set of songs, best first: {track_id, score,
     because} where ``because`` is the seed it sits closest to.
 
@@ -395,7 +415,8 @@ def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int 
     not to their average. a playlist with ballads and house in it wants more
     ballads and more house, and its average is neither. ``blend`` on (a
     radio): the weighted mix of the seeds, so the last song played leads.
-    seeds the analysis hasn't reached are left out; [] when that's all of them"""
+    ``allow`` answers which of a list of songs may be used (a profile's own
+    rules), asked in batches. seeds the analysis hasn't reached are left out; [] when that's all of them"""
     idx = get_index(db)
     rows, weights = [], []
     for tid, w in seeds.items():
@@ -422,7 +443,7 @@ def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int 
     seen = {(int(idx.artist[i]), idx.title[i]) for i in rows}
     out: List[Dict[str, Any]] = []
     per: Dict[int, int] = {}
-    for j in np.argsort(-sc):
+    for j in _walk(idx, np.argsort(-sc), allow, {}):
         tid, a = int(idx.ids[j]), int(idx.artist[j])
         if tid in out_ids or a in skip or (allowed_ids is not None and tid not in allowed_ids):
             continue
@@ -446,7 +467,7 @@ BRIDGE_BEAM = 16
 
 def sonic_adventure(db: Any, start_track_id: int, end_track_id: int, *, steps: int = 8,
                     allowed_ids: Optional[Set[int]] = None, avoid: Iterable[int] = (),
-                    skip_artists: Iterable[int] = ()) -> List[Dict[str, Any]]:
+                    skip_artists: Iterable[int] = (), allow: Optional[Allow] = None) -> List[Dict[str, Any]]:
     """a smooth path from one song to another.
 
     a step is judged by three things: how near it sits to the point that far
@@ -475,6 +496,7 @@ def sonic_adventure(db: Any, start_track_id: int, end_track_id: int, *, steps: i
             return False
         return not (idx.title[j] and (int(idx.artist[j]), idx.title[j]) in ends)
 
+    known: Dict[int, bool] = {}
     # each path: (cost, rows so far, artists used)
     paths: List[Tuple[float, List[int], Set[int]]] = [(0.0, [a], set(ends_artists))]
     for s in range(1, total - 1):
@@ -485,8 +507,7 @@ def sonic_adventure(db: Any, start_track_id: int, end_track_id: int, *, steps: i
         # an artist fills at most two of a step's places, so a big discography
         # in the middle doesn't hide everyone else
         per: Dict[int, int] = {}
-        for j in np.argsort(-near):
-            j = int(j)
+        for j in _walk(idx, np.argsort(-near), allow, known):
             art = int(idx.artist[j])
             if not usable(j) or (art != -1 and per.get(art, 0) >= 2):
                 continue

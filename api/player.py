@@ -1963,19 +1963,28 @@ def artist_top_tracks(artist_id):
     return jsonify({"success": True, "tracks": rows})
 
 
+def _ids_arg(name, cap):
+    """?name=1,2,3 as ids, the junk left out"""
+    return [int(x) for x in str(request.args.get(name) or "").split(",") if x.strip().isdigit()][:cap]
+
+
 @bp.route("/api/player/music/radio/<int:track_id>", methods=["GET"])
 @device_playback
 @requires("music.access")
 def music_track_radio(track_id):
-    """a radio from one song: the songs that sound like it (the sonic index),
-    or the artist's songs while the analysis hasn't reached it. ?count= up to 100"""
+    """a radio from one song: what sounds like it and artists like its own,
+    weighed by what this profile plays. ?count= up to 100. to keep one going,
+    ?recent= is the songs just played (newest first), ?exclude= the ones in
+    the queue"""
     from core.player import radio
     from core.player.sources.music import _scope, hides_explicit
     try:
         with get_database()._get_connection() as conn:
             out = radio.track_radio(conn, get_database(), track_id, scope=_scope(),
                                     hide_explicit=hides_explicit(),
-                                    count=request.args.get("count", 50, type=int) or 50)
+                                    count=request.args.get("count", 50, type=int) or 50,
+                                    recent=_ids_arg("recent", 5), exclude=_ids_arg("exclude", 500),
+                                    profile_id=get_current_profile_id())
     except Exception:  # noqa: BLE001
         return _failed("radio", "Couldn't start a radio from this song.")
     return jsonify({"success": True, **out})
@@ -1986,7 +1995,8 @@ def music_track_radio(track_id):
 @requires("music.access")
 def music_sonic_adventure():
     """a sonic adventure: ?from=<track id>&to=<track id>&steps= (3 to 30), the
-    path of songs between them, only ones this profile may play"""
+    path of songs between them, only ones this profile may play. ?avoid= is
+    the songs of an earlier try, for another way there"""
     from core.player import radio
     from core.player.sources.music import _scope, hides_explicit
     start = request.args.get("from", type=int)
@@ -1997,7 +2007,8 @@ def music_sonic_adventure():
         with get_database()._get_connection() as conn:
             out = radio.adventure(conn, get_database(), start, end, scope=_scope(),
                                   hide_explicit=hides_explicit(),
-                                  steps=request.args.get("steps", 12, type=int) or 12)
+                                  steps=request.args.get("steps", 12, type=int) or 12,
+                                  avoid=_ids_arg("avoid", 200), profile_id=get_current_profile_id())
     except Exception:  # noqa: BLE001
         return _failed("adventure", "Couldn't plan that journey.")
     return jsonify({"success": True, **out})

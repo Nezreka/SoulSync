@@ -60,9 +60,11 @@ def lib(mdb):
 
 
 def _sonic(monkeypatch, ids):
+    """the picker answers these, less the ones the profile may not play"""
     from core.analysis import sonic
-    monkeypatch.setattr(sonic, "similar_tracks",
-                        lambda db, tid, **k: [{"track_id": i, "score": 0.9} for i in ids])
+    from core.radio import smart
+    monkeypatch.setattr(sonic, "in_index", lambda db, tid: bool(ids))
+    monkeypatch.setattr(smart, "pick", lambda db, seeds, *, allow, **k: [{"id": i} for i in ids if i in allow(ids)])
 
 
 def _run(mdb, seed, **kw):
@@ -100,6 +102,22 @@ def test_an_unanalysed_song_gets_its_artists_songs(mdb, lib, monkeypatch):
     assert sorted(t["title"] for t in out["tracks"]) == ["Nobody", "Two Slow Dancers", "Washing Machine Heart"]
 
 
+def test_a_radio_that_is_going_carries_on_from_the_last_songs(mdb, lib, monkeypatch):
+    from core.radio import smart
+    seen = {}
+
+    def pick(db, seeds, **k):
+        seen.update(k, seeds=seeds)
+        return []
+    monkeypatch.setattr(smart, "pick", pick)
+    out = _run(mdb, lib["Geyser"], hide_explicit=False, recent=[lib["Kyoto"], lib["ICU"]],
+               exclude=[lib["Nobody"]])
+    assert seen["seeds"] == [lib["Kyoto"], lib["ICU"], lib["Geyser"]] and seen["anchor"] == lib["Geyser"]
+    assert seen["exclude"] == [lib["Nobody"]]
+    # the top-up doesn't bring back what's queued either
+    assert sorted(t["title"] for t in out["tracks"]) == ["Two Slow Dancers", "Washing Machine Heart"]
+
+
 def test_a_thin_sonic_answer_is_topped_up_from_the_artist(mdb, lib, monkeypatch):
     _sonic(monkeypatch, [lib["Kyoto"], lib["ICU"]])
     out = _run(mdb, lib["Geyser"], hide_explicit=False)
@@ -115,11 +133,11 @@ def test_the_count_caps_the_list(mdb, lib, monkeypatch):
 
 
 def test_a_broken_index_still_answers_from_the_artist(mdb, lib, monkeypatch):
-    from core.analysis import sonic
+    from core.radio import smart
 
     def boom(*a, **k):
         raise RuntimeError("no analysis tables yet")
-    monkeypatch.setattr(sonic, "similar_tracks", boom)
+    monkeypatch.setattr(smart, "pick", boom)
     out = _run(mdb, lib["Kyoto"], hide_explicit=False)
     assert out["kind"] == "artist" and len(out["tracks"]) >= 7
 
@@ -144,14 +162,15 @@ def test_the_route_answers_for_a_device(mdb, lib, monkeypatch):
     monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
     from flask import Flask
     app = Flask(__name__)
-    with app.test_request_context("/api/player/music/radio/5?count=7"):
+    with app.test_request_context("/api/player/music/radio/5?count=7&recent=9,8,x&exclude=1,2"):
         fn = AP.music_track_radio
         while hasattr(fn, "__wrapped__"):
             fn = fn.__wrapped__
         resp = fn(5)
     body = resp.get_json()
     assert body["success"] is True and body["kind"] == "sonic"
-    assert seen == {"tid": 5, "scope": "shared", "hide_explicit": True, "count": 7}
+    assert seen == {"tid": 5, "scope": "shared", "hide_explicit": True, "count": 7,
+                    "recent": [9, 8], "exclude": [1, 2], "profile_id": 1}
 
 
 # ── sonic adventure ──────────────────────────────────────────────────────
@@ -208,10 +227,11 @@ def test_the_adventure_route_wires_scope_and_steps(mdb, lib, monkeypatch):
     fn = AP.music_sonic_adventure
     while hasattr(fn, "__wrapped__"):
         fn = fn.__wrapped__
-    with app.test_request_context("/api/player/music/adventure?from=3&to=9&steps=10"):
+    with app.test_request_context("/api/player/music/adventure?from=3&to=9&steps=10&avoid=4,5"):
         body = fn().get_json()
     assert body["success"] is True and body["kind"] == "adventure"
-    assert seen == {"a": 3, "b": 9, "scope": "shared", "hide_explicit": True, "steps": 10}
+    assert seen == {"a": 3, "b": 9, "scope": "shared", "hide_explicit": True, "steps": 10,
+                    "avoid": [4, 5], "profile_id": 1}
     with app.test_request_context("/api/player/music/adventure?from=3"):
         resp = fn()
     assert resp[1] == 400
