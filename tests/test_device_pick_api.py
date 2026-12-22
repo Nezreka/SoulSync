@@ -171,6 +171,68 @@ def test_a_device_picks_once(db, people):
     assert _anon().get("/api/devices/me/profiles", headers=_dev(token)).status_code == 409
 
 
+# ── the pictures on the pick list ────────────────────────────────────────
+
+def _picture():
+    import io
+
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (40, 40), "#cc3355").save(out, "PNG")
+    return out.getvalue()
+
+
+@pytest.fixture
+def pictured(people):
+    """the adult and the child both have a picture"""
+    from api import profile_admin as PA
+    with web_server.app.test_request_context():
+        urls = {k: PA.store_avatar(people[k], _picture()) for k in ("adult", "kid")}
+    assert all(urls.values())
+    yield {**people, "urls": urls}
+    import os
+    for k in ("adult", "kid"):
+        os.remove(PA._avatar_path(people[k]))
+
+
+def test_a_device_at_its_pick_gets_the_pictures_on_its_list(db, pictured):
+    token, _ = _new_device(db)
+    listed = {p["id"]: p for p in _anon().get("/api/devices/me/profiles", headers=_dev(token)).get_json()["profiles"]}
+    url = listed[pictured["adult"]]["avatar_url"]
+    r = _anon().get(url, headers=_dev(token))
+    assert r.status_code == 200 and r.mimetype == "image/webp" and len(r.data) > 50
+    # a new picture is a new address, so the old one isn't shown from a cache
+    assert url.partition("?")[2] == pictured["urls"]["adult"].partition("?")[2] != ""
+    # the profile's own address stays shut until it has picked
+    assert _anon().get(pictured["urls"]["adult"], headers=_dev(token)).status_code in (401, 403)
+    # and one with no picture has none
+    assert listed[pictured["pinned"]]["avatar_url"] is None
+    assert _anon().get(f"/api/devices/me/profiles/{pictured['pinned']}/avatar", headers=_dev(token)).status_code == 404
+
+
+def test_no_picture_of_a_profile_that_isnt_on_the_list(db, pictured, monkeypatch):
+    token, _ = _new_device(db)
+    at = "/api/devices/me/profiles/%s/avatar"
+    # "Use music apps" is off for the child, so a music app never hears of them
+    assert _anon().get(at % pictured["kid"], headers=_dev(token)).status_code == 404
+    assert _anon().get(at % 987654, headers=_dev(token)).status_code == 404
+    # nobody without a device's token, and not with a made up one
+    assert _anon().get(at % pictured["adult"]).status_code in (401, 403)
+    assert _anon().get(at % pictured["adult"], headers=_dev("sdt_nonsense")).status_code == 401
+    # login mode lists nobody, so there is nobody's picture to have
+    real_get = web_server.config_manager.get
+    monkeypatch.setattr(web_server.config_manager, "get",
+                        lambda k, d=None: True if k == "security.require_login" else real_get(k, d))
+    assert _anon().get(at % pictured["adult"], headers=_dev(token)).status_code == 404
+
+
+def test_a_device_that_picked_uses_the_profiles_own_picture(db, pictured):
+    token, _ = _new_device(db)
+    assert _pick(token, pictured["adult"]).status_code == 200
+    assert _anon().get(f"/api/devices/me/profiles/{pictured['adult']}/avatar", headers=_dev(token)).status_code == 409
+    assert _anon().get(pictured["urls"]["adult"], headers=_dev(token)).status_code == 200
+
+
 # ── after the pick ───────────────────────────────────────────────────────
 
 def test_a_picked_device_is_that_profile_and_never_an_admin(db, people):
