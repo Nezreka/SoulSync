@@ -372,12 +372,16 @@ class MusicMatchingEngine:
         return text
     
     def get_core_string(self, text: str) -> str:
-        """Returns a 'core' version of a string with only letters and numbers for a strict comparison."""
+        """Returns a 'core' version of a string with only letters and numbers for a strict comparison.
+
+        Letters of every script: normalize_string keeps Japanese, Chinese and
+        Korean as they are, and with only a-z0-9 kept "魔法少女A" and "別の歌A"
+        were both "a", two different songs matching at 0.99."""
         if not text:
             return ""
         # Use normalize_string first to get abbreviation expansion, then strip to core
-        normalized = self.normalize_string(text)
-        return re.sub(r'[^a-z0-9]', '', normalized)
+        normalized = self.normalize_string(unicodedata.normalize('NFC', text))
+        return re.sub(r'[\W_]+', '', normalized)
 
     def clean_title(self, title: str) -> str:
         """Cleans title by removing common extra info using regex for fuzzy matching."""
