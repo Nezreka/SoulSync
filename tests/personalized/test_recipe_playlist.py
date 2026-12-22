@@ -268,3 +268,19 @@ def test_each_song_says_why_its_there(db):
     by = {t['artists'][0]['name']: t['why'] for t in R.get_or_build(db, 1, rid)['tracks']}
     assert by['K3'] == {'kind': 'seed'}
     assert {w['kind'] for n, w in by.items() if n != 'K3'} == {'library'}
+
+
+def test_deleted_or_renamed_while_the_mix_is_built_it_stays_that_way(db):
+    rid = _make(db)
+    pid = P.follow(db, 1, rid)
+    was = db.get_mirrored_playlist(pid)
+    with db._get_connection() as conn:
+        conn.execute("UPDATE mirrored_playlists SET name = 'Mine now' WHERE id = ?", (pid,))
+        conn.commit()
+    new = [t for t in R.get_or_build(db, 1, rid)['tracks']][:4]
+    P._write(db, was, new)
+    now = db.get_mirrored_playlist(pid)
+    assert now['name'] == 'Mine now' and now['track_count'] == 4
+    db.delete_mirrored_playlist(pid)
+    P._write(db, was, new[:3])
+    assert P.followed(db, 1) == {} and not db.get_mirrored_playlist(pid)

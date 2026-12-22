@@ -90,7 +90,9 @@ def _write(database, playlist: Dict[str, Any], tracks: List[Dict[str, Any]]) -> 
         # one you made your own (#2506) keeps what you did to it
         if database.mirror_playlist(source=SOURCE, source_playlist_id=playlist["source_playlist_id"],
                                     name=playlist["name"], tracks=rows, profile_id=int(playlist["profile_id"]),
-                                    edit=not playlist.get("curated")) is None:
+                                    edit=True, refill_of=pid) is None:
+            if not database.get_mirrored_playlist(pid):
+                return          # deleted while the mix was being built
             raise RuntimeError("the playlist could not be saved")
         after = _stored_tracks(database, pid)
     if _songs(after) != before:

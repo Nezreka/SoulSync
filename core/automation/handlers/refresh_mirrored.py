@@ -563,8 +563,11 @@ def _commit_refresh(
         description=pl.get('description'),
         owner=pl.get('owner'),
         image_url=(mirror_kwargs or {}).get('source_image_url') or pl.get('image_url'),
+        **({'refill_of': pl['id']} if pl.get('id') else {}),
         **(mirror_kwargs or {}),
     )
+    if saved_id is None and pl.get('id') and not db.get_mirrored_playlist(pl['id']):
+        return 0        # deleted while its source was read: it stays deleted
     if identify and saved_id:
         auto_identify.request_if_unmatched(saved_id, tracks)
 
