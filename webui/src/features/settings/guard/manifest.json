@@ -2174,9 +2174,32 @@
       "scenario": "music",
       "from": "nightly",
       "to": "stable",
-      "saves": null,
+      "saves": {
+        "settings": {
+          "youtube": {
+            "ytdlp_channel": "stable"
+          }
+        }
+      },
       "asked": "stable",
-      "noSave": "local state: which yt-dlp channel the status line and the Update button are for"
+      "shows": ["youtube.ytdlp_channel"]
+    },
+    "#ytdlp-auto-update": {
+      "sel": "#ytdlp-auto-update",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "youtube": {
+            "ytdlp_auto_update": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["youtube.ytdlp_auto_update"]
     },
     "#youtube-cooldown-minutes": {
       "sel": "#youtube-cooldown-minutes",
@@ -15843,7 +15866,7 @@
     "#youtube-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "youtube-settings-container",
-      "count": 7,
+      "count": 8,
       "sides": ["music", "video"],
       "scenario": "music"
     },

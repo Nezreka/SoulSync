@@ -1486,6 +1486,10 @@ class ConfigManager:
                 "write_json": True,
             },
             "youtube": {
+                # once a day a newer yt-dlp is fetched and used after the next
+                # restart (core/ytdlp_update.py), from this release channel
+                "ytdlp_auto_update": False,
+                "ytdlp_channel": "nightly",
                 "cookies_browser": "",      # "", "chrome", "firefox", "edge", "brave", "opera", "safari"
                 "download_delay": 3,        # seconds between sequential downloads
                 # Default: convert to MP3 320 after download. YouTube audio is
