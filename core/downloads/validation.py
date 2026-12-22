@@ -17,7 +17,9 @@ from core.matching_engine import _romanize_kana_only
 from core.text.normalize import spell_out_umlauts
 from core.imports.file_integrity import (
     _LONGER_VERSION_TOLERANCE_S,
+    _SAME_RECORDING_TOLERANCE_S,
     resolve_duration_tolerance,
+    same_recording,
 )
 # One definition of "could this release satisfy the profile", shared with the
 # album-bundle picker. It lived here and the picker used the probed-file rule
@@ -259,12 +261,17 @@ def _duration_tolerance_seconds(expected_duration_ms):
     return (5.0 if expected_seconds > 600.0 else 3.0), False
 
 
-def _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, candidate_duration_ms):
+def _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, candidate_duration_ms,
+                                                   is_same_recording=False):
     if not expected_duration_ms or not candidate_duration_ms:
         return False
     tolerance, user_pinned = _duration_tolerance_seconds(expected_duration_ms)
     expected_secs = expected_duration_ms / 1000.0
     cand_secs = candidate_duration_ms / 1000.0
+    if is_same_recording and not user_pinned:
+        # the import goes by the store's own length for it then
+        # (file_integrity.duration_reference_for_context)
+        tolerance = max(tolerance, _SAME_RECORDING_TOLERANCE_S)
     if cand_secs > expected_secs and not user_pinned:
         # Longer side on the auto default: post-download integrity grants the
         # 15s longer-version allowance (#937) — a candidate the import would
@@ -1023,7 +1030,10 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         # one right-artist version of a different length was lost among them
         if (
             r.username in _strict_duration_sources
-            and _duration_mismatch_exceeds_integrity_tolerance(expected_duration, r.duration or 0)
+            and _duration_mismatch_exceeds_integrity_tolerance(
+                expected_duration, r.duration or 0,
+                same_recording(getattr(spotify_track, 'isrc', None),
+                               (getattr(r, '_source_metadata', None) or {}).get('isrc')))
         ):
             logger.info(
                 "[%s] Rejecting candidate due to duration mismatch before download: "
