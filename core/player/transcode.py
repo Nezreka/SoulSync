@@ -270,7 +270,7 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
          show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None,
          can_tonemap: bool = True, can_tonemap_dv5: Optional[bool] = None,
          audio_channels: Optional[int] = None,
-         max_audio_channels: int = 2) -> Plan:
+         max_audio_channels: int = 2, recode: bool = False) -> Plan:
     """copy what a browser plays, convert the rest. unknown counts as
     convert: a guess that fails is a silent picture. a quality below the
     source's own height converts the video too (it has to shrink), and HDR
@@ -290,7 +290,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     kept as HDR. pace_key: what a 4K conversion is timed as. can_tonemap:
     the ffmpeg that would run this has both filters tone mapping needs;
     without them an HDR conversion still goes ahead, unmapped, and the
-    plan says so instead of claiming a mapping that never runs."""
+    plan says so instead of claiming a mapping that never runs.
+    recode: the picture is converted even where it could be copied."""
     from core.video.direct_play import _norm, stream_verdicts
     facts = codec_facts or {}
     if copyable is not None:
@@ -335,7 +336,7 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     # fine): it's converted and deinterlaced instead
     interlaced = bool(facts.get("interlaced"))
     copy_video = (v["video"] == "yes" and not shrink and burn is None and not deep and not over
-                  and not interlaced and not dv5_blocks_copy)
+                  and not interlaced and not dv5_blocks_copy and not recode)
     copy_audio = v["audio"] == "yes"
     keep_hdr = bool(hevc and ten_bit and show_hdr and eff_hdr and hdr_keeps(eff_hdr) and not copy_video)
     to = "HEVC" if hevc else "H.264"

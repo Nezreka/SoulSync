@@ -57,6 +57,7 @@ ROUTES = frozenset({
     "/api/player/token-transcode/<item_type>/<path:item_id>",
     "/api/player/token-transcode/<item_type>/<path:item_id>/start",
     "/api/player/token-stream/<item_type>/<path:item_id>",
+    "/api/player/tracks/<item_type>/<path:item_id>",
     "/api/player/markers/<item_type>/<path:item_id>",
     "/api/player/chapters/<item_type>/<path:item_id>",
     "/api/player/chapter-thumb/<item_type>/<path:item_id>/<int:index>",
@@ -257,6 +258,34 @@ def scrub(value: Any) -> Any:
     return value
 
 
-__all__ = ["VIEWER_HEADER", "AGES", "NOTHING", "ROUTES", "KINDS", "PLAY_PREFIXES", "ensure_tables", "ShareError",
+TITLES = frozenset({"/api/video/detail/show/<int:show_id>", "/api/video/detail/movie/<int:movie_id>"})
+# how this household keeps a title, not what the title is
+_HOUSEKEEPING = frozenset({"monitored", "episode_monitored", "wanted", "hands_off", "locked_fields", "manual_aliases",
+                           "pack_preference", "preferred_sources", "release_group_allow", "release_group_block"})
+
+
+def title_page(data: Any) -> Any:
+    """a movie's or show's page as a friend sees it: what can be played here.
+    the episodes and seasons that are missing go, with the wishlist and the
+    download rules, which are the household's own"""
+    if not isinstance(data, dict):
+        return data
+
+    def plain(row):
+        return {k: v for k, v in row.items() if k not in _HOUSEKEEPING}
+    out = plain(data)
+    if isinstance(out.get("seasons"), list):
+        seasons = []
+        for season in out["seasons"]:
+            owned = [plain(e) for e in season.get("episodes") or [] if e.get("owned")]
+            if owned:
+                seasons.append({**plain(season), "episodes": owned,
+                                "episode_total": len(owned), "episode_owned": len(owned)})
+        have = sum(len(s["episodes"]) for s in seasons)
+        out.update(seasons=seasons, season_count=len(seasons), episode_total=have, episode_owned=have)
+    return out
+
+
+__all__ = ["TITLES", "title_page", "VIEWER_HEADER", "AGES", "NOTHING", "ROUTES", "KINDS", "PLAY_PREFIXES", "ensure_tables", "ShareError",
            "clean", "share_of", "save_share", "forget", "perms", "Turned", "asks", "signed_path", "enter",
            "virtual_id", "current", "cap_kbps", "admit_play", "scrub"]

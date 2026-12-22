@@ -98,6 +98,30 @@ def test_youtube_downloads_are_in_no_share(friend, monkeypatch):
     assert asked and not any(y for _m, _s, y in asked)
 
 
+def test_a_title_page_is_what_can_be_played_not_how_it_is_kept(friend, monkeypatch):
+    from api.video import get_video_db
+
+    def ep(n, owned):
+        return {"id": n, "episode_number": n, "title": f"E{n}", "owned": owned, "monitored": True,
+                "wanted": None if owned else "wanted"}
+    show = {"id": 5, "kind": "show", "title": "Bluey", "content_rating": "TV-Y", "tmdb_id": None,
+            "monitored": True, "locked_fields": ["title"], "release_group_block": ["X"], "preferred_sources": ["usenet"],
+            "season_count": 3, "episode_total": 4, "episode_owned": 2, "seasons": [
+                {"season_number": 0, "episode_monitored": 1, "episodes": [ep(1, False)]},
+                {"season_number": 1, "episode_monitored": 2, "episodes": [ep(2, True), ep(3, False)]},
+                {"season_number": 2, "episode_monitored": 1, "episodes": [ep(4, True)]}]}
+    monkeypatch.setattr(type(get_video_db()), "show_detail", lambda *a, **k: json.loads(json.dumps(show)))
+    monkeypatch.setattr("api.video.kids.library_title_allowed", lambda *a, **k: True)
+    _share(libraries=[1, 2])
+    r = _ask("/api/video/detail/show/5")
+    assert r.status_code == 200, r.data
+    got = r.get_json()
+    assert [(s["season_number"], [e["id"] for e in s["episodes"]]) for s in got["seasons"]] == [(1, [2]), (2, [4])]
+    assert (got["season_count"], got["episode_total"], got["episode_owned"]) == (2, 2, 2)
+    for word in ("wanted", "monitored", "locked_fields", "release_group", "preferred_sources", "hands_off"):
+        assert word not in r.get_data(as_text=True)
+
+
 def test_streams_at_once(friend):
     _share(libraries=[1], streams=1)
     live = {"id": friend["id"], "share": {"streams": 1}, "viewer": "Mia"}

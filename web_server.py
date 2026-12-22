@@ -1129,9 +1129,11 @@ def _friend_server_scrub(response):
         return response
     from core.friends import limits, music
     if response.mimetype == "application/json" and not response.is_streamed:
-        from core.friends.sharing import scrub
+        from core.friends.sharing import TITLES, scrub, title_page
         data = json.loads(response.get_data() or b"null")
         rule = request.url_rule.rule if request.url_rule else ""
+        if rule in TITLES and response.status_code == 200:
+            data = title_page(data)
         if rule in music.SHAPES and response.status_code == 200:
             try:
                 with contextlib.closing(get_database()._get_connection()) as conn:

@@ -370,7 +370,38 @@ def _pace_key(enc_key, codec, hdr, height):
 
 
 def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0, copyable=None):
-    """the plan for this source. a picked audio track other than the first,
+    """the plan for this source, held to this request's bitrate limit (the
+    admin's remote one, a friend server's share). every converted stream is
+    planned here, so none of them (HLS, a seek, the 4k rule) misses it."""
+    p = _plan_uncapped(source, quality, audio, burn, delay_ms, copyable)
+    cap = _remote_cap_kbps()
+    if not cap:
+        return p
+    from dataclasses import replace
+
+    from core.player import auto_quality as AQ
+    from core.player import hwaccel
+    if p.copy_video:
+        if not _over_limit(source, cap):
+            return p
+        # the file itself is over: converted at the tallest size that fits
+        rung = next((q for q, _h, k in AQ.ladder(p.out_codec == "hevc") if k <= cap), "480p")
+        p = _plan_uncapped(source, rung, audio, burn, delay_ms, copyable, recode=True)
+        p = replace(p, reasons=[*p.reasons, f"kept under {_mbps_text(cap)} Mbps away from home"])
+    made = hwaccel._cap_bits(p.cap) if p.cap else 0
+    if not made or made > cap * 1000:
+        # height goes with it: a plan's own ceiling only counts beside its own height
+        p = replace(p, out_h=p.height, out_cap=f"{cap}k")
+    return p
+
+
+def _mbps_text(kbps: int) -> str:
+    return f"{kbps / 1000:g}"
+
+
+def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0, copyable=None,
+                   recode: bool = False):
+    """the plan for this source on its own merits. a picked audio track other than the first,
     or a subtitle to burn in, reads the file's tracks for the right codec.
     a picture that would be copied is checked first: 10-bit h264 and a
     bitrate over the quality's ceiling are converted."""
@@ -463,7 +494,7 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
                hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key,
                can_tonemap=T.can_tonemap(ffmpeg) if ffmpeg else True,
                can_tonemap_dv5=T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
-               audio_channels=audio_channels, max_audio_channels=max_ch)
+               audio_channels=audio_channels, max_audio_channels=max_ch, recode=recode)
     if burn_dropped:
         from dataclasses import replace
         p = replace(p, reasons=[*p.reasons,
@@ -774,35 +805,6 @@ def _source_bitrate_kbps(source) -> int | None:
     return None
 
 
-def _apply_remote_cap(plan, source, cap_kbps: int | None):
-    """enforce the admin's remote video bitrate ceiling on a planned stream"""
-    if not cap_kbps:
-        return plan
-    from dataclasses import replace
-    from core.player import auto_quality as AQ
-    from core.player import hwaccel
-    cur_cap_bits = hwaccel._cap_bits(plan.cap) if plan.cap else 0
-    cap_bits = cap_kbps * 1000
-    src_br = _source_bitrate_kbps(source)
-    if plan.copy_video:
-        if src_br and src_br > cap_kbps:
-            # file exceeds the remote upload cap: step down to the highest rung under cap
-            rung = next((q for q, _h, k in AQ.ladder(plan.out_codec == "hevc") if k <= cap_kbps), "480p")
-            rung_h = next(h for q, h, _k in AQ.LADDER if q == rung)
-            return replace(
-                plan,
-                quality=rung,
-                copy_video=False,
-                height=min(plan.height, rung_h) if plan.height else rung_h,
-                cap=f"{cap_kbps}k",
-                reasons=list(plan.reasons) + [f"capped to {cap_kbps // 1000 or 1} Mbps for remote playback"],
-            )
-        return plan
-    if not cur_cap_bits or cur_cap_bits > cap_bits:
-        return replace(plan, cap=f"{cap_kbps}k")
-    return plan
-
-
 def _auto_choice(item_type, item_id, part):
     """(the choice, None), or (None, the question) when converting a 4k file
     needs the person's word first (player.transcode_4k: ask) or isn't allowed"""
@@ -963,9 +965,6 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     copyable = (plays[1], plays[2]) if plays is not None else None
     browser_declared = plays is None and _browser_copyable() is not None
     p = _plan_for(source, quality, audio, burn, delay_ms, copyable=copyable)
-    remote_cap = _remote_cap_kbps()
-    if remote_cap:
-        p = _apply_remote_cap(p, source, remote_cap)
     verdict = (source.verdict or {}).get("verdict")
     ffmpeg = T.ffmpeg_path()
     if not ffmpeg:
@@ -1016,7 +1015,8 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     # (Hi10P/4:2:2/4:4:4, which browsers play as a black screen without an
     # error event): always the converter
     if (verdict != "no" and quality == "original" and p.quality == "original" and not audio and p.burn is None
-            and not p.delay_ms and not p.deep):
+            and not p.delay_ms and not p.deep
+            and not _over_limit(source, _remote_cap_kbps())):
         if browser_declared and p.copy_video and verdict == "maybe":
             fb_url, fb_pub = _full_convert_fallback()
             out["fallback_url"] = fb_url
@@ -1057,16 +1057,24 @@ def stream(item_type, item_id):
     return _send_source(item_type, source)
 
 
+def _over_limit(source, cap) -> bool:
+    """is the file itself over this request's bitrate limit. a size nobody
+    knows is over a friend's share, and is let through away from home"""
+    if not cap:
+        return False
+    rate = _source_bitrate_kbps(source)
+    if rate:
+        return rate > cap
+    from core.friends.sharing import cap_kbps as friend_cap
+    return bool(friend_cap())
+
+
 def _over_friend_cap(source):
     """a friend's server asking for the file itself when the file is bigger
     than its share allows: playable offered it the converted one, and the raw
     one isn't a way round the limit. an unknown size counts as too big"""
     from core.friends.sharing import cap_kbps as friend_cap
-    cap = friend_cap()
-    if not cap:
-        return None
-    rate = _source_bitrate_kbps(source)
-    if rate and rate <= cap:
+    if not _over_limit(source, friend_cap()):
         return None
     return jsonify({"success": False, "error": "over_share_limit",
                     "message": "That's bigger than this friend shares. Pick a lower quality."}), 403
@@ -1832,9 +1840,6 @@ def _send_transcode(item_type, item_id, source):
         return refused
     p = _plan_for(source, quality, _int_arg("audio") or 0, _int_arg("burn"),
                   _int_arg("delay") or 0)
-    remote_cap = _remote_cap_kbps()
-    if remote_cap:
-        p = _apply_remote_cap(p, source, remote_cap)
     origin = source.path if source.mode == "file" else source.url
     job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.can_tonemap(ffmpeg),
                   duration=duration)
