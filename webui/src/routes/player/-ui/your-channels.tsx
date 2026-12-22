@@ -80,7 +80,7 @@ export function YourChannels({
                     {on ? on.blurb || specBlurb(m.spec) : 'Nothing to air right now'}
                   </span>
                 </span>
-                <span className={f.lineTools}>
+                <span className={f.chips}>
                   <button
                     type="button"
                     className={sh.btn}
