@@ -359,8 +359,11 @@ def _video_view():
     off the same checks the video blueprint's gate and kids filters use."""
     from api.video import access
     from api.video.kids import video_cap
+    from core.friends import sharing
     side = access.any_side()
-    return (side and access.has_kind("movie"), side and access.has_kind("show"), side, video_cap())
+    # youtube downloads are in no share: a friend's server never hears of them
+    youtube = side and sharing.current() is None
+    return (side and access.has_kind("movie"), side and access.has_kind("show"), youtube, video_cap())
 
 
 def _library_of(video_db):

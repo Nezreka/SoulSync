@@ -83,6 +83,21 @@ def test_it_is_a_profile_that_records_nothing_and_is_in_no_list(friend):
     assert all(p["id"] >= 0 for p in profiles)
 
 
+def test_youtube_downloads_are_in_no_share(friend, monkeypatch):
+    import api.player as player
+    asked = []
+
+    def read(movies, shows, youtube, *, force=False):
+        asked.append((bool(movies), bool(shows), bool(youtube)))
+        return {"movies": [], "shows": [], "recent_episodes": [], "youtube": [{"id": "abc", "title": "Mine"}]}
+    monkeypatch.setattr(player, "_read_catalog", read)
+    _share(libraries=[1, 2])
+    for path in ("/api/player/video-catalog", "/api/player/video-catalog?guide=1"):
+        got = _ask(path)
+        assert got.status_code == 200 and got.get_json()["youtube"] == [] and got.get_json()["kinds"]["youtube"] is False
+    assert asked and not any(y for _m, _s, y in asked)
+
+
 def test_streams_at_once(friend):
     _share(libraries=[1], streams=1)
     live = {"id": friend["id"], "share": {"streams": 1}, "viewer": "Mia"}
