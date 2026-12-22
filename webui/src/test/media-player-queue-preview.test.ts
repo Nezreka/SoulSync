@@ -55,8 +55,8 @@ function harness(opts: { autoDownload?: boolean; clip?: boolean } = {}) {
     let npAutoDownloadQueue = ${opts.autoDownload ? 'true' : 'false'};
     const API = { stream: { start: '/api/stream/start' } };
     let npQueue = [{ title: 'Harder, Better, Faster, Stronger', artist: 'Daft Punk', album: 'Discovery', file_path: '', is_library: false }];
-    let npQueueIndex = 0;
-    const npCancelCrossfade = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {};
+    let npQueueIndex = 0, npShuffleOn = false;
+    const npNotePlayed = () => {}, npCancelCrossfade = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {};
     const setTrackInfo = (t) => infos.push(t);
     const stopStream = async () => {};
     const npEnsureQueueTrackReady = async () => { throw new Error('Auto-download is disabled for missing queue tracks'); };
