@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from core.analysis import sonic
+from core.discovery.genre_blocks import add_block
 from core.playlists import suggestions as SG
 from core.playlists import user_playlists as up
 from database.music_database import MusicDatabase
@@ -95,6 +96,25 @@ def test_nobody_you_blocked_is_suggested(mdb, trip):
     mdb.add_blocklist_entry(1, "artist", "Air")
     names = {t["track_name"] for t in SG.suggest(mdb, trip, 1)["tracks"]}
     assert not names & {"La Femme", "Kelly Watch the Stars"} and {"Les Nuits", "Destiny"} <= names
+
+
+def test_one_artist_never_fills_the_list(mdb, trip):
+    with mdb._get_connection() as conn:
+        for n in range(6):
+            conn.execute("INSERT INTO discovery_pool (track_name, artist_name, album_name, track_data_json, source, "
+                         "spotify_track_id, popularity) VALUES (?,'Air','X','{}','spotify',?,60)", (f"Air {n}", f"a{n}"))
+        conn.commit()
+    tracks = SG.suggest(mdb, trip, 1)["tracks"]
+    assert sum(1 for t in tracks if t["artist_name"] == "Air") == 2 and "Destiny" in {t["track_name"] for t in tracks}
+
+
+def test_a_blocked_genre_takes_what_you_dont_own_and_leaves_what_you_do(mdb, trip):
+    with mdb._get_connection() as conn:
+        conn.execute("UPDATE lib2_artists SET genres = '[\"downtempo\"]' WHERE name = 'Air'")
+        conn.commit()
+    assert add_block(mdb, 1, "downtempo")
+    names = {t["track_name"] for t in SG.suggest(mdb, trip, 1)["tracks"]}
+    assert "Kelly Watch the Stars" not in names and {"La Femme", "Destiny"} <= names
 
 
 def test_a_profiles_own_rules_hold(mdb, trip):

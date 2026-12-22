@@ -175,6 +175,7 @@ def suggest(database, playlist: Dict[str, Any], profile_id: int, limit: int = LI
             "duration_ms": int(r["duration"] or 0), "in_library": True, "lib2_track_id": tid, "reason": reason}))
     scored.sort(key=lambda s: (-s[0], s[1]["lib2_track_id"]))
     owned = [t for _s, t in scored]
+    blocked.prime({t["artist_name"] for t in pool})
     pool = [(like(artist_name_key(t["artist_name"] or "")), t) for t in pool]
     pool.sort(key=lambda p: -p[0][0])
     new = [{**t, "reason": by} for (_s, by), t in pool]
