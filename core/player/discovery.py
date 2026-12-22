@@ -522,8 +522,16 @@ def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
             cards.setdefault(key, card)
     if "on-repeat" not in cards or "repeat-rewind" not in cards:
         _warm_for_you_bg(db, pid)
-    order = {"on-repeat": 0, "repeat-rewind": 1}
-    return sorted(cards.values(), key=lambda c: (order.get(c["key"], 2), c["key"]))
+    order = {"moment": 0, "on-repeat": 1, "repeat-rewind": 2, "rediscover": 3}
+    return sorted(cards.values(), key=lambda c: (order.get(c["key"], 4), c["key"]))
+
+
+def _moment_key(key: str) -> Optional[str]:
+    """this shelf's key ("era-1990-trip-hop") as core/personalized/moments.py
+    writes it, None when it isn't one of its mixes"""
+    from core.personalized.moments import is_key
+    own = re.sub(r"^era-(\d{4})-", r"era_\1_", re.sub(r"^best-", "best_", key))
+    return own if is_key(own) else None
 
 
 def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
@@ -532,6 +540,13 @@ def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
     from core.personalized import for_you as F
     owner = listening_owner(db, pid)
     m = re.match(r"^blend-(\d+)$", key)
+    if _moment_key(key):
+        from core.personalized.moments import one
+        made = one(db, pid, _moment_key(key))
+        if not made:
+            return None
+        card = _for_you_card(key, made["name"], made["subtitle"], made["tracks"])
+        return _keep_for_you(db, pid, key, card)
     if key not in _FOR_YOU and not m:
         return None
     if m:
@@ -559,7 +574,10 @@ def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         name, blurb = f"{names.get(int(pid), 'You')} + {them}", f"A blend of what you and {them} play"
     else:
         name, blurb = _FOR_YOU[key]
-    card = _for_you_card(key, name, blurb, [_owned_row(r) for r in rows])
+    return _keep_for_you(db, pid, key, _for_you_card(key, name, blurb, [_owned_row(r) for r in rows]))
+
+
+def _keep_for_you(db: Any, pid: int, key: str, card: Dict[str, Any]) -> Dict[str, Any]:
     if len(_for_you_seen) >= 64:
         _for_you_seen.pop(next(iter(_for_you_seen)))
     _for_you_seen[(_db_key(db), int(pid), key)] = (time.monotonic(), card)
@@ -755,7 +773,7 @@ def _find(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         if not _has_history(db, pid):
             return None
         card = _card("flow", "Flow", "Your songs, nonstop", "made", _flow_tracks(db, pid), owned=True)
-    elif key in _FOR_YOU or key.startswith("blend-"):
+    elif key in _FOR_YOU or key.startswith("blend-") or _moment_key(key):
         card = _for_you_open(db, pid, key)
     elif key.startswith("lb-"):
         try:

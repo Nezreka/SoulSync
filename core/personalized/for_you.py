@@ -14,6 +14,9 @@ these mixes play the moment you press play, nothing to download first.
   their listening (core.personalized.listening_privacy). the closest tastes
   (most artists in common) get the cards.
 
+more of them, by the hour, by style, by artist, are in
+core/personalized/moments.py.
+
 each reads the listening pile the profile owns (core.listening_scope).
 """
 
@@ -387,8 +390,11 @@ def blend_partners(database, owner: int) -> List[int]:
     return [o for o in listening_owners(database) if o != owner and o in sharing]
 
 
-def build_for_you(database, profile_id: int, *, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """on repeat, repeat rewind and any blends for this profile."""
+def build_for_you(database, profile_id: int, *, now: Optional[datetime] = None,
+                  moments: bool = True) -> Dict[str, Any]:
+    """on repeat, repeat rewind and any blends for this profile, and the mixes
+    of core/personalized/moments.py, which take longer: ``moments`` off for
+    somebody who only wants the others"""
     from core.listening_scope import listening_owner
     owner = listening_owner(database, profile_id)
     try:
@@ -413,6 +419,12 @@ def build_for_you(database, profile_id: int, *, now: Optional[datetime] = None) 
         mixes.append(holiday_card(database, conn, now))
     finally:
         conn.close()
+    if moments:
+        from core.personalized.moments import cards
+        more = cards(database, profile_id, now)
+        # what suits this very hour first, the rest after your own two
+        mixes[2:2] = [m for m in more if m['key'] != 'moment']
+        mixes[:0] = [m for m in more if m['key'] == 'moment']
     return {'mixes': [m for m in mixes if m]}
 
 

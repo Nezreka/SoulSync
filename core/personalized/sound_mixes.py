@@ -42,7 +42,7 @@ def week_of(today: date) -> str:
     return f"{y}-w{w:02d}"
 
 
-def _seed(*parts: Any) -> int:
+def seed_of(*parts: Any) -> int:
     return int(hashlib.sha1(":".join(str(p) for p in parts).encode()).hexdigest()[:12], 16)
 
 
@@ -59,7 +59,7 @@ def _artist_plays(conn, owner: int, now: datetime) -> Dict[int, int]:
     return out
 
 
-def _artists_of(conn, ids: Sequence[int]) -> Dict[int, int]:
+def artists_of(conn, ids: Sequence[int]) -> Dict[int, int]:
     out: Dict[int, int] = {}
     for i in range(0, len(ids), 800):
         chunk = list(ids[i:i + 800])
@@ -98,7 +98,7 @@ def choose(groups: Sequence[Dict[str, Any]], score: Dict[str, float], week: str,
     top = max(score.values(), default=0.0) or 1.0
 
     def turn(g: Dict[str, Any]) -> float:
-        rng = random.Random(_seed(week, profile_id, g["id"]))
+        rng = random.Random(seed_of(week, profile_id, g["id"]))
         return rng.random() ** (1.0 / (0.4 + score.get(g["id"], 0.0) / top))
     for g in sorted((g for g in groups if g["id"] not in have), key=lambda g: -turn(g)):
         take(g, SHELF, False)
@@ -110,7 +110,7 @@ def _names(rows: Sequence[Dict[str, Any]], few: int = 3) -> str:
     return ", ".join(names) + (" and more" if len({r["artist"] for r in rows}) > len(names) else "")
 
 
-def _mix_track(r: Dict[str, Any]) -> Dict[str, Any]:
+def mix_track(r: Dict[str, Any]) -> Dict[str, Any]:
     """a daily mix's track shape, so every surface that shows one shows this.
     the library id comes along: it plays exactly this file"""
     from core.metadata import normalize_image_url
@@ -123,7 +123,7 @@ def _mix_track(r: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-class _Drawer:
+class Drawer:
     """one profile's rules and listening, read once for a whole shelf"""
 
     def __init__(self, database, profile_id: int, now: datetime):
@@ -141,6 +141,7 @@ class _Drawer:
         self.owner = listening_owner(database, profile_id)
         self.rows: Dict[int, Dict[str, Any]] = {}
         self.heard: Dict[int, Tuple[int, float]] = {}
+        self.heard_all = False       # whoever set ``heard`` read every play already
 
     def load(self, conn, ids: Sequence[int]) -> None:
         from core.radio.smart import listening, rows_for
@@ -149,22 +150,28 @@ class _Drawer:
             ok = self.allow(need)
             need = [t for t in need if t in ok]
         self.rows.update(rows_for(conn, need))
-        self.heard.update(listening(conn, self.owner, need, self.now))
+        if not self.heard_all:
+            self.heard.update(listening(conn, self.owner, need, self.now))
+
+    def usable(self, track_id: int) -> bool:
+        """loaded, not by an artist you blocked, and no christmas in july"""
+        from core.radio.smart import _holiday_row
+        r = self.rows.get(track_id)
+        return bool(r) and r["artist_id"] not in self.skip and self.holiday.keep(_holiday_row(r))
 
     def draw(self, group: Dict[str, Any], week: str, idx: Any) -> List[Dict[str, Any]]:
         from core.discovery.moods import is_song
-        from core.radio.smart import _holiday_row, draw, flow, listening_factor
+        from core.radio.smart import draw, flow, listening_factor
         songs = [t for t in (group.get("songs") or [])[:DRAW_FROM] if t in self.rows]
         pool, weight = [], {}
         for n, t in enumerate(songs):
             r = self.rows[t]
-            if (r["artist_id"] in self.skip or not is_song(r["title"] or "")
-                    or not self.holiday.keep(_holiday_row(r))):
+            if not self.usable(t) or not is_song(r["title"] or ""):
                 continue
             pool.append(r)
             weight[t] = ((1.0 - 0.6 * n / max(1, len(songs))) * listening_factor(*self.heard.get(t, (0, 9999.0)))
                          * self.taste.artist_factor(r["artist"]))
-        rng = random.Random(_seed(week, self.profile_id, group["id"], "songs"))
+        rng = random.Random(seed_of(week, self.profile_id, group["id"], "songs"))
         picked = draw(pool, weight, SIZE, rng, artist_cap=PER_ARTIST)
         return flow(picked, idx) if len(picked) >= MIN_TRACKS else []
 
@@ -179,11 +186,11 @@ def card(group: Dict[str, Any], rows: Sequence[Dict[str, Any]], plays: Optional[
         "about": " · ".join(f for f in facts if f), "styles": group.get("styles") or [],
         "reason": f"Because you play {' and '.join(lead)}" if group.get("yours") and lead else None,
         "yours": bool(group.get("yours")), "songs_in_group": group.get("size") or 0,
-        "tracks": [_mix_track(r) for r in rows],
+        "tracks": [mix_track(r) for r in rows],
     }
 
 
-def _index(database) -> Any:
+def sonic_index(database) -> Any:
     try:
         from core.analysis import sonic
         return sonic.get_index(database)
@@ -210,16 +217,16 @@ def generate(database, profile_id: int = 1, *, groups: Optional[List[Dict[str, A
         return []
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     week = week_of(now.date())
-    d = _Drawer(database, profile_id, now)
+    d = Drawer(database, profile_id, now)
     out: List[Dict[str, Any]] = []
     used: Set[int] = set()
     with database._get_connection() as conn:
         plays = _artist_plays(conn, d.owner, now)
-        artist = _artists_of(conn, sorted({t for g in groups for t in g.get("songs") or []}))
+        artist = artists_of(conn, sorted({t for g in groups for t in g.get("songs") or []}))
         score = {g["id"]: closeness(g, artist, plays) for g in groups}
         shelf = choose(groups, score, week, d.profile_id)
         d.load(conn, [t for g in shelf for t in (g.get("songs") or [])[:DRAW_FROM]])
-    idx = _index(database)
+    idx = sonic_index(database)
     for g in shelf:
         rows = d.draw(g, week, idx)
         if rows:
@@ -237,10 +244,10 @@ def one(database, profile_id: int, group_id: str) -> Optional[Dict[str, Any]]:
     if not group:
         return None
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    d = _Drawer(database, profile_id, now)
+    d = Drawer(database, profile_id, now)
     with database._get_connection() as conn:
         d.load(conn, (group.get("songs") or [])[:DRAW_FROM])
-    rows = d.draw(group, week_of(now.date()), _index(database))
+    rows = d.draw(group, week_of(now.date()), sonic_index(database))
     return card(group, rows) if rows else None
 
 
