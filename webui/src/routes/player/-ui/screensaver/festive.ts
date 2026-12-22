@@ -31,6 +31,8 @@ export function paintings(h: HolidayId | null) {
           'coast',
           'winter',
           'snowpasture',
+          'tunnel',
+          'cove',
           ...Object.keys(approaches).map((name) => 'snow' + name),
           ...Object.values(motors),
         ]

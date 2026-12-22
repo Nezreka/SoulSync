@@ -62,7 +62,7 @@ CODE_FILES = (
     "scripts/screensaver_pack/pack.py",
 )
 # the scene's sidewalk props road() stamps (manifest art, not journey.json's)
-PROPS = ("sp-hotdog.png", "sp-hydrant.png", "sp-mailbox.png", "sp-newsstand.png")
+PROPS = ("sleigh.png", "sp-hotdog.png", "sp-hydrant.png", "sp-mailbox.png", "sp-newsstand.png")
 URL_PREFIX = "/static/screensaver/roku/"
 RELEASES = "https://github.com/Nezreka/SoulSync/releases/download"
 ZIP_ASSET = "soulsync-roku-city.zip"

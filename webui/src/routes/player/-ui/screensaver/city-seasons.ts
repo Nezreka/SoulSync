@@ -197,6 +197,33 @@ function procession(j: Journey, x: number, w: number, id: number, t: number) {
   }
 }
 
+// Cross the clock tower once per lap. The TV visitor loops six times,
+// with the other passes outside this district's visibility range.
+export const workshopFlight = {
+  at: 753,
+  speed: 107,
+  x: 2148,
+  lap: ((plan.route.length + 1) * plan.block) / plan.speed,
+};
+export function workshopTime(t: number) {
+  const { lap, at } = workshopFlight;
+  return mod(t + lap / 2 - at, lap) - lap / 2;
+}
+
+// Draw the same right-facing flight pose in the player and in each TV frame.
+export function drawSleigh(j: Journey, x: number, y: number, phase: number) {
+  const img = j.art.get('sleigh.png');
+  if (!img) return;
+  const c = j.c;
+  c.save();
+  c.translate(x, y - 44);
+  c.rotate(0.036 * Math.sin(phase));
+  c.scale(-1, 1);
+  c.drawImage(img, -132, -44, 264, 88);
+  j.glow(121, 10, 29 + 5 * Math.cos(phase), '#ffd87377');
+  c.restore();
+}
+
 function skyShow(j: Journey, w: number, id: number, t: number, center: number) {
   const opacity = j.c.globalAlpha;
   const c = j.c;
@@ -218,14 +245,17 @@ function skyShow(j: Journey, w: number, id: number, t: number, center: number) {
   }
   if (id === 0 || id === 3) {
     const u =
-      id === 0 ? mod((t - 741) * 107, Math.max(9100, w + 580)) - 290 : mod(t * 21, w + 580) - 290;
+      id === 0
+        ? center - 2160 + workshopFlight.x + workshopFlight.speed * workshopTime(t)
+        : mod(t * 21, w + 580) - 290;
     const y = 326 + 31 * Math.sin(t * 0.41);
     if (id === 0) {
+      if (u < -160 || u > w + 330) return;
       for (let n = 0; n < 34; n++) {
         const p = mod(n * 0.293 + t * 0.73, 1);
         c.globalAlpha = opacity * (1 - p);
         j.oval(
-          u - 86 - p * 217,
+          u - 121 - p * 192,
           y - 29 + p * 28 * Math.sin(n * 71) + 10 * Math.sin(p * 5),
           2,
           2,
@@ -233,7 +263,7 @@ function skyShow(j: Journey, w: number, id: number, t: number, center: number) {
         );
       }
       c.globalAlpha = opacity;
-      j.cutout('revelers', [560, 907, 429, 209], u, y, 195);
+      drawSleigh(j, u, y, t * 0.7);
     } else {
       j.cutout('revelers', [1001, 858, 253, 375], u, y + 89, 122);
       j.glow(u, y + 38, 31 + 8 * Math.sin(t * 4), '#ffb748ab');
