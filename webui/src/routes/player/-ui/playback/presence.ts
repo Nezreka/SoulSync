@@ -10,6 +10,7 @@
  *   * the answer carries what the admin said from Server Activity: a stop
  *     (playback stops and the admin's words show) or a message (shown, still
  *     playing). a stop lands within one beat, so within 8 seconds.
+ *   * another browser of yours may drive this one (-engine/driven.ts)
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -20,6 +21,7 @@ import { appURL } from '@/platform/url-base';
 import type { PlayerState } from '../../-engine/engine';
 
 import { screenId } from '../../-engine/browser';
+import { drivable, type RemoteAnswer, takeOrders } from '../../-engine/driven';
 import { levelPrefsFrom } from '../../-engine/loudness';
 import { playerSettingsQuery } from '../../-player.api';
 import { showServerOrder } from './server-orders';
@@ -72,13 +74,18 @@ function payload(state: PlayerState, session: string) {
     // a real stall (not a seek, a resume or the start): the server's heavy
     // background work steps aside for a while (core/background_work)
     buffering: state.phase === 'buffering',
+    remote: drivable(state),
   };
 }
 
 export interface BeatAnswer {
   stop?: { message?: string };
   message?: { header?: string; text?: string };
+  remote?: RemoteAnswer;
 }
+
+/** the orders of another browser of yours, while this one is on the page */
+let driven: ReturnType<typeof takeOrders> | null = null;
 
 const STOPPED = 'The server administrator stopped this stream.';
 
@@ -113,7 +120,10 @@ function beat(body: unknown) {
     credentials: 'same-origin',
   })
     .then((res) => (res.ok ? (res.json() as Promise<BeatAnswer>) : null))
-    .then(actOn)
+    .then((answer) => {
+      actOn(answer);
+      driven?.answered(answer?.remote);
+    })
     .catch(() => undefined);
 }
 
@@ -144,6 +154,18 @@ export function usePlayerSync() {
       getEngine().configureLevelling(levelPrefsFrom(s));
     }
   }, [settings.data]);
+
+  useEffect(() => {
+    const mine = takeOrders(getEngine(), () => {
+      const now = getEngine().getState();
+      if (now.item) beat(payload(now, session.current));
+    });
+    driven = mine;
+    return () => {
+      mine.end();
+      if (driven === mine) driven = null;
+    };
+  }, []);
 
   const key = state.item ? `${state.item.type}:${state.item.id}` : null;
   const playing = state.status === 'playing' || state.status === 'buffering';

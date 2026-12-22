@@ -2576,8 +2576,10 @@ def presence_beat():
     seconds. every beat is kept, marked with whether the profile shares
     (members only ever see profiles that share; the admin's Server Activity
     sees all). the answer carries the admin's orders for this screen:
-    {stop: {message}} or {message: {header, text}}"""
-    from core.player import presence
+    {stop: {message}} or {message: {header, text}}. a browser that can be
+    driven from another adds remote: {key, volume, muted}, and is answered
+    remote: {orders, watched, known} (core/player/browsers.py)"""
+    from core.player import browsers, presence
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -2585,11 +2587,12 @@ def presence_beat():
     shared = _shares(pid)
     try:
         dev = getattr(g, "device", None) or {}
-        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
-                      device_id=dev.get("id"))
+        kept = presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
+                             device_id=dev.get("id"))
     except presence.PresenceError as e:
         return _bad(e)
-    return jsonify({"success": True, "shared": shared,
+    driven = browsers.beat(pid, body) if kept is not None and kept.device_id is None else None
+    return jsonify({"success": True, "shared": shared, **({"remote": driven} if driven else {}),
                     **presence.orders(pid, str((body or {}).get("session") or ""))})
 
 
@@ -2597,11 +2600,12 @@ def presence_beat():
 @device_playback
 @self_only
 def presence_stop():
-    from core.player import presence
+    from core.player import browsers, presence
     pid = _profile()
     if pid is None:
         return _signed_out()
     presence.stop(pid, request.args.get("session") or "")
+    browsers.gone(pid, request.args.get("session") or "")
     return jsonify({"success": True})
 
 
