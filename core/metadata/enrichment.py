@@ -18,6 +18,7 @@ from core.metadata.common import (
     is_vorbis_like,
     save_audio_file,
     strip_all_non_audio_tags,
+    strip_musicbrainz_identity_tags,
     verify_metadata_written,
 )
 from core.metadata.source import embed_source_ids, extract_source_metadata
@@ -141,6 +142,16 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
                 logger.error("Could not load audio file with Mutagen: %s", file_path)
                 return False
 
+            from core.metadata import tagfields
+            if audio_file.tags is not None and tagfields.container(audio_file, symbols) is None:
+                # APE, WavPack and WMA tags can't be written here, only
+                # cleared: these files lost every tag they came with. they
+                # keep them now, but for a stranger's album ids (#1555)
+                strip_musicbrainz_identity_tags(file_path)
+                logger.info("%s tags can't be written, the file keeps its own: %s",
+                            type(audio_file).__name__, os.path.basename(file_path))
+                return False
+
             # Capture any embedded cover art BEFORE we clear it. The rewrite
             # below clears pictures/tags up front, but new art isn't fetched
             # until much later (and may fail / be unavailable / be disabled).
@@ -185,7 +196,6 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
             from core.metadata.track_number_format import track_number_known
             write_multi = cfg.get("metadata_enhancement.tags.write_multi_artist", False)
 
-            from core.metadata import tagfields
             _core_written = []
 
             def _write_core_tags():

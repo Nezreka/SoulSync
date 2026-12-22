@@ -6,6 +6,7 @@ import os
 import threading
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from core.audio_files import MUSIC_EXTENSIONS
 from core.imports.paths import docker_resolve_path
 from core.imports.filename import (
     extract_explicit_track_number,
@@ -15,7 +16,7 @@ from utils.logging_config import get_logger
 
 logger = get_logger("imports.staging")
 
-AUDIO_EXTENSIONS = {".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wav", ".wma", ".aiff", ".aif", ".ape"}
+AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 _import_suggestions_cache_lock = threading.Lock()
 _import_suggestions_cache: Dict[str, Any] = {

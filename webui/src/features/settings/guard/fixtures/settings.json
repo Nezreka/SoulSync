@@ -315,6 +315,8 @@
     "cookies_file": "/config/cookies.txt",
     "download_delay": 5,
     "transcode_bitrate": "320",
-    "transcode_codec": "opus"
+    "transcode_codec": "opus",
+    "ytdlp_auto_update": false,
+    "ytdlp_channel": "nightly"
   }
 }

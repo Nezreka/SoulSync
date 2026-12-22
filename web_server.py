@@ -28,7 +28,8 @@ from core.idle_executor import IdleThreadPool
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
-from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay
+from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay, swap_in_staged as _swap_in_ytdlp
+_swap_in_ytdlp()
 _activate_ytdlp_overlay()
 from core.webui.mimetypes_fix import corrected_script_content_type, ensure_web_mimetypes
 # Register correct web-asset MIME types before the app serves anything — a bad OS
@@ -39,6 +40,7 @@ from flask import Flask, abort, render_template, request, jsonify, redirect, sen
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
+from core.audio_files import MUSIC_EXTENSIONS
 from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
@@ -17530,7 +17532,7 @@ def ytdlp_status():
     version panel."""
     from core.ytdlp_update import (PYPI_URL, installed_version, is_behind,
                                    normalize_channel, parse_pypi, restart_pending,
-                                   version_on_disk)
+                                   staged_version, version_on_disk)
     channel = normalize_channel(request.args.get('channel'))
     installed = installed_version()
     on_disk = version_on_disk()
@@ -17547,6 +17549,8 @@ def ytdlp_status():
     return jsonify({'success': True, 'installed': installed, 'latest': latest,
                     'on_disk': on_disk,
                     'restart_pending': restart_pending(installed, on_disk),
+                    # a newer build the daily check got ready for the next start
+                    'staged': staged_version(),
                     'channel': channel, 'behind': is_behind(installed, latest),
                     'lookup_error': err})
 
@@ -18201,7 +18205,7 @@ def _attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 _staging_tag_cache = {}  # full_path -> (mtime, size, meta)
 _staging_cache_lock = threading.Lock()
 
-STAGING_AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif'}
+STAGING_AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 
 def _get_staging_file_cache(batch_id):
@@ -28900,6 +28904,9 @@ def start_runtime_services():
             start_checkpoint_thread(str(get_database().database_path))
         except Exception as _ckpt_err:
             logger.debug(f"could not start the wal checkpoint thread: {_ckpt_err}")
+
+        from core.ytdlp_update import start_daily_check
+        start_daily_check(config_manager.get)
 
         # SoulSync Connect: obtain/renew wildcard TLS cert, serve HTTPS for
         # paired mobile/TV apps, and open the blind rendezvous WebSocket.

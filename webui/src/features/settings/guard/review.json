@@ -239,10 +239,6 @@
       "why": "the log viewer: picks what is read (GET /api/logs/tail), nothing is saved"
     },
     {
-      "match": "^#ytdlp-channel$",
-      "why": "local state: which yt-dlp channel the status line and the Update button are for"
-    },
-    {
       "match": "^#(sw|ob)-preview-",
       "why": "a developer preview wired by the shell bundle from outside the page (not loaded here): saves nothing"
     },

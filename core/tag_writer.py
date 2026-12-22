@@ -36,8 +36,8 @@ _mp4_guard.install()
 logger = logging.getLogger("tag_writer")
 
 # Write support is deliberately narrower than read support.
-SUPPORTED_EXTENSIONS = {'.mp3', '.aiff', '.aif', '.flac', '.ogg', '.oga', '.opus', '.m4a', '.mp4'}
-# WAV remains read-only; AIFF uses the existing ID3 writers and the shared
+SUPPORTED_EXTENSIONS = {'.mp3', '.aiff', '.aif', '.flac', '.ogg', '.oga', '.opus', '.m4a', '.mp4', '.dsf', '.dff'}
+# WAV remains read-only; AIFF and DSD use the existing ID3 writers and the shared
 # container-aware atomic save helper.
 READABLE_EXTENSIONS = SUPPORTED_EXTENSIONS | {'.wav'}
 

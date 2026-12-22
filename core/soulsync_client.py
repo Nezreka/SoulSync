@@ -14,6 +14,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from core.audio_files import MUSIC_EXTENSIONS
 from core.text.normalize import artist_name_key
 from core.text.release_folder import artist_among, names_a_release
 from utils.logging_config import get_logger
@@ -26,7 +27,7 @@ _PROGRESS_EVERY = 2.0
 # after the other; each used to walk the whole music folder again
 _RECENT_SCAN_TTL = 120.0
 
-AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
+AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 
 def _stable_id(text: str) -> str:

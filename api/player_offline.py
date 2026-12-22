@@ -6,6 +6,7 @@ getting them ready, and each profile's devices and what's on them
     POST   /api/player/offline/prepare                   get an item ready (original or a copy)
     GET    /api/player/offline/prepare/<id>              how it's going
     GET    /api/player/offline/file/<id>                 the file (Range, ETag, a clean name)
+    GET    /api/player/offline/album/<id>/zip            the album's files and cover as one ZIP (?check=1: can it?)
     POST   /api/player/offline/devices/report            a device's whole truth
     GET    /api/player/offline/devices                   this profile's devices and their items
     POST   /api/player/offline/wishes                    add to / remove from a device
@@ -26,7 +27,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, timezone
 
-from flask import Blueprint, g, jsonify, request, send_file
+from flask import Blueprint, Response, g, jsonify, request, send_file
 
 from core.connect.device_access import device_playback
 from core.permissions import self_only
@@ -286,6 +287,46 @@ def offline_file(prep_id):
             out.headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(name)}"
         return out
     return _err(404, "no_file", "That file couldn't be opened.")
+
+
+@bp.route("/api/player/offline/album/<int:album_id>/zip", methods=["GET"])
+@self_only
+def offline_album_zip(album_id):
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    if not _may_download(pid):
+        return _disabled()
+    from core.library2.album_zip import album_entries, zip_headers, zip_length, zip_stream
+    from core.player.playable import resolve
+    from core.settings import config_manager
+    files, missing = [], 0
+    try:
+        _header, items = C.expand("album", str(album_id))
+        for item in items:
+            try:
+                source = resolve("track", item["item_id"])
+            except Refused as e:
+                if e.code != "no_file":
+                    raise
+                missing += 1
+                continue
+            if source.mode != "file":
+                return _err(409, "one_by_one", "This album can only be downloaded one song at a time.")
+            files.append((int(item["item_id"]), source.path))
+        if not files:
+            return _err(404, "no_file", "That album has nothing to download.")
+        name, entries = album_entries(C._music_db(), config_manager, album_id, files)
+    except Refused as e:
+        return _refused(e)
+    except Exception:  # noqa: BLE001
+        logger.exception("album zip failed for %s", album_id)
+        return _err(500, "failed", "Couldn't get that album ready.")
+    length = zip_length(entries)
+    if request.args.get("check"):
+        return jsonify({"success": True, "filename": f"{name}.zip", "size_bytes": length,
+                        "songs": len(files), "missing": missing})
+    return Response(zip_stream(entries), mimetype="application/zip", headers=zip_headers(name, length))
 
 
 # ── devices ──────────────────────────────────────────────────────────────
