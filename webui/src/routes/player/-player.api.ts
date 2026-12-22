@@ -371,7 +371,8 @@ export const playlistQuery = (id: number) =>
 
 // ── discovery playlists: soulsync's own (flow, daily mixes, fresh tape…) ──
 
-export type DiscoverSection = 'made' | 'fresh' | 'picks' | 'listenbrainz';
+/** a shelf as the server names it: made, sounds, fresh, picks, people… */
+export type DiscoverSection = string;
 
 export interface DiscoverCard {
   /** stable, url-safe: "flow", "daily-2", "lb-12" */

@@ -273,6 +273,96 @@ def test_a_blend_needs_both_sides_to_share(mdb, lib):
     assert D.detail(mdb, 1, "blend-2", scope="shared", hide_explicit=False) is None
 
 
+def _people(db, monkeypatch, *yes, fewest=1):
+    """profiles 1 (the shared pile), 2 and 3 with piles of their own; the ones
+    in ``yes`` show what they play"""
+    from core.personalized import listening_privacy as P
+    monkeypatch.setattr("core.player.people.FEWEST", fewest)
+    for pid, name in ((2, "Sam"), (3, "Kim")):
+        _x(db, "INSERT OR IGNORE INTO profiles (id, name) VALUES (?, ?)", (pid, name))
+        _x(db, "UPDATE profiles SET name = ?, listenbrainz_token = 't' WHERE id = ?", (name, pid))
+    for pid in yes:
+        P.set_share_plays(db, pid, True)
+
+
+def _heard(db, title, artist, when, profile_id, lib2=None, times=1):
+    from datetime import timedelta
+    at = datetime.now(timezone.utc) - timedelta(days=when)
+    for n in range(times):
+        _x(db, "INSERT INTO listening_history (title, artist, played_at, lib2_track_id, profile_id) "
+               "VALUES (?, ?, ?, ?, ?)", (title, artist, (at - timedelta(minutes=n)).strftime("%Y-%m-%d %H:%M:%S"),
+                                          lib2, profile_id))
+
+
+def _shelf(db, pid, section):
+    return {p["key"]: p for s in D.list_for(db, pid) if s["id"] == section for p in s["playlists"]}
+
+
+def test_what_someone_plays_shows_only_when_they_said_so(mdb, lib, monkeypatch):
+    _people(mdb, monkeypatch, 2)
+    _heard(mdb, "Geyser", "Mitski", 3, 2, lib["Geyser"], times=3)
+    _heard(mdb, "Lullaby", "Low", 1, 2)
+    _heard(mdb, "Ancient", "Low", 60, 2)
+    _heard(mdb, "Secret", "Kim's", 1, 3)
+    shelf = _shelf(mdb, 1, "people")
+    assert list(shelf) == ["person-2", "person-2-lately"]
+    assert shelf["person-2"]["name"] == "What Sam plays"
+    assert shelf["person-2"]["blurb"] == "Mostly Mitski and Low"
+    most = D.detail(mdb, 1, "person-2", scope="shared", hide_explicit=False)
+    assert [(s["title"], s["track_id"]) for s in most["songs"]] == [("Geyser", lib["Geyser"]), ("Lullaby", None)]
+    lately = D.detail(mdb, 1, "person-2-lately", scope="shared", hide_explicit=False)
+    assert [s["title"] for s in lately["songs"]] == ["Lullaby", "Geyser"]
+    # not your own, and nobody who didn't say yes, by guessing the key either
+    assert _shelf(mdb, 2, "people") == {}
+    for key in ("person-3", "person-3-lately", "person-1", "person-99", "person-2-x"):
+        assert D.detail(mdb, 1, key, scope="shared", hide_explicit=False) is None
+
+
+def test_a_yes_to_blends_isnt_a_yes_to_showing_what_you_play(mdb, lib, monkeypatch):
+    from core.personalized import listening_privacy as P
+    _people(mdb, monkeypatch)
+    _heard(mdb, "Lullaby", "Low", 1, 2)
+    P.set_share_listening(mdb, 2, True)
+    assert _shelf(mdb, 1, "people") == {}
+    P.set_share_plays(mdb, 2, True)
+    assert _shelf(mdb, 1, "people")
+    P.set_share_plays(mdb, 2, False)
+    assert _shelf(mdb, 1, "people") == {}
+
+
+def test_a_pile_several_people_play_into_shows_when_all_of_them_said_yes(mdb, lib, monkeypatch):
+    from core.personalized import listening_privacy as P
+    _people(mdb, monkeypatch, 1)
+    _x(mdb, "INSERT INTO profiles (id, name) VALUES (4, 'Joe')")
+    _heard(mdb, "Lullaby", "Low", 1, 1)
+    assert _shelf(mdb, 2, "people") == {}, "profile 4 plays into the shared pile too"
+    P.set_share_plays(mdb, 4, True)
+    assert list(_shelf(mdb, 2, "people")) == ["person-1", "person-1-lately"]
+
+
+def test_a_blocked_artist_stays_out_of_somebody_elses_playlist(mdb, lib, monkeypatch):
+    from core.discovery import blocked as B
+    _people(mdb, monkeypatch, 2)
+    _heard(mdb, "Geyser", "Mitski", 1, 2, lib["Geyser"], times=2)
+    _heard(mdb, "Lullaby", "Low", 1, 2)
+    load = B.BlockedArtists.load
+
+    def without_low(db, pid):
+        got = load(db, pid)
+        monkeypatch.setattr(got, "blocks_artist", lambda a: str(a).lower() == "low", raising=False)
+        return got
+    monkeypatch.setattr(B.BlockedArtists, "load", staticmethod(without_low))
+    monkeypatch.setattr(B.BlockedArtists, "is_empty", property(lambda self: False))
+    card = _shelf(mdb, 1, "people")["person-2"]
+    assert (card["blurb"], card["track_count"]) == ("Mostly Mitski", 1)
+
+
+def test_someone_who_hardly_played_anything_has_no_playlist(mdb, lib, monkeypatch):
+    _people(mdb, monkeypatch, 2, fewest=2)
+    _heard(mdb, "Lullaby", "Low", 1, 2, times=9)
+    assert _shelf(mdb, 1, "people") == {}
+
+
 # ── routes ───────────────────────────────────────────────────────────────
 
 @pytest.fixture
