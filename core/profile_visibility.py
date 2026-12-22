@@ -194,6 +194,18 @@ def rules_of(profile_id: int, db: Any = None) -> ProfileRules:
         return ProfileRules(profile_id=pid, music_allowed=False, hide_explicit=True)
 
 
+def checker_for(conn: Any, profile_id: int, db: Any):
+    """for a list made in the background: which of these songs may the profile
+    see? None when that's all of them"""
+    from core.library2.sql_util import ANY_OWNER, separated
+    rules = rules_of(profile_id, db)
+    if not rules.music_allowed:
+        return lambda ids: set()
+    if not rules.hide_explicit and (rules.music_scope is None or separated(rules.music_scope) is ANY_OWNER):
+        return None
+    return lambda ids: visible_ids("track", ids, rules=rules, music_conn=conn)
+
+
 def _as_ints(ids: Iterable[Any]) -> List[int]:
     out: List[int] = []
     seen: Set[int] = set()

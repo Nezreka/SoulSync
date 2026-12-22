@@ -15,6 +15,9 @@ the same rules:
   broadenings produced it.
 - a reserve is kept: the next best tracks, still one per artist and none by
   an artist already in the mix.
+- a renewed mix is a new one: songs of the last few rest, and the last one's
+  artists wait their turn (the seeds are always in it). Blocking an artist or
+  editing the recipe is no renewal: only what that changes is changed.
 - a track that keeps failing to download (the wishlist retried it and gave
   up for now) is swapped for the first reserve track.
 
@@ -39,8 +42,9 @@ import random
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from core.personalized.recipe_library import Library
 from utils.logging_config import get_logger
 
 logger = get_logger("personalized.recipes")
@@ -64,6 +68,10 @@ MAX_SEEDS = 10
 MAX_GENRES = 10
 MAX_TAGS = 10               # tag filters, same style as genres
 MAX_RELATED = 10            # related-artist names folded into the circle
+MAX_SOUNDS = 5              # songs it should sound like
+SOUND_POOL = 1500           # how many of the closest songs the filters choose from
+PAST_MIXES = 4              # a song used in the last few mixes rests
+_ARTISTS_AT_ONCE = 250
 
 
 def _norm(text: Any) -> str:
@@ -105,10 +113,15 @@ class Recipe:
     # the songs an artist isn't known for: least played from the library,
     # least popular from discovery
     deep_cuts: bool = False
-    # when it renews: a weekday (0 monday .. 6 sunday) for weekly, an hour
-    # (0..23, the server's clock) for daily or weekly. None: as before
-    weekday: Optional[int] = None
+    # when it renews: weekdays (0 monday .. 6 sunday) for weekly, an hour
+    # (0..23, the server's clock) for daily or weekly. none: as before
+    weekdays: List[int] = field(default_factory=list)
     hour: Optional[int] = None
+    # library songs it should sound like (track ids)
+    sounds_like: List[int] = field(default_factory=list)
+    # how fast, in beats a minute. only a song soulsync has listened to has one
+    bpm_from: Optional[int] = None
+    bpm_to: Optional[int] = None
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> 'Recipe':
@@ -124,9 +137,20 @@ class Recipe:
         raw_mix = d.get('mix') if isinstance(d.get('mix'), dict) else {}
         # recent listening and the charts are a whole recipe on their own
         self_contained = any(float(raw_mix.get(k) or 0) > 0 for k in ('recent', 'charts'))
-        if not seeds and not genres and not tags and not related and not self_contained:
-            raise ValueError('a recipe needs seed artists, genres, tags, related artists, '
-                             'recent listening or the charts')
+
+        def bounded(v, lo, hi):
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                return None
+            return n if lo <= n <= hi else None
+        sounds = [n for n in dict.fromkeys(bounded(v, 1, 2**62) for v in d.get('sounds_like') or []) if n]
+        bpm_from, bpm_to = bounded(d.get('bpm_from'), 30, 300), bounded(d.get('bpm_to'), 30, 300)
+        if bpm_from and bpm_to and bpm_from > bpm_to:
+            bpm_from, bpm_to = bpm_to, bpm_from
+        if not (seeds or genres or tags or related or self_contained or sounds or bpm_from or bpm_to):
+            raise ValueError('a recipe needs seed artists, genres, tags, related artists, songs to sound like, '
+                             'a tempo, recent listening or the charts')
         year_from, year_to = _year(d.get('year_from')), _year(d.get('year_to'))
         if year_from and year_to and year_from > year_to:
             year_from, year_to = year_to, year_from
@@ -147,18 +171,15 @@ class Recipe:
             length = 40
         schedule = d.get('schedule') if d.get('schedule') in SCHEDULES else 'weekly'
 
-        def bounded(v, lo, hi):
-            try:
-                n = int(v)
-            except (TypeError, ValueError):
-                return None
-            return n if lo <= n <= hi else None
-        weekday = bounded(d.get('weekday'), 0, 6) if schedule == 'weekly' else None
+        # one weekday is how it was saved before there could be several
+        days = d.get('weekdays') if isinstance(d.get('weekdays'), list) else [d.get('weekday')]
+        weekdays = sorted({n for n in (bounded(v, 0, 6) for v in days) if n is not None}) \
+            if schedule == 'weekly' else []
         hour = bounded(d.get('hour'), 0, 23) if schedule in ('daily', 'weekly') else None
         return cls(name, seeds, genres, tags, related, year_from, year_to, mix,
                    max(MIN_LENGTH, min(MAX_LENGTH, length)), schedule,
                    _clean_names(d.get('exclude_tags'), MAX_EXCLUDE), bool(d.get('deep_cuts')),
-                   weekday, hour)
+                   weekdays, hour, sounds[:MAX_SOUNDS], bpm_from, bpm_to)
 
     def to_dict(self) -> Dict[str, Any]:
         return {'name': self.name, 'seeds': list(self.seeds), 'genres': list(self.genres),
@@ -166,7 +187,15 @@ class Recipe:
                 'year_from': self.year_from, 'year_to': self.year_to, 'mix': dict(self.mix),
                 'length': self.length, 'schedule': self.schedule,
                 'exclude_tags': list(self.exclude_tags), 'deep_cuts': self.deep_cuts,
-                'weekday': self.weekday, 'hour': self.hour}
+                # the first one, for an app that knows only one
+                'weekday': self.weekdays[0] if self.weekdays else None,
+                'weekdays': list(self.weekdays), 'hour': self.hour,
+                'sounds_like': list(self.sounds_like), 'bpm_from': self.bpm_from, 'bpm_to': self.bpm_to}
+
+    @property
+    def led(self) -> bool:
+        """it starts from somebody, so the artists around them count"""
+        return bool(self.seeds or self.related_artists or self.sounds_like)
 
     @property
     def reserve_size(self) -> int:
@@ -402,6 +431,16 @@ def _in_years(year: Any, recipe: Recipe) -> bool:
         recipe.year_to is None or y <= recipe.year_to)
 
 
+def _in_tempo(bpm: Any, recipe: Recipe) -> bool:
+    if recipe.bpm_from is None and recipe.bpm_to is None:
+        return True
+    if not bpm:
+        return False
+    # 175.4 is still 175
+    return (recipe.bpm_from is None or bpm >= recipe.bpm_from) and (
+        recipe.bpm_to is None or bpm < recipe.bpm_to + 1)
+
+
 def _related_names(database, related: Sequence[str]) -> List[str]:
     """Related artists are names, but a value matching a local artist ID
     (spotify/itunes/deezer/musicbrainz) resolves to that artist's name so it
@@ -430,12 +469,23 @@ def _related_names(database, related: Sequence[str]) -> List[str]:
     return [found.get(n, n) for n in names]
 
 
+def _sound_artists(database, recipe: Recipe) -> List[str]:
+    """whose songs it should sound like"""
+    if not recipe.sounds_like:
+        return []
+    from core.radio.smart import rows_for
+    with database._get_connection() as conn:
+        rows = rows_for(conn, recipe.sounds_like)
+    return list(dict.fromkeys(rows[t]['artist'] for t in recipe.sounds_like if t in rows and rows[t]['artist']))
+
+
 def _circle(database, recipe: Recipe, profile_id: int) -> Tuple[List[str], set]:
     """The seeds and the artists similar to them, and the library's names.
-    Related artists feed the same circle as seeds: seeds in every respect
-    but the label."""
+    Related artists, and the artists of the songs it should sound like, feed
+    the same circle as seeds: seeds in every respect but the label."""
     from core.personalized.daily_mixes import _seed_edges
-    seeds = [_norm(s) for s in list(recipe.seeds) + _related_names(database, recipe.related_artists)]
+    seeds = list(dict.fromkeys(_norm(s) for s in (
+        *recipe.seeds, *_related_names(database, recipe.related_artists), *_sound_artists(database, recipe)) if s))
     if not seeds:
         similars, owned = _seed_edges(database, [], profile_id)
         return [], owned
@@ -449,97 +499,195 @@ def _circle(database, recipe: Recipe, profile_id: int) -> Tuple[List[str], set]:
     return circle, owned
 
 
-_LIBRARY_ROWS: Dict[Tuple[int, str, int], Tuple[float, List[Dict[str, Any]]]] = {}
-_LIBRARY_ROWS_FOR_S = 120
+@dataclass
+class Past:
+    """what the mixes before this one used, newest first. those songs rest,
+    and the artists of the last one wait until the others have had a turn:
+    with the same best song by the same artists every week, a mix that renewed
+    wasn't new"""
+    songs: List[List[str]] = field(default_factory=list)
+    artists: List[str] = field(default_factory=list)
+
+    def __post_init__(self):
+        self._songs = {s for one in self.songs for s in one}
+        self._artists = set(self.artists)
+
+    @classmethod
+    def of(cls, payload: Any) -> 'Past':
+        """what this mix was built to keep away from"""
+        d = payload.get('past') if isinstance(payload, dict) else None
+        d = d if isinstance(d, dict) else {}
+        return cls([list(one) for one in d.get('songs') or [] if isinstance(one, list)],
+                   [str(a) for a in d.get('artists') or []])
+
+    @classmethod
+    def after(cls, payload: Any) -> 'Past':
+        """what the mix that comes after this one keeps away from"""
+        tracks = [t for t in (payload or {}).get('tracks') or [] if isinstance(t, dict)]
+        if not tracks:
+            return cls.of(payload)
+        return cls([[_song(_artist_of(t), t.get('name')) for t in tracks], *cls.of(payload).songs][:PAST_MIXES],
+                   sorted({_norm(_artist_of(t)) for t in tracks}))
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {'songs': self.songs, 'artists': self.artists}
+
+    def has(self, artist: Any, title: Any) -> bool:
+        return bool(self._songs) and _song(artist, title) in self._songs
+
+    def had(self, artist: Any) -> bool:
+        return _norm(artist) in self._artists
 
 
-def _library_rows(database, profile_id: int) -> List[Dict[str, Any]]:
-    """every owned track with its artist, album and this profile's plays.
-    a big library takes seconds to read, so one read serves every pool and
-    every recipe built in the next two minutes"""
-    import time as _time
-    key = (id(database), str(getattr(database, 'database_path', '')), int(profile_id))
-    hit = _LIBRARY_ROWS.get(key)
-    if hit and _time.monotonic() - hit[0] < _LIBRARY_ROWS_FOR_S:
-        return hit[1]
-    from core.library2.sql_util import owned_sql
-    from core.listening_scope import listening_owner, owner_clause
-    # your own plays only: another person's listening never orders your mix
-    scope = owner_clause(listening_owner(database, profile_id), 'lh')
-    with database._get_connection() as conn:
-        cur = conn.cursor()
-        # Library v2: the track's first credit, else the album's artist. Plays
-        # are the history rows linked to the catalogue track (indexed), not a
-        # name match against every play.
-        cur.execute(
-            "SELECT t.title, t.duration, COALESCE(credited.name, ar.name) AS artist, "
-            "COALESCE(credited.genres, ar.genres) AS artist_genres, "
-            "al.title AS album, al.year, al.release_date, al.genres AS album_genres, "
-            "COALESCE(al.image_url, ar.image_url) AS cover, "
-            f"(SELECT COUNT(*) FROM listening_history lh WHERE lh.lib2_track_id = t.id AND {scope}) AS plays "
-            "FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
-            "JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
-            "LEFT JOIN lib2_artists credited ON credited.id = ("
-            " SELECT ta.artist_id FROM lib2_track_artists ta WHERE ta.track_id = t.id"
-            " ORDER BY CASE ta.role WHEN 'primary' THEN 0 ELSE 1 END, ta.position, ta.artist_id"
-            " LIMIT 1) "
-            f"WHERE {owned_sql('track', 't')}")
-        rows = [dict(r) for r in cur.fetchall()]
-    if len(_LIBRARY_ROWS) > 16:
-        _LIBRARY_ROWS.clear()
-    _LIBRARY_ROWS[key] = (_time.monotonic(), rows)
-    return rows
+def _luck(rng: random.Random) -> Callable[[Any], float]:
+    """a draw that goes by name: one artist more or less changes nothing for
+    the others, where a shuffle would deal everybody again"""
+    salt = rng.random()
+    return lambda name: random.Random(f"{salt}:{name}").random()
+
+
+def _song(artist: Any, title: Any) -> str:
+    """a song whatever its version: last week's live take is still last week's song"""
+    from core.personalized.daily_mixes import song_key
+    return song_key(artist, title)
+
+
+def _genres_of(row: Dict[str, Any]) -> Any:
+    """the artist's genres, the album's when the artist has none"""
+    raw = row.get('artist_genres')
+    return raw if raw and raw != '[]' else row.get('album_genres')
+
+
+def _row_fits(recipe: Recipe, r: Dict[str, Any], in_circle: set, by_sound: bool) -> bool:
+    """one library song against the recipe's filters"""
+    genres = _genres_of(r)
+    if by_sound:
+        fits = _genre_match(genres, recipe.genres)       # chosen by sound: a genre only narrows it
+    elif recipe.led:
+        fits = _norm(r['artist']) in in_circle or bool(recipe.genres and _genre_match(genres, recipe.genres))
+    else:
+        fits = _genre_match(genres, recipe.genres)
+    return (fits and _tag_match(recipe.tags, genres)
+            and not _excluded(recipe, r['artist_genres']) and not _excluded(recipe, r['album_genres'])
+            and _in_years(r['year'], recipe) and _in_tempo(r.get('bpm'), recipe))
+
+
+def _artists_that_fit(recipe: Recipe, lib: Library, in_circle: set, only: Optional[set]) -> Dict[str, List[int]]:
+    """the artists whose songs are worth reading: {name: ids}. one without
+    genres of its own may still fit by its albums'"""
+    verdict: Dict[Any, Tuple[bool, bool]] = {}
+    out: Dict[str, List[int]] = {}
+    for a in lib.artists():
+        name = _norm(a.name)
+        if not name or (only is not None and name not in only):
+            continue
+        circled = recipe.led and name in in_circle
+        if a.genres and a.genres != '[]':
+            if a.genres not in verdict:
+                verdict[a.genres] = (
+                    _genre_match(a.genres, recipe.genres) and bool(recipe.genres or not recipe.led),
+                    _tag_match(recipe.tags, a.genres) and not _excluded(recipe, a.genres))
+            by_genre, allowed = verdict[a.genres]
+            fits = allowed and (circled or by_genre)
+        else:
+            fits = circled or not recipe.led or bool(recipe.genres)
+        if fits:
+            out.setdefault(name, []).append(a.id)
+    return out
+
+
+def _by_sound(database, recipe: Recipe) -> Dict[int, float]:
+    """{track id: how close} of the library songs that sound like the recipe's.
+    {} when none does, or nothing has been listened to yet"""
+    if not recipe.sounds_like:
+        return {}
+    try:
+        from core.analysis import sonic
+        from core.radio.smart import SOUND_MIN, analyse_missing
+        analyse_missing(database, recipe.sounds_like)
+        return {m['track_id']: m['score'] for m in sonic.match(
+            database, dict.fromkeys(recipe.sounds_like, 1.0), limit=SOUND_POOL, per_artist=4)
+            if m['score'] >= SOUND_MIN}
+    except Exception as exc:  # noqa: BLE001 - their artists still make a mix
+        logger.debug("no sound match for the recipe: %s", exc)
+        return {}
 
 
 def library_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str],
                  rng: random.Random, avoid_titles: Optional[set] = None,
-                 only_artists: Optional[set] = None) -> List[Dict[str, Any]]:
-    """Owned tracks by the seeds' circle and/or in the genres, in the years;
-    most-played first per artist, artists shuffled for the day."""
+                 only_artists: Optional[set] = None, *, lib: Optional[Library] = None,
+                 past: Optional[Past] = None, skip_artist=lambda name: False,
+                 need: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Owned tracks by the seeds' circle and/or in the genres, in the years,
+    one per artist: their most played that hasn't been in a mix lately. With
+    ``sounds_like`` the closest sounding songs that pass the filters instead
+    (until soulsync has listened to them, those songs' artists and theirs).
+    ``need`` stops the reading once that many artists have a song."""
     from core.metadata import normalize_image_url
-    rows = _library_rows(database, profile_id)
-    in_circle = set(circle)
-    has_seeds = bool(recipe.seeds or recipe.related_artists)
-    by_artist: Dict[str, List[Dict[str, Any]]] = {}
-    for r in rows:
-        artist = _norm(r['artist'])
-        if has_seeds and artist not in in_circle and not (
-                recipe.genres and _genre_match(r['artist_genres'] or r['album_genres'], recipe.genres)):
-            continue
-        if not has_seeds and not _genre_match(r['artist_genres'] or r['album_genres'], recipe.genres):
-            continue
-        if not _tag_match(recipe.tags, r['artist_genres'] or r['album_genres']):
-            continue
-        if _excluded(recipe, r['artist_genres']) or _excluded(recipe, r['album_genres']):
-            continue
-        if not _in_years(r['year'], recipe):
-            continue
-        cover = normalize_image_url(r['cover']) if r['cover'] else None
-        by_artist.setdefault(artist, []).append({
-            'name': r['title'], 'artists': [{'name': r['artist']}],
-            'album': {'name': r['album'] or '', 'images': [{'url': cover}] if cover else []},
-            'duration_ms': int(r['duration'] or 0), 'owned': True, '_plays': r['plays'] or 0})
-    artists = list(by_artist)
-    rng.shuffle(artists)
-    # seeds first, then their circle, then genre matches
-    rank = {a: i for i, a in enumerate(circle)}
-    artists.sort(key=lambda a: rank.get(a, len(rank)))
-    out = []
-    for a in artists:
-        if only_artists is not None and a not in only_artists:
-            continue
-        mine = [t for t in by_artist[a] if not avoid_titles or _norm(t['name']) not in avoid_titles]
+    lib = lib or Library(database, profile_id, tempo=_wants_tempo(recipe))
+    past = past or Past()
+    in_circle, luck = set(circle), _luck(rng)
+    seeds = {_norm(s) for s in (*recipe.seeds, *recipe.related_artists)}
+    place = {a: i * (0.5 + luck(a)) for i, a in enumerate(circle)}
+
+    def turn(name: str) -> tuple:
+        """seeds first, then their circle, then the genre's: the closest
+        first, give or take, and whoever was in the last mix after the rest"""
+        tier = 0 if name in seeds else 1 if name in in_circle else 2
+        return tier, tier > 0 and past.had(name), place[name] if tier < 2 else luck(name)
+
+    def pick(name: str, rows: List[Dict[str, Any]], close: Dict[int, float]) -> Optional[Dict[str, Any]]:
+        mine = [r for r in rows if not avoid_titles or _norm(r['title']) not in avoid_titles]
+        mine = [r for r in mine if not past.has(name, r['title'])] or mine
         if not mine:
-            continue
-        if recipe.deep_cuts and len(mine) > 1:
+            return None
+        if close:
+            best = max(mine, key=lambda r: close[int(r['id'])])
+        elif recipe.deep_cuts and len(mine) > 1:
             # not the one you always play: the least played, past the top
-            ordered = sorted(mine, key=lambda t: -t['_plays'])[1:]
-            best = min(ordered, key=lambda t: (t['_plays'], rng.random()))
+            rest = sorted(mine, key=lambda r: -r['plays'])[1:]
+            best = min(rest, key=lambda r: (r['plays'], luck(r['id'])))
         else:
-            best = sorted(mine, key=lambda t: -t['_plays'])[0]
-        best.pop('_plays', None)
-        out.append(best)
+            best = max(mine, key=lambda r: r['plays'])
+        cover = normalize_image_url(best['cover']) if best['cover'] else None
+        return {'name': best['title'], 'artists': [{'name': best['artist']}],
+                'album': {'name': best['album'] or '', 'images': [{'url': cover}] if cover else []},
+                'duration_ms': int(best['duration'] or 0), 'owned': True, 'library_track_id': int(best['id'])}
+
+    def grouped(rows: List[Dict[str, Any]], names=None) -> Dict[str, List[Dict[str, Any]]]:
+        by: Dict[str, List[Dict[str, Any]]] = {}
+        for r in rows:
+            name = _norm(r['artist'])
+            if (names is None or name in names) and not skip_artist(name) and _row_fits(
+                    recipe, r, in_circle, by_sound=names is None):
+                by.setdefault(name, []).append(r)
+        return by
+
+    out: List[Dict[str, Any]] = []
+    close = _by_sound(database, recipe)
+    if close:
+        by = grouped(lib.by_ids(close))
+        if only_artists is not None:
+            by = {n: rows for n, rows in by.items() if n in only_artists}
+        # by how close they are, not by who: that's what was asked
+        for name in sorted(by, key=lambda n: (past.had(n), -max(close[int(r['id'])] for r in by[n]))):
+            song = pick(name, by[name], close)
+            if song:
+                out.append(song)
+        return out
+    fits = _artists_that_fit(recipe, lib, in_circle, only_artists)
+    order = sorted((n for n in fits if not skip_artist(n)), key=turn)
+    for at in range(0, len(order), _ARTISTS_AT_ONCE):
+        names = order[at:at + _ARTISTS_AT_ONCE]
+        by = grouped(lib.by_artists(i for n in names for i in fits[n]), set(names))
+        out += [song for song in (pick(n, by[n], {}) for n in names if n in by) if song]
+        if need is not None and len(out) >= need:
+            break
     return out
+
+
+def _wants_tempo(recipe: Recipe) -> bool:
+    return recipe.bpm_from is not None or recipe.bpm_to is not None
 
 
 def _pool_rows(database, profile_id: int) -> List[Dict[str, Any]]:
@@ -572,34 +720,38 @@ def _pool_track(r: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def discovery_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str],
-                   owned: set, rows: List[Dict[str, Any]], rng: random.Random) -> List[Dict[str, Any]]:
-    """Unowned tracks by the seeds' similar artists and/or in the genres or tags."""
-    in_circle = set(circle)
-    has_seeds = bool(recipe.seeds or recipe.related_artists)
+                   owned: set, rows: List[Dict[str, Any]], rng: random.Random,
+                   past: Optional[Past] = None) -> List[Dict[str, Any]]:
+    """Unowned tracks by the seeds' similar artists and/or in the genres or
+    tags. The seeds' artists lead, the closest first, give or take; whoever
+    was in the last mix comes after the others, and a song you've had after
+    all of them."""
+    in_circle, past, luck = set(circle), past or Past(), _luck(rng)
     fit = [r for r in rows if _norm(r['artist_name']) not in owned
-           and ((has_seeds and _norm(r['artist_name']) in in_circle)
+           and ((recipe.led and _norm(r['artist_name']) in in_circle)
                 or (recipe.genres and _genre_match(r['artist_genres'], recipe.genres))
                 or (recipe.tags and _tag_match(recipe.tags, r['artist_genres'])))
            and _tag_match(recipe.tags, r['artist_genres'])
            and not _excluded(recipe, r['artist_genres'])
            and _in_years(r['release_date'], recipe)]
-    rng.shuffle(fit)
-    rank = {a: i for i, a in enumerate(circle)}
-    if recipe.deep_cuts:
-        # the circle still leads; within it, the less popular first
-        fit.sort(key=lambda r: (rank.get(_norm(r['artist_name']), len(rank)), r.get('popularity') or 0))
-    else:
-        fit.sort(key=lambda r: rank.get(_norm(r['artist_name']), len(rank)))
+    place = {a: i * (0.5 + luck(a)) for i, a in enumerate(circle)}
+
+    def turn(r) -> tuple:
+        who = _norm(r['artist_name'])
+        # deep cuts: the circle's place still leads, then the less popular first
+        return (past.has(who, r['track_name']), who not in in_circle, past.had(who), place.get(who, 0.0),
+                (r.get('popularity') or 0) if recipe.deep_cuts else 0, luck(f"{who}|{r['track_name']}"))
+    fit.sort(key=turn)
     return [_pool_track(r) for r in fit]
 
 
 def trending_pool(recipe: Recipe, owned: set, rows: List[Dict[str, Any]],
-                  circle: Sequence[str] = ()) -> List[Dict[str, Any]]:
+                  circle: Sequence[str] = (), past: Optional[Past] = None) -> List[Dict[str, Any]]:
     """The pool's most popular tracks in the genres and years, whoever
     brought them in. A recipe with no genres or tags has nothing to be
     popular IN but its seeds, so there it's the most popular of the seeds'
-    circle."""
-    in_circle = set(circle)
+    circle. The ones you've had lately come after the others."""
+    in_circle, past = set(circle), past or Past()
 
     def fits(r) -> bool:
         if recipe.genres:
@@ -612,7 +764,7 @@ def trending_pool(recipe: Recipe, owned: set, rows: List[Dict[str, Any]],
            and _tag_match(recipe.tags, r['artist_genres'])
            and not _excluded(recipe, r['artist_genres'])
            and _in_years(r['release_date'], recipe)]
-    fit.sort(key=lambda r: -(r.get('popularity') or 0))
+    fit.sort(key=lambda r: (past.has(r['artist_name'], r['track_name']), -(r.get('popularity') or 0)))
     return [_pool_track(r) for r in fit]
 
 
@@ -621,10 +773,9 @@ def _fits_recipe(recipe: Recipe, artist: str, genres: Any, circle: Sequence[str]
     tags (a recipe with none of them takes anything), never an excluded genre"""
     if _excluded(recipe, genres):
         return False
-    has_filter = bool(recipe.seeds or recipe.related_artists or recipe.genres or recipe.tags)
-    if not has_filter:
+    if not (recipe.led or recipe.genres or recipe.tags):
         return True
-    if (recipe.seeds or recipe.related_artists) and _norm(artist) in set(circle):
+    if recipe.led and _norm(artist) in set(circle):
         return True
     if recipe.genres and _genre_match(genres, recipe.genres):
         return _tag_match(recipe.tags, genres)
@@ -632,11 +783,12 @@ def _fits_recipe(recipe: Recipe, artist: str, genres: Any, circle: Sequence[str]
 
 
 def new_releases_pool(recipe: Recipe, owned: set, rows: List[Dict[str, Any]], circle: Sequence[str],
-                      today: Optional[str] = None,
-                      library: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-    """songs out in the last 60 days that fit the recipe, newest first: the
-    discovery pool's, and the new albums of yours (your own artists' new
-    music is what a release radar is for)"""
+                      today: Optional[str] = None, lib: Optional[Library] = None,
+                      past: Optional[Past] = None) -> List[Dict[str, Any]]:
+    """songs out in the last 60 days that fit the recipe, newest first, the
+    ones you haven't had yet before the ones you have: the discovery pool's,
+    and the new albums of yours (your own artists' new music is what a
+    release radar is for)"""
     from datetime import date as _date
     from core.metadata import normalize_image_url
     cutoff = ((_date.fromisoformat(today) if today else _local_day(_now()))
@@ -648,20 +800,24 @@ def new_releases_pool(recipe: Recipe, owned: set, rows: List[Dict[str, Any]], ci
            if str(r.get('release_date') or '')[:10] >= cutoff
            and (_norm(r['artist_name']) not in owned or _norm(r['artist_name']) in in_circle)
            and _fits_recipe(recipe, r['artist_name'], r['artist_genres'], circle)]
-    for r in library or ():
+    past = past or Past()
+    for r in lib.out_since(cutoff) if lib is not None else ():
         day = str(r.get('release_date') or '')[:10]
-        if day < cutoff or not _fits_recipe(recipe, r['artist'], r['artist_genres'] or r['album_genres'], circle):
+        if day < cutoff or not _fits_recipe(recipe, r['artist'], _genres_of(r), circle) \
+                or not _in_tempo(r.get('bpm'), recipe):
             continue
         cover = normalize_image_url(r['cover']) if r.get('cover') else None
         fit.append((day, {'name': r['title'], 'artists': [{'name': r['artist']}],
                           'album': {'name': r['album'] or '', 'images': [{'url': cover}] if cover else []},
-                          'duration_ms': int(r['duration'] or 0), 'owned': True}))
+                          'duration_ms': int(r['duration'] or 0), 'owned': True, 'library_track_id': int(r['id'])}))
     fit.sort(key=lambda x: x[0], reverse=True)
+    fit.sort(key=lambda x: past.has(_artist_of(x[1]), x[1].get('name')))
     return [t for _d, t in fit]
 
 
 def recent_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str],
-                rng: random.Random) -> List[Dict[str, Any]]:
+                rng: random.Random, *, lib: Optional[Library] = None,
+                past: Optional[Past] = None) -> List[Dict[str, Any]]:
     """the artists you've played in the last 30 days, a song of theirs you
     own and haven't played lately: familiar, not a repeat"""
     from core.listening_scope import listening_owner, owner_clause
@@ -690,7 +846,7 @@ def recent_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str]
     # for the recent artists, the song of theirs you play most that you
     # haven't played lately
     return library_pool(database, replace(recipe, deep_cuts=False), profile_id, circle, rng,
-                        avoid_titles=played_titles, only_artists=artists)
+                        avoid_titles=played_titles, only_artists=artists, lib=lib, past=past)
 
 
 def charts_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str]) -> List[Dict[str, Any]]:
@@ -768,23 +924,23 @@ _BROADENINGS = (
 
 def _build_variant(database, variant: Recipe, profile_id: int, circle: Sequence[str],
                    owned: set, rows: List[Dict[str, Any]], rng: random.Random,
-                   skip_artist, blocked=None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+                   skip_artist, blocked=None, lib: Optional[Library] = None,
+                   past: Optional[Past] = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """One generation attempt under one filter variant: pools in, mix and
     reserve out. The circle and the skip rules don't change between
     broadenings — only the filters do."""
+    # a source is read only when the recipe gives it a share
     pools = {
-        'library': library_pool(database, variant, profile_id, circle, rng),
-        'discovery': discovery_pool(database, variant, profile_id, circle, owned, rows, rng),
-        'trending': trending_pool(variant, owned, rows, circle),
+        # twice the length: other sources and the season take some of them
+        'library': lambda: library_pool(database, variant, profile_id, circle, rng, lib=lib, past=past,
+                                        skip_artist=skip_artist, need=2 * variant.length + variant.reserve_size),
+        'discovery': lambda: discovery_pool(database, variant, profile_id, circle, owned, rows, rng, past),
+        'trending': lambda: trending_pool(variant, owned, rows, circle, past),
+        'new_releases': lambda: new_releases_pool(variant, owned, rows, circle, lib=lib, past=past),
+        'recent': lambda: recent_pool(database, variant, profile_id, circle, rng, lib=lib, past=past),
+        'charts': lambda: charts_pool(database, variant, profile_id, circle),
     }
-    # the newer sources are read only when the recipe gives them a share
-    if variant.mix.get('new_releases', 0) > 0:
-        pools['new_releases'] = new_releases_pool(variant, owned, rows, circle,
-                                                  library=_library_rows(database, profile_id))
-    if variant.mix.get('recent', 0) > 0:
-        pools['recent'] = recent_pool(database, variant, profile_id, circle, rng)
-    if variant.mix.get('charts', 0) > 0:
-        pools['charts'] = charts_pool(database, variant, profile_id, circle)
+    pools = {k: read() for k, read in pools.items() if variant.mix.get(k, 0) > 0}
     # #2332: holiday songs only in season, before the mix is cut to size. a
     # recipe that asks for christmas by genre or tag gets it
     from core.holiday_music import filter_tracks, genres_say_holiday
@@ -807,22 +963,31 @@ _OWN_POOLS = ('library', 'recent')
 
 
 def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
-             seed: Optional[str] = None) -> Dict[str, Any]:
+             seed: Optional[str] = None, past: Optional[Past] = None) -> Dict[str, Any]:
     from core.discovery.blocked import BlockedArtists
     from core.discovery.explain import explanation
     from core.discovery.feedback import Taste
 
-    rng = random.Random(seed or f"{_local_day(_now()).isoformat()}:{profile_id}:{recipe_id}")
+    seed = seed or f"{_local_day(_now()).isoformat()}:{profile_id}:{recipe_id}"
+    past = past or Past()
+    lib = Library(database, profile_id, tempo=_wants_tempo(recipe))
     blocked = BlockedArtists.load(database, profile_id)
     taste = Taste.load(database, profile_id)
     circle, owned = _circle(database, recipe, profile_id)
     # a similar artist of a blocked genre stays out of the circle; a seed you
     # picked and an artist you own stay in (a genre block shapes suggestions)
-    picked = {_norm(s) for s in recipe.seeds}
+    from_sound = _sound_artists(database, recipe)
+    picked = {_norm(s) for s in (*recipe.seeds, *from_sound)}
     circle = [a for a in circle if not blocked.blocks_name(a) and (
         a in picked or a in owned or not blocked.blocks_genre({'artist_name': a}))]
     rows = _pool_rows(database, profile_id)
     skip_artist = lambda a: blocked.blocks_name(a) or taste.artist_factor(a) < 1.0  # noqa: E731
+
+    def build(variant: Recipe):
+        # the same draw for every attempt: relaxing a filter adds songs, it
+        # doesn't deal again
+        return _build_variant(database, variant, profile_id, circle, owned, rows, random.Random(seed),
+                              skip_artist, blocked, lib, past)
 
     # progressively broaden when the filters leave the mix empty: widen the
     # years, drop the tags, drop the genres. a stage can also narrow — with
@@ -831,8 +996,7 @@ def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
     # that produced it
     broadened: List[str] = []
     variant = recipe
-    tracks, reserve = _build_variant(
-        database, variant, profile_id, circle, owned, rows, rng, skip_artist, blocked)
+    tracks, reserve = build(variant)
     best, best_reserve, best_broadened = tracks, reserve, []
     for stage, relax in _BROADENINGS:
         if best:
@@ -842,17 +1006,16 @@ def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
             continue
         variant = relaxed
         broadened.append(stage)
-        tracks, reserve = _build_variant(
-            database, variant, profile_id, circle, owned, rows, rng, skip_artist, blocked)
+        tracks, reserve = build(variant)
         if len(tracks) > len(best):
             best, best_reserve, best_broadened = tracks, reserve, list(broadened)
     tracks, reserve, broadened = best, best_reserve, best_broadened
 
-    kind = 'listened' if (recipe.seeds or recipe.related_artists) else 'genre'
+    kind = 'listened' if recipe.led else 'genre'
     used = [s for s in SOURCES if s in recipe.mix]
     counts = {s: sum(1 for t in tracks if t.get('mix_source') == s) for s in used}
     total = sum(counts.values())
-    why = explanation(kind, recipe.seeds or recipe.related_artists or recipe.genres, None,
+    why = explanation(kind, recipe.seeds or recipe.related_artists or from_sound or recipe.genres, None,
                       source_mix={s: counts[s] / total for s in used} if total else None)
     blocked_fp, taste_fp = blocked.fingerprint(), taste.fingerprint()
     return {
@@ -861,6 +1024,7 @@ def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
         'counts': counts, 'broadened': broadened,
         'generated_at': _now().isoformat(timespec='seconds'),
         'blocked': blocked_fp, 'taste': taste_fp, 'v': PAYLOAD_VERSION,
+        'seed': seed, 'past': past.to_dict(),
     }
 
 
@@ -902,6 +1066,11 @@ def is_stale(payload: Any, recipe_row: Dict[str, Any], fingerprints: Tuple[str, 
         return True
     if _recipe_shape(payload.get('recipe')) != _recipe_shape(recipe_row.get('recipe')):
         return True            # the recipe was edited
+    return is_due(payload, recipe_row, now)
+
+
+def is_due(payload: Dict[str, Any], recipe_row: Dict[str, Any], now: Optional[datetime] = None) -> bool:
+    """has its schedule come round? then the next mix is a new one"""
     shape = _recipe_shape(recipe_row.get('recipe'))
     every = SCHEDULES.get(shape.get('schedule'))
     if every is None:
@@ -913,7 +1082,7 @@ def is_stale(payload: Any, recipe_row: Dict[str, Any], fingerprints: Tuple[str, 
         return True
     if not payload.get('tracks') and age >= EMPTY_RETRY:
         return True            # came out empty (no chart yet, a source down): try again soon
-    due = last_due(now or _now(), shape.get('schedule'), shape.get('weekday'), shape.get('hour'))
+    due = last_due(now or _now(), shape.get('schedule'), shape.get('weekdays'), shape.get('hour'))
     if due is not None:
         return built < due
     if every == SCHEDULES['daily']:
@@ -921,9 +1090,9 @@ def is_stale(payload: Any, recipe_row: Dict[str, Any], fingerprints: Tuple[str, 
     return age >= every
 
 
-def last_due(now: datetime, schedule: Any, weekday: Any, hour: Any) -> Optional[datetime]:
+def last_due(now: datetime, schedule: Any, weekdays: Any, hour: Any) -> Optional[datetime]:
     """the latest moment a set day/hour schedule renewed at, by the server's
-    clock: daily at ``hour``, weekly on ``weekday`` (at ``hour``, else 6am).
+    clock: daily at ``hour``, weekly on each of ``weekdays`` (at ``hour``, else 6am).
     None when the schedule sets neither (renewal works as it always did).
     worked out in plain local time, then given that date's own offset, so a
     daylight saving change never moves it an hour"""
@@ -933,13 +1102,13 @@ def last_due(now: datetime, schedule: Any, weekday: Any, hour: Any) -> Optional[
         if at > local:
             at -= timedelta(days=1)
         return _localise(at)
-    if schedule == 'weekly' and weekday is not None:
+    if schedule == 'weekly' and weekdays:
         local = now.astimezone().replace(tzinfo=None)
         at = local.replace(hour=int(hour) if hour is not None else 6, minute=0, second=0, microsecond=0)
-        at -= timedelta(days=(local.weekday() - int(weekday)) % 7)
         if at > local:
-            at -= timedelta(days=7)
-        return _localise(at)
+            at -= timedelta(days=1)
+        # the last of its days up to then
+        return _localise(at - timedelta(days=min((at.weekday() - int(d)) % 7 for d in weekdays)))
     return None
 
 
@@ -967,8 +1136,14 @@ def get_or_build(database, profile_id: int, recipe_id: int, force: bool = False)
     recipe = Recipe.from_dict(row['recipe'])
     payload = stored(database, profile_id, recipe_id)
     if force or is_stale(payload, row, _fingerprints(database, profile_id)):
-        payload = generate(database, profile_id, recipe_id, recipe,
-                           seed=_now().isoformat() if force else None)
+        kept = payload if isinstance(payload, dict) and payload.get('v') == PAYLOAD_VERSION else None
+        if force or kept is None or is_due(kept, row):
+            seed, past = _now().isoformat() if force else None, Past.after(kept)
+        else:
+            # a block, a thumbs down or an edit isn't a new mix: it stays as
+            # it was but for what that changes
+            seed, past = kept.get('seed'), Past.of(kept)
+        payload = generate(database, profile_id, recipe_id, recipe, seed=seed, past=past)
         _store(database, profile_id, recipe_id, payload)
         return payload
     failing = _failing_ids(database, profile_id)

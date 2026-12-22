@@ -27,6 +27,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 from core.library2 import song_facts
 from core.playlists import smart_rules as R
 from core.playlists.smart_rules import RuleError
+from core.profile_visibility import checker_for as _checker
 from utils.logging_config import get_logger
 
 logger = get_logger("playlists.smart")
@@ -106,21 +107,6 @@ def _asking(db: Any, conn, profile_id: int) -> R.Asking:
         return songs(p) if p else []
 
     return R.Asking(conn, profile_id=profile_id, pile=listening_owner(db, profile_id), songs_in=songs_in, liked=liked)
-
-
-def _checker(conn, profile_id: int, db: Any):
-    """which of these songs the owner may see; None when that's all of them"""
-    from core.library2.sql_util import ANY_OWNER, separated
-    from core.profile_visibility import rules_of, visible_ids
-    rules = rules_of(profile_id, db)
-    if not rules.music_allowed:
-        return lambda ids: set()
-    if not rules.hide_explicit and (rules.music_scope is None or separated(rules.music_scope) is ANY_OWNER):
-        return None
-
-    def allow(ids: List[int]) -> Set[int]:
-        return visible_ids("track", ids, rules=rules, music_conn=conn)
-    return allow
 
 
 def _turned_away(db: Any, conn, spec: Dict[str, Any], ask: R.Asking) -> Set[tuple]:
