@@ -22,15 +22,24 @@ const api = vi.hoisted(() => ({
   played: [] as PlayItem[][],
   replaced: [] as PlayItem[][],
   notes: [] as string[],
+  asked: [] as Record<string, unknown>[],
+  saved: [] as unknown[],
 }));
 
 vi.mock('@/app/api-client', () => {
   const ok = (v: unknown) => ({ json: async () => v });
   return {
     apiClient: {
-      get: (url: string) => {
+      post: (url: string, opts: { json: unknown }) => {
+        api.saved.push([url, opts.json]);
+        return ok({ id: 3 });
+      },
+      get: (url: string, opts?: { searchParams?: Record<string, unknown> }) => {
         if (url.startsWith('player/music/radio/')) return ok(api.radio);
-        if (url === 'player/music/adventure') return ok(api.adventure);
+        if (url === 'player/music/adventure') {
+          api.asked.push(opts?.searchParams ?? {});
+          return ok(api.adventure);
+        }
         if (url === 'library/v2/songs')
           return ok({
             songs: [{ id: 42, title: 'Angel', artist_name: 'Massive Attack', album_id: 9 }],
@@ -61,6 +70,8 @@ beforeEach(() => {
   api.played = [];
   api.replaced = [];
   api.notes = [];
+  api.asked = [];
+  api.saved = [];
 });
 
 describe('song radio', () => {
@@ -107,13 +118,64 @@ describe('sonic adventure', () => {
     fireEvent.click(await screen.findByText('Angel'));
   }
 
-  it('plays the journey from where you started', async () => {
+  it('shows the way there, then plays it from where you started', async () => {
     await pickAngel();
+    const way = await screen.findByRole('list', { name: 'The way there' });
+    expect([...way.querySelectorAll('li')].map((x) => x.textContent)).toEqual([
+      'Teardrop',
+      'song 8A',
+      'song 42A',
+    ]);
+    expect(api.played).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(api.played.length).toBe(1));
     expect(api.played[0].map((x) => x.id)).toEqual(['5', '8', '42']);
     expect(api.played[0][0]).toBe(seed);
     expect(api.notes).toEqual(['Sonic adventure to Angel: 3 songs']);
     expect(screen.queryByLabelText('Find the song to end on')).toBeNull();
+  });
+
+  it('another way steers round the songs of the ones before', async () => {
+    await pickAngel();
+    api.adventure = { kind: 'adventure', tracks: [row(5), row(11), row(42)] };
+    fireEvent.click(await screen.findByRole('button', { name: 'Another way' }));
+    expect(await screen.findByText('song 11')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Another way' }));
+    await waitFor(() => expect(api.asked).toHaveLength(3));
+    expect(api.asked.map((x) => x.avoid)).toEqual([undefined, '8', '8,11']);
+  });
+
+  it('a longer way starts afresh and stays chosen', async () => {
+    await pickAngel();
+    expect(await screen.findByRole('button', { name: '12 songs' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '20 songs' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '20 songs' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    );
+    expect(api.asked[1]).toEqual({ from: '5', to: '42', steps: 20 });
+  });
+
+  it('keeps it as a playlist of exactly those songs', async () => {
+    await pickAngel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as playlist' }));
+    await waitFor(() => expect(api.notes).toEqual(['Saved as Teardrop to Angel']));
+    const [url, body] = api.saved[0] as [string, { name: string; tracks: { title: string }[] }];
+    expect(url).toBe('user-playlists');
+    expect(body.name).toBe('Teardrop to Angel');
+    expect(body.tracks.map((x) => [x.title, (x as { lib2_track_id?: number }).lib2_track_id])).toEqual(
+      [
+        ['Teardrop', 5],
+        ['song 8', 8],
+        ['song 42', 42],
+      ],
+    );
+    expect(api.played).toEqual([]);
   });
 
   it("says the analysis hasn't reached a song instead of playing", async () => {

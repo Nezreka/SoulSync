@@ -13,6 +13,7 @@ import type { PlayItem } from '../../-engine/types';
 
 import { albumArtwork } from '../../-lib/images';
 import {
+  ADVENTURE_LENGTHS,
   adventureWords,
   fetchAdventure,
   fetchRadio,
@@ -20,6 +21,7 @@ import {
   radioQueue,
   radioWords,
 } from '../../-lib/radio';
+import { playlistEdits } from '../../-player.api';
 import { notify } from '../notice';
 import { getEngine, playItems } from '../playback/use-player';
 import { Sheet } from '../sheet';
@@ -90,10 +92,18 @@ interface SongHit {
   album_title?: string | null;
 }
 
+/** the most songs the server takes to steer round, the newest ways' */
+const AVOID_AT_MOST = 200;
+
 function Adventure({ from, onClose }: { from: PlayItem; onClose: () => void }) {
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState<number | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [steps, setSteps] = useState<number>(12);
+  // where it ends and the way there, once there is one to look at
+  const [plan, setPlan] = useState<{ to: SongHit; path: PlayItem[] } | null>(null);
+  const [tried, setTried] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
   const term = q.trim();
   const hits = useQuery({
     queryKey: ['player', 'adventure-songs', term],
@@ -107,28 +117,126 @@ function Adventure({ from, onClose }: { from: PlayItem; onClose: () => void }) {
     staleTime: 60_000,
   });
 
-  const go = async (to: SongHit) => {
+  const go = async (to: SongHit, length: number, avoid: string[]) => {
     setBusy(to.id);
     setNote(null);
     try {
-      const answer = await fetchAdventure(from.id, String(to.id));
+      const answer = await fetchAdventure(from.id, String(to.id), length, avoid);
       const words = adventureWords(answer);
       if (words) {
         setNote(words);
         return;
       }
       // the journey starts where you are, so the song itself plays first
-      const path = answer.tracks.map(radioItem);
-      const queue = path[0]?.id === from.id ? [from, ...path.slice(1)] : [from, ...path];
-      playItems(queue);
-      notify(`Sonic adventure to ${to.title}: ${queue.length} songs`);
-      onClose();
+      const rows = answer.tracks.map(radioItem);
+      const path = rows[0]?.id === from.id ? [from, ...rows.slice(1)] : [from, ...rows];
+      setSteps(length);
+      setPlan({ to, path });
+      setTried([...avoid, ...path.slice(1, -1).map((x) => x.id)].slice(-AVOID_AT_MOST));
     } catch {
       setNote("Couldn't plan that journey. Try another song.");
     } finally {
       setBusy(null);
     }
   };
+
+  const save = async () => {
+    if (!plan) return;
+    setSaving(true);
+    try {
+      const name = `${from.title} to ${plan.to.title}`;
+      await playlistEdits.create(
+        name,
+        plan.path.map((x) => ({
+          title: x.title,
+          artist: x.subtitle ?? '',
+          album: x.parentTitle,
+          duration_ms: x.duration ? Math.round(x.duration * 1000) : undefined,
+          lib2_track_id: Number(x.id) || undefined,
+        })),
+      );
+      notify(`Saved as ${name}`);
+      onClose();
+    } catch {
+      setNote("Couldn't save it as a playlist");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (plan) {
+    const working = busy !== null || saving;
+    return (
+      <Sheet
+        title="Sonic adventure"
+        subtitle={`From ${from.title} to ${plan.to.title}`}
+        onClose={onClose}
+        footer={
+          <>
+            <button type="button" className={sh.btn} disabled={working} onClick={() => void save()}>
+              Save as playlist
+            </button>
+            <button
+              type="button"
+              className={sh.btn}
+              disabled={working}
+              onClick={() => void go(plan.to, steps, tried)}
+            >
+              {busy !== null ? 'Planning…' : 'Another way'}
+            </button>
+            <button
+              type="button"
+              className={sh.btnPrimary}
+              disabled={working}
+              autoFocus
+              onClick={() => {
+                playItems(plan.path);
+                notify(`Sonic adventure to ${plan.to.title}: ${plan.path.length} songs`);
+                onClose();
+              }}
+              data-nav
+            >
+              Play
+            </button>
+          </>
+        }
+      >
+        <div className={s.pickLengths} role="group" aria-label="How long">
+          {ADVENTURE_LENGTHS.map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={sh.btn}
+              aria-pressed={steps === n}
+              disabled={working}
+              onClick={() => void go(plan.to, n, [])}
+            >
+              {n} songs
+            </button>
+          ))}
+          <button type="button" className={sh.btn} onClick={() => setPlan(null)}>
+            Another song
+          </button>
+        </div>
+        {note ? (
+          <p className={s.pickNote} role="status">
+            {note}
+          </p>
+        ) : null}
+        <ol className={s.pickList} aria-label="The way there">
+          {plan.path.map((x) => (
+            <li key={x.id} className={s.pickRow}>
+              {x.artwork ? <img className={s.pickArt} src={x.artwork} alt="" loading="lazy" /> : null}
+              <span className={s.pickText}>
+                <span className={s.pickName}>{x.title}</span>
+                <span className={s.pickSub}>{x.subtitle}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </Sheet>
+    );
+  }
 
   const songs = (hits.data ?? []).filter((x) => String(x.id) !== from.id);
   return (
@@ -159,7 +267,7 @@ function Adventure({ from, onClose }: { from: PlayItem; onClose: () => void }) {
             role="listitem"
             className={s.pickRow}
             disabled={busy !== null}
-            onClick={() => void go(x)}
+            onClick={() => void go(x, steps, [])}
             data-nav
           >
             {x.album_id ? (

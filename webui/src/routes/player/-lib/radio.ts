@@ -71,8 +71,19 @@ export async function fetchRadio(trackId: string, count = 50): Promise<RadioAnsw
     .json<RadioAnswer>();
 }
 
-export async function fetchAdventure(from: string, to: string, steps = 12): Promise<RadioAnswer> {
+/** how long a journey can be, in songs with both ends */
+export const ADVENTURE_LENGTHS = [8, 12, 20, 30] as const;
+
+/** `avoid`: the songs between of the ways already shown, for another way there */
+export async function fetchAdventure(
+  from: string,
+  to: string,
+  steps = 12,
+  avoid: readonly string[] = [],
+): Promise<RadioAnswer> {
   return apiClient
-    .get('player/music/adventure', { searchParams: { from, to, steps } })
+    .get('player/music/adventure', {
+      searchParams: { from, to, steps, ...(avoid.length ? { avoid: avoid.join(',') } : {}) },
+    })
     .json<RadioAnswer>();
 }

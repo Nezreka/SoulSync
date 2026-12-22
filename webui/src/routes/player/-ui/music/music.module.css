@@ -446,6 +446,23 @@
   cursor: progress;
 }
 
+/* a row that only shows a song */
+li.pickRow {
+  cursor: default;
+}
+
+/* how long the way there is */
+.pickLengths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.5);
+}
+
+.pickLengths button[aria-pressed='true'] {
+  background: var(--pl-text);
+  color: var(--pl-bg);
+}
+
 .pickPlus {
   display: grid;
   flex: none;
