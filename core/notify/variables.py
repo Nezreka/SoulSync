@@ -74,7 +74,9 @@ CATALOGUE: Dict[str, str] = {
     'added_to_wishlist': 'How many of them went on the wishlist (the rest were on it already, or the artist is follow only)',
     'releases': 'The new releases, comma separated',
     'tracks': 'The new tracks, comma separated',
-    'image_url': "The cover's address (Discord shows the picture)",
+    'releases_typed': 'The new releases with what each one is: Homecoming (Single), Kintsugi (Album)',
+    'release_type': 'What it is: Album, EP or Single; Movie, Episode, Season, Show or Video',
+    'image_url': "The cover or poster's address (Discord shows the picture, Telegram can send it as a photo)",
     'tracks_processed': 'Tracks processed',
     'tracks_found': 'Tracks found',
     'tracks_failed': 'Tracks that failed',
@@ -225,12 +227,19 @@ def _names(values) -> str:
     return ', '.join(seen[:_NAMED]) + (f' and {more} more' if more > 0 else '')
 
 
+_MUSIC_TYPES = {'album': 'Album', 'ep': 'EP', 'single': 'Single', 'compilation': 'Compilation'}
+
+
 def new_release_vars(found) -> Dict[str, str]:
-    """what a watched artist's scan found ({track, album, image_url} each):
-    the releases, the tracks and the first cover there is"""
+    """what a watched artist's scan found ({track, album, type, image_url}
+    each): the releases, what they are, the tracks and the first cover there is"""
     rows = [f for f in (found or []) if isinstance(f, dict)]
     covers = (str(f.get('image_url') or '') for f in rows)
+    said = [(str(f.get('album') or '').strip(), _MUSIC_TYPES.get(str(f.get('type') or '').lower(), ''))
+            for f in rows]
     return {'releases': _names(f.get('album') for f in rows),
+            'releases_typed': _names(f'{name} ({kind})' if name and kind else name for name, kind in said),
+            'release_type': _names(kind for _name, kind in said),
             'tracks': _names(f.get('track') for f in rows),
             'image_url': next((c for c in covers if c.startswith(('http://', 'https://'))), '')}
 

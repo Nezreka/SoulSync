@@ -451,6 +451,9 @@ def test_automation_notify():
             'status': 'completed',
             'artist': 'Test Artist', 'title': 'Test Track', 'album': 'Test Album',
             'kind': 'movie', 'quality': '1080p', 'error': 'sample error text',
+            'releases': 'Test Release', 'releases_typed': 'Test Release (Single)', 'release_type': 'Single',
+            # soulsync's own icon, somewhere the other end can open it
+            'image_url': 'https://raw.githubusercontent.com/Nezreka/SoulSync/main/webui/static/pwa-icon-512.png',
         }
         senders = {
             'discord_webhook': automation_engine._send_discord_notification,

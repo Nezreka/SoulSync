@@ -60,6 +60,25 @@ def _publish_video_event(event_type: str, data: dict, owner=None) -> None:
     except Exception:   # noqa: BLE001
         logger.debug("video event publish failed for %s", event_type, exc_info=True)
 
+
+def _event_picture(url) -> dict:
+    """the poster for a note (#2941), when it's an address others can open"""
+    url = str(url or "").strip()
+    return {"image_url": url} if url.startswith(("http://", "https://")) else {}
+
+
+def _event_episode(episodes, added: int) -> dict:
+    """season and episode for a note: both when it's one episode, the season
+    alone when they're all from it"""
+    seasons = {e.get("season_number") for e in episodes if isinstance(e, dict)}
+    if len(seasons) != 1 or None in seasons:
+        return {}
+    out = {"season": seasons.pop()}
+    if added == 1 and len(episodes) == 1:
+        out["episode"] = episodes[0].get("episode_number")
+    return out
+
+
 # Bump when video_schema.sql changes in a way worth recording. Stored in
 # PRAGMA user_version as a backstop indicator (nothing gates on it yet).
 from core.video.wishlist_backoff import due_sql as _due_sql, retry_delay_hours as _retry_delay_hours
@@ -12915,7 +12934,8 @@ class VideoDatabase:
             conn.commit()
             # A refresh-upsert of an existing follow is not a new follow.
             if not (was and was["state"] == "follow"):
-                _publish_video_event("video_watchlist_added", {"kind": kind, "title": title}, owner=profile_id)
+                _publish_video_event("video_watchlist_added",
+                                     {"kind": kind, "title": title, **_event_picture(poster_url)}, owner=profile_id)
             return True
         except Exception:
             logger.exception("add_to_watchlist failed (%s %s)", kind, tmdb_id)
@@ -13404,7 +13424,8 @@ class VideoDatabase:
             conn.commit()
             if not existed:   # a refresh-upsert is not a new wish
                 _publish_video_event("video_wishlist_item_added",
-                                     {"kind": "movie", "title": title, "count": 1}, owner=profile_id)
+                                     {"kind": "movie", "title": title, "count": 1, "year": year or "",
+                                      **_event_picture(poster_url)}, owner=profile_id)
             return True
         except Exception:
             logger.exception("add_movie_to_wishlist failed (%s)", tmdb_id)
@@ -13821,7 +13842,9 @@ class VideoDatabase:
             conn.commit()
             if new_rows > 0:   # refresh-upserts of already-wished episodes don't fire
                 _publish_video_event("video_wishlist_item_added",
-                                     {"kind": "episode", "title": show_title, "count": new_rows}, owner=profile_id)
+                                     {"kind": "episode", "title": show_title, "count": new_rows,
+                                      **_event_episode(episodes, new_rows), **_event_picture(poster_url)},
+                                     owner=profile_id)
             return new_rows
         except Exception:
             logger.exception("add_episodes_to_wishlist failed (%s)", show_tmdb_id)
@@ -16634,7 +16657,9 @@ class VideoDatabase:
                 (int(profile_id), youtube_surrogate_id(cid), title, channel.get("avatar_url"), cid))
             conn.commit()
             if not (was and was["state"] == "follow"):
-                _publish_video_event("video_watchlist_added", {"kind": "channel", "title": title}, owner=profile_id)
+                _publish_video_event("video_watchlist_added",
+                                     {"kind": "channel", "title": title,
+                                      **_event_picture(channel.get("avatar_url"))}, owner=profile_id)
             return True
         except Exception:
             logger.exception("add_channel_to_watchlist failed (%s)", cid)
@@ -16856,7 +16881,9 @@ class VideoDatabase:
                 (int(profile_id), youtube_surrogate_id(pid), title, (playlist or {}).get("thumbnail_url"), pid))
             conn.commit()
             if not (was and was["state"] == "follow"):
-                _publish_video_event("video_watchlist_added", {"kind": "playlist", "title": title}, owner=profile_id)
+                _publish_video_event("video_watchlist_added",
+                                     {"kind": "playlist", "title": title,
+                                      **_event_picture((playlist or {}).get("thumbnail_url"))}, owner=profile_id)
             return True
         except Exception:
             logger.exception("add_playlist_to_watchlist failed (%s)", pid)
@@ -16975,7 +17002,8 @@ class VideoDatabase:
             conn.commit()
             if new_rows > 0:   # refresh-upserts of already-wished videos don't fire
                 _publish_video_event("video_wishlist_item_added",
-                                     {"kind": "youtube", "title": ctitle, "count": new_rows}, owner=profile_id)
+                                     {"kind": "youtube", "title": ctitle, "count": new_rows, **_event_picture(avatar)},
+                                     owner=profile_id)
             return n
         except Exception:
             logger.exception("add_videos_to_wishlist failed (%s)", cid)

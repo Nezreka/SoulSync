@@ -5039,6 +5039,8 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         const botToken = _escAttr(config.bot_token || '');
         const chatId = _escAttr(config.chat_id || '');
         const threadId = _escAttr(config.thread_id || '');
+        // a new step sends the cover as a photo. a saved one stays the way it was
+        const sendPhoto = config.send_photo ?? !config.bot_token;
         return `<div class="config-row">
             <label>Bot Token</label>
             <input type="text" id="cfg-${slotKey}-bot_token" value="${botToken}" placeholder="123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11">
@@ -5054,6 +5056,9 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         <div class="config-row">
             <label>Message</label>
             <textarea id="cfg-${slotKey}-message" placeholder="Message with {variables}...">${config.message || '{name} completed with status: {status}'}</textarea>
+        </div>
+        <div class="config-row">
+            <label><input type="checkbox" id="cfg-${slotKey}-send_photo"${sendPhoto ? ' checked' : ''}> Send the cover or poster as a photo, with the message under it</label>
         </div>
         ${_notifyVarHtml(slotKey)}`;
     }
@@ -5621,6 +5626,7 @@ function _readPlacedConfig(slotKey) {
             chat_id: document.getElementById('cfg-' + slotKey + '-chat_id')?.value?.trim() || '',
             thread_id: document.getElementById('cfg-' + slotKey + '-thread_id')?.value?.trim() || '',
             message: document.getElementById('cfg-' + slotKey + '-message')?.value || '',
+            send_photo: document.getElementById('cfg-' + slotKey + '-send_photo')?.checked === true,
         };
     }
     if (type === 'ntfy') {

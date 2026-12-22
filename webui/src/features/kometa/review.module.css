@@ -236,6 +236,18 @@
   background: rgba(var(--accent-rgb), 0.16);
   border-color: rgb(var(--accent-rgb));
 }
+.found {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.content .found button {
+  border-radius: var(--radius-pill);
+}
+.content .found button[aria-pressed='true'] {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgb(var(--accent-rgb));
+}
 .busy {
   margin-right: auto;
   color: var(--text-2);
