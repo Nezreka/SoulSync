@@ -67,7 +67,7 @@ function player(items: PlayItem[], index = 0) {
     engine: { ...engine, ...on } as unknown as PlayerEngine,
     /** what was asked of it */
     on,
-    change(patch: Partial<PlayerState>) {
+    change: (patch: Partial<PlayerState>) => {
       state = { ...state, ...patch };
       listeners.forEach((l) => l());
     },
