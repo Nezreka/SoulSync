@@ -122,6 +122,37 @@ def test_a_title_page_is_what_can_be_played_not_how_it_is_kept(friend, monkeypat
         assert word not in r.get_data(as_text=True)
 
 
+def test_a_token_address_plays_for_the_friend_and_nobody_else(friend, monkeypatch, tmp_path):
+    """a roku plays from the address alone, fetched through its own server"""
+    import api.player_stream as PS
+    import core.player.playable as P
+    from core.permissions import can
+    f = tmp_path / "movie.mp4"
+    f.write_bytes(b"0123456789" * 20)
+
+    def resolve(item_type, item_id, part=None):
+        if not can(None, "movies.access"):
+            raise P.Refused(403, "not_allowed", "That isn't part of your profile.")
+        return P.Source("file", "video/mp4", path=str(f), duration=100.0, verdict={"verdict": "yes"},
+                        extra={"file": {"size_bytes": 200}}, private={"video_codec": "h264", "audio_codec": "aac"})
+    monkeypatch.setattr(P, "resolve", resolve)
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("h264", "aac", 100.0))
+    monkeypatch.setattr(PS, "_video_facts", lambda source: {})
+    _share(libraries=[1])
+    with web_server.app.app_context():
+        theirs, admins, other = (PS._sign_cast_token(pid, "movie", "5", None)
+                                 for pid in (SH.virtual_id(friend["id"]), 1, SH.virtual_id(friend["id"] + 1)))
+    paths = ("/api/player/token-stream/movie/5?ct=", "/api/player/token-transcode/movie/5/index.m3u8?ct=")
+    for path in paths:
+        assert _ask(path + theirs).status_code == 200, path
+        # someone else's token, and theirs without the friend's signature
+        assert _ask(path + admins).status_code == 401 and _ask(path + other).status_code == 401
+        assert web_server.app.test_client().get(path + theirs, environ_overrides=REMOTE).status_code == 401
+    # what they share now decides, not what they shared when it was made
+    _share(libraries=[2])
+    assert [_ask(path + theirs).status_code for path in paths] == [403, 403]
+
+
 def test_streams_at_once(friend):
     _share(libraries=[1], streams=1)
     live = {"id": friend["id"], "share": {"streams": 1}, "viewer": "Mia"}

@@ -1520,6 +1520,26 @@ def create_cast_token():
     })
 
 
+def _play_as(pid: int) -> bool:
+    """the request becomes the token's profile. a friend's visitor (an id
+    below zero, core/friends/sharing.py) is in no table: it exists only on the
+    friend's own signed request, which already carries what it may do. its
+    token is no good without that request, and that request opens no one
+    else's token."""
+    from core.friends import sharing
+    friend = sharing.current()
+    if friend is not None or pid < 0:
+        return friend is not None and pid == sharing.virtual_id(friend["id"])
+    from core import permission_store
+    from database.music_database import get_database
+    ctx = permission_store.context_for(get_database(), pid)
+    g.profile_id = pid
+    g.is_admin = bool(ctx.get("is_admin", False))
+    g.perms = ctx.get("perms")
+    g.perms_source = ctx.get("source", "none")
+    return True
+
+
 def _resolve_cast_source(item_type: str, item_id: str):
     """Verify signed cast token, hydrate profile context, and resolve playable source.
 
@@ -1531,13 +1551,8 @@ def _resolve_cast_source(item_type: str, item_id: str):
         return None, None, None, (_add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401)
     pid, part, cast_decl = verified
     g.cast_decl = cast_decl
-    from core import permission_store
-    from database.music_database import get_database
-    ctx = permission_store.context_for(get_database(), pid)
-    g.profile_id = pid
-    g.is_admin = bool(ctx.get("is_admin", False))
-    g.perms = ctx.get("perms")
-    g.perms_source = ctx.get("source", "none")
+    if not _play_as(pid):
+        return None, None, None, (_add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401)
     from core.player.playable import Refused, resolve
     try:
         source = resolve(item_type, item_id, part)
@@ -1628,13 +1643,8 @@ def cast_stream(item_type, item_id):
     if verified is None:
         return _add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401
     pid, part = verified
-    from core import permission_store
-    from database.music_database import get_database
-    ctx = permission_store.context_for(get_database(), pid)
-    g.profile_id = pid
-    g.is_admin = bool(ctx.get("is_admin", False))
-    g.perms = ctx.get("perms")
-    g.perms_source = ctx.get("source", "none")
+    if not _play_as(pid):
+        return _add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401
     from core.player.playable import Refused, resolve
     from core.player.relay import relay
     try:
