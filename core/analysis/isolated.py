@@ -10,7 +10,8 @@ So one child process answers analysis requests, one song at a time, over a
 line protocol on its stdin and stdout:
 
 - a crash or a hang fails only the song in flight; the next song starts a
-  fresh child
+  fresh child. a crash gets one more try without the compiled code of the
+  last one (core/analysis/kernel_cache.py)
 - while it works on a song it's registered with the governor, which pauses
   it like any ffmpeg (paused time doesn't count toward the timeout); one
   somebody waits for (an admin's "analyse now", endless) isn't, and doesn't
@@ -31,12 +32,12 @@ import os
 import queue
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional, Set
 
+from core.analysis import kernel_cache
 from utils.logging_config import get_logger
 
 logger = get_logger("analysis.isolated")
@@ -59,6 +60,10 @@ class AnalysisFailed(RuntimeError):
     """the child couldn't analyse this song (it said why, crashed, hung, or ran out of memory)"""
 
 
+class _Crashed(AnalysisFailed):
+    """it died by itself, and may not when it starts clean"""
+
+
 def _memory_cap_mb() -> int:
     try:
         from core.settings import config_manager
@@ -77,8 +82,9 @@ class _Child:
     """the process and a thread reading its replies (a pipe read can't time out on windows)"""
 
     def __init__(self, waited_for: bool = False):
-        env = dict(os.environ)
-        env.setdefault("NUMBA_CACHE_DIR", os.path.join(tempfile.gettempdir(), "soulsync-numba-cache"))
+        self._stopped_here = False
+        self._kernels = kernel_cache.claim()
+        env = {**os.environ, "NUMBA_CACHE_DIR": self._kernels.path}
         extra: Dict[str, Any] = {}
         if os.name == "nt":  # like every background job: idle priority on windows
             extra["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
@@ -127,8 +133,6 @@ class _Child:
             return 0.0
 
     def stop(self) -> None:
-        if not self.alive():
-            return
         try:
             self.proc.stdin.close()     # its read loop ends: a clean exit
         except OSError:
@@ -137,19 +141,42 @@ class _Child:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.kill()
+        self._kernels.release()
 
     def kill(self) -> None:
+        self._stopped_here = True
         try:
             # a stopped (suspended) process dies to a kill too
             self.proc.kill()
             self.proc.wait(timeout=10)
         except Exception as exc:  # noqa: BLE001 - already gone
             logger.debug("song analysis process already gone: %s", exc)
+        self._kernels.release()
+
+    def crashed(self) -> AnalysisFailed:
+        """it's gone in the middle of a song: what to tell whoever asked"""
+        why = "the analysis process crashed on this song"
+        if self._stopped_here:      # the server is going down
+            return AnalysisFailed(why)
+        try:
+            code = self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            code = None
+        # a system out of memory kills it (-9). starting again would only
+        # take the memory again
+        if code == -9:
+            self.kill()
+            return AnalysisFailed(why)
+        self._kernels.forget()
+        self.kill()
+        return _Crashed(why)
 
 
 def _child_locked() -> _Child:
     global _CHILD
-    if _CHILD is None or not _CHILD.alive():
+    if _CHILD is not None and not _CHILD.alive():
+        _drop_locked(kill=True)
+    if _CHILD is None:
         _CHILD = _Child()
     return _CHILD
 
@@ -221,8 +248,16 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
         if getattr(gov, "stopped", False):
             from core.background_work.proc import Stopped
             raise Stopped("the server is stopping")
+    try:
+        return _ask(path, what, gov, timeout)
+    except _Crashed as exc:
+        logger.info("%s, once more with nothing kept from before: %s", exc, os.path.basename(str(path)))
+        return _ask(path, what, gov, timeout)
+
+
+def _ask(path: str, what: str, gov: Any, timeout: float) -> Dict[str, Any]:
     cap = _memory_cap_mb()
-    with _child(waited_for=not governed) as child:
+    with _child(waited_for=gov is None) as child:
         try:
             child.proc.stdin.write(json.dumps({"path": path, "what": what}) + "\n")
             child.proc.stdin.flush()
@@ -239,11 +274,11 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
                 except queue.Empty:
                     line = ""
                 if line is None:
-                    child.kill()
                     if gov is not None and getattr(gov, "stopped", False):
+                        child.kill()
                         from core.background_work.proc import Stopped
                         raise Stopped("the server is stopping")
-                    raise AnalysisFailed("the analysis process crashed on this song")
+                    raise child.crashed()
                 if line:
                     break
                 now = time.monotonic()

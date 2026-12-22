@@ -18,8 +18,15 @@ FAKE = r'''
 import json, os, sys, time
 for line in sys.stdin:
     path = json.loads(line)["path"]
+    if path in ("crash", "oom", "mixed up"):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tries"), "a") as f:
+            f.write(path + "\n")
     if path == "crash":
         os._exit(3)
+    if path == "oom":
+        os.kill(os.getpid(), 9)
+    if path == "mixed up" and os.path.exists(os.path.join(os.environ["NUMBA_CACHE_DIR"], "bad")):
+        os._exit(5)
     if path == "hang":
         time.sleep(600)
     if path == "eat":
@@ -41,6 +48,7 @@ def fake(tmp_path, monkeypatch):
     script = tmp_path / "fake_child.py"
     script.write_text(FAKE)
     monkeypatch.setattr(I, "_child_cmd", lambda: [sys.executable, str(script)])
+    monkeypatch.setenv("NUMBA_CACHE_DIR", str(tmp_path / "kernels"))
     monkeypatch.setattr(I, "_memory_cap_mb", lambda: 0)
     monkeypatch.setattr(I, "IDLE_EXIT_S", 0)
     I.shutdown()
@@ -79,6 +87,64 @@ def test_a_crash_fails_only_that_song_and_the_next_starts_fresh(fake):
         I.analyze("crash", governed=False)
     after = I.analyze("two.flac", governed=False)["pid"]
     assert after != first
+
+
+def test_compiled_code_that_crashes_it_is_thrown_out_and_the_song_gets_its_answer(fake, tmp_path):
+    """two processes that compiled into one folder left code that takes down
+    every process after them, on every song"""
+    (tmp_path / "kernels" / "1").mkdir(parents=True)
+    (tmp_path / "kernels" / "1" / "bad").write_text("half of each")
+    assert I.analyze("mixed up", governed=False)["path"] == "mixed up"
+    assert (tmp_path / "tries").read_text().split("\n")[:-1] == ["mixed up"] * 2
+    I.shutdown()
+    assert I.analyze("mixed up", governed=False)["path"] == "mixed up"
+    assert len((tmp_path / "tries").read_text().split("\n")[:-1]) == 3, "and it stays gone"
+
+
+def test_a_song_that_always_crashes_is_tried_twice_and_no_more(fake, tmp_path):
+    with pytest.raises(I.AnalysisFailed, match="crashed"):
+        I.analyze("crash", governed=False)
+    assert (tmp_path / "tries").read_text().split() == ["crash", "crash"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="nothing is killed with -9 there")
+def test_out_of_memory_isnt_tried_again(fake, tmp_path):
+    with pytest.raises(I.AnalysisFailed, match="crashed"):
+        I.analyze("oom", governed=False)
+    assert (tmp_path / "tries").read_text().split() == ["oom"]
+
+
+def test_two_at_once_never_compile_into_one_folder(fake):
+    a, b = I._Child(), I._Child(waited_for=True)
+    try:
+        assert a._kernels.path != b._kernels.path
+    finally:
+        a.kill()
+        b.kill()
+
+
+def test_a_server_going_down_starts_nothing_new(fake, monkeypatch):
+    started = []
+    real = I._Child
+    monkeypatch.setattr(I, "_Child", lambda *a, **k: started.append(1) or real(*a, **k))
+    failed = []
+
+    def ask():
+        try:
+            I.analyze("hang", governed=False)
+        except I.AnalysisFailed as exc:
+            failed.append(str(exc))
+
+    with I._LOCK:       # the shared one is on a song
+        waiting = threading.Thread(target=ask)
+        waiting.start()
+        while not I._APART:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        for own in list(I._APART):
+            own.kill()
+        waiting.join(timeout=20)
+    assert failed and started == [1]
 
 
 def test_a_hang_is_stopped_at_the_timeout(fake):
