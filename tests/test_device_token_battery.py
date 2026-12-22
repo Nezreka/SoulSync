@@ -270,6 +270,10 @@ OPTED_IN = {
     "player_remote.remote_targets": A.PLAYBACK,
     "player_remote.remote_inbox": A.PLAYBACK,
     "player_remote.remote_command": A.PLAYBACK,
+    # its own profile's browsers, nobody else's (core/player/browsers.py)
+    "player_remote.remote_browsers": A.PLAYBACK,
+    "player_remote.remote_browser": A.PLAYBACK,
+    "player_remote.remote_browser_command": A.PLAYBACK,
     # one music queue across devices (api/player_queue.py): the app continues from here
     "player_queue.save_queue": A.PLAYBACK,
     "player_queue.queue_elsewhere": A.PLAYBACK,
@@ -386,6 +390,8 @@ OPTED_IN = {
     "player.update_watch_party_state": A.PLAYBACK,
     "player.post_watch_party_chat": A.PLAYBACK,
     "player.delete_watch_party": A.PLAYBACK,
+    "player_listening.add_party_songs": A.PLAYBACK,
+    "player_listening.change_party_song": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
     # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
     "player.collection_placement": A.PLAYBACK,

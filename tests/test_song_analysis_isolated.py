@@ -7,6 +7,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -110,6 +111,44 @@ def test_on_demand_isnt_governed(fake):
     assert gov.registered == []
 
 
+def test_somebody_waiting_isnt_behind_a_background_song_thats_held(fake):
+    """the governor can hold the background's song for as long as anybody plays
+    something, and endless is only ever asked for while something plays"""
+    gov = Gov(paused_for=4.0)
+    held = threading.Thread(target=lambda: I.analyze("slow", governor=gov, timeout=30))
+    held.start()
+    while not gov.registered:
+        time.sleep(0.02)
+    out = I.analyze("mine.flac", governed=False)
+    assert held.is_alive(), "answered while the other was still held"
+    assert out["path"] == "mine.flac" and out["pid"] != gov.registered[0][1]
+    # its own process is gone with it, the shared one stays
+    assert not I._APART
+    psutil = pytest.importorskip("psutil")
+    assert not psutil.pid_exists(out["pid"]) or psutil.Process(out["pid"]).status() == psutil.STATUS_ZOMBIE
+    held.join()
+    assert I.analyze("next.flac", governed=False)["pid"] == gov.registered[0][1]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="windows priorities")
+def test_a_song_somebody_waits_for_isnt_left_to_idle_time(fake):
+    """at idle priority a busy server never gets round to it"""
+    psutil = pytest.importorskip("psutil")
+
+    def nice(governor=None):
+        out = I.analyze("a.flac", governed=governor is not None, governor=governor)
+        return psutil.Process(out["pid"]).nice()
+
+    assert nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+    assert nice(Gov()) == psutil.IDLE_PRIORITY_CLASS
+    assert nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+    own = I._Child(waited_for=True)
+    try:
+        assert psutil.Process(own.pid).nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+    finally:
+        own.kill()
+
+
 def test_the_childs_own_error_comes_through(fake):
     with pytest.raises(I.AnalysisFailed, match="no audio"):
         I.analyze("bad", governed=False)
@@ -154,6 +193,27 @@ def test_the_answer_is_exactly_the_in_process_one(tmp_path, monkeypatch):
     finally:
         I.shutdown()
     assert there == here
+
+
+@pytest.mark.skipif(not FFMPEG, reason="needs ffmpeg")
+def test_endless_runs_in_the_child_too(tmp_path, monkeypatch):
+    pytest.importorskip("librosa")
+    from core.analysis import endless
+    song = tmp_path / "song.flac"
+    # a click on every beat over a tone that changes with the bar, twice over
+    beat = "0.8*sin(2*PI*(110+55*mod(floor(t/2),4))*t)*exp(-6*mod(t,0.5))"
+    subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                    f"aevalsrc='{beat}':s=44100:d=60", str(song)], check=True, timeout=120)
+    monkeypatch.setattr(I, "IDLE_EXIT_S", 0)
+    I.shutdown()
+    try:
+        there = I.analyze(str(song), what="endless", governed=False, timeout=600)
+    finally:
+        I.shutdown()
+    assert there["suited"] and there["version"] == endless.VERSION
+    # it comes round every eight seconds, and so do the jumps
+    for at, to, _ in there["jumps"]:
+        assert abs((at - to) / 8 - round((at - to) / 8)) < 0.001, (at, to)
 
 
 def test_the_background_worker_and_analyse_now_both_use_the_child(monkeypatch, tmp_path):

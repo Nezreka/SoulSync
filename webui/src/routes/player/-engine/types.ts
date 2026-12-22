@@ -54,6 +54,10 @@ export interface PlayItem {
   similar?: boolean;
   /** a song that isn't in the library: found online by name when it plays (-lib/missing-songs.ts) */
   missing?: boolean;
+  /** listening together: the room's own id for this song (-lib/listening.ts) */
+  roomSong?: number;
+  /** ...and one this profile may not hear: it's quiet until the next one */
+  barred?: boolean;
 }
 
 export const MEDIA_KIND: Record<ItemType, MediaKind> = {
@@ -93,4 +97,5 @@ export interface Chapter {
   thumb?: string | null;
 }
 
-export type RepeatMode = 'off' | 'all' | 'one';
+/** endless: this one, which goes on by jumping between places that sound alike */
+export type RepeatMode = 'off' | 'all' | 'one' | 'endless';

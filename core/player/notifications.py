@@ -645,13 +645,16 @@ def party_invites(db: Any, party: Dict[str, Any], host_name: str, profile_ids: I
             body = f"{title}, {at}. Tap to RSVP."
         except (TypeError, ValueError, OSError):
             body = f"{title}. Tap to join."
+    elif party.get("item_type") == "track":
+        body = f"{title}. It's playing now."
     else:
         body = f"{title}. It's starting now."
+    to_do = "listen together" if party.get("item_type") == "track" else "watch"
     for pid in dict.fromkeys(profile_ids):
         try:
             if int(pid) == int(host or 0):
                 continue
-            if deliver(db, int(pid), "party_invite", f"{host_name} invited you to watch", body,
+            if deliver(db, int(pid), "party_invite", f"{host_name} invited you to {to_do}", body,
                        link=f"/player/watching?party={party.get('id')}", group_key=f"party:{party.get('id')}", now=now):
                 sent += 1
         except (TypeError, ValueError):

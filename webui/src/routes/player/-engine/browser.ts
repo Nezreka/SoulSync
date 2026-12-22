@@ -12,6 +12,7 @@ import { appURL } from '@/platform/url-base';
 
 import type { FourKQuestion } from '../-ui/playback/fourk-ask';
 import type { TrackAnalysis } from './automix';
+import type { EndlessOut } from './endless';
 import type { EngineDeps, Playable, Quality, SavedPosition, TrackPick } from './engine';
 import type { Loudness } from './loudness';
 import type { Tracks } from './tracks';
@@ -25,6 +26,7 @@ import { notify } from '../-ui/notice';
 import { askFourK } from '../-ui/playback/fourk-ask';
 import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
 import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
+import { endlessSound, FINDING, whyNot } from './endless-browser';
 import {
   applyEqToChain,
   buildEqChain,
@@ -302,13 +304,17 @@ const store = {
 
 /**
  * the elements' web audio. one context for the page (a browser allows only
- * a few), and per element: source -> level (volume levelling) -> gain
+ * a few), and per element: source -> dry -> level (volume levelling) -> gain
  * (volume past full) -> speakers, with an analyser on the side (what the
  * music visuals read). made once per element, the first time something
  * needs it: an element can be wired to only one.
  */
 interface Graph {
   ctx: AudioContext;
+  /** the element's own sound: off while endless plays the song from memory */
+  dry: GainNode;
+  /** what comes out of it, for endless to join in on the sample */
+  tap?: AnalyserNode;
   level: GainNode;
   eq: EqAudioChain;
   gain: GainNode;
@@ -369,6 +375,7 @@ function graph(el: HTMLMediaElement): Graph | null {
   const ctx = context();
   if (!ctx || !mayWire(ctx)) return null;
   try {
+    const dry = ctx.createGain();
     const level = ctx.createGain();
     const eq = buildEqChain(ctx);
     applyEqToChain(eq, ctx, getActiveEqProfile(), true);
@@ -376,10 +383,10 @@ function graph(el: HTMLMediaElement): Graph | null {
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.6;
-    ctx.createMediaElementSource(el).connect(level).connect(eq.input);
+    ctx.createMediaElementSource(el).connect(dry).connect(level).connect(eq.input);
     eq.output.connect(gain).connect(speakers(ctx));
     gain.connect(analyser);
-    const made = { ctx, level, eq, gain, analyser };
+    const made = { ctx, dry, level, eq, gain, analyser };
     graphs.set(el, made);
     activeGraphs.add(made);
     ensureEqSubscription();
@@ -455,6 +462,43 @@ function levelDetached(el: HTMLMediaElement, linear: number): (() => void) | nul
 function analyser(el: HTMLMediaElement): AnalyserNode | null {
   return graph(el)?.analyser ?? null;
 }
+
+/** where endless plays: in place of the element's own sound, before levelling and eq */
+function endlessOut(el: HTMLMediaElement): EndlessOut | null {
+  const g = graph(el);
+  if (!g) return null;
+  if (!g.tap) {
+    g.tap = g.ctx.createAnalyser();
+    g.tap.fftSize = 2048;
+    g.dry.connect(g.tap);
+  }
+  const { tap } = g;
+  return {
+    ctx: g.ctx,
+    into: g.level,
+    dry: g.dry.gain,
+    hear: () => {
+      const latest = new Float32Array(tap.fftSize);
+      tap.getFloatTimeDomainData(latest);
+      return latest;
+    },
+  };
+}
+
+const endless: EngineDeps['endless'] = async ({ el, ...ask }) => {
+  try {
+    const made = await endlessSound({
+      ...ask,
+      out: endlessOut(el),
+      finding: () => notify(FINDING),
+    });
+    if (typeof made !== 'string') return made;
+    if (made) notify(whyNot(made));
+  } catch {
+    if (ask.wanted()) notify(whyNot('failed'), 'error');
+  }
+  return null;
+};
 
 /** a song heard here goes into the listening history, as a play from the old
  *  web player does: the same endpoint, so one pile, one set of rules */
@@ -575,6 +619,7 @@ function everyoneDeps(): EngineDeps {
     playable,
     prepare,
     passedOver,
+    endless,
     progress,
     transcodeStart,
     boost,

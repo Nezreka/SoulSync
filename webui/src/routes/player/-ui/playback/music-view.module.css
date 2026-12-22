@@ -315,6 +315,11 @@ a.fromName:hover {
   color: var(--pl-text);
 }
 
+.side:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .side svg {
   width: calc(var(--u) * 1.25);
   height: calc(var(--u) * 1.25);

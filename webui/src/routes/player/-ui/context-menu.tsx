@@ -19,6 +19,7 @@ import type { DownloadItemType } from '../-lib/downloads';
 import type { ShareItem } from '../-player.types';
 
 import { resumeFrom } from '../-engine/resume';
+import { listeningRoom } from '../-lib/listening';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
 import { radioSetOf } from '../-lib/radio';
@@ -48,6 +49,7 @@ import {
   InfoIcon,
   LinkIcon,
   MoreIcon,
+  PeopleIcon,
   PlayIcon,
   PlusIcon,
   SendIcon,
@@ -61,10 +63,11 @@ import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
 import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
 import { StartOverIcon } from './playback/icons';
-import { getEngine, playFromStart, playItems } from './playback/use-player';
+import { getEngine, playFromStart, playInto, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
 import { openShareLink } from './share-link';
+import { canListenTogether, openListenTogether } from './social/listen-together';
 import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
 import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
@@ -817,6 +820,19 @@ export function ContextMenuHost() {
       icon: <SparkIcon />,
       run: () => void startSetRadio(radioFrom, target.title),
     });
+    // in a room already, playing it plays it there
+    if (canPlayDirect && canListenTogether() && !listeningRoom())
+      items.push({
+        key: 'together',
+        label: 'Listen together',
+        icon: <PeopleIcon />,
+        run: () =>
+          playInto(
+            (songs, index) => openListenTogether({ items: songs, index, title: target.title }),
+            () => runPlay(false),
+          ),
+        keepOpen: true,
+      });
   }
   if (canQueue) {
     items.push({

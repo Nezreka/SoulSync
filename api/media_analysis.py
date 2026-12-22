@@ -13,7 +13,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 from core.analysis import automix, music_analysis, sonic
 from core.connect.device_access import device_playback
-from core.permissions import requires_any
+from core.permissions import requires, requires_any
 from core.profile_context import admin_only
 from core.sides import lazy_module
 
@@ -162,6 +162,28 @@ def run_track_analysis(track_id: int):
     except Exception as exc:  # noqa: BLE001
         return jsonify({"success": False, "error": str(exc)}), 500
     return jsonify({"success": True, "analysis": res})
+
+
+@bp.route("/api/player/music/endless/<int:track_id>", methods=["GET"])
+@requires("music.access")
+def endless_song(track_id: int):
+    """where a song goes on from itself, for the player's Endless repeat:
+    jumps [at, to, fade] in seconds, ``last`` the final way back. ``ready``
+    false: it's being worked out, ask again in a moment"""
+    from core.player import endless, playable
+    try:
+        source = playable.resolve("track", track_id)
+    except playable.Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+    file_id = source.private.get("file_id")
+    if source.mode != "file" or not source.path or not file_id:
+        found = endless.unsuited("unreadable")
+    else:
+        found = endless.ask(_music_db(), file_id, source.path)
+    if found is None:
+        return jsonify({"success": True, "ready": False})
+    return jsonify({"success": True, "ready": True,
+                    **{k: found[k] for k in ("suited", "why", "beat", "last", "jumps")}})
 
 
 @bp.route("/api/analysis/tracks", methods=["GET"])

@@ -1,0 +1,524 @@
+/**
+ * listening together, on the page: starting a room from what plays (or from
+ * a menu), the room itself (who's here, who adds, what was suggested, a chat),
+ * and the small button that says you're in one. the music side of it is
+ * -lib/listening.ts.
+ */
+
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+
+import { currentPlace } from '@/platform/place';
+import { visiting } from '@/platform/share-visit';
+import { appURL } from '@/platform/url-base';
+
+import type { PlayItem } from '../../-engine/types';
+import type { PartyAdds, PartySong } from '../../-player.api';
+
+import { remoteImage } from '../../-lib/images';
+import {
+  changeRoomSong,
+  endListening,
+  forgetRoomBefore,
+  joinListening,
+  leaveListening,
+  type ListeningRoom,
+  roomBefore,
+  roomNow,
+  showListeningRoom,
+  startListening,
+  steers,
+  tellRoom,
+  useListening,
+  useListeningSheet,
+} from '../../-lib/listening';
+import { songCount } from '../../-lib/playlists';
+import { socialPeopleQuery, watchPartyApi } from '../../-player.api';
+import { CheckIcon } from '../icons';
+import { notify } from '../notice';
+import { usePlayer } from '../playback/use-player';
+import { Choices, Row } from '../settings/kit';
+import { Sheet } from '../sheet';
+import f from '../sheet.module.css';
+import { Avatar } from './avatar';
+import s from './listen-together.module.css';
+import { useSocial } from './reactions';
+import e from './social.module.css';
+
+// ── starting one ──────────────────────────────────────────────────────
+
+export interface ListenAsk {
+  items: PlayItem[];
+  index: number;
+  /** seconds into it: what plays already goes on */
+  position?: number;
+  title?: string;
+}
+
+let ask: ListenAsk | null = null;
+const listeners = new Set<() => void>();
+
+export function openListenTogether(next: ListenAsk | null) {
+  ask = next;
+  listeners.forEach((l) => l());
+}
+
+const useAsk = () =>
+  useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => ask,
+    () => null,
+  );
+
+/** a room is for people on this server, with its own library */
+export const canListenTogether = () => !visiting() && currentPlace() === null;
+
+const ADDS: { value: PartyAdds; label: string }[] = [
+  { value: 'host', label: 'Only the host' },
+  { value: 'suggest', label: 'Others suggest' },
+  { value: 'everyone', label: 'Everyone' },
+];
+const CONTROL: { value: 'host' | 'everyone'; label: string }[] = [
+  { value: 'host', label: 'Only the host' },
+  { value: 'everyone', label: 'Everyone' },
+];
+
+function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void }) {
+  const social = useSocial();
+  const people = useQuery({ ...socialPeopleQuery(), enabled: !!social });
+  const [title, setTitle] = useState(from.title ?? '');
+  const [adds, setAdds] = useState<PartyAdds>('suggest');
+  const [control, setControl] = useState<'host' | 'everyone'>('host');
+  const [invite, setInvite] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = people.data ?? [];
+
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const left = await startListening(from.items, from.index, {
+        title: title.trim() || undefined,
+        adds,
+        control,
+        invite,
+        position: from.position,
+      });
+      onClose();
+      if (left > 0) notify(`${songCount(left)} left out: they aren't in the library`);
+      showListeningRoom();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "Couldn't start it");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      title="Listen together"
+      subtitle="Everyone hears the same song at the same time, each on their own device."
+      onClose={onClose}
+      footer={
+        <>
+          {error ? (
+            <p className={f.error} role="alert">
+              {error}
+            </p>
+          ) : null}
+          <button type="button" className={f.btn} onClick={onClose} data-nav>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={f.btnPrimary}
+            disabled={busy}
+            onClick={() => void start()}
+            data-nav
+          >
+            {busy ? 'Starting…' : 'Start listening'}
+          </button>
+        </>
+      }
+    >
+      <label className={f.field}>
+        Name
+        <input
+          className={f.input}
+          value={title}
+          maxLength={120}
+          placeholder="Listening together"
+          onChange={(ev) => setTitle(ev.target.value)}
+        />
+      </label>
+      <Row label="Who adds songs" stacked>
+        <Choices label="Who adds songs" options={ADDS} value={adds} onPick={setAdds} />
+      </Row>
+      <Row label="Who skips, pauses and seeks" stacked>
+        <Choices
+          label="Who skips, pauses and seeks"
+          options={CONTROL}
+          value={control}
+          onPick={setControl}
+        />
+      </Row>
+      {list.length ? (
+        <>
+          <h3 className={s.label} id="listen-invite">
+            Invite
+          </h3>
+          <div className={e.people} role="group" aria-labelledby="listen-invite">
+            {list.map((p) => {
+              const on = invite.includes(p.id);
+              return (
+                <label key={p.id} className={e.person} data-on={on ? 'true' : undefined}>
+                  <input
+                    type="checkbox"
+                    className={e.personBox}
+                    checked={on}
+                    onChange={() =>
+                      setInvite((was) => (on ? was.filter((x) => x !== p.id) : [...was, p.id]))
+                    }
+                    data-nav
+                  />
+                  <span className={e.personFace}>
+                    <Avatar who={p} size={48} />
+                    <span className={e.personCheck} aria-hidden="true">
+                      <CheckIcon />
+                    </span>
+                  </span>
+                  <span className={e.personName}>{p.name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
+// ── the room ──────────────────────────────────────────────────────────
+
+/** somebody whose player asked for the room in the last minute */
+const HERE_SEC = 60;
+
+export function peopleHere(room: ListeningRoom) {
+  return room.party.members.filter((m) => room.party.server_now - m.seen_at < HERE_SEC);
+}
+
+function copyInvite(id: string) {
+  const link = new URL(
+    appURL(`/player/watching?party=${encodeURIComponent(id)}`),
+    window.location.origin,
+  ).href;
+  // no clipboard on plain http
+  if (!navigator.clipboard) {
+    window.prompt('Copy this invite link', link);
+    return;
+  }
+  navigator.clipboard
+    .writeText(link)
+    .then(() => notify('Invite link copied'))
+    .catch(() => window.prompt('Copy this invite link', link));
+}
+
+function SongLine({
+  song,
+  line,
+  children,
+}: {
+  song: PartySong | null;
+  line?: string;
+  children?: React.ReactNode;
+}) {
+  const art = remoteImage(song?.artwork ?? null);
+  const sub = line ?? song?.artist;
+  return (
+    <div className={s.song}>
+      {art ? <img src={art} alt="" loading="lazy" /> : <span className={s.blank} />}
+      <span className={s.songText}>
+        <span className={s.songName}>
+          {song?.may_play ? song.title : "A song that isn't for this profile"}
+        </span>
+        {sub ? <span className={s.songSub}>{sub}</span> : null}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function Chat({ room }: { room: ListeningRoom }) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  const messages = room.party.messages;
+  const last = messages.at(-1)?.id;
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [last]);
+  const send = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!text.trim() || sending) return;
+    setSending(true);
+    try {
+      await watchPartyApi.chat(room.party.id, 'chat', text.trim());
+      setText('');
+    } catch (err) {
+      notify(err instanceof Error && err.message ? err.message : "That didn't send", 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <>
+      <h3 className={s.label}>Chat</h3>
+      <div className={s.chat} role="log" aria-label="Chat">
+        {messages.map((m) => (
+          <p
+            key={m.id}
+            className={s.message}
+            data-system={m.kind === 'system' ? 'true' : undefined}
+          >
+            <span className={s.who}>{m.you ? 'You' : m.profile.name}</span> {m.body}
+          </p>
+        ))}
+        <div ref={end} />
+      </div>
+      <form className={s.say} onSubmit={(ev) => void send(ev)}>
+        <input
+          className={f.input}
+          value={text}
+          maxLength={300}
+          aria-label="Say something"
+          placeholder="Say something"
+          onChange={(ev) => setText(ev.target.value)}
+        />
+        <button type="submit" className={f.btn} disabled={!text.trim() || sending} data-nav>
+          Send
+        </button>
+      </form>
+    </>
+  );
+}
+
+function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void }) {
+  const { party, suggestions } = room;
+  const music = party.music;
+  const here = peopleHere(room);
+  const { song } = roomNow(room);
+  const mine = steers(party);
+  const added = song && !party.members.find((m) => m.profile_id === song.added_by)?.is_host;
+  return (
+    <Sheet
+      title={party.title}
+      subtitle={`Hosted by ${party.is_host ? 'you' : party.host_profile.name}`}
+      onClose={onClose}
+      calm
+      footer={
+        <>
+          <button type="button" className={f.btn} onClick={() => copyInvite(party.id)} data-nav>
+            Copy invite link
+          </button>
+          <button
+            type="button"
+            className={f.btn}
+            onClick={() => {
+              void leaveListening();
+              notify('You left. Your queue is yours again');
+            }}
+            data-nav
+          >
+            Leave
+          </button>
+          {party.is_host ? (
+            <button
+              type="button"
+              className={f.btnDanger}
+              onClick={() => void endListening()}
+              data-nav
+            >
+              End for everyone
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <SongLine
+        song={song}
+        line={
+          song && !song.may_play
+            ? "It's quiet here until the next one"
+            : added
+              ? `${song.artist ?? ''}${song.artist ? ' · ' : ''}added by ${song.profile.name}`
+              : undefined
+        }
+      />
+
+      <h3 className={s.label}>
+        {here.length === 1 ? 'Only you so far' : `${here.length} listening`}
+      </h3>
+      <ul className={s.people}>
+        {here.map((m) => (
+          <li key={m.profile_id}>
+            <Avatar who={m.profile} size={32} />
+            <span>{m.you ? 'You' : m.profile.name}</span>
+            {m.is_host ? <span className={s.host}>Host</span> : null}
+          </li>
+        ))}
+      </ul>
+
+      {party.is_host ? (
+        <>
+          <Row label="Who adds songs" stacked>
+            <Choices
+              label="Who adds songs"
+              options={ADDS}
+              value={music?.adds ?? 'suggest'}
+              onPick={(v) => void tellRoom({ adds: v })}
+            />
+          </Row>
+          <Row label="Who skips, pauses and seeks" stacked>
+            <Choices
+              label="Who skips, pauses and seeks"
+              options={CONTROL}
+              value={party.control_mode}
+              onPick={(v) => void tellRoom({ control_mode: v })}
+            />
+          </Row>
+        </>
+      ) : (
+        <p className={s.how}>
+          {music?.can_add === 'no'
+            ? 'The host picks the songs.'
+            : music?.can_add === 'suggest'
+              ? 'Add a song to the queue anywhere in the player, and the host decides.'
+              : 'Add a song to the queue anywhere in the player, and everyone hears it.'}
+        </p>
+      )}
+
+      {suggestions.length ? (
+        <>
+          <h3 className={s.label}>Suggested</h3>
+          <ul className={s.suggestions}>
+            {suggestions.map((x) => {
+              const own = party.members.some((m) => m.you && m.profile_id === x.added_by);
+              const name = x.title ?? 'this song';
+              return (
+                <li key={x.id}>
+                  <SongLine
+                    song={x}
+                    line={`${x.artist ?? ''}${x.artist ? ' · ' : ''}${own ? 'from you' : `from ${x.profile.name}`}`}
+                  >
+                    {mine ? (
+                      <button
+                        type="button"
+                        className={f.btn}
+                        aria-label={`Add ${name} to the queue`}
+                        onClick={() => void changeRoomSong(x.id, 'accept')}
+                        data-nav
+                      >
+                        Add
+                      </button>
+                    ) : null}
+                    {mine || own ? (
+                      <button
+                        type="button"
+                        className={s.no}
+                        aria-label={own && !mine ? `Take back ${name}` : `Turn down ${name}`}
+                        onClick={() => void changeRoomSong(x.id, 'dismiss')}
+                        data-nav
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </SongLine>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : null}
+
+      <Chat room={room} />
+    </Sheet>
+  );
+}
+
+export function ListenTogetherHost() {
+  const from = useAsk();
+  const room = useListening();
+  const open = useListeningSheet();
+  // reloaded while listening together: a way back in (a click, or the browser
+  // won't let the music start)
+  useEffect(() => {
+    const id = canListenTogether() ? roomBefore() : null;
+    if (!id) return;
+    void watchPartyApi
+      .get(id)
+      .then((p) => {
+        if (p.status === 'ended') forgetRoomBefore();
+        else
+          notify(`${p.title} is still playing`, 'info', {
+            label: 'Listen again',
+            run: () => void joinListening(id),
+          });
+      })
+      .catch(forgetRoomBefore);
+  }, []);
+  return (
+    <>
+      {from ? <StartSheet from={from} onClose={() => openListenTogether(null)} /> : null}
+      {room && open ? <RoomSheet room={room} onClose={() => showListeningRoom(false)} /> : null}
+    </>
+  );
+}
+
+/** start a room with the queue, or open the one you're in. ``className``: in
+ *  place of its own look, or (``beside``) added to it */
+export function ListenTogetherButton({
+  className = '',
+  beside,
+}: {
+  className?: string;
+  beside?: boolean;
+}) {
+  const look = className && !beside ? className : `${s.pill} ${className}`;
+  const state = usePlayer();
+  const room = useListening();
+  if (room) {
+    const n = peopleHere(room).length;
+    return (
+      <button
+        type="button"
+        className={look}
+        data-on="true"
+        onClick={() => showListeningRoom()}
+        data-nav
+      >
+        {n > 1 ? `Together · ${n}` : 'Together'}
+      </button>
+    );
+  }
+  const { queue, item, position } = state;
+  if (item?.type !== 'track' || !canListenTogether()) return null;
+  return (
+    <button
+      type="button"
+      className={look}
+      onClick={() =>
+        openListenTogether({
+          items: queue.items.filter((x) => x.type === 'track'),
+          index: Math.max(0, queue.items.filter((x) => x.type === 'track').indexOf(item)),
+          position,
+        })
+      }
+      data-nav
+    >
+      Listen together
+    </button>
+  );
+}
