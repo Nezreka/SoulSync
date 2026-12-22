@@ -11,11 +11,13 @@ import type { SourceColumnData } from '../../../features/downloads/inspector-col
 import {
   METADATA_SOURCE_ICONS,
   METADATA_SOURCE_LABELS,
-  pollRedownloadProgress,
+  filesHad,
+  followRedownload,
   searchRedownloadMetadata,
   startRedownloadRequest,
   stopRedownloadProgress,
   streamRedownloadSources,
+  sureMatch,
   trackFormatBadge,
 } from '../-artist-detail.redownload';
 import { bestCandidateIndex, msClock, scoreClass } from '../../../features/downloads/inspector';
@@ -35,12 +37,16 @@ export function RedownloadModal({
   onReload,
   onClose,
   upgrade = false,
+  another,
 }: {
   track: EnhancedTrack;
   album: EnhancedAlbum;
   artistName: string;
   /** Hold every hit to the track's quality-profile cutoff: an upgrade, not a swap. */
   upgrade?: boolean;
+  /** Another copy of a song that's fine as it is named: its details are taken
+   *  as known, so it's either found by itself or picked from the files. */
+  another?: 'auto' | 'pick';
   /** A finished download re-fetches the enhanced payload (3871-3873). */
   onReload: () => void;
   onClose: () => void;
@@ -60,6 +66,7 @@ export function RedownloadModal({
   const [progress, setProgress] = useState({ pct: 0, text: 'Starting download...' });
   const [downloading, setDownloading] = useState<InspectorCandidate | null>(null);
   const [startError, setStartError] = useState('');
+  const [had, setHad] = useState<Set<string>>(() => new Set());
   const chosenMetaRef = useRef<RedownloadMetadataResult | null>(null);
 
   useEffect(() => {
@@ -73,10 +80,23 @@ export function RedownloadModal({
         if (best && (data.metadata_results[best] || []).length > 0) {
           setChoice({ source: best, index: 0 });
         }
+        if (!another) return;
+        // the song is known: no need to ask which one it is
+        chosenMetaRef.current = sureMatch(data) ?? {
+          name: String(track.title || ''),
+          artist: artistName,
+          album: String(album.title || ''),
+          duration_ms: data.current_track?.duration_ms,
+        };
+        if (another === 'auto') void begin(null, data.current_track?.id);
+        else search(chosenMetaRef.current, data.current_track?.id);
       })
       .catch((error: Error) => {
         if (!cancelled) setMetadataError(error.message);
       });
+    if (another === 'pick') {
+      void filesHad(track.id).then((files) => !cancelled && setHad(files));
+    }
     return () => {
       cancelled = true;
       stopRedownloadProgress();
@@ -101,10 +121,13 @@ export function RedownloadModal({
     const meta = { ...metadata.metadata_results[choice.source][choice.index] };
     meta._source = choice.source;
     chosenMetaRef.current = meta;
+    search(meta, metadata.current_track?.id);
+  };
+
+  const search = (meta: RedownloadMetadataResult, id: number | string | undefined) => {
     setStep(2);
-    const resolvedTrackId = metadata?.current_track?.id ?? track.id;
     void streamRedownloadSources(
-      resolvedTrackId,
+      id ?? track.id,
       meta,
       (source, fresh, all, rejected) => {
         setColumns((prev) => [...prev, { source, candidates: fresh, rejected }]);
@@ -119,7 +142,8 @@ export function RedownloadModal({
   // The recommendation follows the stream until the user picks for themselves.
   // (The vanilla's freshly-rendered checked radio silently STOLE a manual pick
   // whenever a later column landed — the explicit pick fixes that.)
-  const bestIdx = bestCandidateIndex(candidates);
+  const isHad = (c: InspectorCandidate) => had.has(`${c.username}|${c.filename}`);
+  const bestIdx = bestCandidateIndex(candidates, (c) => (isHad(c) ? 'had' : null));
   const selectedIdx = pickedIdx ?? (bestIdx >= 0 ? bestIdx : null);
   const anySelectable = candidates.some((c) => !c.blacklisted);
 
@@ -129,17 +153,21 @@ export function RedownloadModal({
       window.showToast?.('Select a download source', 'error');
       return;
     }
+    await begin(candidate, metadata?.current_track?.id);
+  };
+
+  /** null: the server finds the file */
+  const begin = async (candidate: InspectorCandidate | null, id: number | string | undefined) => {
     setDownloading(candidate);
     setStep(3);
     try {
-      const resolvedTrackId = metadata?.current_track?.id ?? track.id;
-      await startRedownloadRequest(
-        resolvedTrackId,
+      const batchId = await startRedownloadRequest(
+        id ?? track.id,
         chosenMetaRef.current ?? {},
         candidate,
         deleteOld,
       );
-      pollRedownloadProgress({
+      followRedownload(batchId, {
         onTick: setProgress,
         onComplete: () => {
           setTimeout(() => {
@@ -147,10 +175,16 @@ export function RedownloadModal({
             onReload();
           }, 2000);
         },
+        onFailed: (why) =>
+          setStartError(
+            candidate
+              ? `Download failed${why ? `: ${why}` : ''}. The file you have is still there.`
+              : 'Nothing else was found that is good enough. The file you have is still there.',
+          ),
         onTimeout: () =>
           setProgress((prev) => ({
             ...prev,
-            text: 'Download may still be in progress. Check the dashboard.',
+            text: 'You can close this. Downloads shows how it goes.',
           })),
       });
     } catch (error) {
@@ -158,8 +192,10 @@ export function RedownloadModal({
     }
   };
 
-  const fmt = trackFormatBadge(track.file_path);
-  const thumb = metadata?.current_track?.thumb_url;
+  const now = metadata?.current_track;
+  const fmt = trackFormatBadge(track.file_path || now?.file_path);
+  const bitrate = track.bitrate || now?.bitrate;
+  const thumb = now?.thumb_url;
 
   return (
     <div
@@ -172,11 +208,13 @@ export function RedownloadModal({
       <div className="redownload-modal">
         <div className="redownload-header">
           <div>
-            <h3>{upgrade ? 'Upgrade Track' : 'Redownload Track'}</h3>
+            <h3>{another ? 'Get another copy' : upgrade ? 'Upgrade Track' : 'Redownload Track'}</h3>
             <p className="redownload-header-sub">
-              {upgrade
-                ? 'Find a copy that reaches your quality profile, and replace this one'
-                : 'Find the correct version and download from your preferred source'}
+              {another
+                ? 'It takes the place of the file you have. Your playlists stay as they are.'
+                : upgrade
+                  ? 'Find a copy that reaches your quality profile, and replace this one'
+                  : 'Find the correct version and download from your preferred source'}
             </p>
           </div>
           <button className="redownload-close" type="button" onClick={onClose}>
@@ -195,24 +233,24 @@ export function RedownloadModal({
           </div>
           <div className="redownload-current-badges">
             {fmt ? <span className="redownload-badge fmt">{fmt}</span> : null}
-            {track.bitrate ? (
-              <span className="redownload-badge bitrate">{String(track.bitrate)}k</span>
-            ) : null}
+            {bitrate ? <span className="redownload-badge bitrate">{String(bitrate)}k</span> : null}
           </div>
         </div>
-        <div className="redownload-steps">
-          <div className={`redownload-step${step === 1 ? ' active' : ''}`} data-step="1">
-            <span className="redownload-step-num">1</span> Choose Metadata
+        {another ? null : (
+          <div className="redownload-steps">
+            <div className={`redownload-step${step === 1 ? ' active' : ''}`} data-step="1">
+              <span className="redownload-step-num">1</span> Choose Metadata
+            </div>
+            <div className="redownload-step-line" />
+            <div className={`redownload-step${step === 2 ? ' active' : ''}`} data-step="2">
+              <span className="redownload-step-num">2</span> Choose Source
+            </div>
+            <div className="redownload-step-line" />
+            <div className={`redownload-step${step === 3 ? ' active' : ''}`} data-step="3">
+              <span className="redownload-step-num">3</span> Downloading
+            </div>
           </div>
-          <div className="redownload-step-line" />
-          <div className={`redownload-step${step === 2 ? ' active' : ''}`} data-step="2">
-            <span className="redownload-step-num">2</span> Choose Source
-          </div>
-          <div className="redownload-step-line" />
-          <div className={`redownload-step${step === 3 ? ' active' : ''}`} data-step="3">
-            <span className="redownload-step-num">3</span> Downloading
-          </div>
-        </div>
+        )}
 
         <div className="redownload-body" id="redownload-body">
           {step === 1 ? (
@@ -221,7 +259,7 @@ export function RedownloadModal({
             ) : !metadata ? (
               <div className="redownload-loading">
                 <div className="server-search-spinner" />
-                Searching metadata sources...
+                {another ? 'Looking the song up...' : 'Searching metadata sources...'}
               </div>
             ) : Object.keys(metadata.metadata_results).length === 0 ? (
               <div className="redownload-error">
@@ -252,6 +290,7 @@ export function RedownloadModal({
                     selectedIdx={selectedIdx}
                     bestIdx={bestIdx}
                     onPick={setPickedIdx}
+                    isHad={isHad}
                     expected={chosenMetaRef.current ?? {}}
                     onOverride={(row) => void startDownload(row)}
                     key={column.source}
@@ -263,17 +302,22 @@ export function RedownloadModal({
 
           {step === 3 ? (
             startError ? (
-              <div className="redownload-error">Download failed: {startError}</div>
+              <div className="redownload-error">{startError}</div>
             ) : (
               <div className="redownload-progress">
                 <div className="redownload-progress-title">
-                  Downloading: {downloading?.display_name}
+                  {downloading
+                    ? `Downloading: ${downloading.display_name}`
+                    : 'Finding another copy everywhere you download from'}
                 </div>
                 <div className="redownload-progress-from">
-                  from{' '}
-                  {downloading?.source_service === 'soulseek'
-                    ? downloading?.username
-                    : downloading?.source_service || 'unknown'}
+                  {downloading
+                    ? `from ${
+                        downloading.source_service === 'soulseek'
+                          ? downloading.username
+                          : downloading.source_service || 'unknown'
+                      }`
+                    : 'You can close this, it carries on.'}
                 </div>
                 <div className="redownload-progress-bar-wrap">
                   <div
@@ -290,7 +334,7 @@ export function RedownloadModal({
           ) : null}
         </div>
 
-        {step === 1 && metadata && Object.keys(metadata.metadata_results).length > 0 ? (
+        {step === 1 && !another && metadata && Object.keys(metadata.metadata_results).length > 0 ? (
           <div className="redownload-sticky-footer">
             <div className="redownload-actions">
               <button className="redownload-btn secondary" type="button" onClick={onClose}>

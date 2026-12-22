@@ -192,7 +192,9 @@ def _batch_force_replace(context: dict) -> bool:
     if (context or {}).get('_approved_quarantine_trigger'):
         return True
     try:
-        batch_id = (context or {}).get('batch_id')
+        # the verification wrapper pops batch_id, and every download comes
+        # through it: read off the context alone this was always False
+        batch_id = owning_batch_id(context or {})
         if not batch_id:
             return False
         return bool((download_batches.get(batch_id) or {}).get('force_replace'))

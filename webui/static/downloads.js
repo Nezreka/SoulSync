@@ -5719,8 +5719,16 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     const toastKey = `${type}:${message}`;
     const now = Date.now();
 
-    // Deduplication — suppress identical toasts within 5 seconds
-    if (_recentToastKeys.has(toastKey) && now - _recentToastKeys.get(toastKey) < 5000) return;
+    // Deduplication — suppress identical toasts within 5 seconds. one with a
+    // button is about something new (its Undo undoes this edit, not the last
+    // one), so it takes the standing one's place instead
+    const again = _recentToastKeys.has(toastKey) && now - _recentToastKeys.get(toastKey) < 5000;
+    if (again && !(opts && opts.action && opts.action.label)) return;
+    if (again) {
+        document.querySelectorAll('#toast-container .toast-compact').forEach((el) => {
+            if (el.dataset.key === toastKey) _dismissToast(el);
+        });
+    }
     _recentToastKeys.set(toastKey, now);
     for (const [k, t] of _recentToastKeys) { if (now - t > 10000) _recentToastKeys.delete(k); }
 
@@ -5750,6 +5758,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     const kind = _notifIcons[type] ? type : 'info';
     const toast = document.createElement('div');
     toast.className = `toast-compact toast-${kind}`;
+    toast.dataset.key = toastKey;
     toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     toast.innerHTML = `<span class="toast-compact-icon">${_notifIcons[kind]}</span>`
         + `<span class="toast-compact-msg">${_notifMessageHTML(message)}</span>`;

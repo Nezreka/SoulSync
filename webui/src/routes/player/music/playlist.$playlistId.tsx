@@ -7,13 +7,32 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { HTTPError } from 'ky';
 import { useMemo, useState } from 'react';
 
-import type { PlaylistDetail } from '../-player.api';
+import { AnotherCopy } from '@/features/playlists/another-copy';
+import { editSongs, type BatchAction } from '@/features/playlists/batch-edit';
+import { FilesToo, filesText, useFilesPreview } from '@/features/playlists/files-too';
+import { SelectionBar } from '@/features/playlists/selection-bar';
+import { PinIcon } from '@/features/playlists/shelf-drag';
+import { SourceProblemNote } from '@/features/playlists/source-problem';
+import { songIds, useSongSelection } from '@/features/playlists/use-song-selection';
+import { addedLabel } from '@/features/playlists/user-playlists';
+import { currentPlace } from '@/platform/place';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
+
+import type { PlaylistDetail, PlaylistSong } from '../-player.api';
 
 import { runtime } from '../-lib/format';
 import { albumArtwork, remoteImage } from '../-lib/images';
-import { playlistItems, songCount, songFromRow, sourceName } from '../-lib/playlists';
+import {
+  playlistItems,
+  songCount,
+  songFromRow,
+  sortSongs,
+  sourceName,
+  type SongSort,
+} from '../-lib/playlists';
 import { sharePageLink } from '../-lib/share';
 import { playlistEdits, playlistQuery } from '../-player.api';
 import { DownloadButton } from '../-ui/download-button';
@@ -22,6 +41,7 @@ import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
+import { usePlaylistOrder } from '../-ui/music/playlist-order';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
@@ -114,7 +134,57 @@ function EditPlaylist({ playlist, onClose }: { playlist: PlaylistDetail; onClose
   );
 }
 
+function DeletePlaylist({
+  playlist,
+  onClose,
+  onFailed,
+}: {
+  playlist: PlaylistDetail;
+  onClose: () => void;
+  onFailed: (text: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { isAdmin } = useMyPermissions();
+  const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState(false);
+  const preview = useFilesPreview([playlist.id], isAdmin && currentPlace() === null);
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const done = await playlistEdits.remove(playlist.id, files ? (preview?.token ?? null) : null);
+      await queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] });
+      if (done.files) {
+        notify(
+          `Deleted ${playlist.name}. ${filesText(done.files)}`,
+          done.files.failed ? 'error' : 'info',
+        );
+      }
+      void navigate({ to: '/player/music/playlists' });
+    } catch (e) {
+      // the files changed since they were counted: nothing was deleted
+      const stale = e instanceof HTTPError && e.response.status === 409;
+      onFailed(stale ? e.message : "Couldn't delete it. Try again.");
+    }
+  };
+  return (
+    <ConfirmSheet
+      title={`Delete ${playlist.name}?`}
+      confirm={files ? 'Delete with files' : 'Delete'}
+      danger
+      busy={busy}
+      onClose={onClose}
+      onConfirm={() => void remove()}
+    >
+      The playlist goes for good, here and in SoulSync.
+      {files ? null : ' The songs stay in your library.'}
+      <FilesToo preview={preview} on={files} onChange={setFiles} disabled={busy} />
+    </ConfirmSheet>
+  );
+}
+
 function PlaylistPage() {
+  const shelf = usePlaylistOrder();
   const sections = useSections();
   const id = Number(Route.useParams().playlistId);
   const queryClient = useQueryClient();
@@ -126,10 +196,12 @@ function PlaylistPage() {
   });
   const [find, setFind] = useState('');
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [copying, setCopying] = useState<PlaylistSong | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   // an edit shows at once; the server's answer replaces it
   const [order, setOrder] = useState<number[] | null>(null);
+  const [sort, setSort] = useState<SongSort>('order');
   // something playing: the songs can go next or at the end of its queue
   const playing = !!usePlayer().item;
 
@@ -139,6 +211,57 @@ function PlaylistPage() {
     if (!order || order.length !== p.songs.length) return p.songs;
     return order.map((i) => p.songs[i]);
   }, [p, order]);
+  const ids = useMemo(() => songIds(p?.songs ?? [], (x) => x.key), [p]);
+  const sorted = useMemo(() => sortSongs(songs, sort), [songs, sort]);
+  const { isAdmin } = useMyPermissions();
+  const needle = find.trim().toLowerCase();
+  const shown = useMemo(
+    () =>
+      sorted.filter(
+        (x) =>
+          !needle ||
+          x.title.toLowerCase().includes(needle) ||
+          x.artist.toLowerCase().includes(needle) ||
+          x.album.toLowerCase().includes(needle),
+      ),
+    [sorted, needle],
+  );
+  const rows = useMemo(
+    () =>
+      shown.map(
+        (x, i): TrackRow => ({
+          key: ids.get(x) ?? `p${x.position}`,
+          title: x.title,
+          // its place in the playlist, also while a move is being saved
+          number: sort === 'order' && !needle ? i + 1 : x.position,
+          trackId: x.track_id,
+          artist: x.artist,
+          artistHref: x.artist_id ? `/player/music/artist/${x.artist_id}` : undefined,
+          album: x.album,
+          albumHref: x.album_id ? `/player/music/album/${x.album_id}` : undefined,
+          art: albumArtwork(x.album_id) ?? remoteImage(x.image_url),
+          duration: x.duration_ms ? x.duration_ms / 1000 : null,
+          end: addedLabel(x.added_at) || undefined,
+          why:
+            x.unplayable === 'explicit'
+              ? 'Explicit, hidden for this profile'
+              : 'Not in your library',
+          song: songFromRow(x),
+        }),
+      ),
+    [shown, ids, sort, needle],
+  );
+  const selection = useSongSelection(
+    useMemo(() => rows.map((r) => r.key), [rows]),
+    useMemo(() => [...ids.values()], [ids]),
+  );
+  // what you see is what plays: sorted, it plays in that order. all of this is
+  // kept between renders: while music plays there's one for every second of it
+  const queue = useMemo(() => (p ? playlistItems({ ...p, songs: sorted }) : []), [p, sorted]);
+  const picked = useMemo(
+    () => sorted.filter((x) => selection.picked.has(ids.get(x) ?? '')),
+    [sorted, ids, selection.picked],
+  );
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
   if (detail.isLoading)
@@ -150,43 +273,53 @@ function PlaylistPage() {
   // a viewer plays it, only the owner renames, downloads or deletes it
   const role = p.role ?? 'owner';
   const owned = yours && role === 'owner';
-  const canEdit = yours && role !== 'viewer';
-  const queue = playlistItems({ ...p, songs });
+  // on a friend's server nothing here is yours to change or keep
+  const visiting = currentPlace() !== null;
+  const canEdit = yours && role !== 'viewer' && !visiting;
   const hidden = p.songs.filter((x) => x.unplayable === 'explicit').length;
   const missing = p.songs.length - p.playable_count - hidden;
   const from = sourceName(p.source);
-  const needle = find.trim().toLowerCase();
-  const shown = songs
-    .map((x, i) => ({ x, i }))
-    .filter(
-      ({ x }) =>
-        !needle ||
-        x.title.toLowerCase().includes(needle) ||
-        x.artist.toLowerCase().includes(needle) ||
-        x.album.toLowerCase().includes(needle),
-    );
-
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['player', 'playlist', id] });
     await queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] });
     setOrder(null);
   };
 
-  const playAt = (songIndex: number) => {
-    const target = songs[songIndex];
-    const at = queue.findIndex((q) => q.id === String(target.track_id));
-    if (at >= 0) playItems(queue, at);
+  const playAt = (target: PlaylistSong) => {
+    if (target.track_id === null) return;
+    // counted, not looked up by track: a song can be in here twice
+    const before = sorted.slice(0, sorted.indexOf(target));
+    playItems(queue, before.filter((x) => x.track_id !== null).length);
   };
 
-  const remove = async (songIndex: number) => {
-    const target = songs[songIndex];
+  const edit = async (
+    action: BatchAction,
+    picked: readonly PlaylistSong[],
+    to?: { id: number; name: string },
+  ) => {
     setNote(null);
+    setBusy(true);
     try {
-      await playlistEdits.removeAt(p.id, target.position);
-      setNote(`Took out ${target.title}`);
-      await refresh();
-    } catch {
-      setNote(`Couldn't take out ${target.title}. Reload and try again.`);
+      const done = await editSongs({
+        playlistId: p.id,
+        action,
+        songs: picked.map((x) => ({ position: x.position, key: x.key ?? '' })),
+        title: picked.length === 1 ? picked[0].title : undefined,
+        to,
+        say: (text, kind, act) => notify(text, kind === 'error' ? 'error' : 'info', act),
+        changed: async () => {
+          await Promise.all([
+            // both of them: this one, and the one the songs went to
+            queryClient.invalidateQueries({ queryKey: ['player', 'playlist'] }),
+            queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] }),
+            queryClient.invalidateQueries({ queryKey: ['player', 'playlist-membership'] }),
+          ]);
+          setOrder(null);
+        },
+      });
+      if (done) selection.clear();
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -209,22 +342,17 @@ function PlaylistPage() {
     }
   };
 
-  const rows: TrackRow[] = shown.map(({ x, i }) => ({
-    key: `${x.position}:${x.title}`,
-    title: x.title,
-    number: i + 1,
-    trackId: x.track_id,
-    artist: x.artist,
-    artistHref: x.artist_id ? `/player/music/artist/${x.artist_id}` : undefined,
-    album: x.album,
-    albumHref: x.album_id ? `/player/music/album/${x.album_id}` : undefined,
-    art: albumArtwork(x.album_id) ?? remoteImage(x.image_url),
-    duration: x.duration_ms ? x.duration_ms / 1000 : null,
-    why: x.unplayable === 'explicit' ? 'Explicit, hidden for this profile' : 'Not in your library',
-    song: songFromRow(x),
-  }));
-  // a filtered list's index is not the playlist's
-  const realIndex = (shownIndex: number) => shown[shownIndex].i;
+  const pickedItems = playlistItems({ ...p, songs: picked });
+  const send = (verb: 'Copy' | 'Move') => ({
+    label: `${verb} to…`,
+    title: `${verb} to another playlist`,
+    run: () =>
+      openAddToPlaylist(picked.map(songFromRow), {
+        verb,
+        not: p.id,
+        run: (to) => void edit(verb === 'Copy' ? 'copy' : 'move', picked, to),
+      }),
+  });
 
   return (
     <>
@@ -247,6 +375,7 @@ function PlaylistPage() {
           </span>
           <h1 className={m.plTitle}>{p.name}</h1>
           {p.description ? <p className={m.plAbout}>{p.description}</p> : null}
+          {visiting ? null : <SourceProblemNote problem={p.source_problem} />}
           <div className={m.plMeta}>
             <span>{songCount(p.songs.length)}</span>
             {p.duration_ms ? <span>{runtime(p.duration_ms / 1000)}</span> : null}
@@ -353,6 +482,18 @@ function PlaylistPage() {
                 Add to playlist
               </button>
             ) : null}
+            {!p.liked && !visiting ? (
+              <button
+                type="button"
+                className={m.plIconBtn}
+                aria-label={p.pinned ? 'Unpin' : 'Pin to the top'}
+                title={p.pinned ? 'Unpin' : 'Pin to the top of your playlists'}
+                onClick={() => void shelf.pin(p)}
+                data-nav
+              >
+                <PinIcon on={Boolean(p.pinned)} />
+              </button>
+            ) : null}
             {yours ? (
               <>
                 <button
@@ -419,17 +560,47 @@ function PlaylistPage() {
         </p>
       ) : null}
 
-      {p.songs.length > 12 ? (
-        <label className={m.plFind}>
-          <SearchIcon />
-          <input
-            type="search"
-            placeholder="Find in this playlist"
-            value={find}
-            onChange={(e) => setFind(e.target.value)}
-            aria-label="Find in this playlist"
-          />
-        </label>
+      {p.songs.length > 1 ? (
+        <div className={`${m.plTools} ${m.plListTools}`}>
+          {p.songs.length > 12 ? (
+            <label className={m.plFind}>
+              <SearchIcon />
+              <input
+                type="search"
+                placeholder="Find in this playlist"
+                value={find}
+                onChange={(e) => setFind(e.target.value)}
+                aria-label="Find in this playlist"
+              />
+            </label>
+          ) : null}
+          <label className={m.plSort}>
+            <span>Sort</span>
+            <select
+              value={sort}
+              aria-label="Sort"
+              onChange={(e) => setSort(e.target.value as SongSort)}
+              data-nav
+            >
+              <option value="order">Playlist order</option>
+              {p.songs.some((x) => x.added_at) ? <option value="added">Date added</option> : null}
+              <option value="title">Title</option>
+              <option value="artist">Artist</option>
+              <option value="album">Album</option>
+              <option value="length">Length</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            className={k.btn}
+            aria-pressed={selection.picking}
+            title="Tick several songs to play, copy or change together"
+            onClick={selection.picking ? selection.clear : selection.start}
+            data-nav
+          >
+            Select
+          </button>
+        </div>
       ) : null}
 
       {p.songs.length ? (
@@ -439,10 +610,13 @@ function PlaylistPage() {
             label={`Songs in ${p.name}`}
             showArt
             showAlbum
-            onPlay={(i) => playAt(realIndex(i))}
-            onRemove={canEdit ? (i) => void remove(realIndex(i)) : undefined}
-            // dragging a filtered list would be guessing: only the whole list moves
-            onMove={canEdit && !needle ? (a, b) => void move(a, b) : undefined}
+            selection={selection}
+            onPlay={(i) => playAt(shown[i])}
+            onRemove={canEdit ? (i) => void edit('remove', [shown[i]]) : undefined}
+            // the file is the library's: an admin's to replace, and never a friend's
+            onAnotherCopy={isAdmin && !visiting ? (i) => setCopying(shown[i]) : undefined}
+            // dragging a filtered or sorted list would be guessing: only the whole list moves
+            onMove={canEdit && !needle && sort === 'order' ? (a, b) => void move(a, b) : undefined}
           />
         ) : (
           <Empty title="Nothing matches">Try another word.</Empty>
@@ -455,31 +629,71 @@ function PlaylistPage() {
         </Empty>
       )}
 
+      {selection.picking ? (
+        <div className={m.plSelecting}>
+          <SelectionBar
+            count={picked.length}
+            allPicked={selection.allPicked}
+            busy={busy}
+            onToggleAll={selection.toggleAll}
+            onClear={selection.clear}
+            actions={[
+              {
+                label: 'Play',
+                disabled: !pickedItems.length,
+                run: () => {
+                  playItems(pickedItems);
+                  selection.clear();
+                },
+              },
+              {
+                label: 'Add to queue',
+                disabled: !pickedItems.length,
+                run: () => {
+                  getEngine().append(pickedItems);
+                  notify(`${songCount(pickedItems.length)} added to the queue`);
+                  selection.clear();
+                },
+              },
+              ...(visiting ? [] : [send('Copy')]),
+              ...(canEdit
+                ? [
+                    send('Move'),
+                    { label: 'To the top', run: () => void edit('top', picked) },
+                    { label: 'To the end', run: () => void edit('bottom', picked) },
+                    { label: 'Remove', danger: true, run: () => void edit('remove', picked) },
+                  ]
+                : []),
+            ]}
+          />
+        </div>
+      ) : null}
+
+      {copying ? (
+        <AnotherCopy
+          song={{
+            trackId: copying.track_id,
+            title: copying.title,
+            artist: copying.artist,
+            album: copying.album,
+          }}
+          say={(text) => notify(text)}
+          onDone={() =>
+            void queryClient.invalidateQueries({ queryKey: ['player', 'playlist', p.id] })
+          }
+          onClose={() => setCopying(null)}
+        />
+      ) : null}
       {dialog === 'edit' ? <EditPlaylist playlist={p} onClose={() => setDialog(null)} /> : null}
       {dialog === 'delete' ? (
-        <ConfirmSheet
-          title={`Delete ${p.name}?`}
-          confirm="Delete"
-          danger
-          busy={busy}
+        <DeletePlaylist
+          playlist={p}
           onClose={() => setDialog(null)}
-          onConfirm={() => {
-            setBusy(true);
-            void playlistEdits
-              .remove(p.id)
-              .then(async () => {
-                await queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] });
-                void navigate({ to: '/player/music/playlists' });
-              })
-              .catch(() => {
-                setNote("Couldn't delete it. Try again.");
-                setDialog(null);
-              })
-              .finally(() => setBusy(false));
+          onFailed={(text) => {
+            setNote(text);
+            setDialog(null);
           }}
-        >
-          The playlist goes for good, here and in SoulSync. The songs stay in your library.
-        </ConfirmSheet>
+        />
       ) : null}
       {dialog === 'copy' ? (
         <ConfirmSheet

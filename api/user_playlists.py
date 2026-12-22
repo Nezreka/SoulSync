@@ -329,6 +329,77 @@ def remove_user_playlist_track(playlist_id, position):
         return jsonify({"error": "Failed to remove track"}), 500
 
 
+@bp.route('/api/user-playlists/<int:playlist_id>/tracks/batch', methods=['POST'])
+@requires("music.access")
+def edit_user_playlist_songs(playlist_id):
+    """several songs at once: {action: remove|top|bottom|copy|move, songs:
+    [{position, key}], to?, allow_duplicates?}. key is the row's
+    source_track_id, so a page that's behind never hits the wrong song. a copy
+    only reads this playlist (any you can open: a mirror too), the rest edit it."""
+    from core.playlists import bulk_edit
+    data = request.get_json(silent=True) or {}
+    action = data.get('action')
+    songs = data.get('songs')
+    if action not in bulk_edit.ACTIONS:
+        return jsonify({"error": "Unknown action"}), 400
+    if not isinstance(songs, list):
+        return jsonify({"error": "songs must be a list"}), 400
+    try:
+        database = get_database()
+        me = get_current_profile_id()
+        if action == 'copy':
+            playlist = database.get_mirrored_playlist(playlist_id)
+            role = collab.role_of(database, playlist, me)
+            if role is None:
+                return _not_found()
+        else:
+            playlist, role, refused = _playlist_for(database, playlist_id, 'edit', curated_ok=True)
+            if refused:
+                return refused
+        dest = None
+        if action in ('copy', 'move'):
+            try:
+                to = int(data.get('to'))
+            except (TypeError, ValueError):
+                return jsonify({"error": "Pick a playlist"}), 400
+            dest, _role, refused = _playlist_for(database, to, 'edit', curated_ok=True)
+            if refused:
+                return refused
+        hide = False
+        if role in collab.MEMBER_ROLES:
+            from core.player.sources.music import hides_explicit
+            hide = bool(hides_explicit())
+        result = bulk_edit.edit(
+            database, playlist, action, songs, dest=dest,
+            allow_duplicates=data.get('allow_duplicates') is True, actor=me, hide_explicit=hide,
+        )
+        if dest and result['undo']:
+            _identify_soon(dest['id'])
+        return jsonify({"success": True, **result})
+    except up.UserPlaylistError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error editing songs of user playlist {playlist_id}: {e}")
+        return jsonify({"error": "Failed to change the playlist"}), 500
+
+
+@bp.route('/api/user-playlists/undo', methods=['POST'])
+@requires("music.access")
+def undo_user_playlist_edit():
+    """put the last batch edit back: {undo: the token it answered with}. 409
+    when the playlist changed since, and nothing is touched."""
+    from core.playlists import bulk_edit
+    data = request.get_json(silent=True) or {}
+    try:
+        ids = bulk_edit.undo(get_database(), data.get('undo'), get_current_profile_id())
+        return jsonify({"success": True, "playlists": ids})
+    except bulk_edit.Changed as e:
+        return jsonify({"error": str(e)}), 409
+    except Exception as e:
+        logger.error(f"Error undoing a playlist edit: {e}")
+        return jsonify({"error": "Failed to undo"}), 500
+
+
 @bp.route('/api/user-playlists/<int:playlist_id>/order', methods=['PUT'])
 @requires("music.access")
 def reorder_user_playlist(playlist_id):

@@ -42,6 +42,7 @@ def _tiles(raw: Any) -> List[str]:
 
 def summary(p: Dict[str, Any]) -> Dict[str, Any]:
     """a playlist on a shelf"""
+    from core.playlists import source_state
     from core.playlists.naming import effective_mirrored_name
     from core.playlists.smart import is_smart
     from core.playlists.user_playlists import is_liked_playlist, is_user_playlist
@@ -63,13 +64,17 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
         # shared with you by someone else: your role on it and whose it is
         "role": p.get("shared_role") or "owner",
         "shared_by": p.get("shared_by") or None,
+        # why its service won't hand it over any more, None when it reads fine
+        "source_problem": source_state.shown(p),
     }
 
 
 def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     """the profile's playlists: yours (Liked Songs first, newest edit next),
     then mirrored (newest first). request lists are a download tool, not
-    something to listen to, so they stay out."""
+    something to listen to, so they stay out. ``pinned`` and ``position`` say
+    how this profile arranged them; the order here doesn't change for it."""
+    from core.playlists.shelf_order import stamp
     from core.playlists.smart import refresh_soon
     refresh_soon(db, int(profile_id))
     rows = db.get_mirrored_playlists(profile_id=int(profile_id), is_request_list=False,
@@ -81,6 +86,7 @@ def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     yours.sort(key=lambda p: not p["liked"])
     mirrored = sorted((p for p in shelf if p["kind"] == "mirrored"),
                       key=lambda p: str(p["updated_at"] or ""), reverse=True)
+    stamp(db, profile_id, shelf)
     return {"yours": yours, "mirrored": mirrored}
 
 
@@ -258,6 +264,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
             "duration_ms": length,
             "image_url": r.get("image_url") or None,
             "added_at": r.get("added_at"),
+            # which row it is, for the batch edits (remove, move, copy)
+            "key": r.get("source_track_id") or None,
             # playable: in this profile's library and not hidden from it
             "track_id": tid if playable else None,
             # why it can't play: "explicit" (hidden for this profile) or "missing"
@@ -267,7 +275,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
         with db._get_connection() as conn:
             face = collab._profiles(conn, [owner]).get(owner) or {}
         p = {**p, "shared_role": role, "shared_by": face.get("name")}
-    out = summary(p)
+    from core.playlists.shelf_order import stamp
+    out = stamp(db, profile_id, [summary(p)])[0]
     out.update({"songs": songs, "duration_ms": total_ms, "hides_explicit": bool(hide_explicit),
                 "playable_count": sum(1 for s in songs if s["track_id"] is not None)})
     return out

@@ -244,14 +244,14 @@ export interface BulkSongDeleteResult {
 /** Bulk-delete selected song IDs with optional file deletion, blacklisting and cleanup (#2339). */
 export async function bulkDeleteSongsRequest(
   ids: number[],
-  opts: { deleteFiles: boolean; blacklist: boolean },
+  opts: { deleteFiles: boolean; blacklist?: boolean },
 ): Promise<BulkSongDeleteResult> {
   const payload = await readJson<BulkSongDeleteResult>(
     apiClient.post('library/v2/songs/bulk-delete', {
       json: {
         ids,
         delete_files: opts.deleteFiles,
-        blacklist: opts.blacklist,
+        blacklist: opts.blacklist ?? false,
         cleanup_empty: true,
       },
     }),

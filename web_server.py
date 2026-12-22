@@ -2789,6 +2789,8 @@ def _register_automation_handlers():
         profile_id_getter=get_current_profile_id,
         discover_callable=_discover_callable_for_registry,
     )
+    from core.playlists import source_state
+    source_state.use_registry(_playlist_source_registry)
 
     _automation_deps = AutomationDeps(
         engine=automation_engine,
@@ -16282,6 +16284,8 @@ def parse_youtube_playlist(url):
             return playlist_data
 
     except Exception as e:
+        from core.playlists import source_state
+        source_state.note(source_state.youtube_kind(str(e)))
         logger.error(f"Error parsing YouTube playlist: {e}")
         return None
 
@@ -25087,6 +25091,7 @@ _init_redownload(
     attempt_download_with_candidates_fn=_attempt_download_with_candidates,
     executor=missing_download_executor,
     monitor=download_monitor,
+    download_track_worker_fn=_download_track_worker,
 )
 
 _init_debug_info(
@@ -27016,6 +27021,7 @@ _cfg_mpl(
     _matching_engine=lambda: matching_engine,
     _get_automation_deps=lambda: _automation_deps,
     _repair_worker=lambda: repair_worker,
+    _media_server_engine=lambda: media_server_engine,
 )
 app.register_blueprint(_bp_mpl())
 

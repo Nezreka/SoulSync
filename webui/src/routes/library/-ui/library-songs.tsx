@@ -605,10 +605,10 @@ export function LibrarySongList({
       await deleteSongs([target.single], choice);
     } else {
       const ids = target.ids.map((s) => Number.parseInt(s, 10)).filter((n) => Number.isFinite(n));
-      const deleteFiles = choice === 'delete' || choice === 'delete-block';
-      const blacklist = choice === 'delete-block';
+      // the dialog's own choice. it was read as another name and the files stayed
+      const deleteFiles = choice === TRACK_DELETE_COPY.deleteChoice;
       try {
-        const res = await bulkDeleteSongsRequest(ids, { deleteFiles, blacklist });
+        const res = await bulkDeleteSongsRequest(ids, { deleteFiles });
         const n = res.deleted_count ?? ids.length;
         const extras: string[] = [];
         if (res.albums_removed)
@@ -767,6 +767,12 @@ export function LibrarySongList({
                   deleteDesc:
                     'Delete their audio files, clean up leftover artwork/lyrics, empty folders, and empty albums or artists.',
                 }
+          }
+          what={
+            // one row with several files loses only the file it shows
+            (deleting.single?.file_ids?.length ?? 0) > 1
+              ? undefined
+              : { track_ids: deleting.ids.map(Number).filter(Number.isInteger) }
           }
           onChoose={(choice) => void remove(choice)}
           onClose={() => setDeleting(null)}

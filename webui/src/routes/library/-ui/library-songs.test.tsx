@@ -83,7 +83,10 @@ function stubFetch() {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       const method = (input instanceof Request ? input.method : init?.method) || 'GET';
-      const sent = input instanceof Request && method !== 'GET' ? await input.clone().text() : '';
+      const sent =
+        input instanceof Request && method !== 'GET'
+          ? await input.clone().text()
+          : String(init?.body ?? '');
       requested.push({ url, method, ...(sent ? { body: JSON.parse(sent) } : {}) });
       let body: unknown = {};
       if (holdSearch && url.includes(`search=${holdSearch}`)) {
@@ -275,6 +278,30 @@ describe('the Songs view', () => {
     await waitFor(() => expect(songCalls().length).toBeGreaterThan(1));
   });
 
+  it.each([
+    ['Delete Files Too', true],
+    ['Remove from Library', false],
+  ])('several songs at once: %s', async (button, files) => {
+    renderPage('/library?section=songs');
+    const boxes = await screen.findAllByLabelText('Select You Proof');
+    boxes.forEach((box) => fireEvent.click(box));
+    fireEvent.click(await screen.findByText('Delete…'));
+    fireEvent.click(await screen.findByText(button));
+    await waitFor(() =>
+      expect(requested).toContainEqual({
+        url: expect.stringContaining('/api/library/v2/songs/bulk-delete'),
+        method: 'POST',
+        body: { ids: [1, 2], delete_files: files, blacklist: false, cleanup_empty: true },
+      }),
+    );
+    // asked before anything went: which playlists have them
+    expect(requested).toContainEqual({
+      url: '/api/library/v2/playlists-holding',
+      method: 'POST',
+      body: { track_ids: [1, 2] },
+    });
+  });
+
   it('a song with two copies deletes only the file its row shows', async () => {
     // a FLAC + MP3 pair is one row; 3.6.1 removed that row's file, never both
     songs = [song({ id: 1, title: 'You Proof', copies: 2, file_ids: [10, 11], file_id: 11 })];
@@ -291,6 +318,8 @@ describe('the Songs view', () => {
       }),
     );
     expect(requested.some((r) => r.url.includes('file_ids=10'))).toBe(false);
+    // it still plays from the other file, so there's nothing to warn about
+    expect(requested.some((r) => r.url.includes('playlists-holding'))).toBe(false);
     songs = PROOF;
   });
 
@@ -659,10 +688,12 @@ describe('best in class: choosing songs', () => {
     const heart = screen.getByLabelText('Like You Proof');
     fireEvent.click(heart);
     await waitFor(() =>
-      expect(requested).toContainEqual({
-        url: expect.stringContaining('/api/user-playlists/liked'),
-        method: 'POST',
-      }),
+      expect(requested).toContainEqual(
+        expect.objectContaining({
+          url: expect.stringContaining('/api/user-playlists/liked'),
+          method: 'POST',
+        }),
+      ),
     );
     expect(screen.getByLabelText('Unlike You Proof').getAttribute('aria-pressed')).toBe('true');
   });

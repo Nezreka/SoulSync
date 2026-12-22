@@ -272,6 +272,38 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ticking songs: the box waits in the page's margin, and the row lights up */
+.trackCheck {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--u) * -1.25);
+  width: calc(var(--u) * 1.1);
+  height: calc(var(--u) * 1.1);
+  margin: 0;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.track:hover .trackCheck,
+.trackCheck:focus-visible,
+.tracks[data-picking='true'] .trackCheck {
+  opacity: 1;
+}
+
+.tracks[data-picking='true'] .track {
+  cursor: pointer;
+  user-select: none;
+}
+
+.track[data-picked='true'],
+.track[data-picked='true']:hover {
+  background: rgba(var(--accent-rgb), 0.14);
+}
+
+.trackMore {
+  height: 1px;
+}
+
 /* the song playing: three bars that move to it (still when paused) */
 .eq {
   display: inline-flex;
@@ -318,6 +350,11 @@
   .trackActions {
     opacity: 1;
   }
+
+  /* a tap on the margin shouldn't tick what nobody can see */
+  .tracks:not([data-picking='true']) .trackCheck {
+    display: none;
+  }
 }
 
 @media (max-width: 720px) {
@@ -333,6 +370,17 @@
   .trackAlbum,
   .trackNote {
     display: none;
+  }
+
+  /* no margin to put the box in: it takes the number's place */
+  .tracks[data-picking='true'] .trackCheck {
+    left: calc(var(--u) * 1.5);
+    width: calc(var(--u) * 1.35);
+    height: calc(var(--u) * 1.35);
+  }
+
+  .tracks[data-picking='true'] .trackNum {
+    visibility: hidden;
   }
 }
 
@@ -748,6 +796,27 @@ li.pickRow {
   font-size: calc(var(--u) * 0.8);
 }
 
+/* under the kinds: what dragging does here, and the way out of it */
+.plOrder {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  margin: calc(var(--u) * 0.6) 0 calc(var(--u) * 0.9);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.8);
+}
+
+.plOrder button {
+  padding: calc(var(--u) * 0.2) calc(var(--u) * 0.4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--accent-light-ink);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
 .plSort select {
   padding: calc(var(--u) * 0.35) calc(var(--u) * 0.6);
   border: 1px solid var(--pl-line);
@@ -947,6 +1016,31 @@ li.pickRow {
   font-weight: 700;
   letter-spacing: 0.04em;
   backdrop-filter: blur(6px);
+}
+
+.plListTools {
+  flex-wrap: wrap;
+  margin-top: calc(var(--u) * 1.2);
+}
+
+/* one line on a phone too: the search gives way, and the menu says what it is */
+@media (max-width: 640px) {
+  .plListTools .plFind {
+    flex: 1 1 calc(var(--u) * 7);
+    width: auto;
+  }
+
+  .plListTools .plSort span {
+    display: none;
+  }
+}
+
+/* follows the list, over whatever part of it is on screen */
+.plSelecting {
+  position: sticky;
+  bottom: calc(var(--u) * 1);
+  z-index: 2;
+  margin-top: calc(var(--u) * 1);
 }
 
 .plTools .plFind {

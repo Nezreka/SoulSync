@@ -47,9 +47,19 @@ declare global {
 
 const PICKER_WIDTH = 320;
 
+/** pick a playlist for songs that are in one already: the picker only says
+ *  which, and ``run`` copies or moves the rows themselves */
+export interface SendTo {
+  verb: 'Copy' | 'Move';
+  /** the playlist they're in, not offered */
+  not: number;
+  run: (playlist: { id: number; name: string }) => void;
+}
+
 interface Request {
   id: number;
   tracks: UserPlaylistTrack[];
+  send?: SendTo;
   anchor: HTMLElement | null;
   top: number;
   left: number;
@@ -82,14 +92,16 @@ export function cleanTracks(
 export function openAddToPlaylist(
   tracks: UserPlaylistTrack | UserPlaylistTrack[],
   anchor?: HTMLElement | null,
+  send?: SendTo,
 ): void {
   const clean = cleanTracks(tracks);
   if (clean.length === 0) {
     window.showToast?.("Can't add this one, it has no artist or title", 'error');
     return;
   }
-  // the same button again closes it, like every other popover here
-  if (current && anchor && current.anchor === anchor) {
+  // the same button again closes it, like every other popover here. Copy to
+  // and Move to can be one button in turn, so what it's for counts too
+  if (current && anchor && current.anchor === anchor && current.send?.verb === send?.verb) {
     closeAddToPlaylist();
     return;
   }
@@ -98,6 +110,7 @@ export function openAddToPlaylist(
   current = {
     id: opened,
     tracks: clean,
+    send,
     anchor: anchor ?? null,
     top: box ? box.bottom + 6 : window.innerHeight / 3,
     left: box ? box.right - PICKER_WIDTH : (window.innerWidth - PICKER_WIDTH) / 2,
@@ -355,6 +368,7 @@ export function memberState(
 }
 
 function Picker({ request }: { request: Request }) {
+  const { send } = request;
   const ref = useRef<HTMLDivElement>(null);
   const pos = usePopoverPosition({ top: request.top, left: request.left }, ref);
   const [playlists, setPlaylists] = useState<UserPlaylistSummary[] | null>(null);
@@ -398,13 +412,17 @@ function Picker({ request }: { request: Request }) {
       // close first: the duplicate prompt is its own modal and shouldn't sit
       // behind a popover
       closeAddToPlaylist();
+      if (send) {
+        send.run(playlist);
+        return;
+      }
       try {
         await addAndReport(playlist, request.tracks);
       } catch (err) {
         window.showToast?.(err instanceof Error ? err.message : 'Failed to add', 'error');
       }
     },
-    [request.tracks],
+    [request.tracks, send],
   );
 
   // a ticked playlist already has every one of them, so a click takes them out
@@ -427,6 +445,12 @@ function Picker({ request }: { request: Request }) {
     if (!name) return;
     setSaving(true);
     try {
+      if (send) {
+        const { id } = await createUserPlaylist(name);
+        closeAddToPlaylist();
+        send.run({ id, name });
+        return;
+      }
       await createUserPlaylist(name, request.tracks);
       closeAddToPlaylist();
       window.showToast?.(`Made ${name} with ${describe(request.tracks)} in it`, 'success');
@@ -434,7 +458,7 @@ function Picker({ request }: { request: Request }) {
       setSaving(false);
       window.showToast?.(err instanceof Error ? err.message : 'Failed to make playlist', 'error');
     }
-  }, [newName, request.tracks]);
+  }, [newName, request.tracks, send]);
 
   const likedRow = (playlists ?? []).find((p) => p.liked);
   const liked = likedRow ? memberState(likedRow.id, membership) === 'all' : false;
@@ -472,8 +496,8 @@ function Picker({ request }: { request: Request }) {
     }
   }, [liked, likedRow, request.tracks]);
 
-  // Liked Songs is the heart up top, not a row
-  const own = (playlists ?? []).filter((p) => !p.liked);
+  // Liked Songs is the heart up top, not a row, unless songs are being sent
+  const own = (playlists ?? []).filter((p) => (send ? p.id !== send.not : !p.liked));
   const needle = query.trim().toLowerCase();
   const shown = own.filter((p) => !needle || p.name.toLowerCase().includes(needle));
   const art = subjectArt(request.tracks);
@@ -485,7 +509,7 @@ function Picker({ request }: { request: Request }) {
       className={styles.picker}
       style={{ top: `${pos.top}px`, left: `${pos.left}px`, width: `${PICKER_WIDTH}px` }}
       role="dialog"
-      aria-label="Add to playlist"
+      aria-label={send ? `${send.verb} to playlist` : 'Add to playlist'}
       tabIndex={-1}
       data-popover-layer=""
     >
@@ -504,12 +528,13 @@ function Picker({ request }: { request: Request }) {
           </span>
         )}
         <span className={styles.headText}>
-          <span className={styles.eyebrow}>Add to playlist</span>
+          <span className={styles.eyebrow}>{send ? `${send.verb} to` : 'Add to playlist'}</span>
           <span className={styles.subject}>{subject.title}</span>
           <span className={styles.by}>{subject.by}</span>
         </span>
         <button
           type="button"
+          hidden={Boolean(send)}
           className={`${styles.heart}${liked ? ` ${styles.hearted}` : ''}`}
           aria-pressed={liked}
           aria-label={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
@@ -585,7 +610,8 @@ function Picker({ request }: { request: Request }) {
           <div className={styles.note}>No playlist matches “{query.trim()}”.</div>
         ) : (
           shown.map((p) => {
-            const state = memberState(p.id, membership);
+            // a playlist that has them all can still be picked to send to
+            const state = send ? 'none' : memberState(p.id, membership);
             const have = membership?.playlists?.[String(p.id)] ?? 0;
             return (
               <button
@@ -613,7 +639,7 @@ function Picker({ request }: { request: Request }) {
                   </span>
                 ) : (
                   <span className={styles.go} aria-hidden="true">
-                    Add
+                    {send?.verb ?? 'Add'}
                   </span>
                 )}
               </button>

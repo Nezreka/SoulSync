@@ -14,7 +14,7 @@
  * styling here. The actions are props because the call sites differ.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { MirroredPlaylistDetail } from '../-sync.api';
@@ -25,27 +25,23 @@ import {
   mirroredDetailSourceIcon,
   mirroredDetailSourceLabel,
   mirroredHeroArt,
-  mirroredRowDuration,
   mirroredTotalRuntime,
-  placementChip,
   placementSegments,
   timeAgo,
-  trackStatusChip,
   trackStatusSegments,
 } from '../-sync.mirrored';
 import { skippedNoteText } from '../-sync.modal-core';
 import { AddSongsPanel } from '../../../features/playlists/add-songs-panel';
-import { AddToPlaylistButton } from '../../../features/playlists/add-to-playlist';
 import { restoreOriginalCover } from '../../../features/playlists/cover-art';
-import { Face, FaceStack } from '../../../features/playlists/faces';
+import { FaceStack } from '../../../features/playlists/faces';
 import { playPlaylist, type PlaylistPlayMode } from '../../../features/playlists/play-playlist';
+import { SourceProblemNote } from '../../../features/playlists/source-problem';
 import {
   isLikedPlaylist,
   clearPlaylistCover,
   fetchFlowOrder,
   type FlowOrder,
   isUserPlaylist,
-  movedOrder,
   playlistRole,
   removePlaylistMember,
   type ProfileFace,
@@ -64,6 +60,7 @@ import {
 } from '../../../features/smart-playlists/smart-playlists';
 import { CoverArtSheet } from './cover-art-sheet';
 import { LikedArt } from './playlist-art';
+import { PlaylistSongList } from './playlist-song-list';
 import { ShareSheet } from './share-sheet';
 import share from './share-sheet.module.css';
 import { useLibraryCheck } from './use-library-check';
@@ -140,6 +137,8 @@ export const TRACK_SORTS: { value: TrackSort; label: string }[] = [
   { value: 'flow', label: 'By sound' },
   { value: 'shuffle', label: 'Shuffled' },
 ];
+
+const NO_TRACKS: MirroredTrack[] = [];
 
 /** the same shuffle every time for one seed, so the rows hold still until
  *  you ask for a new one (#2374) */
@@ -421,185 +420,6 @@ function MoreMenu({
   );
 }
 
-interface EditProps {
-  index: number;
-  busy: boolean;
-  /** off while the list shows a sorted view: a drag there means nothing */
-  canDrag: boolean;
-  dragging: boolean;
-  over: boolean;
-  onRemove: () => void;
-  onDragStart: () => void;
-  onDragOver: () => void;
-  onDrop: () => void;
-  onDragEnd: () => void;
-}
-
-function TrackRow({
-  track,
-  edit,
-  onPlay,
-  serverType,
-  addedBy,
-  showOrigin,
-}: {
-  track: MirroredTrack;
-  /** a curated mirror (#2506): tag the rows you put in or kept */
-  showOrigin?: boolean;
-  /** who put it there, on a shared playlist. null: someone no longer here */
-  addedBy?: ProfileFace | null;
-  edit?: EditProps;
-  /** play the playlist from this song on; the number turns into it on hover */
-  onPlay?: () => void;
-  /** the active media server, for "Not on Jellyfin yet" (#2235) */
-  serverType?: string | null;
-}) {
-  const cls = `mm-row${edit?.dragging ? ' mm-row--dragging' : ''}${edit?.over ? ' mm-row--over' : ''}`;
-  const chip = trackStatusChip(track.status);
-  const placed = placementChip(track, serverType);
-  return (
-    <div
-      className={cls}
-      draggable={edit && edit.canDrag && !edit.busy ? true : undefined}
-      onDragStart={
-        edit?.canDrag
-          ? (e) => {
-              e.dataTransfer.effectAllowed = 'move';
-              // firefox won't start a drag without data
-              e.dataTransfer.setData('text/plain', String(edit.index));
-              edit.onDragStart();
-            }
-          : undefined
-      }
-      onDragOver={
-        edit?.canDrag
-          ? (e) => {
-              e.preventDefault();
-              edit.onDragOver();
-            }
-          : undefined
-      }
-      onDrop={
-        edit?.canDrag
-          ? (e) => {
-              e.preventDefault();
-              edit.onDrop();
-            }
-          : undefined
-      }
-      onDragEnd={edit?.onDragEnd}
-    >
-      <span className="mm-row-pos">
-        <span className="mm-row-num">{track.position}</span>
-        {onPlay ? (
-          <button
-            type="button"
-            className="mm-row-play"
-            aria-label={`Play from ${track.track_name ?? 'this song'}`}
-            title="Play from here"
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlay();
-            }}
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-              <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
-            </svg>
-          </button>
-        ) : null}
-      </span>
-      {track.image_url ? (
-        <img
-          className="mm-row-art"
-          src={track.image_url}
-          loading="lazy"
-          // 1102: on a broken image the vanilla swaps the <img> for the empty
-          // tile in place. Its `this.onerror=null` guard has no React
-          // equivalent and needs none — dropping the src is what stops a
-          // second error from firing.
-          onError={(event) => {
-            const img = event.currentTarget;
-            img.classList.add('mm-art-empty');
-            img.removeAttribute('src');
-          }}
-        />
-      ) : (
-        <span className="mm-row-art mm-art-empty" />
-      )}
-      <div className="mm-row-main">
-        <span className="mm-row-title">{track.track_name}</span>
-        <span className="mm-row-artist">
-          {addedBy !== undefined ? (
-            <span className={share.addedBy}>
-              <Face
-                face={addedBy ?? { id: 0, name: '?' }}
-                size={16}
-                title={addedBy?.name ? `Added by ${addedBy.name}` : 'Added by someone who left'}
-              />
-            </span>
-          ) : null}
-          <span className="mm-row-artist-name">
-            {track.hidden ? 'Explicit, hidden for this profile' : track.artist_name}
-          </span>
-          {showOrigin && (track.origin === 'manual' || track.origin === 'kept') ? (
-            <span
-              className="mm-row-st"
-              data-st={track.origin}
-              title={
-                track.origin === 'manual'
-                  ? 'You put this in: it stays through every refresh'
-                  : 'The source dropped it, kept until you remove it'
-              }
-            >
-              {track.origin === 'manual' ? 'Yours' : 'Kept'}
-            </span>
-          ) : null}
-          {chip ? (
-            <span className="mm-row-st" data-st={track.status} title={chip}>
-              {chip}
-            </span>
-          ) : null}
-          {placed ? (
-            <span className="mm-row-st" data-st={track.server_placement} title={placed.title}>
-              {placed.label}
-            </span>
-          ) : null}
-        </span>
-      </div>
-      <span className="mm-row-album">{track.album_name || ''}</span>
-      <span className="mm-row-dur">{mirroredRowDuration(track.duration_ms)}</span>
-      {/* copy it onto one of your playlists, from any mirror or your own */}
-      {track.hidden ? (
-        <span />
-      ) : (
-        <AddToPlaylistButton
-          track={{
-            track_name: track.track_name ?? '',
-            artist_name: track.artist_name ?? '',
-            album_name: track.album_name ?? '',
-            duration_ms: track.duration_ms ?? 0,
-            image_url: track.image_url ?? null,
-          }}
-          className="mm-row-add"
-          size={15}
-        />
-      )}
-      {edit ? (
-        <button
-          type="button"
-          className="mm-row-remove"
-          disabled={edit.busy}
-          title="Remove from this playlist"
-          aria-label={`Remove ${track.track_name ?? 'track'} from this playlist`}
-          onClick={edit.onRemove}
-        >
-          &times;
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 /**
  * where the cover menu goes. it renders on body (the hero clips with
  * overflow hidden and the modal's transform traps fixed children), so it
@@ -649,7 +469,7 @@ export function MirroredDetailModal({
   onOpenSettings,
   onLeft,
 }: MirroredDetailModalProps) {
-  const tracks = (data.tracks ?? []) as MirroredTrack[];
+  const tracks = (data.tracks as MirroredTrack[] | undefined) ?? NO_TRACKS;
   const own = isUserPlaylist(data);
   // filled by its rules (core/playlists/smart.py), so nothing upstream to point at
   const smart = isSmartPlaylist(data);
@@ -664,8 +484,8 @@ export function MirroredDetailModal({
   const members = sharing?.members ?? [];
   const shared = members.length > 0 || !manage;
   const people = sharing ? [sharing.owner, ...members] : [];
-  const faceOf = (id: number | null | undefined): ProfileFace | null =>
-    people.find((p) => p.id === id) ?? null;
+  const addedBy = (t: MirroredTrack): ProfileFace | null =>
+    people.find((p) => p.id === t.added_by_profile_id) ?? null;
   const [shareOpen, setShareOpen] = useState(false);
   const leave = async () => {
     const me = sharing?.me;
@@ -779,28 +599,34 @@ export function MirroredDetailModal({
       action: { label: 'Undo', run: () => void onReorder?.(undoOrder(order)) },
     });
   };
-  const shownTracks = sortTracks(tracks, sort, seed, flowOrder).filter(
-    (t) =>
-      !statusFilter ||
-      (statusFilter === 'not_on_server' || statusFilter === 'duplicate'
-        ? t.status === 'in_library' && t.server_placement === statusFilter
-        : t.status === statusFilter),
+  const shownTracks = useMemo(
+    () =>
+      sortTracks(tracks, sort, seed, flowOrder).filter(
+        (t) =>
+          !statusFilter ||
+          (statusFilter === 'not_on_server' || statusFilter === 'duplicate'
+            ? t.status === 'in_library' && t.server_placement === statusFilter
+            : t.status === statusFilter),
+      ),
+    [tracks, sort, seed, flowOrder, statusFilter],
   );
   // dragging only means something in the playlist's own order, all of it.
   // a curated mirror's songs are yours to edit too (#2506)
   const editable =
     (own || Boolean(data.curated)) && role !== 'viewer' && Boolean(onRemoveTrack && onReorder);
   const draggable = editable && sort === 'custom' && !statusFilter;
-  const runPlay = async (mode: PlaylistPlayMode, from = 0) => {
+  // what you see is what plays: a sorted view plays in that order, and a
+  // row's play starts there and carries on down the list
+  const runPlay = async (mode: PlaylistPlayMode, from = 0) =>
+    playSongs(shownTracks.slice(from), mode);
+  const playSongs = async (songs: readonly MirroredTrack[], mode: PlaylistPlayMode) => {
     if (playing) return;
     setPlaying(mode);
     try {
-      // what you see is what plays: a sorted view plays in that order, and a
-      // row's play starts there and carries on down the list
       // the playlist's id rides on every row: one set to "don't count plays"
       // keeps them out of history and scrobbles
       await playPlaylist(
-        shownTracks.slice(from).filter((t) => !t.hidden),
+        songs.filter((t) => !t.hidden),
         data.display_name || data.name || 'this playlist',
         mode,
         playlistId,
@@ -917,12 +743,8 @@ export function MirroredDetailModal({
   // second click on a stale row could hit the wrong track. a new payload
   // (the refetch) is what frees it.
   const [busy, setBusy] = useState(false);
-  const [dragFrom, setDragFrom] = useState<number | null>(null);
-  const [dragOver, setDragOver] = useState<number | null>(null);
   useEffect(() => {
     setBusy(false);
-    setDragFrom(null);
-    setDragOver(null);
   }, [data]);
   const source = data.source || 'unknown';
   const sourceIcon = mirroredDetailSourceIcon(source);
@@ -1205,6 +1027,7 @@ export function MirroredDetailModal({
                 </div>
               ) : null}
               {skippedNote ? <div className="mm-skipped-note">{skippedNote}</div> : null}
+              <SourceProblemNote problem={data.source_problem} onRefresh={onRefreshFromSource} />
               {segments.length > 0 ? (
                 <div className="mm-status" role="group" aria-label="Where the tracks stand">
                   {segments.map((seg) => (
@@ -1598,116 +1421,90 @@ export function MirroredDetailModal({
             onClose={() => setAddOpen(false)}
           />
         ) : null}
-        {tracks.length > 1 ? (
-          <div className="mm-sortbar">
-            {editable && sort !== 'custom' ? (
-              <span className="mm-sort-note">
-                <span>Back to custom order to drag tracks around</span>
-                {statusFilter || (sort === 'flow' && !flowOrder) ? null : (
-                  <>
-                    {' · '}
-                    <button
-                      type="button"
-                      className="mm-status-fix"
-                      disabled={busy}
-                      title="Make this the playlist's order. A sync puts the server playlist in it too"
-                      onClick={() => void saveOrder()}
-                    >
-                      Save as playlist order
-                    </button>
-                  </>
-                )}
-              </span>
-            ) : null}
-            {sort === 'flow' ? (
-              <span className="mm-sort-note" role="status">
-                {flowNow ? flowNote(flowNow.answer) : 'Working out the best order…'}
-              </span>
-            ) : null}
-            {sort === 'shuffle' ? (
-              <button
-                type="button"
-                className="mm-status-fix"
-                onClick={() =>
-                  setSeed((s) => (s % 2147483646) + 1 + Math.floor(Math.random() * 997))
-                }
-              >
-                Shuffle again
-              </button>
-            ) : null}
-            <label className="mm-sort">
-              <select
-                value={sort}
-                aria-label="Sort tracks"
-                onChange={(e) => setSort(e.target.value as TrackSort)}
-              >
-                {TRACK_SORTS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        ) : null}
-        <div className={`mm-list${editable ? ' mm-list--editable' : ''}`}>
-          <div className="mm-list-head">
-            <span>#</span>
-            <span />
-            <span>Title</span>
-            <span>Album</span>
-            <span className="mm-col-dur">Time</span>
-            <span />
-            {editable ? <span /> : null}
-          </div>
-          {tracks.length > 0 ? (
-            shownTracks.map((track, index) => (
-              <TrackRow
-                key={`${track.position ?? index}-${track.track_name ?? ''}`}
-                track={track}
-                serverType={data.server_type}
-                showOrigin={Boolean(data.curated)}
-                addedBy={own && shared ? faceOf(track.added_by_profile_id) : undefined}
-                onPlay={() => void runPlay('play', index)}
-                edit={
-                  editable
-                    ? {
-                        index,
-                        busy,
-                        canDrag: draggable,
-                        dragging: dragFrom === index,
-                        over: dragOver === index && dragFrom !== null && dragFrom !== index,
-                        onRemove: () => {
-                          setBusy(true);
-                          onRemoveTrack?.(track.position ?? index + 1);
-                        },
-                        onDragStart: () => setDragFrom(index),
-                        onDragOver: () => setDragOver(index),
-                        onDrop: () => {
-                          const from = dragFrom;
-                          setDragFrom(null);
-                          setDragOver(null);
-                          if (from === null || from === index) return;
-                          setBusy(true);
-                          onReorder?.(movedOrder(tracks.length, from, index));
-                        },
-                        onDragEnd: () => {
-                          setDragFrom(null);
-                          setDragOver(null);
-                        },
-                      }
-                    : undefined
-                }
-              />
-            ))
-          ) : (
-            <div className="mm-empty">
-              {own
-                ? 'Nothing in here yet. Use Add songs above, or the + on any track.'
-                : 'No tracks in this mirror yet.'}
-            </div>
-          )}
-        </div>
+        <PlaylistSongList
+          playlistId={playlistId}
+          tracks={tracks}
+          shown={shownTracks}
+          editable={editable}
+          draggable={draggable}
+          busy={busy}
+          setBusy={setBusy}
+          onPlayFrom={(index) => void runPlay('play', index)}
+          onPlaySongs={(songs, mode) => void playSongs(songs, mode)}
+          onRemoveTrack={onRemoveTrack}
+          onReorder={onReorder}
+          onRefresh={onRefresh}
+          serverType={data.server_type}
+          showOrigin={Boolean(data.curated)}
+          addedBy={own && shared ? addedBy : undefined}
+          empty={
+            own
+              ? 'Nothing in here yet. Use Add songs above, or the + on any track.'
+              : 'No tracks in this mirror yet.'
+          }
+          toolbar={(select) =>
+            tracks.length > 1 ? (
+              <div className="mm-sortbar">
+                {editable && sort !== 'custom' ? (
+                  <span className="mm-sort-note">
+                    <span>Back to custom order to drag tracks around</span>
+                    {statusFilter || (sort === 'flow' && !flowOrder) ? null : (
+                      <>
+                        {' · '}
+                        <button
+                          type="button"
+                          className="mm-status-fix"
+                          disabled={busy}
+                          title="Make this the playlist's order. A sync puts the server playlist in it too"
+                          onClick={() => void saveOrder()}
+                        >
+                          Save as playlist order
+                        </button>
+                      </>
+                    )}
+                  </span>
+                ) : null}
+                {sort === 'flow' ? (
+                  <span className="mm-sort-note" role="status">
+                    {flowNow ? flowNote(flowNow.answer) : 'Working out the best order…'}
+                  </span>
+                ) : null}
+                {sort === 'shuffle' ? (
+                  <button
+                    type="button"
+                    className="mm-status-fix"
+                    onClick={() =>
+                      setSeed((s) => (s % 2147483646) + 1 + Math.floor(Math.random() * 997))
+                    }
+                  >
+                    Shuffle again
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="mm-select"
+                  title="Tick several songs to play, copy or change together"
+                  onClick={select}
+                >
+                  Select
+                </button>
+                <label className="mm-sort">
+                  <select
+                    value={sort}
+                    aria-label="Sort tracks"
+                    onChange={(e) => setSort(e.target.value as TrackSort)}
+                  >
+                    {TRACK_SORTS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : null
+          }
+        />
       </div>
     </div>
   );

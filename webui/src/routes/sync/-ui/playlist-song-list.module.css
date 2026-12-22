@@ -1,0 +1,38 @@
+/* on hover, at the end of the title. phones get it from Select, one song ticked */
+.main {
+  position: relative;
+}
+
+.copy {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background: var(--elev-a10);
+  color: var(--text-1);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+/* the title makes room for it */
+:global(.mm-row:hover) .main:has(.copy) {
+  padding-right: 36px;
+}
+
+:global(.mm-row:hover) .copy,
+.copy:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .copy {
+    display: none;
+  }
+}

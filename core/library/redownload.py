@@ -91,12 +91,15 @@ _resolve_library_file_path = None
 _attempt_download_with_candidates = None
 missing_download_executor = None
 download_monitor = None
+_download_track_worker = None
 
 
-def init(resolve_library_file_path_fn, attempt_download_with_candidates_fn, executor, monitor):
+def init(resolve_library_file_path_fn, attempt_download_with_candidates_fn, executor, monitor,
+         download_track_worker_fn=None):
     """Bind shared helpers from web_server."""
     global _resolve_library_file_path, _attempt_download_with_candidates
-    global missing_download_executor, download_monitor
+    global missing_download_executor, download_monitor, _download_track_worker
+    _download_track_worker = download_track_worker_fn
     _resolve_library_file_path = resolve_library_file_path_fn
     _attempt_download_with_candidates = attempt_download_with_candidates_fn
     missing_download_executor = executor
@@ -141,16 +144,31 @@ def resolve_track_id(conn, track_id) -> int:
     raise LookupError('Track not found')
 
 
+def _had_before(conn, track_id: int) -> set:
+    """the files this song was downloaded from, as the worker names what it
+    has tried: another copy is none of them"""
+    from core.library2.source_info import track_source_info
+    return {f"{r['source_username']}_{r['source_filename']}" for r in track_source_info(conn, track_id)
+            if r.get('source_username') and r.get('source_filename')}
+
+
 def redownload_start(track_id):
-    """Start downloading a specific track from a selected source to replace the current file."""
+    """Start downloading a specific track from a selected source to replace the current file.
+
+    ``auto`` in the body instead of a candidate: the download worker looks for
+    one itself, as it does for any download, and never takes a file this song
+    already came from."""
     try:
         data = request.get_json()
         metadata = data.get('metadata', {})
         candidate = data.get('candidate', {})
         delete_old = data.get('delete_old_file', True)
         override_quality = is_quality_override(data.get('override'))
+        auto = data.get('auto') is True
 
-        if not candidate.get('username') or not candidate.get('filename'):
+        if auto and not metadata.get('name'):
+            return jsonify({"success": False, "error": "metadata with name required"}), 400
+        if not auto and (not candidate.get('username') or not candidate.get('filename')):
             return jsonify({"success": False, "error": "candidate with username and filename required"}), 400
 
         # Get current track info for old file path
@@ -168,6 +186,7 @@ def redownload_start(track_id):
                 f"AND COALESCE(file_state,'active')='active'{owner_clause(column='owner_profile_id')} "
                 "ORDER BY is_primary DESC, id LIMIT 1", (track_id,))
             row = cursor.fetchone()
+            had_before = _had_before(conn, track_id) if auto else set()
         finally:
             conn.close()
 
@@ -277,6 +296,10 @@ def redownload_start(track_id):
             # and the Library v2 autolink files it on that exact catalogue track
             'lib2_entity': {'track_id': track_id},
         }
+        if auto:
+            # judged by the song's own quality profile, not the app's
+            from core.quality.selection import profile_id_for_library_track
+            track_data['quality_profile_id'] = profile_id_for_library_track(database, track_id)
 
         # Build explicit context if we have full album data
         if full_album_data or album_data.get('id'):
@@ -299,6 +322,13 @@ def redownload_start(track_id):
                 'cancelled_tracks': set(),
                 'permanently_failed_tracks': [],
                 'force_download': True,
+                # the new file goes where the old one is. without this the
+                # import kept the old one and threw the download away
+                'force_replace': bool(delete_old),
+                # another batch's copy of this song is the one being replaced
+                'force_download_all': auto,
+                # the library still has the song when nothing else turns up
+                'requeue_failed_to_wishlist': not auto,
                 'auto_initiated': False,
                 'profile_id': requester,
                 BATCH_OWNER_KEY: library_owner,
@@ -315,10 +345,11 @@ def redownload_start(track_id):
                 'filename': None,
                 'retry_count': 0,
                 'cached_candidates': [],
-                'used_sources': set(),
+                'used_sources': had_before,
                 'status_change_time': time.time(),
                 'metadata_enhanced': False,
-                '_user_manual_pick': True,
+                # nobody picked it: it's checked, and tried again, like any other
+                '_user_manual_pick': not auto,
                 '_override_quality': override_quality,
                 'error_message': None,
                 '_redownload_context': {
@@ -373,7 +404,10 @@ def redownload_start(track_id):
         # Register before dispatch: fast streaming downloads can finish immediately.
         # The monitor owns completion/import and failure cleanup for this batch.
         download_monitor.start_monitoring(batch_id)
-        missing_download_executor.submit(_run_redownload)
+        if auto:
+            missing_download_executor.submit(_download_track_worker, task_id, batch_id)
+        else:
+            missing_download_executor.submit(_run_redownload)
 
         return jsonify({
             "success": True,

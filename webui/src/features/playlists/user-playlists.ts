@@ -118,7 +118,7 @@ export interface AddTracksResult {
   track_count: number;
 }
 
-async function send<T>(url: string, init?: RequestInit): Promise<T> {
+export async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   let data: (T & { error?: string }) | null = null;
   try {
@@ -132,12 +132,30 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
-function json(method: string, body: unknown): RequestInit {
+export function json(method: string, body: unknown): RequestInit {
   return {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   };
+}
+
+// made once: a new one for each of a few thousand rows is most of drawing them
+let dayFormat: Intl.DateTimeFormat | null = null;
+
+/** the day a song joined its playlist ("Dec 12, 2026"), stored in utc. nothing
+ *  for one from before SoulSync kept it. */
+export function addedLabel(addedAt: string | null | undefined): string {
+  if (!addedAt) return '';
+  const iso = addedAt.trim().replace(' ', 'T');
+  const day = new Date(/(?:Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}Z`);
+  if (Number.isNaN(day.getTime())) return '';
+  dayFormat ??= new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+  return dayFormat.format(day);
 }
 
 /** the fixed source id of a profile's Liked Songs (core/playlists/user_playlists). */
@@ -147,13 +165,6 @@ export function isLikedPlaylist(
   row: { source?: string | null; source_playlist_id?: string | null } | null | undefined,
 ): boolean {
   return row?.source === USER_PLAYLIST_SOURCE && row?.source_playlist_id === LIKED_SOURCE_ID;
-}
-
-/** Liked Songs first, everything else in the order it was in. */
-export function pinLikedFirst<
-  T extends { source?: string | null; source_playlist_id?: string | null },
->(rows: readonly T[]): T[] {
-  return [...rows.filter((r) => isLikedPlaylist(r)), ...rows.filter((r) => !isLikedPlaylist(r))];
 }
 
 export function isUserPlaylist(row: { source?: string | null } | null | undefined): boolean {

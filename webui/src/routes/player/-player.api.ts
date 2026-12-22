@@ -1,5 +1,8 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
+import type { FilesDeleted } from '@/features/playlists/files-too';
+import type { SourceProblem } from '@/features/playlists/source-problem';
+
 import { apiClient, readJson, refusalText } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
@@ -313,11 +316,19 @@ export interface PlaylistSummary {
   role?: 'owner' | 'editor' | 'viewer';
   /** shared with you: whose it is */
   shared_by?: string | null;
+  /** why its service won't hand it over any more */
+  source_problem?: SourceProblem | null;
+  /** you pinned it: it leads your lists */
+  pinned?: boolean;
+  /** its place among the pinned ones, or in the order you dragged; null: none yet */
+  position?: number | null;
 }
 
 export interface PlaylistSong {
   /** 1-based, in order: what remove and reorder take */
   position: number;
+  /** which song it is, with its position: what the batch edit takes */
+  key?: string | null;
   title: string;
   artist: string;
   album: string;
@@ -477,7 +488,11 @@ export const playlistEdits = {
     apiClient
       .post(`user-playlists/${id}/duplicate`, { json: name ? { name } : {} })
       .json<{ id: number }>(),
-  remove: async (id: number) => apiClient.delete(`mirrored-playlists/${id}`).json(),
+  /** files is a delete preview's token: the files it downloaded go too */
+  remove: async (id: number, files: string | null = null) =>
+    apiClient
+      .delete(`mirrored-playlists/${id}`, files ? { searchParams: { files } } : {})
+      .json<{ files?: FilesDeleted }>(),
   /** a mirrored playlist made yours: an editable copy, the mirror keeps syncing */
   copyMirror: async (id: number, name?: string) =>
     apiClient

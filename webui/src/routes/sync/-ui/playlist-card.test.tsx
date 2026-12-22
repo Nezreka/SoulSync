@@ -63,6 +63,46 @@ describe('the ring — what a healthy card does NOT show', () => {
     expect(container.querySelector('.plc-status')?.textContent).toContain('Last run failed');
   });
 
+  describe('a source that is gone or signed out', () => {
+    const source_problem = {
+      kind: 'hidden',
+      text: 'Deleted or private on Tidal',
+      detail: 'Your songs stay.',
+    };
+    const card = (
+      over: Partial<MirroredPlaylistRow>,
+      props: Partial<Parameters<typeof PlaylistCard>[0]> = {},
+    ) =>
+      render(
+        <PlaylistCard
+          row={row({ total_count: 140, discovered_count: 140, source_problem, ...over })}
+          name="Road Trip"
+          when="x"
+          schedule="Every 6 hours"
+          onOpen={vi.fn()}
+          onMore={vi.fn()}
+          {...props}
+        />,
+      ).container.querySelector('.plc-status')!;
+
+    it('is said instead of failed runs, with the rest on hover', () => {
+      const failing = { level: 'failing' as const, tooltip: 'Last 3 runs failed' };
+      const line = card({ pipeline_state: { status: 'error' } }, { health: failing });
+      expect(line.textContent).toBe('Deleted or private on Tidal');
+      expect(line.querySelector('.plc-health')?.getAttribute('title')).toBe('Your songs stay.');
+      expect(line.querySelector('.plc-ok')).toBeNull();
+    });
+
+    it('beats a finished phase, not a running one', () => {
+      expect(card({}, { status: 'Discovered 140/140' }).textContent).toBe(
+        'Deleted or private on Tidal',
+      );
+      expect(card({}, { status: 'Discovering 3/140', live: true }).textContent).toBe(
+        'Discovering 3/140',
+      );
+    });
+  });
+
   it('a run in flight shows its progress along the cover', () => {
     const r = row({ pipeline_state: { status: 'running', phase: 'Discovering' } });
     const { container } = render(

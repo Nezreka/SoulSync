@@ -148,6 +148,9 @@ OPTED_IN = {
     "player.keyword_titles": A.PLAYBACK,
     "player.player_playlists": A.PLAYBACK,
     "player.player_playlist": A.PLAYBACK,
+    # pinned playlists and the profile's own order of them
+    "player.player_pin_playlist": A.PLAYBACK,
+    "player.player_order_playlists": A.PLAYBACK,
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,

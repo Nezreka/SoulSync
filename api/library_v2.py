@@ -1948,6 +1948,22 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 result["total"] = len(filtered)
         return jsonify({"success": True, **result})
 
+    @_route("/api/library/v2/playlists-holding", methods=["POST"])
+    def lib2_playlists_holding():
+        """The playlists with these songs in them, asked before they're deleted:
+        {track_ids|album_ids|artist_ids: [...]}. Admins only, like the delete."""
+        from core.playlists.holding import holding
+        body = request.get_json(silent=True) or {}
+        ids = {}
+        for key in ("track_ids", "album_ids", "artist_ids"):
+            raw = body.get(key) or []
+            if not isinstance(raw, list) or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw):
+                return _fail(f"{key} must be a list of integers")
+            ids[key] = raw
+        if not any(ids.values()):
+            return _fail("Name some track_ids, album_ids or artist_ids")
+        return jsonify({"success": True, **holding(get_database(), _profile(), **ids)})
+
     @_route("/api/library/v2/songs/bulk-delete", methods=["POST"])
     def lib2_bulk_delete_songs():
         """Delete many selected songs at once (#2339). When delete_files is true,

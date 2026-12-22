@@ -14,6 +14,7 @@ from utils.logging_config import get_logger
 from core.metadata.artist_album_cache import get_cached_artist_album_items, store_artist_album_items
 from core.metadata.cache import get_metadata_cache
 from core.matching.artist_aliases import split_artist_credit
+from core.playlists import source_state
 from core.worker_utils import artist_name_matches
 
 logger = get_logger("deezer_client")
@@ -2063,6 +2064,11 @@ class DeezerClient:
 
             data = response.json()
             if 'error' in data:
+                error = data['error'] if isinstance(data['error'], dict) else {}
+                if error.get('code') == 800:  # "no data"
+                    source_state.note(source_state.HIDDEN)
+                elif error.get('type') == 'OAuthException':
+                    source_state.note(source_state.PRIVATE)
                 logger.error(f"Deezer API error getting playlist {playlist_id}: {data['error']}")
                 return None
 
@@ -2152,6 +2158,7 @@ class DeezerClient:
             return result
 
         except Exception as e:
+            source_state.note_status(http_error_status(e))
             logger.error(f"Error getting playlist {playlist_id}: {e}")
             return None
 

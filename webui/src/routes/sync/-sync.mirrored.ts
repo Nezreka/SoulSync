@@ -12,6 +12,7 @@
  * ONLY when no live per-hash state exists (534-542).
  */
 
+import type { SourceProblem } from '../../features/playlists/source-problem';
 import type { ProfileFace } from '../../features/playlists/user-playlists';
 import type { MirroredPipelineState } from './-sync.pipeline';
 import type { SourceVertical } from './-sync.use-vertical';
@@ -30,6 +31,8 @@ export interface MirroredPlaylistRow {
   source?: string;
   source_playlist_id?: string;
   source_ref?: string;
+  /** deleted, private or signed out at its service, in words */
+  source_problem?: SourceProblem | null;
   description?: string;
   /** The cover shown: the source's poster, or one the user picked. */
   image_url?: string;
@@ -124,6 +127,10 @@ export interface MirroredPlaylistRow {
   owner_profile?: ProfileFace | null;
   /** shared with you: your own profile id (leaving takes it off) */
   my_profile_id?: number | null;
+  /** you pinned it: it leads your list */
+  pinned?: boolean;
+  /** its place among the pinned ones, or in the order you dragged; null: none yet */
+  position?: number | null;
 }
 
 /** Per-source card icon (571-572); anything unlisted gets the clipboard. */
@@ -184,7 +191,11 @@ export function mirroredDetailSourceLabel(source: string): string {
 }
 
 export interface MirroredTrack {
+  /** its row. the same one through a batch edit, a new one after any other */
+  id?: number;
   position?: number;
+  /** which song it is, for a batch edit; none on a song hidden from you */
+  source_track_id?: string | null;
   track_name?: string;
   artist_name?: string;
   album_name?: string;
@@ -262,7 +273,7 @@ export function mirroredRowDuration(durationMs: number | null | undefined): stri
  * `artists` is a single-element array of the flat artist_name, not a list.
  */
 export function mirroredDiscoveryTracks(
-  tracks: readonly { id?: number; source_track_id?: string; [key: string]: unknown }[],
+  tracks: readonly { id?: number; source_track_id?: string | null; [key: string]: unknown }[],
 ): {
   id: string;
   name: unknown;

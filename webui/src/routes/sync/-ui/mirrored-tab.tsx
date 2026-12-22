@@ -50,6 +50,7 @@ import type { MirroredPlaylistRow } from '../-sync.mirrored';
 import type { PipelineController } from '../-sync.use-pipeline';
 import type { SourceVertical } from '../-sync.use-vertical';
 import type { AutoSyncWeeklyDraft } from './autosync-weekly';
+import type { DeleteAnswer, DeleteQuestion } from './delete-playlists-dialog';
 
 import {
   clearMirroredDiscovery,
@@ -98,14 +99,25 @@ import { SYNC_SOURCES } from '../-sync.sources';
 import { asString } from '../-sync.url-tabs';
 import { useExportJobs } from '../-sync.use-export';
 import { restoreOriginalCover } from '../../../features/playlists/cover-art';
+import { filesText } from '../../../features/playlists/files-too';
+import {
+  isArranged,
+  leads,
+  pinsFirst,
+  shelfOrder,
+  stepped,
+  withoutOrder,
+  withOrder,
+} from '../../../features/playlists/own-order';
 import { playPlaylist } from '../../../features/playlists/play-playlist';
+import { useShelfDrag } from '../../../features/playlists/shelf-drag';
+import { signInAgain } from '../../../features/playlists/source-problem';
 import {
   copyMirrorToUserPlaylist,
   createUserPlaylist,
   duplicateUserPlaylist,
   isSharedWithMe,
   isUserPlaylist,
-  pinLikedFirst,
   playlistRole,
   removeFromUserPlaylist,
   removePlaylistMember,
@@ -117,8 +129,10 @@ import {
 } from '../../../features/playlists/user-playlists';
 import { SmartEditor } from '../../../features/smart-playlists/smart-editor';
 import { isMadeHere, isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
+import { useMyPermissions } from '../../../platform/shell/my-permissions';
 import { AutoSyncWeeklyEditor } from './autosync-weekly';
 import { CoverArtSheet } from './cover-art-sheet';
+import { DeletePlaylistsDialog } from './delete-playlists-dialog';
 import { ExportModal, ExportStatusSpan } from './export-modal';
 import { MirroredDetailModal } from './mirrored-detail-modal';
 import { PlaylistCard, playlistCardPrimaryLabel } from './playlist-card';
@@ -242,6 +256,9 @@ function MirroredCardMenu({
   onCopyToRequests,
   onCopyShared,
   onLeave,
+  onPin,
+  onEarlier,
+  onLater,
 }: {
   row: MirroredPlaylistRow;
   top: number;
@@ -269,6 +286,11 @@ function MirroredCardMenu({
   onCopyShared?: () => void;
   /** shared with you: take yourself off it */
   onLeave?: () => void;
+  /** pin it to the top of your list, or unpin it */
+  onPin?: () => void;
+  /** in your order: one place up or down it, without dragging */
+  onEarlier?: () => void;
+  onLater?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pos = usePopoverPosition({ top, left }, ref);
@@ -289,6 +311,15 @@ function MirroredCardMenu({
     </button>
   );
 
+  // your own list, whoever's playlist it is
+  const place = (
+    <>
+      {onPin && item(row.pinned ? 'Unpin' : 'Pin to the top', onPin)}
+      {onEarlier && item('Move earlier', onEarlier)}
+      {onLater && item('Move later', onLater)}
+    </>
+  );
+
   if (isSharedWithMe(row)) {
     // someone else's playlist: open it, keep a copy, or leave. the rest is theirs
     return (
@@ -301,6 +332,7 @@ function MirroredCardMenu({
         {item('Open', onOpen)}
         {onRadio && item('Start radio', onRadio)}
         {onCopyShared && item('Copy to My Playlists', onCopyShared)}
+        {place}
         <div className="pl-menu-sep" />
         {onLeave && item('Leave playlist', onLeave, true)}
       </div>
@@ -319,6 +351,7 @@ function MirroredCardMenu({
       {primary && item(primary.label, primary.onClick)}
       {onSchedule && item('Schedule…', onSchedule)}
       {onEditRules && item('Edit rules', onEditRules)}
+      {place}
       <div className="pl-menu-sep" />
       {!isUserPlaylist(row) && onCopyToMine && item('Copy to My Playlists', onCopyToMine)}
       {!row.is_request_list && onCopyToRequests && item('Copy to Request Lists', onCopyToRequests)}
@@ -379,7 +412,8 @@ export function MirroredTab({
   /** The library view: filter by STATE, and optionally narrow by source. */
   const [filter, setFilter] = useState<LibraryFilter>('all');
   const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<LibrarySort>('state');
+  /** what was picked in the menu; until then the list opens in your order if you made one */
+  const [sortPicked, setSort] = useState<LibrarySort | null>(null);
   const [sources, setSources] = useState<ReadonlySet<string>>(() => new Set());
   const clearSources = useCallback(() => {
     setSources(new Set());
@@ -434,6 +468,11 @@ export function MirroredTab({
   /** The row whose export picker is open (exportMirroredPlaylist, 663). */
   const [exporting, setExporting] = useState<MirroredPlaylistRow | null>(null);
   const [coverArtFor, setCoverArtFor] = useState<MirroredPlaylistRow | null>(null);
+  const { isAdmin } = useMyPermissions();
+  const [deleting, setDeleting] = useState<{
+    question: DeleteQuestion;
+    resolve: (answer: DeleteAnswer) => void;
+  } | null>(null);
   /** The row whose 🔗 source-ref editor is open (auto-sync.js 2410). */
   const [editingRef, setEditingRef] = useState<MirroredPlaylistRow | null>(null);
   /**
@@ -610,30 +649,52 @@ export function MirroredTab({
     [vertical, load],
   );
 
+  /** an admin's delete can take the downloaded files too, so it has its own
+   *  dialog; everybody else gets the plain confirm. null: they said no */
+  const askDelete = useCallback(
+    async (question: DeleteQuestion): Promise<DeleteAnswer> => {
+      if (isAdmin) {
+        return new Promise((resolve) => setDeleting({ question, resolve }));
+      }
+      const ok = await window.showConfirmDialog?.({
+        title: question.title,
+        message: question.message,
+        confirmText: 'Delete',
+        destructive: true,
+      });
+      return ok ? { files: null } : null;
+    },
+    [isAdmin],
+  );
+
   /** deleteMirroredPlaylist (2023-2042). */
   const onDelete = useCallback(
     async (row: MirroredPlaylistRow) => {
       const name = row.name ?? '';
-      const ok = await window.showConfirmDialog?.({
+      const answer = await askDelete({
+        ids: [row.id],
         title: 'Delete Playlist',
         // a mirror can be mirrored again; a user playlist is gone for good
         message:
           isUserPlaylist(row) || isMadeHere(row)
             ? `Delete "${name}"? This can't be undone.`
             : `Delete mirrored playlist "${name}"?`,
-        confirmText: 'Delete',
-        destructive: true,
       });
-      if (!ok) return;
+      if (!answer) return;
       try {
-        const data = await deleteMirroredPlaylist(row.id);
+        const data = await deleteMirroredPlaylist(row.id, answer.files);
         if (!data.success) {
           window.showToast?.(data.error || 'Failed to delete', 'error');
           return;
         }
         window.showToast?.(
-          isUserPlaylist(row) || isMadeHere(row) ? `Deleted ${name}` : `Deleted mirror: ${name}`,
-          'success',
+          [
+            isUserPlaylist(row) || isMadeHere(row) ? `Deleted ${name}` : `Deleted mirror: ${name}`,
+            filesText(data.files),
+          ]
+            .filter(Boolean)
+            .join('. '),
+          data.files?.failed ? 'warning' : 'success',
         );
         await load();
       } catch (err) {
@@ -643,7 +704,7 @@ export function MirroredTab({
         );
       }
     },
-    [load],
+    [askDelete, load],
   );
 
   /** delete every selected mirror in one call, after one confirm. */
@@ -654,15 +715,17 @@ export function MirroredTab({
       const shown = names.slice(0, 6);
       const rest = names.length - shown.length;
       const list = shown.map((n) => `• ${n}`).join('\n') + (rest > 0 ? `\n…and ${rest} more` : '');
-      const ok = await window.showConfirmDialog?.({
+      const answer = await askDelete({
+        ids: targets.map((r) => r.id),
         title: `Delete ${targets.length} Playlist${targets.length === 1 ? '' : 's'}`,
         message: `Delete ${targets.length} mirrored playlist${targets.length === 1 ? '' : 's'}?\n\n${list}`,
-        confirmText: 'Delete',
-        destructive: true,
       });
-      if (!ok) return;
+      if (!answer) return;
       try {
-        const data = await deleteMirroredPlaylists(targets.map((r) => r.id));
+        const data = await deleteMirroredPlaylists(
+          targets.map((r) => r.id),
+          answer.files,
+        );
         if (!data.success) {
           window.showToast?.(data.error || 'Failed to delete', 'error');
           return;
@@ -670,10 +733,15 @@ export function MirroredTab({
         const gone = data.deleted?.length ?? 0;
         const missed = data.not_deleted?.length ?? 0;
         window.showToast?.(
-          missed
-            ? `Deleted ${gone} mirror${gone === 1 ? '' : 's'}, ${missed} couldn’t be deleted`
-            : `Deleted ${gone} mirror${gone === 1 ? '' : 's'}`,
-          missed ? 'warning' : 'success',
+          [
+            missed
+              ? `Deleted ${gone} mirror${gone === 1 ? '' : 's'}, ${missed} couldn’t be deleted`
+              : `Deleted ${gone} mirror${gone === 1 ? '' : 's'}`,
+            filesText(data.files),
+          ]
+            .filter(Boolean)
+            .join('. '),
+          missed || data.files?.failed ? 'warning' : 'success',
         );
         for (const r of targets) vertical.dropState(mirroredHash(r.id));
         exitSelecting();
@@ -685,7 +753,7 @@ export function MirroredTab({
         );
       }
     },
-    [load, vertical, exitSelecting],
+    [askDelete, load, vertical, exitSelecting],
   );
 
   /** editMirroredCustomName (auto-sync.js 2377-2404), prompt → input row. */
@@ -1252,6 +1320,47 @@ export function MirroredTab({
   // chips that vanished as you typed would move under the cursor.
   const sourceList = librarySources(allRows);
   const visibleRows = libraryVisibleRows(searchedRows, filter, sources, scheduledIds);
+  const arranged = isArranged(allRows);
+  const sort = sortPicked ?? (arranged ? 'own' : 'state');
+  const shownRows = pinsFirst(librarySortedRows(visibleRows, sort));
+  // a place in part of the list would be a guess
+  const ordering =
+    sort === 'own' && !selecting && !query.trim() && filter === 'all' && sources.size === 0;
+  const saveOrder = async (ids: number[]) => {
+    const before = rows;
+    setRows((prev) => prev && withOrder(prev, ids));
+    try {
+      await shelfOrder.save(ids);
+    } catch {
+      setRows(before);
+      window.showToast?.("Couldn't save that order. Try again.", 'error');
+    }
+  };
+  const dragOf = useShelfDrag(ordering ? shownRows : null, (ids) => void saveOrder(ids));
+  const stepTo = (row: MirroredPlaylistRow, by: -1 | 1) => {
+    const ids = leads(row) ? null : stepped(shownRows, row.id, by);
+    return ids ? () => void saveOrder(ids) : undefined;
+  };
+  const pin = async (row: MirroredPlaylistRow) => {
+    try {
+      const now = await shelfOrder.pin(row.id, !row.pinned);
+      setRows((prev) => prev && prev.map((r) => (r.id === row.id ? { ...r, ...now } : r)));
+    } catch {
+      window.showToast?.(
+        `Couldn't ${row.pinned ? 'unpin' : 'pin'} that playlist. Try again.`,
+        'error',
+      );
+    }
+  };
+  const clearOrder = async () => {
+    try {
+      await shelfOrder.clear();
+      setSort(null);
+      setRows((prev) => prev && withoutOrder(prev));
+    } catch {
+      window.showToast?.("Couldn't reset your order. Try again.", 'error');
+    }
+  };
   // the selection, as rows that still exist. a refetch can drop a card from
   // under a selected id; the count and the delete both read this, never the set.
   const selectedRows = selecting ? allRows.filter((r) => selected.has(r.id)) : [];
@@ -1355,6 +1464,7 @@ export function MirroredTab({
       <PlaylistCard
         key={`${keyPrefix}${row.id}`}
         inShelf={Boolean(keyPrefix)}
+        drag={keyPrefix ? undefined : dragOf(row)}
         row={row}
         name={displayName}
         sourceLabel={isUserPlaylist(row) ? undefined : sourceFilterLabel(row.source ?? '')}
@@ -1397,17 +1507,19 @@ export function MirroredTab({
           // the board uses. someone else's playlist syncs on their side.
           !autoSyncCanSchedulePlaylist(row) || isSharedWithMe(row)
             ? null
-            : {
-                label: playlistCardPrimaryLabel(row),
-                danger: state === 'error',
-                onClick: () => {
-                  // "View progress" opens the card; everything else runs the
-                  // pipeline, which IS refresh + discover + sync + queue the
-                  // missing tracks.
-                  if (state === 'working') onViewProgress(row);
-                  else void pipeline.run(row.id, row.name ?? '');
-                },
-              }
+            : row.source_problem?.kind === 'signed_out' && !running
+              ? { label: 'Sign in', onClick: signInAgain }
+              : {
+                  label: playlistCardPrimaryLabel(row),
+                  danger: state === 'error' && !row.source_problem,
+                  onClick: () => {
+                    // "View progress" opens the card; everything else runs the
+                    // pipeline, which IS refresh + discover + sync + queue the
+                    // missing tracks.
+                    if (state === 'working') onViewProgress(row);
+                    else void pipeline.run(row.id, row.name ?? '');
+                  },
+                }
         }
         onSchedule={
           autoSyncCanSchedulePlaylist(row) && !isSharedWithMe(row)
@@ -1586,6 +1698,19 @@ export function MirroredTab({
                       <span>{s.label}</span>
                     </button>
                   ))}
+                  {sortable && arranged && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={styles.menuItem}
+                      onClick={() => {
+                        setViewOpen(false);
+                        void clearOrder();
+                      }}
+                    >
+                      <span>Reset your order</span>
+                    </button>
+                  )}
                   {sortable && <div className={styles.menuSep} />}
                   <div className={styles.menuHead}>Show</div>
                   {/* State first: what a user came to find out is which
@@ -1648,8 +1773,8 @@ export function MirroredTab({
             <div className={styles.sectHeadText}>
               <h3 className={styles.sectTitle}>Needs attention</h3>
               <p className={styles.sectSub}>
-                {counts.attention} playlist{counts.attention === 1 ? '' : 's'} with tracks not found
-                or a failed run
+                {counts.attention} playlist{counts.attention === 1 ? '' : 's'} with tracks not
+                found, a failed run or a missing source
               </p>
             </div>
             <button type="button" className={styles.txt} onClick={() => setFilter('attention')}>
@@ -1669,7 +1794,9 @@ export function MirroredTab({
             <p className={`pl-summary ${styles.sectSub}`}>
               {query.trim() || narrowed
                 ? `${visibleRows.length} of ${allRows.length} playlists`
-                : librarySummary(rows ?? [])}
+                : ordering && !arranged
+                  ? 'Drag playlists into the order you want, or move them from ⋯'
+                  : librarySummary(rows ?? [])}
             </p>
           </div>
           {(userScope || requestsScope) && (
@@ -1711,7 +1838,7 @@ export function MirroredTab({
             </div>
           ) : (
             <div className={`library-grid ${styles.grid}`}>
-              {pinLikedFirst(librarySortedRows(visibleRows, sort)).map((row) => renderCard(row))}
+              {shownRows.map((row) => renderCard(row))}
             </div>
           )}
         </div>
@@ -1947,6 +2074,9 @@ export function MirroredTab({
           onCopyToRequests={() => void copyToRequests(menu.row.id)}
           onCopyShared={() => void copyShared(menu.row)}
           onLeave={() => void leaveShared(menu.row)}
+          onPin={leads(menu.row) ? undefined : () => void pin(menu.row)}
+          onEarlier={ordering ? stepTo(menu.row, -1) : undefined}
+          onLater={ordering ? stepTo(menu.row, 1) : undefined}
         />
       )}
       {settingsRow && (
@@ -2041,6 +2171,15 @@ export function MirroredTab({
             void onDelete(settingsRow);
           }}
           onClose={() => setSettingsFor(null)}
+        />
+      )}
+      {deleting && (
+        <DeletePlaylistsDialog
+          question={deleting.question}
+          onAnswer={(answer) => {
+            setDeleting(null);
+            deleting.resolve(answer);
+          }}
         />
       )}
       {coverArtFor && (

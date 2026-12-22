@@ -1408,6 +1408,11 @@ class MusicDatabase:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_curation_track_key "
                 "ON curation_signals (track_key)")
+            # which playlists hold it (json names), NULL when the sweep that
+            # wrote the row didn't say
+            cursor.execute("PRAGMA table_info(curation_signals)")
+            if 'playlists' not in {c[1] for c in cursor.fetchall()}:
+                cursor.execute("ALTER TABLE curation_signals ADD COLUMN playlists TEXT")
 
             # Migration ledger — a single, readable record of which one-time
             # migrations have run. ADDITIVE backstop only: existing migrations
@@ -2055,6 +2060,9 @@ class MusicDatabase:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_playlists_profile ON mirrored_playlists (profile_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_playlists_source ON mirrored_playlists (source, source_playlist_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_tracks_playlist ON mirrored_playlist_tracks (playlist_id)")
+            # which playlists hold a song (core/playlists/holding): by title, and by a match made by hand
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_tracks_name ON mirrored_playlist_tracks (LOWER(track_name))")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_tracks_source_track ON mirrored_playlist_tracks (source_track_id)")
 
             # Automations table — trigger → action scheduled tasks
             cursor.execute("""
@@ -2141,6 +2149,7 @@ class MusicDatabase:
             self._add_curated_mirror_columns(cursor)
             self._add_mirrored_playlist_uncatalogued_column(cursor)
             self._add_mirrored_playlist_source_skipped_column(cursor)
+            self._add_mirrored_playlist_source_problem_column(cursor)
             self._add_mirrored_playlist_track_added_at_column(cursor)
             self._add_mirrored_playlist_request_list_columns(cursor)
             self._add_mirrored_playlist_custom_cover_columns(cursor)
@@ -2148,6 +2157,9 @@ class MusicDatabase:
             # and the don't-count-plays switch (core/playlists/collab.py)
             from core.playlists.collab import ensure_schema as _ensure_playlist_collab
             _ensure_playlist_collab(cursor)
+            # pinned playlists and each person's own order of them
+            from core.playlists.shelf_order import ensure_schema as _ensure_playlist_order
+            _ensure_playlist_order(cursor)
 
             # Add notification columns to automations (migration)
             self._add_automation_notify_columns(cursor)
@@ -3571,6 +3583,18 @@ class MusicDatabase:
                 logger.info("Added source_skipped column to mirrored_playlists table")
         except Exception as e:
             logger.error(f"Error adding source_skipped column to mirrored_playlists: {e}")
+
+    def _add_mirrored_playlist_source_problem_column(self, cursor):
+        """add source_problem: why the service won't hand the playlist over any
+        more (core/playlists/source_state), json, NULL while it reads fine."""
+        try:
+            cursor.execute("PRAGMA table_info(mirrored_playlists)")
+            cols = {c[1] for c in cursor.fetchall()}
+            if cols and 'source_problem' not in cols:
+                cursor.execute("ALTER TABLE mirrored_playlists ADD COLUMN source_problem TEXT DEFAULT NULL")
+                logger.info("Added source_problem column to mirrored_playlists table")
+        except Exception as e:
+            logger.error(f"Error adding source_problem column to mirrored_playlists: {e}")
 
     @staticmethod
     def _source_skipped_json(skipped) -> Optional[str]:
@@ -26003,7 +26027,8 @@ class MusicDatabase:
         no signals — which would read as "nobody wants any of this".
 
         ``signals`` items need ``track_key``; ``favorite``, ``rating``,
-        ``in_playlist`` and ``source_path`` are optional.
+        ``in_playlist``, ``playlists`` (their names) and ``source_path`` are
+        optional.
 
         Raises on any storage failure. This is a safety API: swallowing the
         error and returning 0 made a failed write indistinguishable from "this
@@ -26020,13 +26045,14 @@ class MusicDatabase:
             cursor.executemany(
                 "INSERT OR REPLACE INTO curation_signals "
                 "(server, user_key, track_key, favorite, rating, in_playlist, "
-                " source_path, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                " source_path, playlists, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
                 [(str(server), str(user_key), s['track_key'],
                   1 if s.get('favorite') else 0,
                   s.get('rating'),
                   1 if s.get('in_playlist') else 0,
-                  s.get('source_path'))
+                  s.get('source_path'),
+                  json.dumps(s['playlists']) if isinstance(s.get('playlists'), list) else None)
                  for s in rows])
             conn.commit()
         return len(rows)
@@ -26042,15 +26068,16 @@ class MusicDatabase:
         conn = self._get_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT track_key, server, user_key, favorite, rating, in_playlist "
+            "SELECT track_key, server, user_key, favorite, rating, in_playlist, playlists "
             "FROM curation_signals")
-        for track_key, server, user_key, favorite, rating, in_playlist in cursor.fetchall():
+        for track_key, server, user_key, favorite, rating, in_playlist, playlists in cursor.fetchall():
             grouped.setdefault(track_key, []).append({
                 'server': server,
                 'user': user_key,
                 'favorite': bool(favorite),
                 'rating': rating,
                 'in_playlist': bool(in_playlist),
+                'playlists': json.loads(playlists) if playlists else None,
             })
         return grouped
 
@@ -28300,6 +28327,11 @@ class MusicDatabase:
                             WHEN ? THEN excluded.source_skipped
                             ELSE mirrored_playlists.source_skipped
                         END,
+                        -- it was read just now. an edit of yours is no read
+                        source_problem = CASE
+                            WHEN ? THEN mirrored_playlists.source_problem
+                            ELSE NULL
+                        END,
                         is_request_list = CASE
                             WHEN ? THEN excluded.is_request_list
                             ELSE mirrored_playlists.is_request_list
@@ -28328,6 +28360,7 @@ class MusicDatabase:
                     0 if kwargs.get('auto_sync') is False else 1,
                     1 if quality_profile_id is not None else 0,
                     1 if 'source_skipped' in kwargs else 0,
+                    1 if edit else 0,
                     1 if 'is_request_list' in kwargs else 0,
                     1 if 'auto_remove_fulfilled' in kwargs else 0,
                     1 if 'upstream_playlist_id' in kwargs else 0,
@@ -28349,12 +28382,13 @@ class MusicDatabase:
                     logger.debug("Failed to preserve mirrored playlist extra_data: %s", e)
                 # and when each track first joined, so a rewrite (an add, a
                 # remove, a reorder, a re-mirror) never resets its date added
+                # one from before dates were kept has none, and today isn't it
                 old_added_map = {}
                 try:
                     cursor.execute("""
                         SELECT source_track_id, added_at FROM mirrored_playlist_tracks
-                        WHERE playlist_id = ? AND source_track_id IS NOT NULL AND added_at IS NOT NULL
-                        ORDER BY position
+                        WHERE playlist_id = ? AND source_track_id IS NOT NULL
+                        ORDER BY added_at IS NULL, position
                     """, (playlist_id,))
                     for row in cursor.fetchall():
                         old_added_map.setdefault(row['source_track_id'], row['added_at'])
@@ -28393,7 +28427,10 @@ class MusicDatabase:
                     # Restore preserved discovery data if the incoming track doesn't have its own
                     if not extra and sid and sid in old_extra_map:
                         extra = old_extra_map[sid]
-                    added_at = t.get('added_at') or (old_added_map.get(sid) if sid else None) or now_utc
+                    added_at = t.get('added_at')
+                    # an edit hands back every row it had, its missing date too
+                    if not added_at and not (edit and 'added_at' in t):
+                        added_at = old_added_map.get(sid, now_utc) if sid else now_utc
                     added_by = t.get('added_by_profile_id') or (old_by_map.get(sid) if sid else None)
                     origin = t.get('origin')
                     origin = origin if origin in ('manual', 'kept') else None
@@ -28802,6 +28839,10 @@ class MusicDatabase:
             pl['source_skipped'] = json.loads(pl['source_skipped']) if pl.get('source_skipped') else None
         except (TypeError, ValueError):
             pl['source_skipped'] = None
+        try:
+            pl['source_problem'] = json.loads(pl['source_problem']) if pl.get('source_problem') else None
+        except (TypeError, ValueError):
+            pl['source_problem'] = None
         return pl
 
     def set_mirrored_playlist_auto_remove(
@@ -28889,6 +28930,13 @@ class MusicDatabase:
             auto_remove_fulfilled=0,
             upstream_playlist_id=upstream_id,
         )
+
+    def set_mirrored_playlist_source_problem(self, playlist_id: int, state: Optional[Dict[str, Any]]) -> None:
+        """keep why this mirror can't be read any more, None when it can."""
+        with self._get_connection() as conn:
+            conn.execute("UPDATE mirrored_playlists SET source_problem = ? WHERE id = ?",
+                         (json.dumps(state) if state else None, int(playlist_id)))
+            conn.commit()
 
     def set_mirrored_playlist_source_skipped(
         self,
@@ -29475,13 +29523,14 @@ class MusicDatabase:
                 if description is None:
                     cursor.execute("""
                         UPDATE mirrored_playlists
-                        SET source_playlist_id = ?, updated_at = CURRENT_TIMESTAMP
+                        SET source_playlist_id = ?, source_problem = NULL, updated_at = CURRENT_TIMESTAMP
                         WHERE id = ?
                     """.rstrip() + owner_sql, [source_playlist_id, playlist_id, *owner_params])
                 else:
                     cursor.execute("""
                         UPDATE mirrored_playlists
-                        SET source_playlist_id = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+                        SET source_playlist_id = ?, description = ?, source_problem = NULL,
+                            updated_at = CURRENT_TIMESTAMP
                         WHERE id = ?
                     """.rstrip() + owner_sql,
                         [source_playlist_id, description, playlist_id, *owner_params])

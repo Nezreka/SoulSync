@@ -3,9 +3,9 @@
  * useSourceVertical hook — load → card → the three actions → click dispatch.
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mirroredPipelineStateWriter } from '../-sync.mirrored';
 import { SYNC_SOURCES } from '../-sync.sources';
@@ -399,6 +399,138 @@ describe('MirroredTab — the three actions', () => {
     expect(toast).toHaveBeenCalledWith('Deleted mirror: Road Trip', 'success');
     // the list reload at 2030
     expect(calls.filter((c) => c.url === '/api/mirrored-playlists').length).toBeGreaterThan(1);
+  });
+
+  it('a signed out account offers Sign in, a gone playlist still syncs', async () => {
+    stubFetch();
+    const problem = (kind: string, text: string) => ({ kind, text, detail: 'Your songs stay.' });
+    responder = (url, method) =>
+      url === '/api/mirrored-playlists' && method === 'GET'
+        ? [
+            { ...ROW, source_problem: problem('signed_out', 'Sign in to Tidal again') },
+            { ...ROW, id: 4, source_problem: problem('gone', 'Deleted on Tidal') },
+          ]
+        : { states: [] };
+    const accounts = vi.fn();
+    window.openMyAccountsModal = accounts;
+    render(<Harness />);
+    await screen.findByText('Sign in to Tidal again');
+    expect(screen.getByText('Deleted on Tidal')).toBeInTheDocument();
+    const buttons = [...document.querySelectorAll('.plc-primary')].map((b) => b.textContent);
+    expect(buttons).toEqual(['Sign in', 'Sync & download']);
+    fireEvent.click(screen.getByText('Sign in'));
+    expect(accounts).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('pipeline'))).toBe(false);
+    delete (window as { openMyAccountsModal?: unknown }).openMyAccountsModal;
+  });
+
+  describe('an admin can take the files too', () => {
+    const LOOK = {
+      success: true,
+      allowed: true,
+      songs: 2,
+      bytes: 2147483648,
+      kept: 1,
+      reasons: { liked: 1 },
+      checking: false,
+      token: 'tok/1',
+    };
+    const files = { deleted: 2, bytes: 2147483648, failed: 0, running: false };
+    const answers = (deletes: object) => (url: string, method: string) => {
+      if (url === '/api/mirrored-playlists' && method === 'GET') return [ROW, { ...ROW, id: 4 }];
+      if (url === '/api/mirrored-playlists/delete-preview') return LOOK;
+      if (method === 'DELETE' || url.endsWith('/batch-delete')) return deletes;
+      return { states: [] };
+    };
+    const dialog = () => screen.findByRole('dialog', { name: /^Delete/ });
+    let toast: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      toast = vi.fn();
+      window.showToast = toast as typeof window.showToast;
+      window.showConfirmDialog = vi.fn() as typeof window.showConfirmDialog;
+      window.getCurrentProfileContext = () => ({ profileId: 1, isAdmin: true }) as never;
+    });
+    afterEach(() => {
+      delete window.getCurrentProfileContext;
+    });
+
+    it('off until ticked, then the delete carries what was shown', async () => {
+      stubFetch();
+      responder = answers({ success: true, files });
+      render(<Harness />);
+      await screen.findAllByText('Road Trip');
+      runCardAction('Delete');
+      const box = await within(await dialog()).findByRole<HTMLInputElement>('checkbox');
+      expect(box.checked).toBe(false);
+      fireEvent.click(box);
+      fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete with files' }));
+      await waitFor(() => expect(toast).toHaveBeenCalled());
+      expect(calls.find((c) => c.method === 'DELETE')!.url).toBe(
+        '/api/mirrored-playlists/3?files=tok%2F1',
+      );
+      expect(toast).toHaveBeenCalledWith(
+        'Deleted mirror: Road Trip. 2 songs deleted too, 2.0 GB.',
+        'success',
+      );
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(window.showConfirmDialog).not.toHaveBeenCalled();
+    });
+
+    it('left alone, only the playlist goes', async () => {
+      stubFetch();
+      responder = answers({ success: true });
+      render(<Harness />);
+      await screen.findAllByText('Road Trip');
+      runCardAction('Delete');
+      await within(await dialog()).findByRole('checkbox');
+      fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(toast).toHaveBeenCalled());
+      expect(calls.find((c) => c.method === 'DELETE')!.url).toBe('/api/mirrored-playlists/3');
+      expect(toast).toHaveBeenCalledWith('Deleted mirror: Road Trip', 'success');
+    });
+
+    it('Cancel deletes nothing', async () => {
+      stubFetch();
+      responder = answers({ success: true });
+      render(<Harness />);
+      await screen.findAllByText('Road Trip');
+      runCardAction('Delete');
+      fireEvent.click(within(await dialog()).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('several playlists at once, and a file that would not go is a warning', async () => {
+      stubFetch();
+      responder = answers({
+        success: true,
+        deleted: [3, 4],
+        not_deleted: [],
+        files: { ...files, deleted: 1, failed: 1 },
+      });
+      render(<Harness />);
+      await screen.findAllByText('Road Trip');
+      fireEvent.click(screen.getByText('Select'));
+      for (const id of [3, 4]) fireEvent.click(document.querySelector(`#mirrored-card-${id}`)!);
+      fireEvent.click(screen.getByText('Delete 2'));
+      const box = await within(await dialog()).findByRole('checkbox', {
+        name: /^Also delete the 2 songs they downloaded/,
+      });
+      fireEvent.click(box);
+      fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete with files' }));
+      await waitFor(() => expect(toast).toHaveBeenCalled());
+      expect(calls.find((c) => c.url.endsWith('/delete-preview'))!.body).toEqual({ ids: [3, 4] });
+      expect(calls.find((c) => c.url.endsWith('/batch-delete'))!.body).toEqual({
+        ids: [3, 4],
+        files: 'tok/1',
+      });
+      expect(toast).toHaveBeenCalledWith(
+        "Deleted 2 mirrors. 1 song deleted too, 2.0 GB. 1 song couldn't be deleted.",
+        'warning',
+      );
+    });
   });
 
   it('delete: declining the destructive confirm sends nothing', async () => {

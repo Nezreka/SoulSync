@@ -38,9 +38,11 @@ unit-testable without network.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Mapping, Optional
 from urllib.parse import parse_qs, urlparse
 
+from core.playlists import source_state
 from core.youtube_track_meta import strip_topic_suffix
 from utils.logging_config import get_logger
 
@@ -376,6 +378,13 @@ def fetch_ytmusic_playlist(
             "YouTube Music lookup failed for %s (%s: %s) — falling back to yt-dlp",
             playlist_id, type(e).__name__, e,
         )
+        # its error only has the status in words: "Server returned HTTP 404: ..."
+        found = re.search(r"\bHTTP (\d{3})\b", str(e))
+        status = int(found.group(1)) if found else None
+        if status == 401 and auth:
+            source_state.note(source_state.SIGNED_OUT)
+        else:
+            source_state.note_status(status)
         return None
 
     payload = ytmusic_playlist_to_payload(raw, url)
