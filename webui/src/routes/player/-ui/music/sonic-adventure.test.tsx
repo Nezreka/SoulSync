@@ -168,6 +168,38 @@ describe('radio from an album, an artist or a playlist', () => {
     act(() => closeContextMenu());
     setPlace(null);
   });
+
+  it('a song has a radio and an adventure at home, neither at a friend’s', async () => {
+    const { ContextMenuHost, closeContextMenu, openContextMenu } = await import('../context-menu');
+    const { SongActions } = await import('./song-actions');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const show = () => {
+      const view = render(
+        <QueryClientProvider client={client}>
+          <ContextMenuHost />
+          <SongActions item={seed} journeys />
+        </QueryClientProvider>,
+      );
+      act(() =>
+        openContextMenu({ kind: 'track', id: '5', title: 'Teardrop', owned: true, x: 1, y: 1 }),
+      );
+      const names = [...screen.getAllByRole('menuitem'), ...screen.getAllByRole('button')]
+        .map((el) => el.getAttribute('aria-label') ?? el.textContent ?? '')
+        .filter((name) => /radio|adventure/i.test(name));
+      act(() => closeContextMenu());
+      view.unmount();
+      return names;
+    };
+    expect(show()).toEqual([
+      'Start radio',
+      'Sonic adventure',
+      'Start radio from this song',
+      'Sonic adventure from this song',
+    ]);
+    setPlace({ id: 2, name: 'Friend' });
+    expect(show()).toEqual([]);
+    setPlace(null);
+  });
 });
 
 describe('sonic adventure', () => {

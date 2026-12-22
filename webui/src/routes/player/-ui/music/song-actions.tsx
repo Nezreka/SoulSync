@@ -7,6 +7,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { currentPlace } from '@/platform/place';
+
 import type { PlayItem } from '../../-engine/types';
 
 import { songFromItem } from '../../-lib/playlists';
@@ -74,7 +76,7 @@ export function SongActions({ item, journeys = false }: { item: PlayItem; journe
       >
         <PlusIcon />
       </button>
-      {journeys && item.type === 'track' ? (
+      {journeys && item.type === 'track' && !currentPlace() ? (
         <>
           <button
             type="button"

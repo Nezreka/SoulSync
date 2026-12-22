@@ -773,8 +773,9 @@ export function ContextMenuHost() {
     items.push({ key: 'next', label: 'Play next', icon: <QueueIcon />, run: fn });
   }
   // a song's radio and a journey from it (the app's, plexamp's): the songs
-  // that sound like it, or the way from it to another song
-  if (isOwned && target.kind === 'track' && target.id) {
+  // that sound like it, or the way from it to another song. a friend's server
+  // doesn't share those
+  if (isOwned && target.kind === 'track' && target.id && !currentPlace()) {
     const seed = {
       type: 'track' as const,
       id: target.id,
