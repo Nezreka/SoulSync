@@ -92,7 +92,7 @@ function roomActivity(phase: number, bedtime: number, key: number) {
 // Neighbors share a clock. Allocate its four TV switch pairs across
 // adjacent strips. Web towers use the spaces between street-level fades.
 export function windowTrack(name: string, slot: number) {
-  switch (name) {
+  switch (name.replace(/^(town\d|more\d?)/, '')) {
     case 'palace':
       return { offset: 0, stride: 2 };
     case 'shops':
@@ -1573,9 +1573,11 @@ export class Journey {
     streak(this, w, t);
     this.probe?.mark('curio + streak');
     this.traffic(w, t);
-    if (h === 'christmas') {
-      for (let i = first - 1; i <= last + 1; i++)
-        if (section(i, h) === null) winterFlurries(this, i * spacing - scroll, w, t);
+    if (h === 'christmas' && weather !== 'snow' && weather !== 'rain') {
+      const lapWidth = spacing * (route.length + 1);
+      const distance =
+        mod(scroll + w / 2 - 4 * spacing - block / 2 + lapWidth / 2, lapWidth) - lapWidth / 2;
+      winterFlurries(this, distance, w, t);
     }
     this.probe?.mark('traffic');
     c.restore();
@@ -1602,18 +1604,18 @@ export class Journey {
         // Last continuous opaque row in each 2172 x 724 source. Tuck four
         // pixels under the pavement so sampling never reveals the back plate.
         const foot = facadeFeet[name];
-        const base = !this.holiday && foot ? 951 + ((724 - foot) * width) / 2172 : bottom;
-        if (!this.holiday && foot) {
+        const base = foot ? 951 + ((724 - foot) * width) / 2172 : bottom;
+        if (foot) {
           // The painted lawns and stoops have feathered edges. Extend their
           // earth or paving underneath, leaving the bridge openings clear.
           const lawn = strip.district === 'neighborhood';
-          const ground = lawn ? '#384133' : '#79616a';
+          const ground = this.holiday === 'christmas' ? '#aeb4cd' : lawn ? '#384133' : '#79616a';
           this.box(
             Math.floor(x),
             933,
             Math.ceil(x + width) - Math.floor(x),
             16,
-            this.wash(933, 943, ground + '00', ground),
+            this.wash(933, 939, ground + '00', ground),
           );
         }
         this.facade(name, x, base, width, i * spacing + left, this.time);
@@ -1830,6 +1832,8 @@ export class Journey {
       t = frame === undefined ? this.time : 0,
       alpha = c.globalAlpha;
     if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name, key);
+    // Seasonal panes use atlas coordinates and share the street clock.
+    const building = name.replace(/^(town\d|more\d?)/, '');
     const track = windowTrack(name, key - this.seed * 37);
     const clock = key + name.charCodeAt(0) * 103 + name.length;
     rooms.forEach(([u, v, w, h], i) => {
@@ -1884,7 +1888,7 @@ export class Journey {
         c.restore();
       }
       if (h < 8 || tv) return;
-      const downtown = Object.hasOwn(storefronts, name);
+      const downtown = Object.hasOwn(storefronts, building);
       if (crossing <= 0 || crossing >= 1) {
         c.save();
         c.beginPath();
@@ -2028,7 +2032,8 @@ export class Journey {
 
   // Coordinates in the manifest are measured on each uncropped strip at 640px.
   private facade(name: string, x: number, bottom: number, width: number, slot: number, t: number) {
-    if (painting(this, name, x + width / 2, bottom > 960 ? 951 : bottom - 40, width)) return true;
+    if (painting(this, name, x + width / 2, facadeFeet[name] ? 951 : bottom - 40, width))
+      return true;
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
     // Secondary stacks on the split-level and the last two bungalows.
@@ -2970,7 +2975,15 @@ export class Journey {
       tile.height = 654;
       const ctx = tile.getContext('2d');
       if (!ctx) return;
-      ctx.drawImage(img, 0, 0);
+      // The original slope begins in autumn. Mirror the snowy end around
+      // the firs so the snow cover continues on both sides of the village.
+      const mid = tile.width / 2;
+      ctx.drawImage(img, mid, 0, mid, tile.height, mid, 0, mid, tile.height);
+      ctx.save();
+      ctx.translate(tile.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, mid, 0, mid, tile.height, mid, 0, mid, tile.height);
+      ctx.restore();
       ctx.globalCompositeOperation = 'destination-in';
       const taper = ctx.createLinearGradient(0, 0, tile.width, 0);
       for (const [at, alpha] of [
@@ -3128,7 +3141,7 @@ export class Journey {
       else this.facade('barn', u + 104, 897, 890, k, this.time);
       if (k === 2 && u + 250 > 0 && u + 90 < w) {
         watermill(this, u + 169, this.time);
-        if (!this.holiday) this.shimmer(u + 168, 863, 86, 5);
+        this.shimmer(u + 168, 863, 86, 5);
       }
     }
     herd(this, x, w, index, this.time);

@@ -350,6 +350,8 @@ function northline(j: Journey, x: number, w: number, t: number, mid: number) {
   c.bezierCurveTo(-320, 841, -1120, 798, -1250, 737);
   c.fill();
   c.clip();
+  // Keep the open channel below the mill moving on the TV shimmer plane too.
+  j.shimmer(0, 765, 1250, 69);
   for (let i = 0; i < 175; i++) {
     const u = mod(i * 761, 2300) - 1150 + 13 * Math.sin(i + t);
     j.oval(u, 757 + mod(i * 137, 170), 6 + 9 * Math.sin(i + t) ** 2, 1, '#c5e7ff48');
@@ -602,7 +604,11 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     [626, 161, 628, 428],
     [0, 710, 620, 486],
   ][id - 1];
-  j.cutout('greenways', plan.greenways[1], -1510, 952, 2220);
+  // The shelter belt has 15 transparent source rows below the paint.
+  // Carry the verge through the join even where the cropped ends taper.
+  const verge = ['#aeb4cd', '#33293e', '#594332', '#48324b'][id];
+  j.box(-2160, 927, 8640, 23, j.wash(927, 939, verge + '00', verge));
+  j.cutout('greenways', plan.greenways[1], -1510, 967, 2220);
   c.save();
   c.translate(-1885, 0);
   c.scale(-1, 1);
@@ -612,7 +618,7 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
   const row = [0, 311, 618, 943][id],
     gateHeight = [290, 286, 304, 293][id];
   j.cutout('festive-gates', [0, row, 621, gateHeight], -1100, 957, 895);
-  j.cutout('greenways', plan.greenways[1], 5060, 955, 1760);
+  j.cutout('greenways', plan.greenways[1], 5060, 964, 1760);
   j.cutout('verges', [625, 710, 629, 486], 5540, 953, 686);
   j.cutout('landings', plan.landings[2], 6020, 958, 1170);
   if (id !== 2) j.cutout('festive-gates', [628, row, 626, gateHeight], 4915, 958, 895);
@@ -678,9 +684,12 @@ function scatter() {
   }));
 }
 const particles = scatter();
-export function winterFlurries(j: Journey, x: number, w: number, t: number) {
-  const strength = Math.min(1, Math.max(0, (4130 + w / 2 - Math.abs(x + 2160 - w / 2)) / 1950));
-  if (!strength) return;
+export function winterSnowStrength(distance: number, w: number) {
+  const u = Math.min(1, Math.max(0, (4130 + w / 2 - Math.abs(distance)) / 1950));
+  return 0.43 + 0.57 * u * u * (3 - 2 * u);
+}
+export function winterFlurries(j: Journey, distance: number, w: number, t: number) {
+  const strength = winterSnowStrength(distance, w);
   const c = j.c;
   c.save();
   const gust = 24 * Math.sin(t * 0.23) + 9 * Math.sin(t * 0.49);
