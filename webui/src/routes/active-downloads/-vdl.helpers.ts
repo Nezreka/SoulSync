@@ -233,6 +233,12 @@ export function vdlGroupWorthy(members: VdlDownload[]): boolean {
 
 /* ── formatting ────────────────────────────────────────────────────────── */
 
+/** where a download comes from: a friend's name says it all */
+export function vdlFrom(d: { username?: string | null; source?: string | null }): string {
+  if (d.source === 'friend') return d.username || "A friend's server";
+  return [d.username, d.source].filter(Boolean).join(' · ');
+}
+
 export function vdlFmtSize(bytes: number | null | undefined): string {
   const gb = (bytes || 0) / (1024 * 1024 * 1024);
   return gb >= 0.1

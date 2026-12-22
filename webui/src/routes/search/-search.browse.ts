@@ -10,6 +10,8 @@
  * keep it.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   SearchAlbum,
   SearchArtist,
@@ -30,14 +32,70 @@ export interface BrowseTile {
 
 /** quiet two-stop gradients, no emoji */
 export const BROWSE_TILES: BrowseTile[] = [
-  { id: 'charts', label: 'Top trending', from: '#7a1f3d', to: '#3b0f1f' },
-  { id: 'new', label: 'New releases', from: '#3a3a8c', to: '#1c1c48' },
-  { id: 'genre:electronic', label: 'Electronic & dance', from: '#0f5e6e', to: '#082f38' },
-  { id: 'genre:rock', label: 'Rock & alternative', from: '#7a4a12', to: '#3d250a' },
-  { id: 'genre:hip hop', label: 'Hip-hop & rap', from: '#5a2d8c', to: '#2c1646' },
-  { id: 'genre:ambient', label: 'Ambient & chill', from: '#1f6b4f', to: '#0f3528' },
-  { id: 'genre:jazz', label: 'Jazz & soul', from: '#80305e', to: '#401830' },
-  { id: 'genre:soundtrack', label: 'Soundtracks & score', from: '#284f8c', to: '#142846' },
+  {
+    id: 'charts',
+    get label() {
+      return i18nT('search.browse.topTrending', { defaultValue: 'Top trending' });
+    },
+    from: '#7a1f3d',
+    to: '#3b0f1f',
+  },
+  {
+    id: 'new',
+    get label() {
+      return i18nT('search.browse.newReleases', { defaultValue: 'New releases' });
+    },
+    from: '#3a3a8c',
+    to: '#1c1c48',
+  },
+  {
+    id: 'genre:electronic',
+    get label() {
+      return i18nT('search.browse.tileElectronic', { defaultValue: 'Electronic & dance' });
+    },
+    from: '#0f5e6e',
+    to: '#082f38',
+  },
+  {
+    id: 'genre:rock',
+    get label() {
+      return i18nT('search.browse.tileRock', { defaultValue: 'Rock & alternative' });
+    },
+    from: '#7a4a12',
+    to: '#3d250a',
+  },
+  {
+    id: 'genre:hip hop',
+    get label() {
+      return i18nT('search.browse.tileHipHop', { defaultValue: 'Hip-hop & rap' });
+    },
+    from: '#5a2d8c',
+    to: '#2c1646',
+  },
+  {
+    id: 'genre:ambient',
+    get label() {
+      return i18nT('search.browse.tileAmbient', { defaultValue: 'Ambient & chill' });
+    },
+    from: '#1f6b4f',
+    to: '#0f3528',
+  },
+  {
+    id: 'genre:jazz',
+    get label() {
+      return i18nT('search.browse.tileJazz', { defaultValue: 'Jazz & soul' });
+    },
+    from: '#80305e',
+    to: '#401830',
+  },
+  {
+    id: 'genre:soundtrack',
+    get label() {
+      return i18nT('search.browse.tileSoundtracks', { defaultValue: 'Soundtracks & score' });
+    },
+    from: '#284f8c',
+    to: '#142846',
+  },
 ];
 
 export interface BrowseResult extends SourceResults {
@@ -64,7 +122,7 @@ export function browseTitle(id: string): string {
   const tile = BROWSE_TILES.find((t) => t.id === id);
   if (tile) return tile.label;
   const genre = browseGenre(id);
-  return genre ? titleCase(genre) : 'Browse';
+  return genre ? titleCase(genre) : i18nT('search.browse.browse', { defaultValue: 'Browse' });
 }
 
 type Row = Record<string, unknown>;
@@ -128,7 +186,9 @@ export function genreResult(genre: string, data: Row): BrowseResult {
   return {
     ...emptySourceResults(),
     title: titleCase(genre),
-    subtitle: 'The artists, albums and songs your sources know for this sound',
+    subtitle: i18nT('search.browse.genreSubtitle', {
+      defaultValue: 'The artists, albums and songs your sources know for this sound',
+    }),
     artists,
     albums,
     tracks,
@@ -151,8 +211,10 @@ export function chartsResult(charts: Row, picks: Row): BrowseResult {
     }));
   return {
     ...emptySourceResults(),
-    title: 'Top trending',
-    subtitle: 'The charts right now, and the most popular songs in your discovery pool',
+    title: i18nT('search.browse.topTrending', { defaultValue: 'Top trending' }),
+    subtitle: i18nT('search.browse.chartsSubtitle', {
+      defaultValue: 'The charts right now, and the most popular songs in your discovery pool',
+    }),
     playlists,
     tracks: picksTracks(picks),
     related: [],
@@ -192,8 +254,10 @@ export function newReleasesResult(data: Row): BrowseResult {
     }));
   return {
     ...emptySourceResults(),
-    title: 'New releases',
-    subtitle: 'Fresh from the artists you watch and the ones next to them',
+    title: i18nT('search.browse.newReleases', { defaultValue: 'New releases' }),
+    subtitle: i18nT('search.browse.newReleasesSubtitle', {
+      defaultValue: 'Fresh from the artists you watch and the ones next to them',
+    }),
     albums,
     related: [],
   };
@@ -221,15 +285,19 @@ export async function fetchBrowse(id: string, signal?: AbortSignal): Promise<Bro
     return {
       ...genreResult(genre, live),
       title: browseTitle(id),
-      subtitle: 'Charting on Deezer right now in this genre',
+      subtitle: i18nT('search.browse.chartingGenreSubtitle', {
+        defaultValue: 'Charting on Deezer right now in this genre',
+      }),
     };
   }
   if (live && id === 'charts') {
     const editorial = await getJson('/api/discover/deezer/editorial', signal).catch(() => ({}));
     return {
       ...genreResult('charts', live),
-      title: 'Top trending',
-      subtitle: "Deezer's charts right now",
+      title: i18nT('search.browse.topTrending', { defaultValue: 'Top trending' }),
+      subtitle: i18nT('search.browse.deezerChartsSubtitle', {
+        defaultValue: "Deezer's charts right now",
+      }),
       playlists: chartsResult(editorial, {}).playlists,
       related: [],
     };
@@ -237,8 +305,10 @@ export async function fetchBrowse(id: string, signal?: AbortSignal): Promise<Bro
   if (live && id === 'new') {
     return {
       ...genreResult('new', live),
-      title: 'New releases',
-      subtitle: 'New on Deezer this week',
+      title: i18nT('search.browse.newReleases', { defaultValue: 'New releases' }),
+      subtitle: i18nT('search.browse.deezerNewSubtitle', {
+        defaultValue: 'New on Deezer this week',
+      }),
       related: [],
     };
   }

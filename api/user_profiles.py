@@ -781,8 +781,14 @@ def delete_profile(profile_id):
 
         success = database.delete_profile(profile_id)
         if success:
-            from api.profiles import _sweep_video_profile_data
+            from api.profiles import (
+                _sweep_games_profile_data,
+                _sweep_player_profile_data,
+                _sweep_video_profile_data,
+            )
             _sweep_video_profile_data(profile_id)
+            _sweep_player_profile_data(profile_id)
+            _sweep_games_profile_data(profile_id)
             try:
                 from core import ui_features
                 ui_features.clear(database, profile_id)

@@ -24,7 +24,7 @@ SEARCH_MODES = frozenset({SEARCH_MODE_PRIORITY, SEARCH_MODE_BEST_QUALITY})
 # was added to one copy and not the others.
 STREAMING_SOURCE_NAMES = frozenset((
     'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud',
-    'amazon', 'torrent', 'usenet',
+    'amazon', 'torrent', 'usenet', 'friend',
 ))
 
 # The subset of STREAMING_SOURCE_NAMES that are release-grabbing sources
@@ -70,6 +70,23 @@ def album_source_order(track_order: Sequence[Any], config_get: Callable[..., Any
             taken.add(name)
     out += [raw for raw in track if canonical_source_name(raw) not in taken]
     return out
+
+
+def place_friends(mode: Any, order: Sequence[Any], on: bool, *, primary: Any = "", secondary: Any = "") -> tuple:
+    """(mode, order) with friends' servers (core/friends) after every source of
+    your own while the wishlist searches one, unless the order already places
+    them. with a single source on, that source and the friends are the order;
+    torrent, usenet and lidarr alone take whole releases, and stay alone."""
+    order = list(order or [])
+    if not on:
+        return mode, order
+    if mode == "hybrid":
+        order = order or [s for s in (primary, secondary) if s]
+    elif mode not in ("torrent", "usenet", "lidarr", "friend"):
+        mode, order = "hybrid", [mode]
+    if mode == "hybrid" and "friend" not in order:
+        order.append("friend")
+    return mode, order
 
 
 @dataclass(frozen=True)
@@ -188,13 +205,20 @@ def source_policy_from_settings(
     profile: Optional[Mapping[str, Any]] = None,
     normalize: Optional[Callable[[Any], Optional[str]]] = None,
     available_sources: Optional[Iterable[str]] = None,
+    friends: bool = False,
 ) -> SourcePolicy:
     profile = dict(profile or {})
+    primary = config_get("download_source.hybrid_primary", "soulseek")
+    secondary = config_get("download_source.hybrid_secondary", "youtube")
+    mode, order = place_friends(
+        config_get("download_source.mode", "soulseek"),
+        config_get("download_source.hybrid_order", []) or [],
+        friends, primary=primary, secondary=secondary)
     return resolve_source_policy(
-        mode=config_get("download_source.mode", "soulseek"),
-        hybrid_order=config_get("download_source.hybrid_order", []) or [],
-        hybrid_primary=config_get("download_source.hybrid_primary", "soulseek"),
-        hybrid_secondary=config_get("download_source.hybrid_secondary", "youtube"),
+        mode=mode,
+        hybrid_order=order,
+        hybrid_primary=primary,
+        hybrid_secondary=secondary,
         search_mode=profile.get("search_mode", SEARCH_MODE_PRIORITY),
         rank_candidates_by_quality=profile.get("rank_candidates_by_quality", False),
         normalize=normalize,
@@ -210,6 +234,7 @@ __all__ = [
     "RELEASE_SOURCE_NAMES",
     "SourcePolicy",
     "canonical_source_name",
+    "place_friends",
     "resolve_source_policy",
     "source_policy_from_settings",
 ]

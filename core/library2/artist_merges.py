@@ -60,6 +60,14 @@ DDL = (
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (low_id, high_id)
     )""",
+    # what deezer's search says an artist without a deezer id is called there:
+    # the one artist it found for the name, '' for none or several (#2923)
+    """CREATE TABLE IF NOT EXISTS lib2_artist_deezer_names (
+        artist_id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        deezer_id TEXT NOT NULL DEFAULT '',
+        checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""",
 )
 
 _SURVIVOR_FIELDS = ("external_ids", "spotify_id", "musicbrainz_id", "image_url", "canonical_artist_id")
@@ -106,6 +114,156 @@ def note_doubt(conn: Any, first: int, second: int, source: str, value: str) -> N
             " seen_at=CURRENT_TIMESTAMP", (low, high, source, value))
     except Exception as exc:  # noqa: BLE001
         logger.debug("artist merge doubt not noted: %s", exc)
+
+
+# where a library artist's deezer id comes from: its own (external_ids), or
+# the deezer artist the music apps matched it to (subsonic_catalogue_links)
+DEEZER_LINK = "deezer link"
+
+
+def note_deezer_link_doubts(conn: Any) -> int:
+    """two library artists that lead to the same deezer artist, one by its own
+    id, one by the music apps' match: 彩糸乃七 from a spotify download and
+    "Saishinonana" from a heart in a music app share no id of their own, so
+    nothing offered them as one (#2868). noted for a person to decide"""
+    try:
+        has = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+            "('subsonic_catalogue', 'subsonic_catalogue_links')")}
+        linked = ""
+        if has == {"subsonic_catalogue", "subsonic_catalogue_links"}:
+            linked = (
+                " UNION SELECT l.library_artist_id, c.provider_id"
+                "   FROM subsonic_catalogue_links l"
+                "   JOIN subsonic_catalogue c ON c.id = l.catalogue_id"
+                "    AND c.kind = 'artist' AND c.provider = 'deezer'"
+                "   JOIN lib2_artists la ON la.id = l.library_artist_id"
+                "  WHERE la.canonical_artist_id IS NULL")
+        rows = conn.execute(
+            "SELECT dz, GROUP_CONCAT(artist_id) FROM ("
+            " SELECT a.id AS artist_id, CAST(json_extract(a.external_ids, '$.deezer') AS TEXT) AS dz"
+            "   FROM lib2_artists a"
+            "  WHERE COALESCE(json_extract(a.external_ids, '$.deezer'), '') <> ''"
+            "    AND a.canonical_artist_id IS NULL"
+            + linked +
+            ") GROUP BY dz HAVING COUNT(DISTINCT artist_id) > 1").fetchall()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("deezer link doubts unavailable: %s", exc)
+        return 0
+    ensure_tables(conn)
+    noted = 0
+    for dz, ids in rows:
+        members = sorted({int(i) for i in str(ids or "").split(",") if i.strip()})
+        for i, first in enumerate(members):
+            for second in members[i + 1:]:
+                # a pair the repair already asked about keeps its own reason
+                known = conn.execute(
+                    "SELECT 1 FROM lib2_artist_merge_doubts WHERE low_id=? AND high_id=?",
+                    (first, second)).fetchone()
+                if not known and not kept_apart(conn, first, second):
+                    note_doubt(conn, first, second, DEEZER_LINK, str(dz))
+                    noted += 1
+    return noted
+
+
+# the deezer id of one is what a deezer search for the other's name found
+DEEZER_NAME = "deezer name"
+#: names one run asks deezer about; the rest wait for the next run
+NAMES_PER_RUN = 200
+#: a name with no single answer is asked again after this long
+NAME_ANSWER_DAYS = 90
+#: that many failed searches in a row: deezer isn't answering, try next run
+NAME_FAILURES = 5
+
+
+def _names_to_ask(conn: Any, limit: int) -> List[Any]:
+    """library artists with albums and no deezer id, own or matched, whose name
+    deezer hasn't been asked lately. none when no artist has a deezer id: the
+    answer could pair with nobody"""
+    ensure_tables(conn)
+    if conn.execute("SELECT 1 FROM lib2_artists WHERE COALESCE(json_extract(external_ids, '$.deezer'), '') <> ''"
+                    " LIMIT 1").fetchone() is None:
+        return []
+    linked = ""
+    if conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN "
+                    "('subsonic_catalogue', 'subsonic_catalogue_links')").fetchone()[0] == 2:
+        linked = (" AND NOT EXISTS (SELECT 1 FROM subsonic_catalogue_links l"
+                  " JOIN subsonic_catalogue c ON c.id = l.catalogue_id AND c.provider = 'deezer'"
+                  " WHERE l.library_artist_id = a.id)")
+    return conn.execute(
+        "SELECT a.id, a.name FROM lib2_artists a"
+        " LEFT JOIN lib2_artist_deezer_names s ON s.artist_id = a.id AND s.name = a.name"
+        "  AND (s.deezer_id <> '' OR s.checked_at > datetime('now', ?))"
+        " WHERE s.artist_id IS NULL AND a.canonical_artist_id IS NULL"
+        "   AND TRIM(COALESCE(a.name, '')) <> ''"
+        "   AND LOWER(a.name) NOT IN ('unknown artist', 'various artists')"
+        "   AND COALESCE(json_extract(a.external_ids, '$.deezer'), '') = ''"
+        "   AND EXISTS (SELECT 1 FROM lib2_albums al WHERE al.primary_artist_id = a.id)"
+        + linked + " ORDER BY a.id DESC LIMIT ?",
+        (f"-{NAME_ANSWER_DAYS} days", int(limit))).fetchall()
+
+
+def note_deezer_name_doubts(db: Any, search: Any, *, limit: int = NAMES_PER_RUN, should_stop: Any = None) -> int:
+    """two library artists, one carrying the deezer id a search for the other's
+    name finds: 彩糸乃七 has no deezer id and no match, and deezer's only answer
+    to that name is the "Saishinonana" a heart brought in (#2923). a loose
+    match, so it's only ever asked about, never merged by itself.
+
+    ``search(name)`` is the id of deezer's only artist for the name, '' for
+    none or several, None when deezer didn't answer. each name is asked once
+    and the answer kept. the searches hold no connection open"""
+    from contextlib import closing
+    try:
+        with closing(db._get_connection()) as conn:
+            names = _names_to_ask(conn, limit)
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 - no library tables yet
+        logger.debug("deezer name doubts unavailable: %s", exc)
+        return 0
+    answers, failed = [], 0
+
+    def keep() -> None:
+        if not answers:
+            return
+        with closing(db._get_connection()) as conn:
+            conn.executemany(
+                "INSERT INTO lib2_artist_deezer_names(artist_id, name, deezer_id) VALUES(?,?,?) "
+                "ON CONFLICT(artist_id) DO UPDATE SET name=excluded.name, deezer_id=excluded.deezer_id,"
+                " checked_at=CURRENT_TIMESTAMP", answers)
+            conn.commit()
+        answers.clear()
+
+    for artist_id, name in names:
+        if (should_stop and should_stop()) or failed >= NAME_FAILURES:
+            break
+        found = search(name)
+        if found is None:
+            failed += 1
+            continue
+        failed = 0
+        answers.append((int(artist_id), name, str(found)))
+        if len(answers) >= 25:
+            keep()
+    keep()
+
+    noted = 0
+    with closing(db._get_connection()) as conn:
+        rows = conn.execute(
+            "SELECT s.artist_id, b.id, s.deezer_id FROM lib2_artist_deezer_names s"
+            " JOIN lib2_artists a ON a.id = s.artist_id AND a.name = s.name AND a.canonical_artist_id IS NULL"
+            "  AND COALESCE(json_extract(a.external_ids, '$.deezer'), '') = ''"
+            " JOIN lib2_artists b ON CAST(json_extract(b.external_ids, '$.deezer') AS TEXT) = s.deezer_id"
+            "  AND b.canonical_artist_id IS NULL AND b.id <> a.id"
+            " WHERE s.deezer_id <> ''").fetchall()
+        for first, second, dz in rows:
+            low, high = sorted((int(first), int(second)))
+            known = conn.execute("SELECT 1 FROM lib2_artist_merge_doubts WHERE low_id=? AND high_id=?",
+                                 (low, high)).fetchone()
+            if not known and not kept_apart(conn, low, high):
+                note_doubt(conn, low, high, DEEZER_NAME, str(dz))
+                noted += 1
+        conn.commit()
+    return noted
 
 
 def doubts(conn: Any) -> List[Dict[str, Any]]:

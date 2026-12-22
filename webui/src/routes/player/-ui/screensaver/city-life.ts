@@ -206,9 +206,9 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
   const drift = 175 * Math.tanh((w / 2 - x - plan.buffer / 2) / 750);
   switch (id) {
     case 0: // Brownstones give way to porches around the village bandstand.
-      j.cutout('terraces', plan.terraces[0], 1080, 946, 2250);
-      for (const u of [363, 854, 1105, 1612, 2026]) light(u, 850);
-      if (!snowy('terraces')) smoke(638, 611);
+      j.cutout('terraces', plan.terraces[0], 1080, snowy('terraces') ? 956 : 954, 2250);
+      for (const u of [363, 854, 1105, 1612, 2026]) light(u, snowy('terraces') ? 860 : 858);
+      if (!snowy('terraces')) smoke(638, 619);
       j.cutout('greenways', plan.greenways[0], 1210, 950, 1050);
       j.cutout('promenade', plan.promenade[0], 746, 951, 127);
       light(731, 887, 22);
@@ -217,11 +217,11 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     case 1: // Playground, dunes, then the lighthouse approach.
       // The shelter belt, playground and dunes have 15, 13 and 6 transparent
       // source rows below the ground. Sink the paint just behind the curb.
-      j.cutout('greenways', plan.greenways[1], 758 + drift, snowy('greenways') ? 944 : 964, 1740);
-      j.cutout('waysides', plan.waysides[0], 503, snowy('waysides') ? 949 : 965, 1090);
-      j.cutout('landings', plan.landings[0], 1515, snowy('landings') ? 948 : 961, 1190);
+      j.cutout('greenways', plan.greenways[1], 758 + drift, snowy('greenways') ? 958 : 964, 1740);
+      j.cutout('waysides', plan.waysides[0], 503, snowy('waysides') ? 955 : 965, 1090);
+      j.cutout('landings', plan.landings[0], 1515, snowy('landings') ? 954 : 961, 1190);
       j.cutout('promenade', plan.promenade[1], 949, 949, 159);
-      const drop = snowy('landings') ? 0 : 13;
+      const drop = snowy('landings') ? 6 : 13;
       light(1505, 693 + drop);
       light(1277, 847 + drop);
       ripple(1914, 922 + drop, 214);
@@ -233,9 +233,9 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     case 2: // Creek and fruit stand below the first orchard.
       j.cutout('landings', plan.landings[1], 1510, 960, 1480);
       j.cutout('verges', [625, 710, 629, 486], 806, 952, 505);
-      j.cutout('greenways', plan.greenways[1], 650 + drift, 950, 1550);
+      j.cutout('greenways', plan.greenways[1], 650 + drift, snowy('greenways') ? 957 : 963, 1550);
       ripple(825 + drift, 925, 95);
-      j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
+      j.cutout('waysides', plan.waysides[1], 1548, snowy('waysides') ? 955 : 964, 1030);
       if (j.holiday === 'christmas' && j.art.has('snowbank.png')) {
         j.cutout('snowbank', [0, 700, 765, 279], 2190, 955, 541);
       } else {
@@ -252,28 +252,32 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       }
       for (const side of [-1, 1])
         for (let n = 0; n < 5; n++)
-          light(1548 + side * (212 + n * 35), 798 + 12 * Math.sin(0.8 * n), 16);
-      if (snowy('waysides')) smoke(1450, 676);
+          light(
+            1548 + side * (212 + n * 35),
+            (snowy('waysides') ? 805 : 814) + 12 * Math.sin(0.8 * n),
+            16,
+          );
+      if (snowy('waysides')) smoke(1450, 683);
       break;
     case 3: // Passengers wait as the yard signal changes.
-      j.cutout('greenways', plan.greenways[1], 1060 + drift, 955, 2460);
+      j.cutout('greenways', plan.greenways[1], 1060 + drift, snowy('greenways') ? 961 : 969, 2460);
       j.cutout('verges', [625, 710, 629, 486], 1095, 952, 698);
-      j.cutout('landings', plan.landings[2], 1620, 949, 1240);
-      j.cutout('waysides', plan.waysides[2], 569, 950, 1180);
-      if (!snowy('waysides')) smoke(460, 626);
+      j.cutout('landings', plan.landings[2], 1620, snowy('landings') ? 954 : 958, 1240);
+      j.cutout('waysides', plan.waysides[2], 569, snowy('waysides') ? 958 : 966, 1180);
+      if (!snowy('waysides')) smoke(460, 642);
       j.cutout('promenade', plan.promenade[3], -30, 951, 376);
       light(31, 802, 34);
       walkers(228, i);
       const signal = mod(t, 32) < 21 ? '#f44734' : '#76ffa8';
-      j.glow(1772, 649, 18, signal + 'ac');
-      j.oval(1772, 649, 3, 3, signal);
+      j.glow(1772, snowy('landings') ? 654 : 658, 18, signal + 'ac');
+      j.oval(1772, snowy('landings') ? 654 : 658, 3, 3, signal);
       ripple(2050, 926, 102);
       break;
     case 4: // Wharf at the end of the freight line.
-      j.cutout('greenways', plan.greenways[1], 562 + drift, 954, 1450);
+      j.cutout('greenways', plan.greenways[1], 562 + drift, snowy('greenways') ? 957 : 962, 1450);
       j.cutout('verges', [625, 710, 629, 486], 124, 951, 501);
-      j.cutout('waysides', plan.waysides[3], 442, 948, 936);
-      j.cutout('landings', plan.landings[3], 1500, 947, 1280);
+      j.cutout('waysides', plan.waysides[3], 442, snowy('waysides') ? 955 : 963, 936);
+      j.cutout('landings', plan.landings[3], 1500, snowy('landings') ? 954 : 957, 1280);
       j.cutout('promenade', plan.promenade[4], 921, 950, 177);
       // A trio of gulls circles above the trawlers.
       for (let n = 0; n < 3; n++) {
@@ -286,19 +290,19 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
         bird(j, 0, 0, t * 9 + n * 1.2, 53, true);
         c.restore();
       }
-      ripple(472, 923, 663);
-      ripple(1540, 925, 862);
+      ripple(472, snowy('waysides') ? 930 : 938, 663);
+      ripple(1540, snowy('landings') ? 932 : 935, 862);
       if (!snowy('landings')) {
-        j.chimney(1097, 594, 44, 0.7);
-        j.chimney(1300, 657, 45, 0.43);
+        j.chimney(1097, 604, 44, 0.7);
+        j.chimney(1300, 667, 45, 0.43);
       }
-      if (snowy('waysides')) smoke(337, 660);
-      else smoke(335, 663);
-      light(1668, 674);
+      if (snowy('waysides')) smoke(337, 667);
+      else smoke(335, 678);
+      light(1668, snowy('landings') ? 681 : 684);
       // The little red crane takes up the slack and lifts a crate from the pier.
       c.save();
-      if (snowy('landings')) c.translate(1847, 602);
-      else c.translate(1841, 538);
+      if (snowy('landings')) c.translate(1847, 609);
+      else c.translate(1841, 548);
       const line = (snowy('landings') ? 146 : 220) + 56 * Math.sin(t * 0.24);
       c.rotate(0.035 * Math.sin(t * 0.65));
       j.path('#211d30', 2, 0, 0, 0, line, -16, line + 19, 16, line + 19, 0, line);

@@ -145,24 +145,24 @@ def get_dashboard_tile_pictures():
     because the counts mostly arrive over the socket. Read-only."""
     try:
         from core.dashboard_tiles import (
-            watched_faces, watchlist_facts, wished_sleeves, wishlist_facts)
+            read_wishes, watched_faces, watchlist_facts, wished_sleeves, wishlist_facts)
         database = get_database()
         profile_id = get_current_profile_id()
-        # one read of the wishlist for both its tiles: it was read twice,
-        # and on a big wishlist each read is the slow part (#2613)
+        # one read of the wishlist for both its tiles, and only what they
+        # show: on a big wishlist it is the slow part (#2613, #2816)
         try:
-            wished = database.get_wishlist_tracks(profile_id=profile_id) or []
+            wished, newest = read_wishes(database, profile_id)
         except Exception as e:  # noqa: BLE001 - the tiles show nothing, as before
             logger.debug("dashboard tiles: wishlist unavailable: %s", e)
-            wished = []
+            wished, newest = [], []
         return jsonify({
             "success": True,
             "faces": watched_faces(database, profile_id),
-            "sleeves": wished_sleeves(database, profile_id, tracks=wished),
+            "sleeves": wished_sleeves(database, profile_id, tracks=newest),
             # what each count is made of, and the newest thing in it
             "facts": {
                 "watchlist": watchlist_facts(database, profile_id),
-                "wishlist": wishlist_facts(database, profile_id, tracks=wished),
+                "wishlist": wishlist_facts(database, profile_id, tracks=wished, recent=newest),
             },
         })
     except Exception as e:

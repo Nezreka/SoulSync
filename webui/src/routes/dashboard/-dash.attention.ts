@@ -3,6 +3,8 @@
  * answer (GET /api/attention), already cut to what this profile may act on.
  */
 
+import { t } from '@/i18n';
+
 export interface AttentionPayload {
   /** admins: the review queue is the whole server's */
   review?: { quarantine?: number; unverified?: number };
@@ -24,9 +26,6 @@ export interface AttentionRow {
 const count = (n: unknown): number =>
   typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 
-const say = (n: number, one: string, many: string) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
 export function attentionRows(payload: AttentionPayload | null): AttentionRow[] {
   if (!payload) return [];
   const rows: AttentionRow[] = [];
@@ -36,16 +35,31 @@ export function attentionRows(payload: AttentionPayload | null): AttentionRow[] 
   if (quarantine + unverified > 0) {
     rows.push({
       key: 'review',
-      label: say(quarantine + unverified, 'download to review', 'downloads to review'),
+      label: t('dashboard.attention.review', {
+        count: quarantine + unverified,
+        formatted: (quarantine + unverified).toLocaleString(),
+        defaultValue_one: '{{formatted}} download to review',
+        defaultValue_other: '{{formatted}} downloads to review',
+      }),
       detail: [
-        quarantine ? `${quarantine.toLocaleString()} in quarantine` : '',
-        unverified ? `${unverified.toLocaleString()} not confirmed` : '',
+        quarantine
+          ? t('dashboard.attention.quarantine', {
+              defaultValue: '{{formatted}} in quarantine',
+              formatted: quarantine.toLocaleString(),
+            })
+          : '',
+        unverified
+          ? t('dashboard.attention.unverified', {
+              defaultValue: '{{formatted}} not confirmed',
+              formatted: unverified.toLocaleString(),
+            })
+          : '',
       ]
         .filter(Boolean)
         .join(', '),
       // open the list that has something in it
       href: `/active-downloads?media=music&open=${unverified ? 'review' : 'quarantine'}`,
-      action: 'Review downloads',
+      action: t('dashboard.attention.reviewDownloads', { defaultValue: 'Review downloads' }),
     });
   }
 
@@ -53,10 +67,17 @@ export function attentionRows(payload: AttentionPayload | null): AttentionRow[] 
   if (imports) {
     rows.push({
       key: 'imports',
-      label: say(imports, 'import is stuck', 'imports are stuck'),
-      detail: 'Not matched, or not finished',
+      label: t('dashboard.attention.imports', {
+        count: imports,
+        formatted: imports.toLocaleString(),
+        defaultValue_one: '{{formatted}} import is stuck',
+        defaultValue_other: '{{formatted}} imports are stuck',
+      }),
+      detail: t('dashboard.attention.importsDetail', {
+        defaultValue: 'Not matched, or not finished',
+      }),
       href: '/import?filter=attention',
-      action: 'Open Import',
+      action: t('dashboard.attention.openImport', { defaultValue: 'Open Import' }),
     });
   }
 
@@ -64,10 +85,15 @@ export function attentionRows(payload: AttentionPayload | null): AttentionRow[] 
   if (issues) {
     rows.push({
       key: 'issues',
-      label: say(issues, 'reported problem', 'reported problems'),
+      label: t('dashboard.attention.issues', {
+        count: issues,
+        formatted: issues.toLocaleString(),
+        defaultValue_one: '{{formatted}} reported problem',
+        defaultValue_other: '{{formatted}} reported problems',
+      }),
       detail: '',
       href: '/issues',
-      action: 'Open Issues',
+      action: t('dashboard.attention.openIssues', { defaultValue: 'Open Issues' }),
     });
   }
 
@@ -75,10 +101,15 @@ export function attentionRows(payload: AttentionPayload | null): AttentionRow[] 
   if (replies) {
     rows.push({
       key: 'replies',
-      label: say(replies, 'of your reports has news', 'of your reports have news'),
+      label: t('dashboard.attention.replies', {
+        count: replies,
+        formatted: replies.toLocaleString(),
+        defaultValue_one: '{{formatted}} of your reports has news',
+        defaultValue_other: '{{formatted}} of your reports have news',
+      }),
       detail: '',
       href: '/issues',
-      action: 'Open Issues',
+      action: t('dashboard.attention.openIssues', { defaultValue: 'Open Issues' }),
     });
   }
   return rows;

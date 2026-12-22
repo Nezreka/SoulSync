@@ -1233,14 +1233,17 @@ def test_list_artists_folds_only_page_aliases(imported_conn):
     finally:
         imported_conn.set_trace_callback(None)
 
-    rollup_sql = next(
+    # #2854: the page rows and their aliases are temp tables now (sqlite
+    # 3.54 counts every CTE copy against its cursor limit); the fold still
+    # reads only the page's own rows
+    fold_sql = next(
         statement for statement in statements
-        if "page_artists AS MATERIALIZED" in statement
+        if "INTO temp.lib2_artist_page_canon" in statement
     )
-    assert rollup_sql.index("page_artists AS MATERIALIZED") < rollup_sql.index(
-        "canonical_members AS MATERIALIZED"
-    )
-    assert "IN (SELECT id FROM page_artists)" in rollup_sql
+    assert "FROM temp.lib2_artist_page_rows p" in fold_sql
+    assert "FROM lib2_artists member" not in fold_sql.split("UNION ALL")[0]
+    page_rows = imported_conn.execute("SELECT COUNT(*) FROM temp.lib2_artist_page_rows").fetchone()[0]
+    assert page_rows == 1
     assert artists[0]["album_count"] == 1
 
 

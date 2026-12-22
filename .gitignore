@@ -26,6 +26,7 @@ database/*.histbak
 webui/static/screensaver/roku/
 database/screensaver-roku/
 database/screensaver-roku.old/
+database/answer_cache/
 database/.roku-pack-*/
 database/backups/
 database/api_call_history.json
@@ -76,6 +77,15 @@ MusicVideos/
 # the server's root secret (core/connect/server_key.py) and the player's cache
 database/server_key
 database/player-cache/
+# games: emulator saves, memory cards, shader caches and firmware (thousands of files)
+database/games_saves/
+database/games_saves.zip.backup_*
+# other runtime data the server writes next to the database
+database/avatars/
+database/external_cache/
+database/playlist_covers/
+database/screensaver-roku-mp3/
+storage/*.migrated/
 
 # more of what SoulSync writes while it runs: never part of the repo. a git
 # client that stashes "untracked files" on a branch switch took these off
@@ -107,3 +117,14 @@ services/emu_host/test_core/libtest_retro.dll
 services/emu_host/build/
 services/emu_host/tests/stream_control_test
 services/emu_host/tests/stream_control_test.exe
+
+# runtime data the server writes next to the database (games saves, avatars,
+# caches, roku screensaver audio) and the folders a data move leaves behind
+database/avatars/
+database/external_cache/
+database/games_saves/
+database/games_saves.zip.backup_*
+database/playlist_covers/
+database/screensaver-roku-mp3/
+storage/avatars/
+storage/*.migrated/

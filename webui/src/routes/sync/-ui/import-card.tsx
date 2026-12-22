@@ -19,6 +19,11 @@ import { type ReactNode, useState } from 'react';
 
 import type { ImportStatus } from './use-importer';
 
+import {
+  setImportDestination,
+  useImportDestination,
+  type ImportDestination,
+} from '../-sync.destination';
 import styles from './import-card.module.css';
 import { ImportPreviewSheet, type PreviewTrack } from './import-preview-sheet';
 import { PlaylistArt } from './playlist-art';
@@ -33,7 +38,8 @@ export interface ImportCardProps {
   /** Spotify public's ALBUM / PLAYLIST tag, and the like. */
   badge?: string;
   status: ImportStatus;
-  onAction: () => void;
+  /** Import or open; `to` when the button pressed says where it goes. */
+  onAction: (to?: ImportDestination) => void;
   /** Keep it as your own playlist instead; absent when it can't be copied. */
   onCopy?: () => void;
   /** that copy is being made */
@@ -46,16 +52,16 @@ export interface ImportCardProps {
   note?: string;
 }
 
-function actionLabel(status: ImportStatus): string {
+function actionLabel(status: ImportStatus, mine: boolean): string {
   switch (status) {
     case 'imported':
       return 'Open';
     case 'importing':
-      return 'Importing…';
+      return mine ? 'Adding…' : 'Importing…';
     case 'checking':
       return '…';
     default:
-      return 'Import';
+      return mine ? 'Add' : 'Import';
   }
 }
 
@@ -79,7 +85,13 @@ export function ImportCard({
   const imported = status === 'imported';
   const busy = status === 'importing' || status === 'checking';
   const previews = !imported && Boolean(loadPreview);
-  const actionTitle = imported ? `Open ${name} in SoulSync` : `Import ${name} into SoulSync`;
+  // where the tab's switch sends it (#2921); one that can't be copied is mirrored
+  const mine = useImportDestination() === 'mine' && Boolean(onCopy);
+  const actionTitle = imported
+    ? `Open ${name} in SoulSync`
+    : mine
+      ? `Add ${name} to My Playlists`
+      : `Import ${name} into SoulSync`;
   const title = previews ? `See what's in ${name}` : actionTitle;
   const open = () => {
     if (busy) return;
@@ -108,7 +120,7 @@ export function ImportCard({
       <span className={styles.art}>
         <PlaylistArt url={artUrl} glyph={glyph ?? '🎵'} />
         {/* on the cover's corner, so the name keeps the card's width */}
-        {onCopy ? (
+        {onCopy && (imported || !mine) ? (
           <button
             type="button"
             className={styles.copy}
@@ -192,7 +204,7 @@ export function ImportCard({
           onKeyDown={(e) => e.stopPropagation()}
         >
           {status === 'importing' ? <span className={styles.spinner} /> : null}
-          {actionLabel(status)}
+          {actionLabel(status, mine)}
         </button>
       </span>
       {previewing && loadPreview ? (
@@ -202,11 +214,43 @@ export function ImportCard({
           artUrl={artUrl}
           glyph={glyph}
           load={loadPreview}
-          onImport={onAction}
+          onImport={() => onAction('mirrored')}
+          preferCopy={mine}
           onCopy={onCopy}
           onClose={() => setPreviewing(false)}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** Where an import goes (#2921): Mirrored, or straight into My Playlists. */
+export function ImportTo() {
+  const to = useImportDestination();
+  const pick = (value: ImportDestination, label: string) => (
+    <button
+      type="button"
+      className={styles.toChoice}
+      aria-pressed={to === value}
+      onClick={() => setImportDestination(value)}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className={styles.to} role="group" aria-label="Where imports go">
+      <span className={styles.toLabel}>Import to</span>
+      {pick('mirrored', 'Mirrored')}
+      {pick('mine', 'My Playlists')}
+    </div>
+  );
+}
+
+/** the same above a pasted link's cards */
+export function LinkImportTo() {
+  return (
+    <div className={styles.linkTo}>
+      <ImportTo />
     </div>
   );
 }
@@ -229,18 +273,18 @@ export function ImportIntro({
   /** this tab's cards offer the keep-your-own-copy button (#1913) */
   canCopy?: boolean;
 }) {
+  const mine = useImportDestination() === 'mine' && canCopy;
   return (
     <div className={styles.intro}>
+      {canCopy ? <ImportTo /> : null}
       <p>
-        Import a playlist to bring it into SoulSync. It shows up under Mirrored and identifies
-        itself in the background, ready to sync and download.
-        {canCopy
-          ? ' Or keep your own copy with the button beside Import: it lands in My Playlists and stays as it is, whatever the source does.'
-          : ''}
+        {mine
+          ? "A playlist you add goes straight into My Playlists. It's yours to edit, and it stays as it is whatever the source does."
+          : 'Import a playlist to bring it into SoulSync. It shows up under Mirrored, follows its source and identifies itself in the background, ready to sync and download.'}
       </p>
       {onImportAll && remaining > 1 ? (
         <button type="button" className={styles.importAll} onClick={onImportAll}>
-          Import all {remaining}
+          {mine ? 'Add' : 'Import'} all {remaining}
         </button>
       ) : null}
     </div>

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { UserPlaylistTrack } from '@/features/playlists/user-playlists';
 
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
+import { useTranslation } from '@/i18n';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
 import { sourceLabel, splitTitleExtra } from '../-search.helpers';
@@ -17,12 +18,17 @@ import styles from './search.module.css';
  * a sentence, since a row of logos says nothing to a screen reader.
  */
 export function SourceMarks({ sources }: { sources?: readonly string[] }) {
+  const { t } = useTranslation();
   if (!sources?.length) return null;
   const names = sources.map(sourceLabel);
   const said =
     names.length === 1
-      ? `From ${names[0]}`
-      : `From ${names[0]}. Also on ${names.slice(1).join(', ')}`;
+      ? t('search.compactItem.fromSource', { defaultValue: 'From {{source}}', source: names[0] })
+      : t('search.compactItem.fromSourceAlso', {
+          defaultValue: 'From {{source}}. Also on {{others}}',
+          source: names[0],
+          others: names.slice(1).join(', '),
+        });
   return (
     <span className={styles.marks} title={said} aria-label={said} role="img">
       {sources.map((source) => {
@@ -83,6 +89,7 @@ export function ArtistFace({
   /** "All sources": where this artist was found */
   sources?: readonly string[];
 }) {
+  const { t } = useTranslation();
   const img = useImage(image);
   return (
     <a
@@ -108,10 +115,10 @@ export function ArtistFace({
         {inLibrary ? (
           <>
             <span className={styles.libDot} aria-hidden="true" />
-            In your library
+            {t('search.compactItem.inYourLibrary', { defaultValue: 'In your library' })}
           </>
         ) : (
-          (sub ?? 'Artist')
+          (sub ?? t('search.compactItem.artist', { defaultValue: 'Artist' }))
         )}
       </span>
       <SourceMarks sources={sources} />
@@ -124,6 +131,7 @@ export function ArtistFace({
  * it is from, a chevron. the same material as the track list.
  */
 export function LabelTile({ name, area, href }: { name: string; area?: string; href: string }) {
+  const { t } = useTranslation();
   return (
     <a className={styles.labelTile} href={href}>
       <span className={styles.labelMark} aria-hidden="true">
@@ -131,7 +139,14 @@ export function LabelTile({ name, area, href }: { name: string; area?: string; h
       </span>
       <span className={styles.labelText}>
         <span className={styles.labelName}>{name}</span>
-        <span className={styles.labelMeta}>{area ? `Record label · ${area}` : 'Record label'}</span>
+        <span className={styles.labelMeta}>
+          {area
+            ? t('search.compactItem.recordLabelWithArea', {
+                defaultValue: 'Record label · {{area}}',
+                area,
+              })
+            : t('search.compactItem.recordLabel', { defaultValue: 'Record label' })}
+        </span>
       </span>
       <span className={styles.labelChevron} aria-hidden="true">
         <ChevronIcon />
@@ -255,12 +270,17 @@ export function TrackRow({
   /** what the + adds to a playlist; null hides it */
   playlistTrack?: UserPlaylistTrack | null;
 }) {
+  const { t } = useTranslation();
   const img = useImage(image);
   const title = splitTitleExtra(name);
   // a profile that can't download asks: the same modal, a request instead.
   // one that can't get music at all (#2166) has no download button; the row
   // still opens the album to see what's in it
   const { verb, cantRequest } = useMusicGet();
+  const verbLabel =
+    verb === 'Download'
+      ? t('search.common.download', { defaultValue: 'Download' })
+      : t('search.common.request', { defaultValue: 'Request' });
   return (
     <div
       className={styles.trackRow}
@@ -306,9 +326,13 @@ export function TrackRow({
       <span className={styles.badgeSlot}>
         <SourceMarks sources={sources} />
         {badge === 'library' ? (
-          <span className={styles.badge}>In library</span>
+          <span className={styles.badge}>
+            {t('search.common.inLibrary', { defaultValue: 'In library' })}
+          </span>
         ) : badge === 'wishlist' ? (
-          <span className={`${styles.badge} ${styles.badgeWish}`}>In wishlist</span>
+          <span className={`${styles.badge} ${styles.badgeWish}`}>
+            {t('search.common.inWishlist', { defaultValue: 'In wishlist' })}
+          </span>
         ) : null}
       </span>
       <span className={styles.duration}>{duration}</span>
@@ -324,8 +348,12 @@ export function TrackRow({
         <button
           type="button"
           className={styles.rowDownload}
-          aria-label={`${verb} ${name}`}
-          title={verb}
+          aria-label={t('search.compactItem.actionNamed', {
+            defaultValue: '{{verb}} {{name}}',
+            verb: verbLabel,
+            name,
+          })}
+          title={verbLabel}
           onClick={(event) => {
             event.stopPropagation();
             onOpen();

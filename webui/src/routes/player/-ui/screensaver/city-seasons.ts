@@ -197,6 +197,33 @@ function procession(j: Journey, x: number, w: number, id: number, t: number) {
   }
 }
 
+// Cross the clock tower once per lap. The TV visitor loops six times,
+// with the other passes outside this district's visibility range.
+export const workshopFlight = {
+  at: 753,
+  speed: 107,
+  x: 2148,
+  lap: ((plan.route.length + 1) * plan.block) / plan.speed,
+};
+export function workshopTime(t: number) {
+  const { lap, at } = workshopFlight;
+  return mod(t + lap / 2 - at, lap) - lap / 2;
+}
+
+// Draw the same right-facing flight pose in the player and in each TV frame.
+export function drawSleigh(j: Journey, x: number, y: number, phase: number) {
+  const img = j.art.get('sleigh.png');
+  if (!img) return;
+  const c = j.c;
+  c.save();
+  c.translate(x, y - 44);
+  c.rotate(0.036 * Math.sin(phase));
+  c.scale(-1, 1);
+  c.drawImage(img, -132, -44, 264, 88);
+  j.glow(121, 10, 29 + 5 * Math.cos(phase), '#ffd87377');
+  c.restore();
+}
+
 function skyShow(j: Journey, w: number, id: number, t: number, center: number) {
   const opacity = j.c.globalAlpha;
   const c = j.c;
@@ -218,14 +245,17 @@ function skyShow(j: Journey, w: number, id: number, t: number, center: number) {
   }
   if (id === 0 || id === 3) {
     const u =
-      id === 0 ? mod((t - 741) * 107, Math.max(9100, w + 580)) - 290 : mod(t * 21, w + 580) - 290;
+      id === 0
+        ? center - 2160 + workshopFlight.x + workshopFlight.speed * workshopTime(t)
+        : mod(t * 21, w + 580) - 290;
     const y = 326 + 31 * Math.sin(t * 0.41);
     if (id === 0) {
+      if (u < -160 || u > w + 330) return;
       for (let n = 0; n < 34; n++) {
         const p = mod(n * 0.293 + t * 0.73, 1);
         c.globalAlpha = opacity * (1 - p);
         j.oval(
-          u - 86 - p * 217,
+          u - 121 - p * 192,
           y - 29 + p * 28 * Math.sin(n * 71) + 10 * Math.sin(p * 5),
           2,
           2,
@@ -233,7 +263,7 @@ function skyShow(j: Journey, w: number, id: number, t: number, center: number) {
         );
       }
       c.globalAlpha = opacity;
-      j.cutout('revelers', [560, 907, 429, 209], u, y, 195);
+      drawSleigh(j, u, y, t * 0.7);
     } else {
       j.cutout('revelers', [1001, 858, 253, 375], u, y + 89, 122);
       j.glow(u, y + 38, 31 + 8 * Math.sin(t * 4), '#ffb748ab');
@@ -350,6 +380,8 @@ function northline(j: Journey, x: number, w: number, t: number, mid: number) {
   c.bezierCurveTo(-320, 841, -1120, 798, -1250, 737);
   c.fill();
   c.clip();
+  // Keep the open channel below the mill moving on the TV shimmer plane too.
+  j.shimmer(0, 765, 1250, 69);
   for (let i = 0; i < 175; i++) {
     const u = mod(i * 761, 2300) - 1150 + 13 * Math.sin(i + t);
     j.oval(u, 757 + mod(i * 137, 170), 6 + 9 * Math.sin(i + t) ** 2, 1, '#c5e7ff48');
@@ -602,7 +634,11 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     [626, 161, 628, 428],
     [0, 710, 620, 486],
   ][id - 1];
-  j.cutout('greenways', plan.greenways[1], -1510, 952, 2220);
+  // The shelter belt has 15 transparent source rows below the paint.
+  // Carry the verge through the join even where the cropped ends taper.
+  const verge = ['#aeb4cd', '#33293e', '#594332', '#48324b'][id];
+  j.box(-2160, 927, 8640, 23, j.wash(927, 939, verge + '00', verge));
+  j.cutout('greenways', plan.greenways[1], -1510, 967, 2220);
   c.save();
   c.translate(-1885, 0);
   c.scale(-1, 1);
@@ -612,7 +648,7 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
   const row = [0, 311, 618, 943][id],
     gateHeight = [290, 286, 304, 293][id];
   j.cutout('festive-gates', [0, row, 621, gateHeight], -1100, 957, 895);
-  j.cutout('greenways', plan.greenways[1], 5060, 955, 1760);
+  j.cutout('greenways', plan.greenways[1], 5060, 964, 1760);
   j.cutout('verges', [625, 710, 629, 486], 5540, 953, 686);
   j.cutout('landings', plan.landings[2], 6020, 958, 1170);
   if (id !== 2) j.cutout('festive-gates', [628, row, 626, gateHeight], 4915, 958, 895);
@@ -678,9 +714,12 @@ function scatter() {
   }));
 }
 const particles = scatter();
-export function winterFlurries(j: Journey, x: number, w: number, t: number) {
-  const strength = Math.min(1, Math.max(0, (4130 + w / 2 - Math.abs(x + 2160 - w / 2)) / 1950));
-  if (!strength) return;
+export function winterSnowStrength(distance: number, w: number) {
+  const u = Math.min(1, Math.max(0, (4130 + w / 2 - Math.abs(distance)) / 1950));
+  return 0.43 + 0.57 * u * u * (3 - 2 * u);
+}
+export function winterFlurries(j: Journey, distance: number, w: number, t: number) {
+  const strength = winterSnowStrength(distance, w);
   const c = j.c;
   c.save();
   const gust = 24 * Math.sin(t * 0.23) + 9 * Math.sin(t * 0.49);

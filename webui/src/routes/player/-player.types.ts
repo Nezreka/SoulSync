@@ -13,7 +13,11 @@ export interface ProgressMeta {
 }
 
 export interface ProgressRow {
+  /** a friend's title (f3_movie): what it is there is `kind` */
   item_type: string;
+  /** set on a friend's title, on this server's own rail */
+  friend?: { id: number; name: string };
+  kind?: string | null;
   item_id: string;
   position_seconds: number;
   duration_seconds: number | null;

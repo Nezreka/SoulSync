@@ -291,6 +291,28 @@ def test_claims_never_make_an_admin():
     assert r.profile_id != 1 and not db.get_profile(r.profile_id)['is_admin']
 
 
+def test_an_admin_group_promotes_an_existing_profile():
+    db = web_server.get_database()
+    acct = _acct(groups=['soulsync_admin'])
+    first = oidc_signin.sign_in(db, acct, _settings(), allow_create=True, default_can_download=False)
+    assert not db.get_profile(first.profile_id)['is_admin']
+    again = oidc_signin.sign_in(db, acct, _settings(admin_groups=['soulsync_admin']),
+                                allow_create=False, default_can_download=False)
+    assert again.profile_id == first.profile_id and not again.created
+    assert db.get_profile(first.profile_id)['is_admin']
+
+
+def test_a_group_sign_in_never_demotes():
+    db = web_server.get_database()
+    acct = _acct()
+    pid = db.create_profile(name=f'Manual{_uid()}')
+    db.set_profile_oidc_identity(pid, acct.identity)
+    db.update_profile(pid, is_admin=1)
+    r = oidc_signin.sign_in(db, acct, _settings(admin_groups=['soulsync_admin']),
+                            allow_create=False, default_can_download=False)
+    assert r.profile_id == pid and db.get_profile(pid)['is_admin']
+
+
 def test_an_admin_connects_their_own_account_and_signs_in_as_admin():
     db = web_server.get_database()
     acct = _acct()

@@ -622,6 +622,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'prowlarr indexers jackett api key flaresolverr rate limit',
   },
   {
+    label: 'Jackett',
+    tab: 'downloads',
+    anchor: id('jackett-url'),
+    file: 'source-panels-more.tsx',
+    hint: 'Torrent indexers, instead of or as well as Prowlarr',
+    keywords: 'jackett torznab indexers torrent api key',
+  },
+  {
     label: 'Download clients',
     tab: 'downloads',
     anchor: id('download-clients'),
@@ -860,6 +868,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'quality-tab.tsx',
     hint: 'Audio Verification',
     keywords: 'acoustid fingerprint verify wrong song',
+  },
+  {
+    label: 'Try the next copy when a longer file cannot be confirmed',
+    tab: 'quality',
+    anchor: id('acoustid-reject-longer-unconfirmed'),
+    file: 'quality-tab.tsx',
+    hint: 'Audio Verification',
+    keywords: 'acoustid longer live version unconfirmed next candidate',
   },
   {
     label: 'Verify real audio with ffmpeg',

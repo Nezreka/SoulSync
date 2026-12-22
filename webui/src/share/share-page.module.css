@@ -1,0 +1,340 @@
+/* the share page: the player's look (player.module.css .app) with none of its
+   sidebar or header. one card, a list under it when there is more than one. */
+
+:global(body) {
+  margin: 0;
+  background: var(--black-a95);
+}
+
+:global(*),
+:global(*::before),
+:global(*::after) {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.root[data-share] {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 0;
+  grid-template-areas:
+    'main'
+    'bar';
+}
+
+.root[data-share][data-bar='true'] {
+  grid-template-rows: 1fr var(--pl-bar);
+}
+
+.main {
+  position: relative;
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 2.5);
+  padding: calc(var(--u) * 3) var(--pl-gutter);
+  overflow: hidden auto;
+}
+
+/* the title's own picture, far behind, so the page belongs to it */
+.behind {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.28;
+  filter: blur(calc(var(--u) * 2.2)) saturate(1.2);
+  transform: scale(1.1);
+  pointer-events: none;
+}
+
+.hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: calc(var(--u) * 2.5);
+  align-items: center;
+  width: min(100%, calc(var(--u) * 62));
+  margin-top: auto;
+  animation: rise var(--dur-slowest) var(--pl-ease) both;
+}
+
+/* nothing under it: the card sits in the middle */
+.hero:last-child {
+  margin-bottom: auto;
+}
+
+.art {
+  display: block;
+  width: calc(var(--u) * 17);
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-card);
+  box-shadow: 0 calc(var(--u) * 1.4) calc(var(--u) * 3.5) var(--shadow-a70);
+}
+
+.hero[data-square] .art {
+  width: calc(var(--u) * 20);
+  aspect-ratio: 1;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--u) * 0.7);
+  min-width: 0;
+}
+
+.by {
+  color: var(--accent-light);
+  font-weight: 600;
+}
+
+.title {
+  font-size: calc(var(--u) * 3);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 1.1);
+}
+
+.overview {
+  display: -webkit-box;
+  max-width: 62ch;
+  overflow: hidden;
+  color: var(--pl-text-2);
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.play {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  height: calc(var(--u) * 3.4);
+  margin-top: calc(var(--u) * 0.6);
+  padding: 0 calc(var(--u) * 2.2);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--pl-text);
+  color: var(--pl-bg);
+  font: inherit;
+  font-size: calc(var(--u) * 1.15);
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--pl-ease);
+}
+
+.play:hover:not(:disabled) {
+  transform: scale(1.03);
+}
+
+.play:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.play svg {
+  width: calc(var(--u) * 1.3);
+  height: calc(var(--u) * 1.3);
+}
+
+.note {
+  max-width: 52ch;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.9);
+  line-height: 1.5;
+}
+
+.problem {
+  color: var(--pl-text);
+  font-weight: 600;
+}
+
+.list {
+  position: relative;
+  width: min(100%, calc(var(--u) * 62));
+  margin-bottom: auto;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: calc(var(--u) * 1.1);
+  align-items: center;
+  width: 100%;
+  padding: calc(var(--u) * 0.6) calc(var(--u) * 0.8);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover,
+.row[data-now] {
+  background: var(--elev-a10);
+}
+
+.row[data-now] .rowTitle {
+  color: var(--accent-light);
+}
+
+.row[data-done] {
+  opacity: 0.6;
+}
+
+.number {
+  width: calc(var(--u) * 2);
+  color: var(--pl-text-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.season {
+  padding: calc(var(--u) * 1.4) calc(var(--u) * 0.8) calc(var(--u) * 0.5);
+  font-size: calc(var(--u) * 1.25);
+  font-weight: 750;
+}
+
+.still {
+  display: block;
+  width: calc(var(--u) * 9);
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  background: var(--elev-a05);
+}
+
+.stillArt {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.2);
+  min-width: 0;
+}
+
+.rowTitle,
+.rowSub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowTitle {
+  font-weight: 600;
+}
+
+.rowSub,
+.rowTime {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.9);
+}
+
+.closed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 0.8);
+  margin: auto;
+  text-align: center;
+}
+
+.closedTitle {
+  font-size: calc(var(--u) * 2);
+  font-weight: 800;
+}
+
+.words {
+  max-width: 46ch;
+  color: var(--pl-text-2);
+  line-height: 1.55;
+}
+
+.quiet {
+  height: calc(var(--u) * 2.8);
+  padding: 0 calc(var(--u) * 1.5);
+  border: 1px solid var(--line-a16);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.spinner {
+  width: calc(var(--u) * 2.6);
+  height: calc(var(--u) * 2.6);
+  margin: auto;
+  border: 3px solid var(--line-a16);
+  border-top-color: var(--accent);
+  border-radius: var(--radius-circle);
+  animation: spin 0.9s linear infinite;
+}
+
+@media (max-width: 768px) {
+  .main {
+    padding-top: calc(var(--u) * 2);
+  }
+
+  .hero {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .text {
+    align-items: center;
+  }
+
+  .art {
+    width: min(56vw, calc(var(--u) * 16));
+  }
+
+  .title {
+    font-size: calc(var(--u) * 2.1);
+  }
+
+  .still {
+    width: calc(var(--u) * 7);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 1));
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero {
+    animation: none;
+  }
+}

@@ -590,3 +590,8 @@ their own phase.
 *End of plan v2 — frozen as the build order Dec 12, 2026. Remaining
 unknowns are the §12 open items and the LRPS2 headless-GPU spike; none
 of them block P0–P2.*
+
+*Operational references: see `Support/LATENCY-MEASUREMENT.md` for F9 HUD
+frame arrival-to-display metrics, 240 fps camera Latency Test instructions,
+`SOULSYNC_EMU_ZERO_COPY=1` NVIDIA CUDA/GL capture A/B benchmarking, and PS5
+Remote Play `remote_play_quality` / WebHID DualSense notes.*

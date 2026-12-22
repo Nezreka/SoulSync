@@ -1345,7 +1345,8 @@ class DeezerDownloadClient(DownloadSourcePlugin):
 
         ext = '.flac' if actual_quality == 'flac' else '.mp3'
         safe_name = self._sanitize_filename(display_name)
-        out_path = str(self.download_path / f"{safe_name}{ext}")
+        from core.downloads.own_path import own_download_path
+        out_path = str(own_download_path(self.download_path / f"{safe_name}{ext}", download_id))
 
         # Download and decrypt
         try:

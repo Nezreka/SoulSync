@@ -607,6 +607,18 @@ A device that hasn't picked its profile yet shows as **No profile picked yet** w
 
 The code is checked on this server, never stored as itself, and pairing only works over https or from your home network.
 
+## Link a device with the code on its screen
+
+Typing 16 characters on a TV remote is a chore, so a TV (or a phone) can go the other way: choose **Sign in with a code** in the app and it shows a short code like \`ABC-123\`.
+
+1. In the player, open **Settings > Link a device** on your phone or computer and type that code.
+2. SoulSync shows the device's name and app. Approve it only if it's the device in front of you, or press **Not mine**. Approving asks you to confirm it's you, like other big changes.
+3. The device checks this server's fingerprint and finishes on its own screen.
+
+The short code lasts 10 minutes. Five codes that don't work in an hour stop that profile from trying for a while. Your server has to be connected to connect.ssync.net for this; the app's code never reaches your server any other way, and the answer is sealed for that one device, so the service can't read it.
+
+**Let people link their own devices** (in the same place, for admins) is off by default. Off: only admins link devices this way, and the device picks its profile as with any code. On: everyone with **Use music apps** can link their own TV or phone, and it joins as them, with no profile to pick.
+
 ## What a paired device can do
 
 It acts as the profile it picked, **only to listen**: browse the library, play, lyrics, artwork, scrobbles and play history, favorites, playlists and the queue. Never settings, downloads, people, API keys or anything for admins, even when the profile is an admin's. Every part of SoulSync a device can reach is on a short list; everything else turns it away.
@@ -646,6 +658,35 @@ Nothing is opened on your router unless you ask. Pick one:
 
 > [!WARNING]
 > A remote address that starts with **http://** gets a loud warning. Over plain http, passwords, tokens and everything you play cross the internet readable by anyone on the way. Use https.
+
+## Friend servers
+
+Link your SoulSync with a friend's, in **Settings > Devices > Friend servers**. The two servers then talk straight to each other. **Linking shares nothing by itself**: open **Sharing** on the friend and tick what they get.
+
+1. One of you presses **Make a code** and sends the code to the other. It links one server, once, and runs out after ten minutes.
+2. The other presses **I have a code**, types it and presses **Find**.
+3. Compare the fingerprint it shows with the one your friend sees next to their code. If they match, press **It matches, link them**.
+
+- **Only one of the two needs to be reachable from outside.** If the friend's server can't be reached, do it the other way round: they type your code.
+- **What you can share:** any of your movie and TV libraries, and **Music**. Music is your shared library's artists, albums and songs. Playlists, likes, ratings, wishlists, listening history and anyone's own library are never shared.
+- **Everyone on your server can visit a friend's place** from the server switcher, people you add later too. Untick anyone in **Sharing**.
+- **Your people keep their own limits there.** A profile's age limit, the kinds it can see and **Hide explicit music** all hold at a friend's place, on top of the friend's own limit. The stricter one wins.
+- **What you watch and play there is yours.** It goes in your history here, and the friend's server records nothing about you. A title or song you have too is marked on your own copy.
+- **Copies to keep** are off until the admin sharing turns them on, in **Sharing > Copies they can keep**: **Ask me each time** or **Automatic**, with a daily limit each for movies, episodes and songs. See below.
+- **Unlink** ends it for both of you right away. If the other server is off, it finds out the next time it says hello.
+- When a home gets a new address, the two find each other again through \`connect.ssync.net\`. It only passes on a sealed note it can't read: no media, no library and no list of friends goes through it.
+- A friend code can't pair a phone or a TV, and a device code can't link a server.
+
+The card shows up once this server is connected to \`connect.ssync.net\`. Only admins see it.
+
+### Copies from a friend
+
+When a friend lets you keep copies, an admin visiting them gets **Copy to our server** on their movies, episodes, seasons, albums and songs. The copy is named, tagged and filed by your own SoulSync, like any download.
+
+- **With Ask me each time**, it waits on their **Requests** page until they press **Approve** or **Decline**. A show or an album is one line to answer. Yours waits on your Requests page, where you can cancel it.
+- **It comes in slowly on purpose.** A movie takes about as long as it plays, a song about a quarter of that, so copying never uses more of your friend's upload than watching would. The friend sets one speed for all copies together, and people streaming from them come first.
+- **Search a friend for your wishlist:** tick **Search ... for what's on the wishlist** in **Sharing > Copies from ...**. They're asked last, after your own sources. To ask them sooner, add **Friend servers** to the order in **Settings > Downloads > Sources**. Your wishlist never leaves your server: SoulSync keeps a list of what they have and looks through it here.
+- If a friend's server goes away part way, the copy waits and carries on from where it stopped.
 
 ## Remote access certificates
 

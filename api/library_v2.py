@@ -1830,7 +1830,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @device_playback
     def lib2_shuffle_songs():
         """songs from all over the library in a random order: "shuffle my
-        library" (the app's home screen widget). ?count= up to 500"""
+        library" (the app's home screen widget). ?count= up to 500; ?seed=
+        gives the same songs each time (the guide's music channel for a day)"""
         from core.library2 import queries as Q
         try:
             count = int(request.args.get("count", 150))
@@ -1841,7 +1842,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         with closing(_conn()) as conn:
             from core.player.playlists import playable_shuffle
             from core.player.sources.music import _scope, hides_explicit
-            songs = Q.song_rows(conn, playable_shuffle(conn, count, scope=_scope(), hide_explicit=hides_explicit()))
+            songs = Q.song_rows(conn, playable_shuffle(
+                conn, count, scope=_scope(), hide_explicit=hides_explicit(),
+                seed=request.args.get("seed", "")[:80]))
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
 

@@ -93,7 +93,9 @@ def clean_spec(raw: Any) -> Dict[str, Any]:
       studios / networks (any of), collection, min_score (0-10), kids,
       added_days (added in the last n days), show (one show, start to
       finish), people ([{id, name}]: their films and shows), order
-      (shuffle or in_order)"""
+      (shuffle or in_order), picks ([{type: show|movie|youtube, id, seasons,
+      weight 1-3}]: hand-picked, any mix), exclude ([{type, id}]: kept off),
+      air ({blocks 1-4, daypart, rotate}: how it airs)"""
     if not isinstance(raw, dict):
         raise LineupError("a channel needs a spec")
     name = " ".join(str(raw.get("name") or "").split())[:NAME_MAX]
@@ -102,8 +104,9 @@ def clean_spec(raw: Any) -> Dict[str, Any]:
     show = _int(raw.get("show"), "show", 1, 2**31)
     kinds = [k for k in _str_list(raw.get("kinds"), "kinds", 3) if k in KINDS]
     people = _people(raw.get("people"))
-    if not kinds and not show:
-        raise LineupError("pick movies, tv, youtube, or a show")
+    picks = _picks(raw.get("picks"), "picks", with_weight=True)
+    if not kinds and not show and not picks:
+        raise LineupError("pick something for the channel: shows, films, YouTube or a rule")
     decades = [_int(d, "decades", 1900, 2100) for d in (raw.get("decades") or [])]
     if not isinstance(raw.get("decades") or [], list) or len(decades) > 20:
         raise LineupError("decades must be a list")
@@ -133,7 +136,77 @@ def clean_spec(raw: Any) -> Dict[str, Any]:
         "people": people,
         "order": order,
     }
+    exclude = _picks(raw.get("exclude"), "exclude", with_weight=False)
+    if picks:
+        spec["picks"] = picks
+    if exclude:
+        spec["exclude"] = exclude
+    air = _air(raw.get("air"))
+    if air:
+        spec["air"] = air
     return spec
+
+
+PICK_TYPES = ("show", "movie", "youtube")
+PICKS_MAX = 300
+
+
+def _picks(v: Any, name: str, *, with_weight: bool) -> List[Dict[str, Any]]:
+    """[{type, id, seasons?, weight?}]: a show or film by its id, a YouTube
+    channel by its channel id. the same thing twice is kept once"""
+    if v is None:
+        return []
+    if not isinstance(v, list) or len(v) > PICKS_MAX:
+        raise LineupError(f"{name} must be a list of up to {PICKS_MAX}")
+    out, seen = [], set()
+    for p in v:
+        if not isinstance(p, dict) or p.get("type") not in PICK_TYPES:
+            raise LineupError(f"each of {name} needs a type: show, movie or youtube")
+        kind = p["type"]
+        if kind == "youtube":
+            ident = p.get("id")
+            if not isinstance(ident, str) or not ident.strip() or len(ident) > 80:
+                raise LineupError("a YouTube pick needs its channel id")
+            ident = ident.strip()
+        else:
+            ident = _int(p.get("id"), f"a {kind}'s id", 1, 2**31)
+            if ident is None:
+                raise LineupError(f"a {kind} pick needs its id")
+        if (kind, ident) in seen:
+            continue
+        seen.add((kind, ident))
+        item: Dict[str, Any] = {"type": kind, "id": ident}
+        if kind == "show" and p.get("seasons"):
+            seasons = p["seasons"]
+            if not isinstance(seasons, list) or len(seasons) > 100:
+                raise LineupError("seasons must be a list")
+            item["seasons"] = sorted({s for s in (_int(x, "a season", 0, 1000) for x in seasons)
+                                      if s is not None})
+        if with_weight:
+            weight = p.get("weight", 2)
+            if weight not in (1, 2, 3) or isinstance(weight, bool):
+                raise LineupError("how often is 1 (less), 2 (normal) or 3 (more)")
+            item["weight"] = weight
+        out.append(item)
+    return out
+
+
+def _air(v: Any) -> Dict[str, Any]:
+    """how a channel airs: blocks (a show's episodes back to back, 1-4),
+    daypart (films only in the evening), rotate (everything takes turns)"""
+    if v is None:
+        return {}
+    if not isinstance(v, dict):
+        raise LineupError("air must be settings")
+    out: Dict[str, Any] = {}
+    if v.get("blocks") is not None:
+        out["blocks"] = _int(v.get("blocks"), "blocks", 1, 4)
+    for key in ("daypart", "rotate"):
+        if key in v and v[key] is not None:
+            if not isinstance(v[key], bool):
+                raise LineupError(f"{key} is on or off")
+            out[key] = v[key]
+    return out
 
 
 def _people(v: Any) -> List[Dict[str, Any]]:

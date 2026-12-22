@@ -11,7 +11,7 @@ import type { RailCard } from '../-lib/rails';
 import type { ProgressMeta } from '../-player.types';
 import type { CardAction } from './kit';
 
-import { youtubeThumb } from '../-lib/images';
+import { remoteImage, youtubeThumb } from '../-lib/images';
 import { movieCard, showCard } from '../-lib/rails';
 import {
   addToWatchlist,
@@ -20,6 +20,7 @@ import {
   type WatchlistItem,
   type WatchlistKind,
 } from '../-player.api';
+import { homeOnly } from './home-only';
 import { BookmarkIcon } from './icons';
 import { styles as s } from './kit';
 import { notifyError } from './notice';
@@ -69,7 +70,9 @@ export function useWatchlist() {
   };
 }
 
-export function WatchlistButton({
+export const WatchlistButton = homeOnly(WatchlistButtonHere);
+
+function WatchlistButtonHere({
   kind,
   id,
   meta,
@@ -110,6 +113,20 @@ export function watchlistCard(
   movies: Map<number, Parameters<typeof movieCard>[0]>,
   shows: Map<number, Parameters<typeof showCard>[0]>,
 ): RailCard | null {
+  // a title you don't own (saved by tmdb id, or from a synced plex watchlist):
+  // drawn from what was saved with it, opening its title page (#2845)
+  if (item.item_id.startsWith('tmdb:') && item.item_type !== 'youtube') {
+    const meta = item.meta ?? {};
+    const tmdb = item.item_id.slice(5);
+    return {
+      key: `${item.item_type}:${item.item_id}`,
+      title: meta.title || 'Untitled',
+      subtitle: meta.subtitle ? `${meta.subtitle} · Not in your library` : 'Not in your library',
+      art: remoteImage(meta.artwork ?? null, 'card'),
+      href: meta.href || `/player/title/${item.item_type}/${tmdb}`,
+      shape: 'poster',
+    };
+  }
   if (item.item_type === 'movie') {
     const m = movies.get(Number(item.item_id));
     return m ? movieCard(m) : null;

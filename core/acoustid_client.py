@@ -259,6 +259,17 @@ if ACOUSTID_AVAILABLE:
         logger.warning("fpcalc not available - fingerprinting will not work")
 
 
+def out_of_process() -> bool:
+    """fingerprint in an fpcalc process whenever there is one (#2891).
+
+    with the chromaprint library installed too (the docker image has both),
+    pyacoustid decoded every file inside the app with audioread: a reader
+    thread per file buffering decoded audio, and the scanner's worker grew
+    to the container's limit in minutes and was killed, taking the app with
+    it. a child process gives all of that back when it exits"""
+    return bool(FPCALC_PATH)
+
+
 class AcoustIDClient:
     """
     Client for audio fingerprinting via pyacoustid.
@@ -509,14 +520,15 @@ class AcoustIDClient:
             if user_key:
                 # pyacoustid can't send a user key, so the fingerprint is
                 # looked up here with both keys (#2318)
-                duration, fp = acoustid.fingerprint_file(audio_file)
+                duration, fp = acoustid.fingerprint_file(audio_file, force_fpcalc=out_of_process())
 
                 def raw_lookup():
                     return acoustid_account.lookup(fp, duration, self.api_key, user_key)
             elif hasattr(acoustid, 'parse_lookup_result'):
                 def raw_lookup():
                     try:
-                        return acoustid.match(self.api_key, audio_file, parse=False)
+                        return acoustid.match(self.api_key, audio_file, parse=False,
+                                              force_fpcalc=out_of_process())
                     except (acoustid.NoBackendError, acoustid.FingerprintGenerationError):
                         raise
                     except Exception:
@@ -560,7 +572,8 @@ class AcoustIDClient:
                             'error': f'AcoustID API error (code {err_code}): {err_msg}'}
                 match_results = parse_lookup_with_duration(raw_response)
             else:
-                match_results = acoustid.match(self.api_key, audio_file, parse=True)
+                match_results = acoustid.match(self.api_key, audio_file, parse=True,
+                                               force_fpcalc=out_of_process())
 
             for result in match_results:
                 # match() with parse=True returns (score, recording_id, title, artist)

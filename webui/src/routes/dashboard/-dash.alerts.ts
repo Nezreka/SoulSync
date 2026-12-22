@@ -11,6 +11,7 @@
  */
 
 import { soulseekLoginNotice } from '@/features/downloads/soulseek-login';
+import { t as i18nT } from '@/i18n';
 
 import type { ServiceStatusPayload } from './-dash.api';
 
@@ -36,6 +37,13 @@ function openCard(base: string, id: unknown): string {
   return typeof id === 'string' && /^[\w-]{1,40}$/.test(id) ? `${base}&open=${id}` : base;
 }
 
+function settingsOf(service: string): string {
+  return i18nT('dashboard.alerts.serviceSettings', {
+    defaultValue: '{{service}} settings',
+    service,
+  });
+}
+
 /** Settings has one Spotify card, signed in or not */
 function metadataCard(source: unknown): unknown {
   return source === 'spotify_free' ? 'spotify' : source;
@@ -55,11 +63,14 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
   if (!meta.indicatorClass.includes(' connected')) {
     alerts.push({
       key: 'metadata',
-      label: meta.title || 'Metadata Source',
+      label:
+        meta.title || i18nT('dashboard.alerts.metadataSource', { defaultValue: 'Metadata Source' }),
       detail: meta.statusText,
       severity: severityOf(meta.indicatorClass),
       href: openCard(SERVICES, metadataCard(payload.metadata_source?.source)),
-      action: meta.title ? `${meta.title} settings` : 'Pick a source',
+      action: meta.title
+        ? settingsOf(meta.title)
+        : i18nT('dashboard.alerts.pickSource', { defaultValue: 'Pick a source' }),
     });
   }
 
@@ -67,12 +78,12 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
   if (!server.indicatorClass.includes(' connected')) {
     alerts.push({
       key: 'server',
-      label: 'Media Server',
+      label: i18nT('dashboard.alerts.mediaServer', { defaultValue: 'Media Server' }),
       detail: server.statusText,
       severity: severityOf(server.indicatorClass),
       // the servers are the first thing on this page
       href: SERVICES,
-      action: 'Server settings',
+      action: i18nT('dashboard.alerts.serverSettings', { defaultValue: 'Server settings' }),
     });
   }
 
@@ -86,7 +97,7 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
       detail: login.detail,
       severity: 'warn',
       href: openCard(SOURCES, 'soulseek'),
-      action: 'Soulseek settings',
+      action: settingsOf('Soulseek'),
     });
     return alerts;
   }
@@ -95,7 +106,8 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
   if (!dl.indicatorClass.includes(' connected')) {
     alerts.push({
       key: 'download',
-      label: dl.title || 'Download Source',
+      label:
+        dl.title || i18nT('dashboard.alerts.downloadSource', { defaultValue: 'Download Source' }),
       detail: dl.statusText,
       severity: severityOf(dl.indicatorClass),
       // "hybrid" is an order of sources, not a card
@@ -103,7 +115,9 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
         payload.soulseek?.source === 'hybrid'
           ? SOURCES
           : openCard(SOURCES, payload.soulseek?.source),
-      action: dl.title ? `${dl.title} settings` : 'Download settings',
+      action: dl.title
+        ? settingsOf(dl.title)
+        : i18nT('dashboard.alerts.downloadSettings', { defaultValue: 'Download settings' }),
     });
   }
 

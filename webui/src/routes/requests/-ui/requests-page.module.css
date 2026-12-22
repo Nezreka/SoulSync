@@ -100,6 +100,10 @@
   gap: 12px;
 }
 
+.friendCopies {
+  margin-bottom: 12px;
+}
+
 .row {
   display: flex;
   flex-direction: column;

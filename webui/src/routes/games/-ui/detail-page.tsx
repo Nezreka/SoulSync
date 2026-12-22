@@ -40,6 +40,14 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
   const detail = useQuery({
     queryKey: ['games', 'detail', gameId],
     queryFn: () => fetchGameDetail(gameId),
+    // an owned game nothing has looked up yet is being looked up now (opening
+    // the page asks): check back for a minute so its art shows without a refresh
+    refetchInterval: (q) =>
+      q.state.data?.owned &&
+      (q.state.data.enrichment_state || 'pending') === 'pending' &&
+      q.state.dataUpdateCount < 15
+        ? 4000
+        : false,
   });
   const savesQuery = useQuery({
     queryKey: ['games', 'saves', gameId],

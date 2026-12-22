@@ -1,0 +1,67 @@
+# Measuring Game Streaming & PS5 Remote Play Latency
+
+SoulSync exposes both built-in telemetry in the **F9 Telemetry HUD** and a high-contrast **Latency Test** flash marker designed for 240 fps smartphone camera measurement (the gold standard for true end-to-end input-to-photon verification).
+
+---
+
+## 1. Built-in F9 Telemetry HUD
+
+Press **F9** (or click **HUD (F9)**) during any emulator or Remote Play (PS5 / PS4 / PC) session.
+
+| Metric | Source | What it measures |
+|---|---|---|
+| **Arrival to display** | `requestVideoFrameCallback` (`expectedDisplayTime - receiveTime`) | Rolling median time from when an encoded video frame arrives at the browser over WebRTC until it is scheduled on screen (jitter buffer + decode + browser compositor). |
+| **Press to screen** | Input sequence echo + `requestVideoFrameCallback` (`rtpTimestamp`) | Emulated sessions: full browser-clock time from sending an input state change until a video frame that read that input is displayed (median and slowest 10% / p90). |
+| **Frame / readback / scale / encode / pipeline** | `soulsync-emu-host` | Per-frame server timings: emulation time vs frame budget, GPU readback (`glReadPixels` or CUDA/GL zero-copy), scaling/color conversion, hardware encode, and total enqueue-to-RTP-send time. |
+| **Decode** | `RTCPeerConnection.getStats()` | Browser video decoder average time per frame. |
+| **Buffered: sound · picture** | `jitterBufferDelay / jitterBufferEmittedCount` | Receiver-side WebRTC jitter buffer delay (ms). |
+| **RTT · jitter · loss** | WebRTC `candidate-pair` & `inbound-rtp` | Network round-trip time, inter-packet jitter, and post-NACK packet loss. |
+| **Mbps** | WebRTC `inbound-rtp` | Live received video bitrate (for PS5 LAN **High**, expect ~30 Mbps; **Standard** ~15 Mbps; **Max** ~50 Mbps). |
+
+---
+
+## 2. 240 fps Camera End-to-End Measurement ("Latency test" mode)
+
+Software telemetry cannot see physical controller switch debounce, Bluetooth/USB polling, or TV/monitor display scanout. To measure true **input-to-photon** latency:
+
+1. Start a game session (emulator or PS5 / PC Remote Play) and press **F9** to open the Telemetry HUD.
+2. Click **Latency test** in the HUD bar. A high-contrast black `READY` square appears in the top-right corner of the video stage.
+3. Position your controller in front of the screen so both your thumb/button and the screen (including the top-right marker and an in-game reaction such as a menu cursor, jump, or camera snap) are clearly visible in the same frame.
+4. Film in **240 fps slow motion** on a smartphone (4.17 ms per camera frame).
+5. Press a button firmly several times (5–10 presses, pausing ~1 second between presses). Each press flips the marker from black (`READY`) to bright white (`PRESS #N`) for 80 ms on the exact browser input event.
+6. Scrub the 240 fps recording frame by frame and count frames for each press:
+   - **Frame A**: physical button reaches bottom-out.
+   - **Frame B**: top-right marker first turns white (`PRESS`).
+   - **Frame C**: first visible reaction inside the game stream.
+7. Convert frame counts to milliseconds (`frames × 1000 / 240 ≈ frames × 4.167 ms`):
+   - **Local input + browser/display overhead**: `(B - A) × 4.17 ms`
+   - **Stream round-trip (browser input → console/host → encode → network → decode → display)**: `(C - B) × 4.17 ms`
+   - **Total input-to-photon latency**: `(C - A) × 4.17 ms`
+
+### Target benchmarks (wired LAN)
+- **Emulator (local server, wired LAN)**: ≤ 50–80 ms total input-to-photon.
+- **PS5 Remote Play (wired LAN, 1080p60)**: typically 45–75 ms total input-to-photon depending on the game's internal 60 fps vs 30 fps frame pipeline.
+
+---
+
+## 3. A/B Benchmarking Opt-In CUDA Zero-Copy Capture (NVIDIA GPUs)
+
+For OpenGL 3D emulator cores on NVIDIA GPUs (e.g. GTX 1080 / RTX series), `soulsync-emu-host` includes an opt-in zero-copy OpenGL → CUDA → NVENC capture path that eliminates `glReadPixels` CPU readback:
+
+1. Run a 3D OpenGL core with default settings (`SOULSYNC_EMU_ZERO_COPY` unset) and record `readback`, `scale`, `encode`, and `pipeline` in the F9 HUD (plus a 240 fps camera run if desired).
+2. Restart SoulSync with `SOULSYNC_EMU_ZERO_COPY=1` in the server environment and relaunch the same 3D game.
+3. Confirm `(zero-copy CUDA)` appears next to `NVENC` in the F9 HUD (`zero_copy_active: true`, `zero_copy_frames > 0` in host stats) and compare `readback_ms` and `emu_to_send_ms`.
+4. If CUDA/GL interop is unavailable or errors on any host, `soulsync-emu-host` falls back automatically to `glReadPixels`.
+
+---
+
+## 4. PS5 Remote Play Quality & DualSense Notes
+
+- **Settings → Quality → Games → Remote Play quality (LAN)**:
+  - **Auto** (default): selects **High (30 Mbps)** on LAN when HEVC is negotiated and **Standard (15 Mbps)** otherwise.
+  - **Standard**: 15 Mbps at up to 1080p60.
+  - **High**: 30 Mbps at up to 1080p60.
+  - **Max**: 50 Mbps at up to 1080p60 (recommended for wired Ethernet only).
+  - Remote (WAN) sessions never exceed the server's remote bandwidth cap.
+  - Resolution is capped at **1080p60** (the maximum supported by the bundled `chiaki-ng` library).
+- **DualSense WebHID (opt-in)**: Click **Connect DualSense for full features** on a PS5 session in Chrome/Edge to enable gyroscope, accelerometer, orientation, and adaptive triggers over WebHID. When disconnected or on browsers without WebHID, standard W3C Gamepad API controls and dual-rumble continue working unchanged.

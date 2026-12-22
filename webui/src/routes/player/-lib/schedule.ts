@@ -315,6 +315,57 @@ export interface ScheduleOptions {
   premiereKey?: string;
   /** server-wide shared deterministic retro commercial breaks */
   commercials?: CommercialScheduleConfig;
+  /**
+   * a made channel with picks: how often each group airs (rotationGroup:
+   * its show, the films together, its YouTube channel). 3 more, 2 normal,
+   * 1 less; a group not named is normal. replaces the plain show rotation
+   */
+  weights?: Readonly<Record<string, number>>;
+}
+
+/**
+ * a round's turns with no group twice running (and not the round's first
+ * after the last one's): a clash moves to the first place whose neighbours
+ * are both something else; kept where it is when there is none
+ */
+export function spreadTurns(order: readonly string[], last: string | null): string[] {
+  const out = [...order];
+  let i = 0;
+  let guard = out.length * out.length + 1;
+  while (i < out.length && guard > 0) {
+    guard -= 1;
+    const prev = i > 0 ? out[i - 1] : last;
+    if (out[i] !== prev) {
+      i += 1;
+      continue;
+    }
+    const [x] = out.splice(i, 1);
+    let spot = -1;
+    for (let k = 0; k <= out.length; k++) {
+      const before = k > 0 ? out[k - 1] : last;
+      const after = k < out.length ? out[k] : null;
+      if (before !== x && after !== x) {
+        spot = k;
+        break;
+      }
+    }
+    if (spot < 0) {
+      out.splice(i, 0, x);
+      i += 1;
+    } else {
+      out.splice(spot, 0, x);
+      i = 0;
+    }
+  }
+  return out;
+}
+
+/** the group an item takes turns as on a channel with picks */
+export function rotationGroup(item: GuideItem): string {
+  if (item.kind === 'episode') return item.href || item.title || '';
+  if (item.kind === 'movie') return '__movies__';
+  if (item.kind === 'youtube') return 'yt:' + (item.href ?? '').split('?')[0];
+  return '__other__';
 }
 
 /** evening, film time: 6pm to 2am */
@@ -341,7 +392,9 @@ export function scheduleDay(
     options.daypart ? 1 : 0
   }|${options.seenKey ?? ''}|${options.today ?? ''}|${options.blocks ?? 1}|${
     options.rotateShows ? 1 : 0
-  }|${options.premiereKey ?? ''}|${options.commercials?.key ?? ''}`;
+  }|${options.premiereKey ?? ''}|${options.commercials?.key ?? ''}|${
+    options.weights ? JSON.stringify(options.weights) : ''
+  }`;
   let days = dayCache.get(pool);
   if (!days) {
     days = new Map();
@@ -642,12 +695,83 @@ function scheduleDayUncached(
     };
   };
 
+  // a made channel with picks: every show, the films together and each
+  // YouTube channel take turns; how often is turns a round (more four,
+  // normal two, less one), never the same group twice running where it can
+  const drawWeighted = (
+    pool: readonly GuideItem[],
+    salt: number,
+    weights: Readonly<Record<string, number>>,
+  ) => {
+    const groups = new Map<string, GuideItem[]>();
+    for (const item of pool) {
+      const gk = rotationGroup(item);
+      const list = groups.get(gk);
+      if (list) list.push(item);
+      else groups.set(gk, [item]);
+    }
+    const keys = [...groups.keys()];
+    if (keys.length < 2) return draw(pool, salt);
+    const queues = new Map<string, { list: GuideItem[]; idx: number }>();
+    for (const gk of keys) {
+      const members = groups.get(gk)!;
+      let ordered: GuideItem[];
+      let start = 0;
+      if (members[0].kind === 'episode') {
+        ordered = seen
+          ? [...members.filter((x) => !seen.has(x.key)), ...members.filter((x) => seen.has(x.key))]
+          : members;
+        start = seen
+          ? 0
+          : hashSeed(`${channelId}|${gk}|${dayKey(new Date(dayStart))}`) % ordered.length;
+      } else {
+        const mixed = seededShuffle(members, seed + salt + 31337 + (hashSeed(gk) % 1000));
+        ordered = seen
+          ? [...mixed.filter((x) => !seen.has(x.key)), ...mixed.filter((x) => seen.has(x.key))]
+          : mixed;
+      }
+      queues.set(gk, { list: ordered, idx: start });
+    }
+    const turns = (gk: string) => {
+      const w = weights[gk] ?? 2;
+      return w >= 3 ? 4 : w === 2 ? 2 : 1;
+    };
+    const slots = keys.flatMap((gk) => Array<string>(turns(gk)).fill(gk));
+    const roundOrder = (rnd: number, last: string | null) => {
+      return spreadTurns(seededShuffle(slots, seed + salt + rnd * 997), last);
+    };
+    let round = 0;
+    let order = roundOrder(0, null);
+    let pos = 0;
+    let last: string | null = null;
+    return () => {
+      if (pos >= order.length) {
+        round += 1;
+        order = roundOrder(round, last);
+        pos = 0;
+      }
+      const gk = order[pos++];
+      last = gk;
+      const q = queues.get(gk)!;
+      const item = q.list[q.idx % q.list.length];
+      q.idx = (q.idx + 1) % q.list.length;
+      return item;
+    };
+  };
+  const weights = options.weights;
+  const rotate = (pool: readonly GuideItem[], salt: number) =>
+    weights
+      ? drawWeighted(pool, salt, weights)
+      : options.rotateShows
+        ? drawRotatedShows(pool, salt)
+        : draw(pool, salt);
+
   const films = options.daypart ? items.filter((x) => x.kind === 'movie') : [];
   const shows = options.daypart ? items.filter((x) => x.kind !== 'movie') : [];
   if (films.length && shows.length) {
     // a mixed channel keeps to the clock: films in the evening, episodes by day
     const film = draw(films, 1);
-    const show = options.rotateShows ? drawRotatedShows(shows, 2) : draw(shows, 2);
+    const show = rotate(shows, 2);
     while (cursor < dayEnd) {
       const next = filmHour(cursor) ? film() : show();
       if (!next) break;
@@ -656,7 +780,7 @@ function scheduleDayUncached(
     return out;
   }
 
-  const next = options.rotateShows ? drawRotatedShows(items, 0) : draw(items, 0);
+  const next = rotate(items, 0);
   while (cursor < dayEnd) {
     const item = next();
     if (!item) break;

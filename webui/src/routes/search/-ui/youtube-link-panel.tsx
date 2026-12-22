@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { DownloadTarget } from '../-basic.types';
 import type { YoutubeLinkRow, YoutubeLinkState } from '../-youtube-link';
 
@@ -20,6 +22,7 @@ export function YoutubeLinkPanel({
   state: YoutubeLinkState;
   onDownload: (target: DownloadTarget) => void;
 }) {
+  const { t } = useTranslation();
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [sending, setSending] = useState(false);
   const data = state.data;
@@ -34,7 +37,11 @@ export function YoutubeLinkPanel({
       <div className={styles.list} id="search-results-area">
         <div className={`${styles.empty} bs-status-bar`}>
           <p role="status">
-            {state.status === 'error' ? state.error : 'Reading the YouTube link...'}
+            {state.status === 'error'
+              ? state.error
+              : t('search.youtubePanel.reading', {
+                  defaultValue: 'Reading the YouTube link...',
+                })}
           </p>
         </div>
       </div>
@@ -68,10 +75,15 @@ export function YoutubeLinkPanel({
         ) : null}
         <div className={styles.meta}>
           <div className={styles.title}>
-            <span className={styles.titleText}>{data.title || 'YouTube link'}</span>
+            <span className={styles.titleText}>
+              {data.title ||
+                t('search.youtubePanel.defaultTitle', { defaultValue: 'YouTube link' })}
+            </span>
           </div>
           <div className={styles.sub}>
-            {playlist ? 'YouTube playlist' : 'YouTube video'}
+            {playlist
+              ? t('search.youtubePanel.playlistKind', { defaultValue: 'YouTube playlist' })
+              : t('search.youtubePanel.videoKind', { defaultValue: 'YouTube video' })}
             {data.channel ? (
               <>
                 <span className={styles.sep}>·</span>
@@ -81,12 +93,21 @@ export function YoutubeLinkPanel({
             {playlist ? (
               <>
                 <span className={styles.sep}>·</span>
-                {data.count} {data.count === 1 ? 'video' : 'videos'}
+                {t('search.youtubePanel.videoCount', {
+                  count: data.count,
+                  defaultValue_one: '{{count}} video',
+                  defaultValue_other: '{{count}} videos',
+                })}
               </>
             ) : null}
           </div>
           {data.truncated ? (
-            <div className={styles.sub}>Showing the first {data.count}, the playlist has more.</div>
+            <div className={styles.sub}>
+              {t('search.youtubePanel.truncated', {
+                defaultValue: 'Showing the first {{shown}}, the playlist has more.',
+                shown: data.count,
+              })}
+            </div>
           ) : null}
         </div>
         {playlist && rows.length ? (
@@ -97,7 +118,10 @@ export function YoutubeLinkPanel({
               disabled={sending || !picked.size}
               onClick={() => void send(rows.filter((_, index) => picked.has(index)))}
             >
-              Download {picked.size || ''} picked
+              {t('search.youtubePanel.downloadPicked', {
+                defaultValue: 'Download {{picked}} picked',
+                picked: picked.size || '',
+              })}
             </button>
             <button
               type="button"
@@ -105,7 +129,7 @@ export function YoutubeLinkPanel({
               disabled={sending}
               onClick={() => void send(rows)}
             >
-              Download all
+              {t('search.youtubePanel.downloadAll', { defaultValue: 'Download all' })}
             </button>
           </div>
         ) : null}
@@ -113,12 +137,19 @@ export function YoutubeLinkPanel({
 
       {!rows.length ? (
         <div className={styles.empty}>
-          <p role="status">Nothing in this playlist can be downloaded.</p>
+          <p role="status">
+            {t('search.youtubePanel.emptyPlaylist', {
+              defaultValue: 'Nothing in this playlist can be downloaded.',
+            })}
+          </p>
         </div>
       ) : null}
 
       {rows.map((row, index) => {
-        const title = resultTitle(row) || row.video_title || 'Untitled video';
+        const title =
+          resultTitle(row) ||
+          row.video_title ||
+          t('search.youtubePanel.untitledVideo', { defaultValue: 'Untitled video' });
         return (
           <div key={`${row.filename}:${index}`} className={styles.item}>
             <div
@@ -130,7 +161,10 @@ export function YoutubeLinkPanel({
                   type="checkbox"
                   className={styles.pick}
                   checked={picked.has(index)}
-                  aria-label={`Pick ${title}`}
+                  aria-label={t('search.youtubePanel.pick', {
+                    defaultValue: 'Pick {{title}}',
+                    title,
+                  })}
                   onChange={() => toggle(index)}
                 />
               ) : null}
@@ -144,7 +178,9 @@ export function YoutubeLinkPanel({
                   <span className={styles.titleText}>{title}</span>
                 </div>
                 <div className={styles.sub}>
-                  {row.artist || row.channel || 'Unknown artist'}
+                  {row.artist ||
+                    row.channel ||
+                    t('search.youtubePanel.unknownArtist', { defaultValue: 'Unknown artist' })}
                   {row.channel && row.channel !== row.artist ? (
                     <>
                       <span className={styles.sep}>·</span>
@@ -159,7 +195,10 @@ export function YoutubeLinkPanel({
               <button
                 type="button"
                 className={styles.download}
-                aria-label={`Download ${title}`}
+                aria-label={t('search.youtubePanel.downloadItem', {
+                  defaultValue: 'Download {{title}}',
+                  title,
+                })}
                 onClick={() => onDownload({ kind: 'track', track: row })}
               >
                 <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -171,7 +210,9 @@ export function YoutubeLinkPanel({
                     strokeLinejoin="round"
                   />
                 </svg>
-                <span className={styles.downloadLabel}>Download</span>
+                <span className={styles.downloadLabel}>
+                  {t('search.youtubePanel.downloadLabel', { defaultValue: 'Download' })}
+                </span>
               </button>
             </div>
           </div>

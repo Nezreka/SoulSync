@@ -149,7 +149,7 @@ Video downloads flow through your configured indexers and clients. Grabs are ran
 
 Some connection settings are genuinely **shared** because they're one physical resource:
 
-- **Prowlarr indexers** — configured once, surfaced on the shared Indexers tab
+- **Prowlarr and Jackett indexers** — configured once, surfaced on the shared Indexers tab
 - **Torrent / usenet download clients** — the same client instances serve both sides
 - **slskd** — the shared slskd block covers both music and video
 
@@ -778,6 +778,8 @@ A title with no profile of its own uses its kind's default: set **New movies use
 | **Anime** | Absolute numbering and anime-specific matching |
 
 Both the quality profile and series type ride the download pipeline for every future grab and upgrade of that title. See [Quality Profiles & Formats](#vdl-quality).
+
+**Packs numbered another way.** Some shows are cut differently than TMDB has them: Dragon Ball Z Kai is 6 seasons in one country and 3 in another, and a DVD release can split seasons its own way. A season pack numbered like that would land on the wrong episodes. In a show's **Details**, **Packs numbered by** lists the other orders TMDB keeps for the show (DVD, story arc, another country's seasons). Pick the one your packs follow and their SxxEyy is read through it: each file goes in where TMDB has that episode, so the library, the guide and watch state stay on TMDB's numbering. A file numbered past what that order lists is left in the download, never filed by its raw numbers. **TMDB's own numbering** (the default) turns it off. The order is read from TMDB once when you pick it and kept with the show.
 `
         },
         {
@@ -1566,6 +1568,18 @@ Then **sync** them to your server as Plex **Collections** or Jellyfin **BoxSets*
 ## Gap filling
 
 The manager shows you what's *missing* from a collection — and lets you **wishlist the gaps in one click**. You can also import/export collection definitions and **adopt** collections that already exist on the server.
+
+## Collections already on your server
+
+**On server** lists every collection your server has, SoulSync's, Kometa's or yours. Narrow it by library, smart or regular, who manages it, how many items it holds and title; filters add up, and clicking a badge on a row filters by it. Sort by title, item count, type or who manages it.
+
+Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are. **Delete** names what goes first, and never touches the movies and shows inside.
+
+## Reviewing a Kometa setup
+
+**More, Review Kometa configuration** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
+
+The result shows which lists Collection Studio could take over whole, which would lose settings, and which only Kometa can run. It's a review: nothing in Plex, Kometa or SoulSync changes.
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 

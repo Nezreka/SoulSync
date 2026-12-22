@@ -411,14 +411,11 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
     # what apps dial: the published port when docker maps it elsewhere
     dial_port = published_port(config_manager) or tls_port
 
-    service_url = ""
-    try:
-        service_url = config_manager.get("connect.service_url", "") or ""
-    except Exception:  # noqa: BLE001 - config shape varies in tests
-        service_url = ""
+    from core.friends import links as friend_links
+
     db = get_database()
     _client = PresenceClient(
-        service_url or DEFAULT_SERVICE_URL,
+        service_url(config_manager),
         identity,
         registrations_provider=lambda: _registrations(db),
         is_live=lambda code_hash: _is_live(db, code_hash),
@@ -431,6 +428,9 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
         ),
         # follows the listener: the local one, then the public one once issued
         cert_fingerprint_provider=store.serving_fingerprint,
+        links_provider=friend_links.live_hashes,
+        is_link=friend_links.is_ours,
+        on_link_registered=friend_links.registered,
     )
     _client.start()
     log.info("connect rendezvous: presence started for %s (https port %s)", identity.fingerprint, tls_port)
@@ -451,6 +451,73 @@ def mark_connect(app):
     return wrapped
 
 
+CONNECT_MAX_WORKERS = 32
+CONNECT_MAX_INFLIGHT = 64
+CONNECT_SOCKET_TIMEOUT = 30.0
+
+
+def _connect_max_workers() -> int:
+    raw = os.environ.get("SOULSYNC_CONNECT_MAX_WORKERS", "").strip()
+    if raw:
+        try:
+            return max(4, min(256, int(raw)))
+        except ValueError:
+            pass
+    return CONNECT_MAX_WORKERS
+
+
+def _make_connect_https_server(host: str, port: int, wsgi_app, ssl_context: ssl.SSLContext):
+    """Bounded thread-pool HTTPS WSGI server for the internet-facing Connect
+    listener. Replaces raw werkzeug make_server(threaded=True), which spawned
+    an unbounded OS thread per incoming socket with no timeout or shedding."""
+    from concurrent.futures import ThreadPoolExecutor
+    from werkzeug.serving import ThreadedWSGIServer
+
+    max_workers = _connect_max_workers()
+    max_inflight = max(max_workers, CONNECT_MAX_INFLIGHT)
+
+    class _BoundedConnectHTTPSServer(ThreadedWSGIServer):
+        allow_reuse_address = True
+        daemon_threads = True
+        request_queue_size = 64
+
+        def __init__(self, *args, **kwargs):
+            self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ConnectHttps")
+            self._inflight = threading.BoundedSemaphore(max_inflight)
+            super().__init__(*args, **kwargs)
+
+        def process_request(self, request, client_address):
+            if not self._inflight.acquire(blocking=False):
+                log.warning("connect https: concurrency limit (%d) reached; dropping %s",
+                            max_inflight, client_address[0] if client_address else "?")
+                self.shutdown_request(request)
+                return
+            try:
+                request.settimeout(CONNECT_SOCKET_TIMEOUT)
+            except OSError:
+                pass
+
+            def _run():
+                try:
+                    self.process_request_thread(request, client_address)
+                finally:
+                    self._inflight.release()
+
+            try:
+                self._pool.submit(_run)
+            except RuntimeError:
+                self._inflight.release()
+                self.shutdown_request(request)
+
+        def server_close(self):
+            try:
+                super().server_close()
+            finally:
+                self._pool.shutdown(wait=False, cancel_futures=True)
+
+    return _BoundedConnectHTTPSServer(host, port, wsgi_app, ssl_context=ssl_context)
+
+
 def _start_https_listener(app, store: CertificateStore, host: str, port: int) -> None:
     """Start (or restart on cert renewal) the dedicated Connect HTTPS listener,
     on the public certificate when there is one, the local one until then."""
@@ -462,6 +529,7 @@ def _start_https_listener(app, store: CertificateStore, host: str, port: int) ->
     if _https_server is not None:
         try:
             _https_server.shutdown()
+            _https_server.server_close()
         except Exception as exc:  # noqa: BLE001
             log.debug("connect https listener shutdown failed: %s", exc)
         _https_server = None
@@ -469,10 +537,9 @@ def _start_https_listener(app, store: CertificateStore, host: str, port: int) ->
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(certfile=str(chain_path), keyfile=str(store.key_path))
-    from werkzeug.serving import make_server
 
     try:
-        srv = make_server(host, port, mark_connect(app), threaded=True, ssl_context=ctx)
+        srv = _make_connect_https_server(host, port, mark_connect(app), ctx)
     except OSError as exc:
         _listener_error = f"port {port} could not be opened: {exc}"[:200]
         raise
@@ -500,11 +567,37 @@ def upnp_enabled(config_manager=None) -> bool:
         return False
 
 
+def _game_udp_range() -> tuple[int, int] | None:
+    """Configured game-streaming UDP port range for UPnP forwarding, if any."""
+    try:
+        from core.data_dir import games_db_path
+        from core.games.stream_network import env_port_range, parse_port_range
+
+        db_path = games_db_path()
+        if db_path and os.path.isfile(db_path):
+            import contextlib
+            import sqlite3
+
+            with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)) as conn:
+                row = conn.execute(
+                    "SELECT value FROM game_settings WHERE key = ?",
+                    ("stream_udp_ports",),
+                ).fetchone()
+            if row and row[0]:
+                parsed = parse_port_range(row[0])
+                if parsed:
+                    return parsed
+        return env_port_range()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def upnp_status(config_manager=None) -> dict:
     """Live status of automatic UPnP / NAT-PMP port forwarding for Settings > Devices."""
     enabled = upnp_enabled(config_manager)
     tls_port = connect_tls_port(config_manager)
     m = _upnp_mapper.mapping if _upnp_mapper is not None else None
+    udp_ports = _upnp_mapper.udp_ports if (enabled and _upnp_mapper is not None) else []
     return {
         "enabled": enabled,
         "active": bool(enabled and m is not None),
@@ -512,6 +605,7 @@ def upnp_status(config_manager=None) -> dict:
         "external_ip": m.external_ip if (enabled and m is not None) else None,
         "external_port": m.external_port if (enabled and m is not None) else None,
         "internal_port": tls_port,
+        "udp_ports": udp_ports,
         # turned on, but nothing listens yet to open the router for
         "waiting_for_certificate": bool(enabled and _upnp_mapper is None and not _serving_kind),
     }
@@ -534,6 +628,7 @@ def set_upnp_enabled(enabled: bool, get_database, config_manager) -> dict:
             _upnp_mapper = UpnpPortMapper(
                 tls_port,
                 cert_fingerprint_provider=store.serving_fingerprint,
+                udp_range_provider=_game_udp_range,
             )
             _upnp_mapper.start()
         elif _upnp_mapper.mapping is None:
@@ -633,6 +728,7 @@ def _start_app_reach(get_database, config_manager, store: CertificateStore, tls_
         _upnp_mapper = UpnpPortMapper(
             tls_port,
             cert_fingerprint_provider=store.serving_fingerprint,
+            udp_range_provider=_game_udp_range,
         )
         _upnp_mapper.start()
     start(get_database, config_manager, port=tls_port)
@@ -641,6 +737,26 @@ def _start_app_reach(get_database, config_manager, store: CertificateStore, tls_
 def serving_kind() -> str:
     """"public", "local", or "" when the listener isn't up."""
     return _serving_kind if _https_server is not None else ""
+
+
+def public_address(get_database, config_manager) -> str | None:
+    """this server's address from the internet, for any browser: only while the
+    connect port serves a certificate browsers trust. whether the router lets
+    anyone in is another question (core/connect/remote_guide.py)."""
+    if serving_kind() != "public":
+        return None
+    observed = _best_public_ip()
+    if not observed:
+        return None
+    try:
+        identity, _store = _identity_and_store(get_database, config_manager)
+        urls = build_address_list(
+            identity, observed_public_ip=observed, lan_ips=[], port=advertised_tls_port(config_manager),
+            external_port=_upnp_mapper.external_port if _upnp_mapper else None)
+    except Exception:  # noqa: BLE001 - no address is an answer
+        log.debug("no public address", exc_info=True)
+        return None
+    return urls[0] if urls else None
 
 
 def current_addresses(get_database, config_manager) -> list[str]:
@@ -683,6 +799,21 @@ def _wait_words(wait: dict | None, *, now: float | None = None) -> str:
     else:
         who = "Let's Encrypt's weekly limit for new ssync.net certificates was reached"
     return f"{who}, so SoulSync asks again in {span} ({when}). It does that by itself."
+
+
+def service_url(config_manager) -> str:
+    """the connect service this server uses: production unless
+    connect.service_url names another (staging)."""
+    try:
+        return config_manager.get("connect.service_url", "") or DEFAULT_SERVICE_URL
+    except Exception:  # noqa: BLE001 - config shape varies in tests
+        return DEFAULT_SERVICE_URL
+
+
+def serving_certificate(get_database, config_manager) -> str | None:
+    """the fingerprint of the certificate the connect port serves now."""
+    _, store = _identity_and_store(get_database, config_manager)
+    return store.serving_fingerprint()
 
 
 def _require_login(config_manager) -> bool:
@@ -823,16 +954,53 @@ def report_redeemed(code_hash_hex: str) -> None:
         _client.report_redeemed(code_hash_hex)
 
 
+# -- section 11: device-started short codes (core/connect/device_link.py) -------
+
+def device_codes_available() -> bool:
+    """the service is connected and says it hands out short codes"""
+    return _client is not None and _client.device_codes_available()
+
+
+def claim_short_code(short_code: str) -> dict | None:
+    return _client.claim(short_code) if _client is not None else None
+
+
+def approve_short_code(request_id: str, short_code: str, session_hash_hex: str,
+                       device_public_raw: bytes, grant: str) -> bool:
+    if _client is None:
+        return False
+    sealed = _client.seal_for_device(session_hash_hex, device_public_raw, grant)
+    _client.approve(request_id, short_code, sealed)
+    return True
+
+
+def deny_short_code(short_code: str) -> None:
+    if _client is not None:
+        _client.deny(short_code)
+
+
+# -- section 12: friend servers (core/friends/links.py) ---------------------------
+
+def server_links_available() -> bool:
+    """the service is connected and keeps link registrations"""
+    return _client is not None and _client.server_links_available()
+
+
+def register_link(link_hash_hex: str) -> None:
+    if _client is not None:
+        _client.register_link(link_hash_hex)
+
+
+def unregister_link(link_hash_hex: str) -> None:
+    if _client is not None:
+        _client.unregister_link(link_hash_hex)
+
+
 def ensure_certificate(get_database, config_manager) -> bool:
     """Obtain/renew the wildcard certificate (under 30 days left)."""
     identity, store = _identity_and_store(get_database, config_manager)
     http = RequestsHttp()
-    service_url = ""
-    try:
-        service_url = config_manager.get("connect.service_url", "") or ""
-    except Exception:  # noqa: BLE001
-        service_url = ""
-    broker = Dns01Broker(service_url or DEFAULT_SERVICE_URL, identity, http)
+    broker = Dns01Broker(service_url(config_manager), identity, http)
     return _acme_ensure(
         store,
         dns_id_value=dns_id(identity),

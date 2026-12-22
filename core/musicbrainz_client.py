@@ -57,6 +57,15 @@ _last_api_call_time = 0
 _api_call_lock = threading.Lock()
 _server_rate_states = {}
 _adaptive_inflight = threading.BoundedSemaphore(8)
+# The pools that finish a download a person is waiting for. Their requests
+# take the next slot before any background job's: one song needs several
+# lookups, and behind six background callers each of them took up to two
+# minutes while finished downloads queued for their import.
+_FIRST_IN_LINE_THREADS = ('PostProcessWorker', 'ImportSingleWorker', 'AlbumBundleWorker')
+# ...and a background request that waited this long takes its turn anyway
+_BACKGROUND_MAX_WAIT = 20.0
+_BACKGROUND_RECHECK = 0.1
+_first_in_line_waiting = 0
 MIN_API_INTERVAL = 1.05  # MusicBrainz allows about 1 req/sec per egress IP.
 ADAPTIVE_START_RPS = 10.0
 ADAPTIVE_MIN_RPS = 0.5
@@ -201,6 +210,20 @@ def _retry_after_seconds(response):
         return None
 
 
+def _server_wide_retry_after(response):
+    """The seconds MusicBrainz asks for when it is busy for everybody, else
+    None. ``X-RateLimit-Who`` names who went over: "global" is the whole
+    server and "search-shed" its search index dropping load. Neither says
+    anything about this client's own pace, and a third of all requests (half
+    of the searches) can get one."""
+    if http_error_status(requests.HTTPError(response=response)) != 503:
+        return None
+    who = response.headers.get('X-RateLimit-Who') or response.headers.get('X-RateLimit-Zone')
+    if str(who or '').strip().lower() not in ('global', 'search-shed'):
+        return None
+    return _retry_after_seconds(response) or None
+
+
 def _record_musicbrainz_result(base_url, interval, *, success=False, retry_delay=0, latency=None):
     """Share server cooldown and adaptive pacing across client instances."""
     with _api_call_lock:
@@ -272,20 +295,32 @@ def is_public_musicbrainz_server(base_url):
 
 
 def _wait_for_musicbrainz_slot(interval: float = MIN_API_INTERVAL, base_url: str = '') -> None:
-    global _last_api_call_time
+    global _last_api_call_time, _first_in_line_waiting
 
-    while True:
+    first = threading.current_thread().name.startswith(_FIRST_IN_LINE_THREADS)
+    arrived = time.monotonic()
+    if first:
         with _api_call_lock:
-            current_time = time.monotonic()
-            state = _rate_state(base_url)
-            effective_interval = 1 / state['rate'] if interval == 0 else interval
-            ready_at = max(_last_api_call_time + effective_interval, state['cooldown_until'])
-            if ready_at <= current_time:
-                _last_api_call_time = current_time
-                break
-            sleep_time = ready_at - current_time
-        # A cooldown may be extended by another caller while we wait.
-        time.sleep(sleep_time)
+            _first_in_line_waiting += 1
+    try:
+        while True:
+            with _api_call_lock:
+                current_time = time.monotonic()
+                state = _rate_state(base_url)
+                effective_interval = 1 / state['rate'] if interval == 0 else interval
+                ready_at = max(_last_api_call_time + effective_interval, state['cooldown_until'])
+                my_turn = (first or not _first_in_line_waiting
+                           or current_time - arrived >= _BACKGROUND_MAX_WAIT)
+                if ready_at <= current_time and my_turn:
+                    _last_api_call_time = current_time
+                    break
+                sleep_time = max(ready_at - current_time, 0 if my_turn else _BACKGROUND_RECHECK)
+            # A cooldown may be extended by another caller while we wait.
+            time.sleep(sleep_time)
+    finally:
+        if first:
+            with _api_call_lock:
+                _first_in_line_waiting -= 1
 
     from core.api_call_tracker import api_call_tracker
     api_call_tracker.record_call('musicbrainz')
@@ -399,7 +434,14 @@ class MusicBrainzClient:
                 backoff = min(8.0, 2.0 * (2 ** attempt))
                 response = getattr(exc, 'response', None)
                 backoff = max(backoff, _retry_after_seconds(response) or 0)
-                _record_musicbrainz_result(base_url, interval, retry_delay=backoff)
+                shared_wait = backoff
+                asked = _server_wide_retry_after(response) if response is not None else None
+                if asked:
+                    # do what the server asks: everybody waits that long, and
+                    # only a request refused twice waits longer itself. the
+                    # doubling backoff held every caller 2-4s per refusal
+                    shared_wait, backoff = asked, asked * (attempt + 1)
+                _record_musicbrainz_result(base_url, interval, retry_delay=shared_wait)
                 if attempt >= self.max_retries:
                     raise
                 logger.warning(
@@ -1067,6 +1109,22 @@ class MusicBrainzClient:
                 raise
             logger.error(f"Error fetching recording {clean_mbid}: {e}")
             return None
+
+    def get_recordings(self, mbids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """``{mbid: recording}`` for up to 100 ids in one request, from the
+        search index. An id missing from the answer says nothing: it may be
+        merged into another recording, or newer than the index. Raises when
+        the request fails."""
+        wanted = {m for m in (self._sanitize_mbid(mbid) for mbid in mbids[:100]) if m}
+        if not wanted:
+            return {}
+        response = self._get("/recording", params={
+            'query': ' OR '.join(f'rid:{mbid}' for mbid in sorted(wanted)),
+            'fmt': 'json', 'limit': 100})
+        found = (response.json() or {}).get('recordings') or []
+        return {str(r['id']).lower(): r for r in found
+                if isinstance(r, dict) and str(r.get('id') or '').lower() in
+                {m.lower() for m in wanted}}
 
     def track_artist_credits(self, recording_id: str) -> Optional[List[Dict[str, str]]]:
         """The artists a recording credits, in order, as ``[{"id", "name"}]``

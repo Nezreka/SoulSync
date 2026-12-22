@@ -1,7 +1,10 @@
 // A remote track signals SDP negotiation, not a decoded picture.
+// noVideoReason: why nothing arrived, when the caller knows (the network never
+// connected, #2852); the generic message otherwise.
 export function videoStart(
   stream: MediaStream,
   update: (error: string | null, retry?: () => void) => void,
+  noVideoReason?: () => string | null,
 ) {
   let element: HTMLVideoElement | null = null;
   let disposed = false,
@@ -19,7 +22,8 @@ export function videoStart(
           ? 'The browser decoded video but did not display it. Try playing again or reload the player.'
           : bytes
             ? 'Video arrived but no frames decoded. Check H.264 support and the host encoder.'
-            : 'No video arrived in 15 seconds. Check the game host logs for core, ROM, BIOS or encoder errors and verify WebRTC connectivity.',
+            : (noVideoReason?.() ??
+              'No video arrived in 15 seconds. Check the game host logs for core, ROM, BIOS or encoder errors and verify WebRTC connectivity.'),
         decoded ? play : undefined,
       );
     }, 15000);

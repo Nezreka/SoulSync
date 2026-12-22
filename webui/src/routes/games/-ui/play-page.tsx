@@ -17,8 +17,10 @@ import { appURL } from '@/platform/url-base';
 
 import {
   endGameSession,
+  fetchControllerProfiles,
   fetchGameChat,
   fetchGameSession,
+  isRemoteGameSession,
   joinGameCoop,
   leaveGameCoop,
   openGameHelp,
@@ -26,20 +28,42 @@ import {
   pauseGameSession,
   postGameChat,
   restoreGameInsurance,
+  saveControllerProfile,
   saveGameSessionState,
   swapGameDisc,
 } from '../-games.api';
 import { GameHudLines } from './game-hud';
 import { GameStageMessage } from './game-stage-message';
 import styles from './games.module.css';
+import { LatencyTestMarker } from './latency-test-marker';
 import { useEndedElsewhere } from './use-ended-elsewhere';
-import { useGamesWebRtc } from './use-games-webrtc';
+import { buildKeyMap, useGamesWebRtc } from './use-games-webrtc';
+import { useStagePcTools } from './use-stage-pc-tools';
+import { useStagePs5Tools } from './use-stage-ps5-tools';
+
+const REBINDABLE_BUTTONS: ReadonlyArray<readonly [string, number]> = [
+  ['B (South)', 0],
+  ['A (East)', 8],
+  ['Y (West)', 1],
+  ['X (North)', 9],
+  ['L', 10],
+  ['R', 11],
+  ['Start', 3],
+  ['Select', 2],
+  ['Up', 4],
+  ['Down', 5],
+  ['Left', 6],
+  ['Right', 7],
+];
 
 export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hudOpen, setHudOpen] = useState(true);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [bindingBit, setBindingBit] = useState<number | null>(null);
+  const [customKeys, setCustomKeys] = useState<Record<string, number>>({});
   const [chatInput, setChatInput] = useState('');
 
   const sessionQuery = useQuery({
@@ -47,18 +71,125 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     queryFn: () => fetchGameSession(sessionId),
     refetchInterval: 3000,
   });
+  const controllersQuery = useQuery({
+    queryKey: ['games', 'controllers'],
+    queryFn: fetchControllerProfiles,
+    staleTime: 60_000,
+  });
   const chatQuery = useQuery({
     queryKey: ['games', 'session', sessionId, 'chat'],
     queryFn: () => fetchGameChat(sessionId),
     refetchInterval: 3000,
   });
 
-  const { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable } =
-    useGamesWebRtc({
-      sessionId,
-      handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
-      videoRef,
-    });
+  const activeSystemCode = sessionQuery.data?.session.system_code ?? '';
+  useEffect(() => {
+    const list = controllersQuery.data?.profiles ?? [];
+    const match =
+      list.find((p) => p.system_code === activeSystemCode) ??
+      list.find((p) => p.system_code === 'default');
+    if (match?.mapping?.keys) {
+      setCustomKeys(match.mapping.keys);
+    }
+  }, [controllersQuery.data, activeSystemCode]);
+
+  useEffect(() => {
+    if (bindingBit === null) return;
+    const onCapture = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === 'Escape') {
+        setBindingBit(null);
+        return;
+      }
+      setCustomKeys((prev) => {
+        const next: Record<string, number> = {};
+        for (const [k, b] of Object.entries(prev)) {
+          if (b !== bindingBit) next[k] = b;
+        }
+        next[event.code] = bindingBit;
+        return next;
+      });
+      setBindingBit(null);
+    };
+    window.addEventListener('keydown', onCapture, true);
+    return () => window.removeEventListener('keydown', onCapture, true);
+  }, [bindingBit]);
+
+  const isPlayStationRemote =
+    isRemoteGameSession(sessionId) && (activeSystemCode === 'ps5' || activeSystemCode === 'ps4');
+  const isPcRemote = isRemoteGameSession(sessionId) && activeSystemCode === 'pc';
+  const [pcKeyboardOn, setPcKeyboardOn] = useState(true);
+  const latencyFlashRef = useRef<() => void>(() => {});
+
+  const {
+    retryVideo,
+    streamState,
+    statusMessage,
+    gamepadConnected,
+    liveTelemetry,
+    unavailable,
+    sendTouchpad,
+    sendTouchpadClick,
+    sendMouse,
+    sendKey,
+    dualSenseSupported,
+    dualSenseConnected,
+    dualSenseName,
+    connectDualSense,
+    disconnectDualSense,
+  } = useGamesWebRtc({
+    sessionId,
+    handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
+    keyOverrides: customKeys,
+    disableRetroKeyboard: isPcRemote && pcKeyboardOn,
+    onInputPress: () => latencyFlashRef.current(),
+    videoRef,
+  });
+
+  const {
+    latencyTestOn,
+    flashing,
+    flashCount,
+    triggerLatencyFlash,
+    toggleLatencyTest,
+    videoPointerProps,
+    touchpadClickButtonProps,
+  } = useStagePs5Tools({
+    isPlayStationRemote,
+    sendTouchpad,
+    sendTouchpadClick,
+  });
+  const {
+    keyboardEnabled: pcKeyboardEnabled,
+    pointerLocked: pcPointerLocked,
+    toggleKeyboard: togglePcKeyboard,
+    togglePointerLock: togglePcPointerLock,
+    pcVideoProps,
+  } = useStagePcTools({
+    isPcRemote,
+    videoRef,
+    sendMouse,
+    sendKey,
+    onInputPress: () => latencyFlashRef.current(),
+    keyboardEnabled: pcKeyboardOn,
+    onToggleKeyboard: () => setPcKeyboardOn((prev) => !prev),
+  });
+  latencyFlashRef.current = triggerLatencyFlash;
+
+  const saveControlsMut = useMutation({
+    mutationFn: () =>
+      saveControllerProfile({
+        name: `${activeSystemCode || 'default'} custom`,
+        system_code: activeSystemCode || 'default',
+        mapping: { keys: customKeys },
+        rumble_enabled: true,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'controllers'] });
+      window.showToast?.('Controller bindings saved.', 'success');
+    },
+  });
 
   // Hotkey F9 toggles the Telemetry HUD (§6).
   useEffect(() => {
@@ -158,6 +289,12 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   }
 
   const sess = sessionQuery.data?.session;
+  // a PS5 or PC stream: no states, pause or park of ours, and the console's
+  // own reason when it ends
+  const remotePlay = isRemoteGameSession(sessionId);
+  const remoteQuit = remotePlay
+    ? ((sess as { remote_quit_reason?: string | null } | undefined)?.remote_quit_reason ?? null)
+    : null;
   if (!sess) {
     return (
       <PageFrame>
@@ -190,16 +327,104 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             <button
               className={styles.buttonPlain}
               type="button"
-              onClick={() => saveStateMut.mutate()}
+              onClick={() => setControlsOpen((prev) => !prev)}
             >
-              Save state
+              {controlsOpen ? 'Hide controls' : 'Controls'}
             </button>
-            <button className={styles.buttonPlain} type="button" onClick={() => pauseMut.mutate()}>
-              Pause
-            </button>
-            <button className={styles.buttonPlain} type="button" onClick={() => parkMut.mutate()}>
-              Park &amp; Resume later
-            </button>
+            {isPcRemote ? (
+              <>
+                <button
+                  className={pcPointerLocked ? styles.button : styles.buttonPlain}
+                  type="button"
+                  data-pc-mouse-lock
+                  title="Lock pointer to the video for relative FPS camera mouse movement (Esc unlocks)"
+                  onClick={togglePcPointerLock}
+                >
+                  {pcPointerLocked ? 'Mouse locked (Esc)' : 'Mouse lock'}
+                </button>
+                <button
+                  className={pcKeyboardEnabled ? styles.button : styles.buttonPlain}
+                  type="button"
+                  data-pc-keyboard-toggle
+                  title="Forward keyboard keys directly to the remote PC (F9 still toggles HUD)"
+                  onClick={togglePcKeyboard}
+                >
+                  {pcKeyboardEnabled ? 'PC keyboard ✓' : 'PC keyboard off'}
+                </button>
+              </>
+            ) : null}
+            {isPlayStationRemote ? (
+              <>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  data-ps5-touchpad-click
+                  title="Press or hold the PS5 touchpad button"
+                  {...touchpadClickButtonProps}
+                >
+                  Touchpad click
+                </button>
+                {dualSenseSupported ? (
+                  <button
+                    className={dualSenseConnected ? styles.button : styles.buttonPlain}
+                    type="button"
+                    data-dualsense-webhid
+                    onClick={() => {
+                      if (dualSenseConnected) {
+                        void disconnectDualSense();
+                      } else {
+                        void connectDualSense()
+                          .then((ok) => {
+                            if (ok) {
+                              window.showToast?.(
+                                'DualSense connected — gyro & adaptive triggers active.',
+                                'success',
+                              );
+                            }
+                          })
+                          .catch((err) => {
+                            window.showToast?.(
+                              err instanceof Error
+                                ? err.message
+                                : 'Could not open DualSense over WebHID.',
+                              'error',
+                            );
+                          });
+                      }
+                    }}
+                  >
+                    {dualSenseConnected
+                      ? `${dualSenseName ?? 'DualSense'} HID ✓`
+                      : 'Connect DualSense for full features'}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            {remotePlay ? null : (
+              <>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  onClick={() => saveStateMut.mutate()}
+                >
+                  Save state
+                </button>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  onClick={() => pauseMut.mutate()}
+                >
+                  Pause
+                </button>
+                <button
+                  className={styles.buttonPlain}
+                  type="button"
+                  onClick={() => parkMut.mutate()}
+                >
+                  Park &amp; Resume later
+                </button>
+              </>
+            )}
             <button className={styles.button} type="button" onClick={() => endMut.mutate()}>
               End session
             </button>
@@ -212,16 +437,26 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
           <div className={styles.viewportWrap} data-games-player-viewport>
             <video
               ref={videoRef}
-              className={styles.viewportVideo}
+              className={`${styles.viewportVideo} ${
+                (liveTelemetry?.host?.is_2d ?? Boolean(sess.is_2d))
+                  ? styles.viewportVideoPixelated
+                  : ''
+              }`}
               autoPlay
               playsInline
               muted={false}
+              {...(isPcRemote ? pcVideoProps : videoPointerProps)}
               style={
                 streamState === 'live'
-                  ? undefined
+                  ? isPlayStationRemote
+                    ? { touchAction: 'none', cursor: 'pointer' }
+                    : isPcRemote
+                      ? { touchAction: 'none' }
+                      : undefined
                   : { position: 'absolute', opacity: 0, pointerEvents: 'none' }
               }
             />
+            <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
             {streamState !== 'live' ? (
               <div className={styles.viewportPlaceholder}>
                 {retryVideo && (
@@ -232,7 +467,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 <GameStageMessage
                   state={streamState}
                   unavailable={unavailable}
-                  message={statusMessage}
+                  message={remoteQuit ?? statusMessage}
                   controller={
                     gamepadConnected
                       ? 'Controller connected'
@@ -247,13 +482,63 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             </div>
             {hudOpen ? (
               <div className={styles.hudOverlay} data-games-telemetry-hud>
-                <GameHudLines telemetry={liveTelemetry} fallback={sess.telemetry} />
+                <GameHudLines
+                  telemetry={liveTelemetry}
+                  fallback={sess.telemetry}
+                  latencyTestOn={latencyTestOn}
+                  onToggleLatencyTest={toggleLatencyTest}
+                />
                 <span>
                   Server CPU: {sess.cpu_cost_pct}% · GPU enc: {sess.gpu_encode_pct}%
                 </span>
               </div>
             ) : null}
           </div>
+
+          {controlsOpen ? (
+            <section className={styles.panelCard}>
+              <div className={styles.wishlistTitleRow}>
+                <strong>Custom keyboard bindings ({sess.system_code.toUpperCase()})</strong>
+                <div className={styles.actionRow}>
+                  <button
+                    className={styles.buttonPlain}
+                    type="button"
+                    onClick={() => setCustomKeys({})}
+                  >
+                    Reset defaults
+                  </button>
+                  <button
+                    className={styles.button}
+                    type="button"
+                    disabled={saveControlsMut.isPending}
+                    onClick={() => saveControlsMut.mutate()}
+                  >
+                    {saveControlsMut.isPending ? 'Saving…' : 'Save profile'}
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                {REBINDABLE_BUTTONS.map(([label, bit]) => {
+                  const merged = buildKeyMap(customKeys);
+                  const bound =
+                    Object.entries(merged)
+                      .filter(([, b]) => b === bit)
+                      .map(([code]) => code)
+                      .slice(-1)[0] ?? 'Unbound';
+                  return (
+                    <button
+                      key={bit}
+                      type="button"
+                      className={styles.buttonPlain}
+                      onClick={() => setBindingBit(bindingBit === bit ? null : bit)}
+                    >
+                      {label}: {bindingBit === bit ? 'Press a key…' : bound}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
 
           {sess.disc_count > 1 ? (
             <section className={styles.panelCard}>

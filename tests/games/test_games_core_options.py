@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from core.games import core_options
-from core.games.core_options import declared_options, overrides_for
+from core.games.core_options import declared_options, describe_options, overrides_for
 
 PS2 = {
     "pcsx2_renderer": ["Auto", "OpenGL", "D3D11", "D3D12", "Vulkan", "paraLLEl-GS"],
@@ -113,7 +113,7 @@ def test_the_listing_is_read_once_and_kept_beside_the_core(tmp_path, monkeypatch
     assert first == {"pcsx2_renderer": ["Auto", "OpenGL"], "pcsx2_fastboot": ["enabled", "disabled"]}
     assert declared_options(core) == first
     assert (tmp_path / "pcsx2_libretro.so.calls").read_text() == "x"  # the host ran once
-    assert json.loads((tmp_path / "pcsx2_libretro.options.json").read_text())["options"] == first
+    assert json.loads((tmp_path / "pcsx2_libretro.options.json").read_text())["listed"] == describe_options(core)
 
 
 @posix_only

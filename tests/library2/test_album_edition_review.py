@@ -168,6 +168,24 @@ def test_changed_owned_tracks_require_new_edition_review(imported_conn, legacy_d
     imported_conn.commit()
     result = apply_edition_proposal(legacy_db, f'lib2:{album}', proposal)
     assert not result['success']
+    assert not result.get('stale')  # a rescan files the album again
+    assert imported_conn.execute('SELECT canonical_album_id FROM lib2_albums WHERE id=?', (album,)).fetchone()[0] is None
+
+
+def test_an_album_with_no_files_left_retires_its_review_2890(imported_conn, legacy_db):
+    """#2890: album 725 had no files, no scan filed it again, and its review
+    failed every Fix All with 'Owned tracks changed'"""
+    from core.library2.edition_review import propose_album_edition, apply_edition_proposal
+
+    album = album_and_files(imported_conn)
+    proposal = propose_album_edition(legacy_db, Config(), album, mode='best_fit',
+                                    source_order=('spotify', 'deezer'), fetch_tracklist=catalogue,
+                                    fetch_alternates=lambda *a, **kw: [])
+    imported_conn.execute("UPDATE lib2_track_files SET file_state='deleted'")
+    imported_conn.commit()
+    result = apply_edition_proposal(legacy_db, f'lib2:{album}', proposal)
+    assert result['success'] is False and result['stale'] is True
+    assert 'no files left' in result['error']
     assert imported_conn.execute('SELECT canonical_album_id FROM lib2_albums WHERE id=?', (album,)).fetchone()[0] is None
 
 
@@ -261,3 +279,20 @@ def test_a_long_tracklist_is_cut_at_25_and_a_lone_candidate_says_so():
     assert 'Currently pinned: deezer release 7.' in text
     assert '25. t24 (+5 more)' in text and 't25' not in text
     assert 'Currently linked' not in text
+
+
+def test_one_run_shares_the_artists_album_lists(imported_conn, legacy_db, monkeypatch):
+    from core.library2 import edition_review
+    from core.repair_jobs.album_edition_review import AlbumEditionReviewJob
+
+    album_and_files(imported_conn)
+    used = []
+
+    def alternates(source, release_id, *, list_artist_albums=None, **context):
+        used.append(list_artist_albums)
+        return []
+    monkeypatch.setattr(edition_review, 'default_fetch_alternates', alternates)
+    monkeypatch.setattr(edition_review, 'fetch_release_tracklist', lambda source, release_id: None)
+    context = JobContext(db=legacy_db, config_manager=Config(), transfer_folder='')
+    AlbumEditionReviewJob().scan(context)
+    assert len(used) > 1 and used[0] is not None and len({id(u) for u in used}) == 1

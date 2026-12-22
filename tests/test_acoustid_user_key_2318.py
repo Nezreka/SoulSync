@@ -241,7 +241,7 @@ def _fake_acoustid(monkeypatch, *, match=None):
     for name in ('WebServiceError', 'NoBackendError', 'FingerprintGenerationError'):
         setattr(fake, name, type(name, (Exception,), {}))
     fake.parse_lookup_result = MagicMock()
-    fake.fingerprint_file = lambda path: (187.4, 'AQADtFP')
+    fake.fingerprint_file = lambda path, **_kw: (187.4, 'AQADtFP')
     fake.match = match or MagicMock(side_effect=AssertionError('pyacoustid cannot send a user key'))
     monkeypatch.setitem(sys.modules, "acoustid", fake)
     monkeypatch.setattr(acc, "ACOUSTID_AVAILABLE", True)

@@ -80,6 +80,13 @@ def _commercial_mode(v: Any) -> str:
 SKIP_MODES = ("ask", "auto", "never")
 
 
+def _seasonal_mode(v: Any) -> str:
+    s = str(v or "").strip().lower()
+    if s not in ("season", "always", "off"):
+        raise SettingsError("expected season, always or off")
+    return s
+
+
 def _skip_mode(v: Any) -> str:
     if isinstance(v, str) and v.strip().lower() in SKIP_MODES:
         return v.strip().lower()
@@ -172,6 +179,8 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                             "play optional retro commercial breaks between Live Guide programs"),
     "commercials_era": ("auto", _commercial_era,
                         "decade or vibe for retro commercials (auto matches each channel)"),
+    "seasonal_channels": ("season", _seasonal_mode,
+                          "the guide's holiday channels, for everyone: season (around the day), always, off"),
     "commercials_mode": ("cable", _commercial_mode,
                          "classic cable continuous breaks or short 1-2 spot breaks"),
     "loudness_mode": ("smart", _loudness_mode,

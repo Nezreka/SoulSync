@@ -416,11 +416,67 @@ def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
             return item
         return nxt_item
 
+    def draw_weighted(pool_: Sequence[Dict[str, Any]], salt: int, weights: Dict[str, int]):
+        """a made channel with picks: every show, the films together and each
+        YouTube channel is a group taking turns. how often (weights: 3 more,
+        2 normal, 1 less) is turns a round: more four, normal two, less one.
+        never the same group twice running where the round allows it"""
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for item in pool_:
+            groups.setdefault(rotation_group(item), []).append(item)
+        keys = list(groups)
+        if len(keys) < 2:
+            return draw(pool_, salt)
+        queues: Dict[str, Dict[str, Any]] = {}
+        for gk in keys:
+            members = groups[gk]
+            if members[0].get("kind") == "episode":
+                ordered = ([x for x in members if x["key"] not in seen]
+                           + [x for x in members if x["key"] in seen]) if seen else members
+                start = 0 if seen else hash_seed(f"{channel_id}|{gk}|{clock.day_key(day_start)}") % len(ordered)
+            else:
+                mixed = seeded_shuffle(members, seed + salt + 31337 + hash_seed(gk) % 1000)
+                ordered = ([x for x in mixed if x["key"] not in seen]
+                           + [x for x in mixed if x["key"] in seen]) if seen else mixed
+                start = 0
+            queues[gk] = {"list": ordered, "idx": start}
+
+        def turns(gk: str) -> int:
+            w = weights.get(gk, 2)
+            return 4 if w >= 3 else (2 if w == 2 else 1)
+
+        slots = [gk for gk in keys for _ in range(turns(gk))]
+
+        def round_order(rnd: int, last):
+            return spread_turns(seeded_shuffle(slots, seed + salt + rnd * 997), last)
+
+        st = {"round": 0, "order": round_order(0, None), "pos": 0, "last": None}
+
+        def nxt_item():
+            if st["pos"] >= len(st["order"]):
+                st["round"] += 1
+                st["order"], st["pos"] = round_order(st["round"], st["last"]), 0
+            gk = st["order"][st["pos"]]
+            st["pos"] += 1
+            st["last"] = gk
+            q = queues[gk]
+            item = q["list"][q["idx"] % len(q["list"])]
+            q["idx"] = (q["idx"] + 1) % len(q["list"])
+            return item
+        return nxt_item
+
+    weights = options.get("weights")
+
+    def rotate(pool_: Sequence[Dict[str, Any]], salt: int):
+        if weights is not None:
+            return draw_weighted(pool_, salt, weights)
+        return draw_rotated(pool_, salt) if options.get("rotateShows") else draw(pool_, salt)
+
     films = [x for x in items if x.get("kind") == "movie"] if options.get("daypart") else []
     shows = [x for x in items if x.get("kind") != "movie"] if options.get("daypart") else []
     if films and shows:
         film = draw(films, 1)
-        show_draw = draw_rotated(shows, 2) if options.get("rotateShows") else draw(shows, 2)
+        show_draw = rotate(shows, 2)
         while state["cursor"] < day_end:
             item = film() if clock.film_hour(state["cursor"]) else show_draw()
             if item is None:
@@ -428,7 +484,7 @@ def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
             push(item)
         return out
 
-    nxt_draw = draw_rotated(items, 0) if options.get("rotateShows") else draw(items, 0)
+    nxt_draw = rotate(items, 0)
     while state["cursor"] < day_end:
         item = nxt_draw()
         if item is None:
@@ -438,6 +494,49 @@ def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
 
 
 _DONE = object()
+
+
+def spread_turns(order: List[str], last: Optional[str]) -> List[str]:
+    """the round's turns with no group twice running (and not the round's
+    first after the last one's): a clash is moved to the first place whose
+    neighbours are both something else. kept as it is when there is none"""
+    out = list(order)
+    i = 0
+    guard = len(out) * len(out) + 1
+    while i < len(out) and guard > 0:
+        guard -= 1
+        prev = out[i - 1] if i > 0 else last
+        if out[i] != prev:
+            i += 1
+            continue
+        x = out.pop(i)
+        spot = -1
+        for k in range(len(out) + 1):
+            before = out[k - 1] if k > 0 else last
+            after = out[k] if k < len(out) else None
+            if before != x and after != x:
+                spot = k
+                break
+        if spot < 0:
+            out.insert(i, x)
+            i += 1
+        else:
+            out.insert(spot, x)
+            i = 0
+    return out
+
+
+def rotation_group(item: Dict[str, Any]) -> str:
+    """the group an item takes turns as on a channel with picks: its show,
+    the films together, its YouTube channel"""
+    kind = item.get("kind")
+    if kind == "episode":
+        return item.get("href") or item.get("title") or ""
+    if kind == "movie":
+        return "__movies__"
+    if kind == "youtube":
+        return "yt:" + (item.get("href") or "").split("?")[0]
+    return "__other__"
 
 
 def _index_of(lst: List[Dict[str, Any]], item: Dict[str, Any]) -> int:

@@ -8,13 +8,52 @@ rows, and never a reason for the count to fail: every error is an empty list.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import json
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
 logger = get_logger("dashboard_tiles")
 
 LIMIT = 5
+# how far back the newest covers are looked for. wishes added together share a
+# cover, so five covers can take a few hundred rows
+RECENT_ROWS = 400
+
+# what the wished count is made of, and nothing else: the rows hold a whole
+# track each, and reading 14,578 of them took the tiles five minutes (#2816)
+_COUNTED_SQL = """
+    SELECT json_extract(spotify_data, '$.album.album_type', '$.album.id', '$.album.name', '$.artists[0]') || '' AS counted
+      FROM wishlist_tracks
+     WHERE profile_id = ? AND CASE WHEN json_valid(spotify_data) THEN json_type(spotify_data) END = 'object'
+"""
+_RECENT_SQL = """
+    SELECT json_extract(spotify_data, '$.name', '$.artists[0]', '$.album.images', '$.album.image_url') || '' AS recent
+      FROM wishlist_tracks
+     WHERE profile_id = ? AND CASE WHEN json_valid(spotify_data) THEN json_type(spotify_data) END = 'object'
+     ORDER BY date_added DESC, id DESC LIMIT ?
+"""
+
+
+def read_wishes(database, profile_id: int) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """(every wish, the newest ones), each cut down by sqlite to what a tile
+    reads. the newest are oldest first, the way the wishlist reads."""
+    from database.packed_rows import packed_rows
+    with database._get_connection() as conn:
+        counted = packed_rows(conn, _COUNTED_SQL, (profile_id,))
+        recent = packed_rows(conn, _RECENT_SQL, (profile_id, RECENT_ROWS))
+    every = []
+    for row in counted:
+        kind, album_id, album_name, artist = json.loads(row[0])
+        every.append({"spotify_data": {"artists": [artist] if artist else [],
+                                       "album": {"album_type": kind, "id": album_id, "name": album_name}}})
+    newest = []
+    for row in reversed(recent):
+        name, artist, images, image_url = json.loads(row[0])
+        newest.append({"spotify_data": {"name": name, "artists": [artist] if artist else [],
+                                        "album": {"images": images if isinstance(images, list) else [],
+                                                  "image_url": image_url}}})
+    return every, newest
 
 
 def _loadable(url: Any) -> str:
@@ -125,10 +164,12 @@ def _first_artist(data: Dict[str, Any]) -> str:
 
 
 def wishlist_facts(database, profile_id: int,
-                   tracks: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                   tracks: Optional[List[Dict[str, Any]]] = None,
+                   recent: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """What the wished count is made of: how many releases and artists the
     tracks come from, how many are album tracks, singles or from an EP, and
-    the newest wish."""
+    the newest wish. ``recent``: the newest rows, when ``tracks`` holds only
+    what's counted (read_wishes)."""
     facts: Dict[str, Any] = {"albums": 0, "artists": 0,
                              "kinds": {"album": 0, "single": 0, "ep": 0}, "newest": None}
     try:
@@ -153,7 +194,7 @@ def wishlist_facts(database, profile_id: int,
                 artists.add(artist.casefold())
         facts["albums"], facts["artists"] = len(albums), len(artists)
         # the wishlist reads oldest first: the last one is the newest
-        for track in reversed(tracks):
+        for track in reversed(tracks if recent is None else recent):
             data = track.get("spotify_data") if isinstance(track, dict) else None
             if isinstance(data, dict) and data.get("name"):
                 facts["newest"] = {"name": str(data["name"]), "artist": _first_artist(data),
@@ -164,4 +205,4 @@ def wishlist_facts(database, profile_id: int,
     return facts
 
 
-__all__ = ["LIMIT", "watched_faces", "watchlist_facts", "wished_sleeves", "wishlist_facts"]
+__all__ = ["LIMIT", "read_wishes", "watched_faces", "watchlist_facts", "wished_sleeves", "wishlist_facts"]

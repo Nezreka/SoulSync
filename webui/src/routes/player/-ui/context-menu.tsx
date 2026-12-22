@@ -10,6 +10,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
+import { currentPlace } from '@/platform/place';
+import { usePermOn } from '@/platform/shell/my-permissions';
+
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
 import type { ShareItem } from '../-player.types';
@@ -18,6 +21,7 @@ import { resumeFrom } from '../-engine/resume';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
 import { backdropUrl } from '../-lib/rails';
+import { SHARE_LINKS_PERMISSION, shareLinkFor } from '../-lib/share-links';
 import {
   addToWatchlist,
   albumQuery,
@@ -33,12 +37,14 @@ import {
 } from '../-player.api';
 import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import m from './context-menu.module.css';
+import { COPIED_AS, COPIES_KEY, copyHome, copyKindOf, useCopying } from './copy-button';
 import { DownloadSheet } from './download-sheet';
 import {
   CheckIcon,
   DownloadIcon,
   HeartIcon,
   InfoIcon,
+  LinkIcon,
   MoreIcon,
   PlayIcon,
   PlusIcon,
@@ -55,6 +61,7 @@ import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
+import { openShareLink } from './share-link';
 import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
 import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
@@ -224,8 +231,20 @@ const listeners = new Set<Listener>();
 let currentTarget: ContextMenuTarget | null = null;
 
 export function openContextMenu(target: ContextMenuTarget) {
-  currentTarget = target;
-  listeners.forEach((fn) => fn(target));
+  // a friend's title plays and queues; keeping it, liking it or reporting it
+  // is for titles that are here
+  const shown = currentPlace()
+    ? {
+        ...target,
+        song: null,
+        onToggleLike: undefined,
+        downloadType: null,
+        downloadId: null,
+        report: null,
+      }
+    : target;
+  currentTarget = shown;
+  listeners.forEach((fn) => fn(shown));
 }
 
 export function closeContextMenu() {
@@ -418,6 +437,8 @@ export function ContextMenuHost() {
   const offline = useQuery({ ...offlineSettingsQuery(), retry: false });
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
+  const copying = useCopying();
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -781,7 +802,7 @@ export function ContextMenuHost() {
       run: fn,
     });
   }
-  if (isOwned && (target.song || target.kind === 'album')) {
+  if (isOwned && !currentPlace() && (target.song || target.kind === 'album')) {
     const song = target.song;
     items.push({
       key: 'playlist',
@@ -789,6 +810,19 @@ export function ContextMenuHost() {
       icon: <PlusIcon />,
       run: song ? () => openAddToPlaylist([song]) : () => runAddAlbumToPlaylist(),
       keepOpen: !song,
+    });
+  }
+  const copyKind = copyKindOf(target.kind);
+  if (isOwned && copying && copyKind && target.id && copying.kinds.includes(COPIED_AS[copyKind])) {
+    const { place } = copying;
+    items.push({
+      key: 'copy',
+      label: 'Copy to our server',
+      icon: <DownloadIcon />,
+      run: () =>
+        void copyHome(place, { kind: copyKind, id: String(target.id) }, target.title).then(() =>
+          qc.invalidateQueries({ queryKey: COPIES_KEY }),
+        ),
     });
   }
   const videoPlaylistKind: 'movie' | 'episode' | 'youtube' | 'home' | null =
@@ -820,6 +854,15 @@ export function ContextMenuHost() {
       label: 'Send to…',
       icon: <SendIcon />,
       run: () => openSendSheet({ item: send }),
+    });
+  }
+  const link = canShareLinks && !currentPlace() ? shareLinkFor(target) : null;
+  if (link) {
+    items.push({
+      key: 'share-link',
+      label: 'Share a one-time link',
+      icon: <LinkIcon />,
+      run: () => openShareLink(link),
     });
   }
   // a title page has its own Rate with the main buttons: its ⋯ doesn't repeat it

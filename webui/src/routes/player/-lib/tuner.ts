@@ -62,6 +62,12 @@ export interface OnAir {
   status: 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'ended' | 'error';
   /** "start over": behind the clock on purpose until that program ends */
   offClock: boolean;
+  /**
+   * `${type}:${id}` of a program paused partway: it plays on from where it
+   * was paused (like a dvr, as the tv apps do), and the channel catches up
+   * with the clock when the next one starts
+   */
+  heldKey?: string | null;
 }
 
 /**
@@ -71,13 +77,15 @@ export interface OnAir {
  * player drifts. this says when to tune back in at the minute it's on:
  * - it ended or failed (a queue run out, a commercial gone from the cache)
  * - what's playing isn't what's airing now (a file that ran past its slot)
- * paused, loading, or deliberately behind (start over) is left alone, until
- * it ends or fails. null: nothing to do.
+ * paused, loading, or deliberately behind (start over, or a program that
+ * was paused and plays on from there) is left alone, until it ends or fails.
+ * null: nothing to do.
  */
 export function retuneIfDrifted(channel: Channel, on: OnAir, now: number): Tuning | null {
   if (on.status === 'paused' || on.status === 'loading' || on.status === 'idle') return null;
   const broken = on.status === 'ended' || on.status === 'error';
   if (!broken && on.offClock) return null;
+  if (!broken && on.heldKey != null && on.heldKey === on.itemKey) return null;
   const t = tuneAt(channel, now);
   if (!t) return null;
   if (!broken && on.itemKey === t.program.key) return null;

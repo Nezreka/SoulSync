@@ -498,6 +498,7 @@ def test_the_probe_keeps_picture_facts():
         {"codec_type": "subtitle", "codec_name": "subrip", "disposition": {"hearing_impaired": 1}},
     ], "format": {"bit_rate": "41000000", "duration": "5400.5"}})
     assert t["video"] == [{"codec": "hevc", "profile": None, "width": 3840, "height": 2160, "fps": 25.0,
-                           "bit_depth": 10, "transfer": "arib-std-b67", "bitrate": 40000000}]
+                           "bit_depth": 10, "pix_fmt": "yuv420p10le", "transfer": "arib-std-b67",
+                           "bitrate": 40000000}]
     assert t["format"]["bitrate"] == 41000000 and t["format"]["duration"] == 5400.5
     assert t["subtitles"][0]["sdh"] is True

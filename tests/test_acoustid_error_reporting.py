@@ -43,7 +43,7 @@ def _client_with_fake_acoustid(monkeypatch, *, match=None, raises=None):
     fake.NoBackendError = NoBackendError
     fake.FingerprintGenerationError = FingerprintGenerationError
 
-    def _match(api_key, audio_file, parse=True):
+    def _match(api_key, audio_file, parse=True, **_kw):
         if raises is not None:
             raise raises
         return match or []
@@ -373,7 +373,7 @@ def test_lookup_status_bare_status_error_on_current_pyacoustid_is_not_an_invalid
     c, fake = _client_with_fake_acoustid(monkeypatch)
     fake.parse_lookup_result = MagicMock()
 
-    def _match(api_key, audio_file, parse=True):
+    def _match(api_key, audio_file, parse=True, **_kw):
         if not parse:
             raise fake.WebServiceError("HTTP request failed: connection reset")
         raise fake.WebServiceError("status: error")
@@ -419,7 +419,7 @@ def _scanner_over(tmp_path, monkeypatch, responses):
     fake.parse_lookup_result = MagicMock()
     fingerprinted = []
 
-    def _match(api_key, audio_file, parse=True):
+    def _match(api_key, audio_file, parse=True, **_kw):
         fingerprinted.append(audio_file)
         return files[audio_file]
     fake.match = _match

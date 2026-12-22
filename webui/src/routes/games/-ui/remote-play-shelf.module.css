@@ -1,0 +1,394 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.tile {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+  transition: border-color 160ms ease;
+}
+
+.tileOpen {
+  grid-column: 1 / -1;
+}
+
+.tile:hover {
+  border-color: rgba(var(--brand-rgb), 0.6);
+}
+
+/* the machine itself, lit in its own colour, with its name beside it */
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 210px;
+  padding: 20px;
+  overflow: hidden;
+  border: 0;
+  color: var(--text-bright);
+  text-align: left;
+  cursor: pointer;
+  background:
+    radial-gradient(circle at 76% 42%, rgba(var(--brand-rgb), 0.62), transparent 58%),
+    linear-gradient(115deg, rgba(var(--brand-rgb), 0.1), rgba(var(--brand-rgb), 0.26));
+}
+
+.hero:disabled {
+  cursor: default;
+}
+
+.photo {
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  right: 5%;
+  width: 52%;
+  height: 86%;
+  object-fit: contain;
+  object-position: right center;
+  color: var(--text-bright);
+  filter: drop-shadow(0 16px 22px rgba(var(--black-rgb, 0, 0, 0), 0.5));
+  transform: translateY(-50%);
+  transition: transform 260ms ease;
+}
+
+/* it's tall: stood close, cropped at the foot */
+.photo[data-model='PS5'] {
+  top: 6%;
+  height: 150%;
+  transform: none;
+}
+
+.hero:not(:disabled):hover .photo {
+  transform: translateY(-50%) scale(1.04);
+}
+
+.hero:not(:disabled):hover .photo[data-model='PS5'] {
+  transform: scale(1.04);
+}
+
+/* a PC shows its own games */
+.covers {
+  position: absolute;
+  z-index: -1;
+  top: 22px;
+  right: 20px;
+  display: flex;
+}
+
+.covers > * {
+  width: 104px;
+  height: 148px;
+  margin-left: -46px;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 26px rgba(var(--black-rgb, 0, 0, 0), 0.55);
+  transition: transform 260ms ease;
+}
+
+.covers > :nth-child(1) {
+  z-index: 3;
+  transform: rotate(-5deg);
+}
+
+.covers > :nth-child(2) {
+  z-index: 2;
+}
+
+.covers > :nth-child(3) {
+  transform: rotate(5deg);
+}
+
+.hero:not(:disabled):hover .covers > :nth-child(1) {
+  transform: translateX(-12px) rotate(-8deg);
+}
+
+.hero:not(:disabled):hover .covers > :nth-child(3) {
+  transform: translateX(10px) rotate(8deg);
+}
+
+.noCover {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  overflow: hidden;
+  background: var(--bg-raised);
+  color: var(--text-bright);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.words {
+  display: grid;
+  gap: 5px;
+  max-width: 54%;
+  text-shadow: 0 1px 10px rgba(var(--black-rgb, 0, 0, 0), 0.6);
+}
+
+.model {
+  color: var(--fg-a78);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.title {
+  overflow-wrap: anywhere;
+  font-size: 23px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.status {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 18px;
+  color: var(--fg-a78);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.status:not(:empty)::before {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  background: var(--fg-a35);
+  border-radius: var(--radius-circle);
+  content: '';
+}
+
+.status[data-tone='on']::before {
+  background: var(--success);
+}
+
+.status[data-tone='rest']::before {
+  background: var(--warning);
+}
+
+.status[data-tone='busy']::before {
+  background: rgb(var(--accent-rgb));
+}
+
+.account {
+  color: var(--fg-a78);
+  font-size: 12px;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 18px;
+}
+
+.cog {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--line-a18);
+  border-radius: var(--radius-circle);
+  background: transparent;
+  color: var(--text-bright);
+  cursor: pointer;
+}
+
+.cog:hover {
+  background: var(--elev-a06);
+}
+
+.cog svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tile :is(button, input):focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+
+.tile .hero:focus-visible {
+  outline-offset: -3px;
+}
+
+.games {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 14px 12px;
+  max-height: 420px;
+  padding: 4px 18px 18px;
+  overflow-y: auto;
+}
+
+.games button {
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.games :is(img, .noCover) {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+}
+
+.games button:hover:not(:disabled) :is(img, .noCover) {
+  outline: 2px solid rgb(var(--accent-rgb));
+}
+
+.games button > span:last-child:not(.noCover) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinActions {
+  display: flex;
+  gap: 8px;
+}
+
+.btnPrimary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 18px;
+  border: 1px solid rgba(var(--accent-rgb), 0.55);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.85);
+  color: var(--text-bright);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: rgb(var(--accent-rgb));
+}
+
+.btnPrimary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btnGhost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border: 1px solid var(--line-a18);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-bright);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btnGhost:hover:not(:disabled) {
+  background: var(--elev-a06);
+}
+
+.btnGhost:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.errorBanner {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid rgba(var(--danger-rgb), 0.45);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--danger-rgb), 0.12);
+  color: var(--text-bright);
+  font-size: 12.5px;
+}
+
+.playerSection {
+  margin: 0 var(--pl-gutter) calc(var(--u) * 1.4);
+}
+
+.playerHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.playerTitle {
+  margin: 0;
+  font-size: calc(var(--u) * 1.2);
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+/* the PS5 user's sign-in passcode, asked for once */
+.pinForm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 18px 16px;
+}
+
+.pinLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pinInput {
+  width: 9em;
+  padding: 6px 10px;
+  border: 1px solid var(--line-a18);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  letter-spacing: 0.3em;
+}
+
+.pinInput:focus {
+  border-color: var(--line-a25);
+  outline: none;
+}
+
+.pinHint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile,
+  .photo,
+  .covers > * {
+    transition: none;
+  }
+}

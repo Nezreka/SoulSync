@@ -1,6 +1,7 @@
-import { createRef } from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+
 import { catchUpGameStream, GameStream } from './game-stream';
 
 const mock = vi.hoisted(() => ({

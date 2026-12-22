@@ -89,6 +89,13 @@ def container_of(path: Any) -> str:
     return os.path.splitext(str(path or ""))[1].lower()
 
 
+def container_verdict(path_or_ext: Any) -> str:
+    """Browser verdict for a container alone: 'yes', 'maybe', or 'no'."""
+    raw = str(path_or_ext or "").strip().lower()
+    ext = raw if raw.startswith(".") else container_of(raw)
+    return _CONTAINER.get(ext, "no" if ext else "maybe")
+
+
 def direct_play_verdict(path: Any = None, video_codec: Any = None,
                         audio_codec: Any = None) -> Dict[str, Any]:
     """Judge one library file for in-browser playback.

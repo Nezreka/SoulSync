@@ -72,6 +72,8 @@ export interface Draft {
   folders: Record<FolderKey, string>;
   chain: SourceId[];
   slskd: { url: string; apiKey: string; connected: boolean };
+  /** Unfinished sign-in, kept only while the wizard is open. */
+  qobuz?: { email: string; password: string };
   deezerArl: string;
   /** set once the source's own sign-in finished (it saves its own session) */
   signedIn: Partial<Record<'tidal' | 'qobuz', boolean>>;

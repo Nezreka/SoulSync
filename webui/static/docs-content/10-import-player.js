@@ -328,6 +328,59 @@ Star a channel in the guide (**Add to favorites** beside its name) and home gets
 The row only shows while you have favorites and the video side is on. It is a normal home row: **Customize home** hides it, moves it or makes its cards larger. A home you arranged before it existed gets it switched on, just under the live row.
 `
         },
+        {
+            id: 'player-make-channel',
+            title: 'Make a Channel',
+            lede: 'Your own guide channel: the shows, films and YouTube channels you pick, airing the way you say.',
+            body: `
+**Make a channel** at the top of the guide starts with a few starting points: **Pick my own**, **Saturday morning cartoons**, **Movie night**, **Comfort TV**, **Just added** and **One show, start to finish**. Each one fills the form in; change anything after.
+
+**What's on it**: search for a show, a film or a YouTube channel and add it. Mix them however you like. Each one gets:
+
+- **How often**: **Less**, **Normal** or **More**. More airs about twice as often as normal, less about half as often.
+- **Choose seasons** (shows): only the seasons you pick. A picked show airs every episode you have, not a sample.
+- **×** takes it off.
+
+**Also add everything that matches** adds whole groups on top of your picks: movies, TV or YouTube by genre, decade, studio, network, people (an actor, a director), a film series, a lowest score, only what's new or only what's fine for kids. **Keep off** takes things back out of what the rules match.
+
+**How it airs**:
+
+- **Everything takes turns**: each show, the films and each YouTube channel take turns, so nothing airs twice in a row.
+- **Shuffled** or **In order**.
+- **Episodes back to back**: one, or 2 to 4 episodes of a show at a time.
+- **Films**: any time, or evenings only.
+
+**Coming up** shows the next few hours exactly as the guide will air them, and how much is on it, as you change things. **Make it** saves it. An admin can make a channel for everyone on the server; anyone can make their own.
+
+**Your channels**, next to **Make a channel**, lists every channel you made: **Edit** one to rename it or change what's on it, or **Delete** it. A channel with nothing to air right now isn't in the guide, but it's in this list. The Android and Roku apps have the same button. You can also pick the channel in the guide to change it. **Save a copy** keeps the old one and saves the changes as a new channel. Channels made before picks existed air exactly as they did until you change them.
+`
+        },
+        {
+            id: 'player-seasonal-channels',
+            title: 'Seasonal Channels',
+            lede: 'Holiday channels made from your own library, on the guide around each holiday.',
+            body: `
+When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and one for kids. You get the ones you have enough for.
+
+| Holiday | On the guide |
+|---|---|
+| Valentine's Day | February 1 to 15 |
+| St. Patrick's Day | March 10 to 18 |
+| Easter | two weeks before, to the day after |
+| Fourth of July | June 28 to July 5 |
+| Halloween | October 1 to November 1 |
+| Thanksgiving | two weeks before, to the weekend after |
+| Hanukkah | five days before, through the last night |
+| Christmas | November 15 to January 6 |
+| New Year's | December 27 to January 2 |
+
+**How it knows**: from the title and the description, when an episode first aired, and a list of films that belong without saying so, like Die Hard. A film whose description never mentions the holiday can be missed: make a channel and pick it by hand.
+
+They are numbered from 11, so no other channel's number moves. Everyone sees only what their profile can already see, and you can hide or rename one in **Your lineup** like any other.
+
+**For admins**: **Player > Settings > Live guide > Seasonal channels** keeps them on **All year** or turns them **Off**, for everyone.
+`
+        },
     ]
 });
 
@@ -552,6 +605,22 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 `
         },
         {
+            id: 'psocial-share-link',
+            title: 'One-Time Share Links',
+            lede: 'Give someone with no account one title, once, for a day.',
+            body: `
+Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
+
+- **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
+- They have **24 hours to press Play**, then **24 hours to watch** as often as they like. A refresh is fine. Closing the tab ends it.
+- The page is this same player with only that title in it, in order: an album's songs, a season's episodes, or a whole show season by season with the specials last. Nothing else on the server can be reached with the link, and nothing they play is recorded.
+- They see what **you** can see. A library hidden from you, your age limit and the quality limit for watching away from home all count.
+- **Settings \u2192 Shared links** lists your links, says when one was opened and what's playing, and **End** stops it. Admins see everyone's.
+- Only people with **Share links** turned on in their permissions can make them; admins always can.
+- For someone outside your home the server needs an address that works from outside (Settings \u2192 Devices). The share window says so when it doesn't have one, and warns you when this server doesn't ask anyone to sign in.
+`
+        },
+        {
             id: 'psocial-comments',
             title: 'Comments, Replies and Reactions',
             lede: 'Every title page has a conversation.',
@@ -559,6 +628,28 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 Comments sit on a title's page, newest first. Each takes reactions (yours is lit; tap one to add or take it back) and replies, one level deep. The author hears about a reply or a reaction. You can delete your own; an admin can take down anyone's. The moments you kept for yourself show under the comments as time chips.
 
 The line above the comments says how many people reacted while watching, with what they reacted most.
+`
+        },
+        {
+            id: 'player-watchlist-sync',
+            title: 'Watchlist Sync (Plex, Jellyfin, Emby)',
+            lede: 'Your watchlist kept in step with your own Plex watchlist or your Jellyfin or Emby favorites.',
+            body: `
+Open **Settings \u2192 Watchlist sync** in the player. Everyone links their own account, so each person's list stays theirs.
+
+- **Plex**: **Connect Plex** opens Plex's own page to approve SoulSync (your password stays with Plex). Admins can also pick **Use the server's Plex account**. A Plex watchlist holds any title, so titles you don't own come over too.
+- **Jellyfin or Emby**: uses the favorites of the user your profile is set to (an admin sets it in Settings \u2192 Profiles). Favorites only hold titles the server has, so a title it doesn't have waits and goes over once it does.
+- **Direction**: **Bring in** (the default) brings changes made there here, **Send out** sends changes made here there, **Both ways** does both.
+- **Sync on its own** syncs every 30 minutes and soon after you change your watchlist. **Sync now** runs it right away.
+
+How it stays safe:
+
+- Titles match by TMDB id, never by name.
+- Only changes move: a title added on one side since the last sync is added on the other, one removed is removed. A title you removed doesn't come back.
+- The first sync (and the first after you change the direction) shows what would change first, and a first sync never removes anything.
+- If Plex or the server can't be read, nothing changes. If a whole list empties at once, the removals wait for **Sync anyway**.
+- A title you don't own sits on your watchlist with a **Not in your library** tag and opens its title page. Saving it never downloads or requests it; **Request** on that page still does that. When the library gets it, it shows as a normal title and you're told it arrived.
+- An admin can turn watchlist sync off for everyone in the same section.
 `
         },
         {

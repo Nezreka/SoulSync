@@ -82,7 +82,9 @@ def build(get: Callable, *, profile_count: int, tmdb_key: str = "",
         "slskd_shares": bool(slskd_shared),
         "video": bool(str(tmdb_key or "").strip()),
         "games": bool(games_ready),
-        "torrent": bool(str(get("prowlarr.url", "") or "").strip()),
+        # either indexer manager counts (#2860)
+        "torrent": bool(str(get("prowlarr.url", "") or "").strip()
+                        or str(get("jackett.url", "") or "").strip()),
         "spotify": bool(str(get("spotify.client_id", "") or "").strip()),
         "extension": bool(get("setup.extension_seen", False)),
         "invite": profile_count > 1,

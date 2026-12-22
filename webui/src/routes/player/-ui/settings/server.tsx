@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 
-import type { CommercialEra, CommercialMode } from '../../-player.api';
+import type { CommercialEra, CommercialMode, SeasonsMode } from '../../-player.api';
 
 import {
   bytes,
@@ -23,6 +23,8 @@ import {
   playerIssuesQuery,
   playerLibrariesQuery,
   saveCommercialsConfig,
+  saveSeasonsConfig,
+  seasonsConfigQuery,
   updatePlayerIssue,
   warmCommercials,
 } from '../../-player.api';
@@ -240,6 +242,63 @@ const MODES: { value: CommercialMode; label: string }[] = [
   { value: 'short', label: 'Short (1–2 spots)' },
 ];
 
+const SEASONS: { value: SeasonsMode; label: string }[] = [
+  { value: 'season', label: 'Around each holiday' },
+  { value: 'always', label: 'All year' },
+  { value: 'off', label: 'Off' },
+];
+
+/** a day the server names ("2027-02-01"), as this screen writes days */
+const dayWords = (iso: string) =>
+  new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+
+/** the guide's holiday channels, for everyone (core/player/seasons.py) */
+function SeasonsRow({ isAdmin }: { isAdmin: boolean }) {
+  const queryClient = useQueryClient();
+  const onSaved = useSaved();
+  const config = useQuery(seasonsConfigQuery());
+  const save = useMutation({
+    mutationFn: saveSeasonsConfig,
+    onSuccess: (next) => {
+      queryClient.setQueryData(seasonsConfigQuery().queryKey, next);
+      void queryClient.invalidateQueries({ queryKey: ['player', 'guide'] });
+      onSaved();
+    },
+    onError: notifyError("Couldn't save the seasonal channels setting"),
+  });
+  const { mode = 'season', on = [], next = null } = config.data ?? {};
+  const when =
+    mode === 'season'
+      ? [
+          on.length ? `On now: ${list(on)}.` : '',
+          next
+            ? `${on.length ? 'Next' : 'Next up'}: ${next.name}, from ${dayWords(next.from)}.`
+            : '',
+        ]
+      : [];
+  return (
+    <Row
+      stacked
+      label="Seasonal channels"
+      help={[
+        'Every Christmas movie, every Christmas episode, Hallmark Christmas and so on, made from your library for each holiday.',
+        ...when,
+        isAdmin ? '' : 'Managed by server admin.',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <Choices
+        label="Seasonal channels"
+        options={SEASONS}
+        value={mode}
+        disabled={!isAdmin || !config.data || save.isPending}
+        onPick={(m) => save.mutate(m)}
+      />
+    </Row>
+  );
+}
+
 export function LiveGuideSection({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient();
   const onSaved = useSaved();
@@ -269,6 +328,7 @@ export function LiveGuideSection({ isAdmin }: { isAdmin: boolean }) {
   const managed = isAdmin ? '' : ' Managed by server admin.';
   return (
     <Card>
+      <SeasonsRow isAdmin={isAdmin} />
       <Row
         label="Include retro commercials in Live Guide"
         help={

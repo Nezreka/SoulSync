@@ -553,6 +553,7 @@ def test_listenbrainz_adapter_refresh_uses_targeted_manager_call():
     # Refresh returned a detail (read-back via get_playlist).
     assert detail is not None
     assert detail.meta.source_playlist_id == "lb-1"
+    assert to_mirror_track_dict(detail.tracks[0])["image_url"] == "cover"
 
 
 def test_listenbrainz_adapter_refresh_logs_and_returns_none_on_manager_error():

@@ -2,18 +2,22 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import { usePermOn } from '@/platform/shell/my-permissions';
+
 import type { RailCard } from '../-lib/rails';
 import type { LibTrack } from '../-player.types';
 
 import { runtime } from '../-lib/format';
-import { libraryThumb, remoteImage } from '../-lib/images';
+import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
 import { fileQuality, ownedReleases } from '../-lib/music';
 import { albumItems, isLibTrackOwned } from '../-lib/play-items';
 import { sharePageLink } from '../-lib/share';
+import { SHARE_LINKS_PERMISSION } from '../-lib/share-links';
 import { albumMoreQuery, albumQuery, artistQuery, requestMusicTrack } from '../-player.api';
 import { Comments } from '../-ui/comments';
+import { CopyButton } from '../-ui/copy-button';
 import { DownloadButton } from '../-ui/download-button';
-import { DownloadIcon, PlusIcon } from '../-ui/icons';
+import { DownloadIcon, LinkIcon, PlusIcon } from '../-ui/icons';
 import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
@@ -25,6 +29,7 @@ import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { HeroRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
+import { openShareLink } from '../-ui/share-link';
 
 export const Route = createFileRoute('/player/music/album/$albumId')({
   validateSearch: (search: Record<string, unknown>): { track?: number } => {
@@ -79,9 +84,10 @@ function AlbumPage() {
   });
   const albumMore = useQuery({
     ...albumMoreQuery(id),
-    enabled: sections.music && Number.isFinite(id),
+    enabled: sections.music && !sections.visiting && Number.isFinite(id),
   });
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   const [reqState, setReqState] = useState<
     Record<string, 'sending' | 'wishlist' | 'requested' | 'owned' | 'error'>
   >({});
@@ -236,6 +242,9 @@ function AlbumPage() {
               meta={{ title: a.title, subtitle: a.primary_artist?.name ?? null }}
             />
             {queue.length ? (
+              <CopyButton key={a.id} kind="album" id={String(a.id)} title={a.title} />
+            ) : null}
+            {queue.length ? (
               <DownloadButton type="album" id={String(a.id)} title={a.title} />
             ) : null}
             <button
@@ -255,7 +264,26 @@ function AlbumPage() {
             >
               {shareNote ?? 'Share'}
             </button>
-            {queue.length ? (
+            {canShareLinks && queue.length && !sections.visiting ? (
+              <button
+                type="button"
+                className={s.btn}
+                onClick={() =>
+                  openShareLink({
+                    kind: 'album',
+                    id: String(a.id),
+                    title: a.title,
+                    subtitle: albumArtist,
+                    artwork: albumArtwork(a.id),
+                  })
+                }
+                data-nav
+              >
+                <LinkIcon />
+                One-time link
+              </button>
+            ) : null}
+            {queue.length && !sections.visiting ? (
               <button
                 type="button"
                 className={s.btn}

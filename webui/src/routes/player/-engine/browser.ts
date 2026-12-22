@@ -6,6 +6,7 @@
  */
 
 import { apiClient } from '@/app/api-client';
+import { sharePicture, visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
 import type { FourKQuestion } from '../-ui/playback/fourk-ask';
@@ -80,14 +81,18 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
       duration: item.duration ?? null,
     };
   }
-  // auto quality: what this screen can do and the speed to the server
-  // (videos only; a song plays as it is)
+  // capabilities describe the screen, not the quality mode: send them on
+  // every video play so manual quality picks get the same remux/codec
+  // decisions as auto. speed, stall cap, and 4K consent stay auto-only.
   const video = item.type !== 'track' && item.type !== 'audiobook';
   const auto: Record<string, string | number> = {};
-  if (quality === 'auto' && video) {
+  if (video) {
     const caps = deviceCaps();
-    const kbps = await measuredKbps();
-    Object.assign(auto, caps, kbps ? { kbps } : {}, pick.cap ? { cap: pick.cap } : {});
+    Object.assign(auto, caps);
+    if (quality === 'auto') {
+      const kbps = await measuredKbps();
+      Object.assign(auto, kbps ? { kbps } : {}, pick.cap ? { cap: pick.cap } : {});
+    }
   }
   // this item's own answer first (a reload mid-movie), then this device's
   const carried = quality === 'auto' && video ? pick.confirm4k : undefined;
@@ -179,7 +184,7 @@ async function tracks(item: PlayItem): Promise<Tracks> {
     // the file's own chapters, each with its picture once the server made it
     chapters: (body.chapters ?? []).map((c) => ({
       ...c,
-      thumb: c.thumb ? appURL(c.thumb) : null,
+      thumb: c.thumb ? sharePicture(appURL(c.thumb)) : null,
     })),
     // the skip markers (intro, credits, recap) the server picked
     markers: body.markers ?? [],
@@ -501,7 +506,50 @@ function audioContext(): AudioContext | null {
   return sharedCtx && sharedCtx.state === 'running' ? sharedCtx : null;
 }
 
+// ── a shared link's visitor: nothing they do is kept on the server ─────
+
+const VISIT_AT = 'soulsync.share.at';
+
+/** where each title was left, for as long as this tab is open */
+export function visitPositions(): Record<string, SavedPosition> {
+  try {
+    return JSON.parse(sessionStorage.getItem(VISIT_AT) ?? '{}') as Record<string, SavedPosition>;
+  } catch {
+    return {};
+  }
+}
+
+function saveVisit(item: PlayItem, position: number, _duration: number | null, finished: boolean) {
+  if (!finished && position < 5) return;
+  try {
+    const all = { ...visitPositions(), [`${item.type}:${item.id}`]: { position, finished } };
+    sessionStorage.setItem(VISIT_AT, JSON.stringify(all));
+  } catch {
+    /* private window: it starts from the top next time */
+  }
+}
+
+function visitorDeps(deps: EngineDeps): EngineDeps {
+  return {
+    ...deps,
+    progress: async (item) => visitPositions()[`${item.type}:${item.id}`] ?? null,
+    save: saveVisit,
+    watched: undefined,
+    ended: undefined,
+    listened: undefined,
+    counted: undefined,
+    saveSubtitleDelay: undefined,
+    trackAnalysisBatch: undefined,
+    flowOrder: undefined,
+  };
+}
+
 export function browserDeps(): EngineDeps {
+  const deps = everyoneDeps();
+  return visiting() ? visitorDeps(deps) : deps;
+}
+
+function everyoneDeps(): EngineDeps {
   return {
     createMedia,
     playable,

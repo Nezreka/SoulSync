@@ -2,6 +2,7 @@
 
 import os
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
@@ -460,6 +461,15 @@ class JobResult:
     # stop (a rate limit, no provider). the run is then recorded as 'stopped'
     # with this as the reason, not 'completed' (#1289)
     stopped_early: str = ''
+    # its turn ran out with work left (JobContext.slice_over): the worker goes
+    # on with it once nothing else is queued
+    unfinished: bool = False
+
+    def end_slice(self) -> None:
+        """the run stops here to let other jobs in, and goes on by itself"""
+        self.unfinished = True
+        self.stopped_early = ('Turn over: other jobs go first, then this one goes on '
+                              'where it left off.')
 
 
 @dataclass
@@ -507,6 +517,13 @@ class JobContext:
     # the albums changed since the job last judged them (an AlbumChanges), so
     # its chunks skip the rest. None: every album, as before
     album_changes: Any = None
+    # time.monotonic() at which this run's turn ends (RepairJob.runs_in_slices);
+    # None: it may run to the end
+    slice_ends: Optional[float] = None
+
+    def slice_over(self) -> bool:
+        """True when a long job should save where it is and let others run."""
+        return self.slice_ends is not None and time.monotonic() >= self.slice_ends
 
     def check_stop(self) -> bool:
         """Return True if the worker should stop."""
@@ -552,7 +569,6 @@ class JobContext:
             if self.stop_event:
                 self.stop_event.wait(0.2)
             else:
-                import time
                 time.sleep(0.2)
         return self.check_stop()
 
@@ -628,6 +644,17 @@ class RepairJob(ABC):
     # REFUSED rather than silently widened -- the same fail-closed posture
     # `get_scope_file_paths` already takes for an empty list.
     supports_file_scope: bool = False
+    # a whole-library run can take days (a service asked about every album):
+    # it works a turn at a time (JobContext.slice_over), remembers each album
+    # it finished (album_changes), and the worker goes on with it when idle
+    runs_in_slices: bool = False
+
+    def runs_beside(self, settings: dict) -> bool:
+        """True when a run with these settings may go on next to another job
+        (core/repair_side_lane): it waits for a service most of the time, reads
+        the library in chunks, commits in small steps and changes no audio file."""
+        return False
+
     # True for jobs that MOVE or REWRITE real library files based on catalogue
     # paths (reorganize, retag, track numbers, unknown-artist moves, artist
     # splits). When such a job runs LIVE (dry_run off), the worker first proves

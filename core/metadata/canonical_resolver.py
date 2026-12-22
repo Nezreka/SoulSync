@@ -15,6 +15,7 @@ read it.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
@@ -284,10 +285,34 @@ def _same_release(a: str, b: str) -> bool:
     return bool(ka) and ka == kb
 
 
+class ArtistAlbumLists:
+    """``get_artist_albums_for_source``, remembering the last few artists.
+
+    a run goes through an artist's albums one after another, and each one that
+    fits badly asked for the same list again, seconds each on MusicBrainz. an
+    empty answer may be a failed one, so it is never kept."""
+
+    def __init__(self, keep: int = 50):
+        self._keep, self._lists = keep, OrderedDict()
+
+    def __call__(self, source, artist_id, artist_name, **options):
+        key = (source, str(artist_id or ""), str(artist_name or ""), tuple(sorted(options.items())))
+        if key in self._lists:
+            self._lists.move_to_end(key)
+            return self._lists[key]
+        from core.metadata.album_tracks import get_artist_albums_for_source
+        albums = get_artist_albums_for_source(source, artist_id, artist_name, **options)
+        if albums:
+            self._lists[key] = albums
+            if len(self._lists) > self._keep:
+                self._lists.popitem(last=False)
+        return albums
+
+
 def default_fetch_alternates(
     source: str, album_id: str, *,
     artist_id: str = "", artist_name: str = "", album_title: str = "",
-    max_editions: int = 6,
+    max_editions: int = 6, list_artist_albums: Optional[Callable[..., Any]] = None,
 ) -> Optional[List[Dict[str, Any]]]:
     """Production ``fetch_alternates``: list a release's OTHER editions on a source
     and return ``[{album_id, tracks}, ...]`` for the canonical resolver to score.
@@ -297,7 +322,10 @@ def default_fetch_alternates(
     whose title is the same release (edition-blind), and fetch each one's tracklist.
     Best-effort throughout — returns ``[]`` on any miss so the resolver simply
     finds no alternates rather than erroring. Only ever called on the misfit path,
-    so the artist-albums + per-edition fetches don't run for a well-fitting library."""
+    so the artist-albums + per-edition fetches don't run for a well-fitting library.
+
+    ``list_artist_albums`` stands in for ``get_artist_albums_for_source``: a run
+    over many albums hands one that remembers (:class:`ArtistAlbumLists`)."""
     try:
         from core.metadata.album_tracks import (
             get_album_for_source,
@@ -320,7 +348,7 @@ def default_fetch_alternates(
         return []
 
     try:
-        albums = get_artist_albums_for_source(
+        albums = (list_artist_albums or get_artist_albums_for_source)(
             source, a_id, a_name, album_type="album,single", limit=50,
         ) or []
     except Exception:

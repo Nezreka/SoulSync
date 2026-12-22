@@ -248,6 +248,8 @@ function serverResumeBase(item: ServerResume): RailCard | null {
  */
 function watchingCard(row: ProgressRow): RailCard {
   const card = continueCard(row);
+  // a friend's title: its own pictures, through the friend's place
+  if (row.friend) return { ...card, shape: 'wide' };
   const id = Number(row.item_id);
   const picked = wideArt(row.landscape_url, row.poster_url);
   if (row.item_type === 'episode') return picked ? { ...card, ...picked } : card;
@@ -271,7 +273,7 @@ export function continueRails(rows: readonly ProgressRow[], server: readonly Ser
   const live = rows.filter((row) => !row.finished && row.position_seconds > 0);
   return CONTINUE_GROUPS.map((group) => {
     const own = live
-      .filter((row) => group.types.includes(row.item_type))
+      .filter((row) => group.types.includes(row.friend ? (row.kind ?? '') : row.item_type))
       .map((row) => ({ at: whenMs(row.updated_at), card: watchingCard(row) }));
     const extra =
       group.id === 'watching'

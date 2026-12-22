@@ -6,6 +6,8 @@
  * Spotify. Renaming them would mean renaming the API contract, so they stay.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** Metadata source ids, in the picker's canonical display order. */
 export const SOURCE_ORDER = [
   'spotify',
@@ -63,7 +65,9 @@ export const SOURCE_LABELS: Record<string, SourceLabel> = {
     badgeClass: 'enh-badge-spotify',
   },
   spotify_free: {
-    text: 'Spotify (no auth)',
+    get text() {
+      return i18nT('search.sources.spotifyNoAuth', { defaultValue: 'Spotify (no auth)' });
+    },
     icon: '🎵',
     logo: '/static/img/brands/spotify.png',
     tabClass: 'enh-tab-spotify',
@@ -124,7 +128,9 @@ export const SOURCE_LABELS: Record<string, SourceLabel> = {
     badgeClass: 'enh-badge-bandcamp',
   },
   youtube_videos: {
-    text: 'Music Videos',
+    get text() {
+      return i18nT('search.sources.musicVideos', { defaultValue: 'Music Videos' });
+    },
     icon: '🎬',
     tabClass: 'enh-tab-youtube',
     badgeClass: 'enh-badge-youtube',
@@ -132,7 +138,9 @@ export const SOURCE_LABELS: Record<string, SourceLabel> = {
   soulseek: {
     // Routes through /api/search (raw slskd file results) — called "Basic
     // Search" in the UI since before the source picker existed.
-    text: 'Basic Search',
+    get text() {
+      return i18nT('search.sources.basicSearch', { defaultValue: 'Basic Search' });
+    },
     icon: '🎼',
     tabClass: 'enh-tab-soulseek',
     badgeClass: 'enh-badge-soulseek',

@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from core.games.cue_sheets import STATUS_SHEET
+from core.games.cue_sheets import attach as attach_sheets
 from core.games.hashing import KEPT_CONTAINERS, SNES_HEADER_SIZE, extract_7z_member, hash_stream
 from core.games.scanner import STATUS_VERIFIED, ScanResult, scan_folder
 from database.games_database import GamesDatabase
@@ -33,6 +35,9 @@ class ImportReport:
     already_present: list[Path] = field(default_factory=list)
     skipped: list[ScanResult] = field(default_factory=list)
     failed: list[tuple[ScanResult, str]] = field(default_factory=list)
+    # the games this run filed for the first time: their details and art are
+    # looked up right after, not when the library page next lists them
+    new_game_ids: list[int] = field(default_factory=list)
 
 
 def _destination(library_root: Path, rom_name: str) -> Path:
@@ -215,7 +220,7 @@ def _move_candidates(results):
     members = {}
     for row in results:
         path = row.path
-        if row.status != STATUS_VERIFIED or row.container_format == "7z":
+        if row.status not in (STATUS_VERIFIED, STATUS_SHEET) or row.container_format == "7z":
             keep.add(path)
             continue
         if row.entry_index is not None:
@@ -234,6 +239,54 @@ def _move_candidates(results):
         except (OSError, zipfile.BadZipFile):
             keep.add(path)
     return snapshots, keep
+
+
+def _file_sheet(sheet: ScanResult, filed_at: dict, report: ImportReport, keep: set) -> None:
+    """File a cue sheet beside its tracks, naming them as they were filed.
+    Only when every track is in the library in one folder; otherwise the
+    sheet stays where it is and the report says why."""
+    from core.games.cue_sheets import read_text, rewrite, track_names
+
+    tracks = sheet.sheet_tracks or []
+    dests = [filed_at.get(t.path) for t in tracks]
+    if not tracks or any(d is None for d in dests):
+        keep.add(sheet.path)
+        report.warnings.append(f"Kept {sheet.path.name}: not every track it names was filed.")
+        return
+    folders = {d.parent for d in dests}
+    if len(folders) != 1:
+        keep.add(sheet.path)
+        report.warnings.append(f"Kept {sheet.path.name}: its tracks were filed in different folders.")
+        return
+    text = read_text(sheet.path)
+    names = track_names(text) if text else []
+    if len(names) != len(dests):
+        keep.add(sheet.path)
+        report.warnings.append(f"Kept {sheet.path.name}: it could not be read again.")
+        return
+    renames = {n.replace("\\", "/").rsplit("/", 1)[-1].lower(): d.name for n, d in zip(names, dests, strict=True)}
+    folder = folders.pop()
+    stem = sheet.game_name or dests[0].stem
+    if "/" in stem or "\\" in stem or stem in (".", ".."):
+        stem = dests[0].stem
+    dest = folder / f"{stem}.cue"
+    body = rewrite(text, renames)
+    try:
+        if dest.exists():
+            keep.add(sheet.path)
+            if dest.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") == body.replace("\r\n", "\n"):
+                report.already_present.append(dest)
+            else:
+                report.warnings.append(f"Kept {sheet.path.name}: a different {dest.name} is already in the library.")
+            return
+        tmp = dest.with_name(dest.name + ".part")
+        tmp.write_text(body, encoding="utf-8", newline="")
+        tmp.replace(dest)
+    except OSError as exc:
+        keep.add(sheet.path)
+        report.failed.append((sheet, f"could not file the cue sheet: {exc}"))
+        return
+    report.imported.append((sheet.path, dest))
 
 
 def import_folder(
@@ -260,9 +313,16 @@ def import_folder(
     from core.games.addons import base_scanned, register
 
     results = scan_folder(db, source_folder, system, exclusions=exclusions)
+    # a .cue goes with its tracks when they all verified as one game
+    attach_sheets(results, STATUS_VERIFIED)
     snapshots, keep = _move_candidates(results) if move else ({}, set())
+    sheets: list[ScanResult] = []
+    filed_at: dict[Path, Path] = {}   # each verified track -> where it sits in the library
     for result in results:
         code = result.system or system
+        if result.status == STATUS_SHEET:
+            sheets.append(result)
+            continue
         if result.status == "addon":
             try:
                 dest = register(db, result.path, code, library_root)
@@ -280,6 +340,7 @@ def import_folder(
             if current and Path(current["path"]).is_file():
                 keep.add(result.path)
                 report.already_present.append(Path(current["path"]))
+                filed_at[result.path] = Path(current["path"])
                 continue
         if result.container_format in KEPT_CONTAINERS:
             chd_key = (result.game_id, result.path)
@@ -302,6 +363,7 @@ def import_folder(
                     )))
                     continue
                 report.already_present.append(dest)
+                filed_at[result.path] = dest
                 _record_owned(db, result, dest, copy_hashes)
                 continue
             _file_verified_content(result, library_root)
@@ -311,12 +373,17 @@ def import_folder(
             report.failed.append((result, str(error)))
             continue
         report.imported.append((result.path, dest))
+        filed_at[result.path] = dest
         _record_owned(db, result, dest)
+        if result.game_id and result.game_id not in report.new_game_ids:
+            report.new_game_ids.append(int(result.game_id))
         if move:
             owned = db.owned_file_for_rom(result.rom_id) if result.rom_id else None
             if not owned or Path(owned["path"]) != dest:
                 keep.add(result.path)
                 report.warnings.append(f"Kept {result.path.name}: library ownership was not recorded.")
+    for sheet in sheets:
+        _file_sheet(sheet, filed_at, report, keep)
     if move:
         finish_moves(report, Path(source_folder), snapshots, keep)
         for path in {src for src, _ in report.imported} & keep:

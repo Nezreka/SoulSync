@@ -44,6 +44,22 @@ def test_up_next_tv_episodes_across_seasons_and_movie_collections(tmp_path):
     assert VP.resolve_up_next(vdb, "movie", m3)["items"] == []
 
 
+def test_another_copy_of_the_same_movie_is_not_up_next(tmp_path):
+    vdb = VideoDatabase(str(tmp_path / "video.db"))
+    add = ("INSERT INTO movies (title, year, release_date, tmdb_collection_id, tmdb_collection_name, has_file, "
+           "runtime_minutes, server_id) VALUES (?, ?, ?, 10194, 'Toy Story Collection', 1, 100, ?)")
+    with vdb._get_connection() as conn:
+        four, four_uhd, five, five_uhd = [conn.execute(add, row).lastrowid for row in (
+            ("Toy Story 4", 2019, "2019-06-19", "a"), ("Toy Story 4", 2019, "2019-06-19", "b"),
+            ("Toy Story 5", 2026, "2026-06-17", "c"), ("Toy Story 5", 2026, "2026-06-17", "d"))]
+        conn.commit()
+
+    def after(movie):
+        return [i["item_id"] for i in VP.resolve_up_next(vdb, "movie", movie)["items"]]
+    assert after(four) == after(four_uhd) == [str(five)]
+    assert after(five) == after(five_uhd) == []
+
+
 def test_video_playlists_crud_and_profile_isolation(tmp_path):
     pdb = PlayerDatabase(str(tmp_path / "player.db"))
     pl = VP.create_playlist(

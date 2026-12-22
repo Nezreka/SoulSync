@@ -7,10 +7,11 @@ import type { InspectorCandidate } from './inspector';
  * The same path the search page's play button takes: the stream start pulls
  * the file in the background and the mini player plays it, for a soulseek
  * peer and every streaming source alike. A torrent, usenet or lidarr hit is a
- * whole release, so there is no one song to play.
+ * whole release, so there is no one song to play. A friend's song is a copy
+ * their admin counts, not something to preview.
  */
 
-const RELEASE_LEVEL = new Set(['torrent', 'usenet', 'lidarr']);
+const RELEASE_LEVEL = new Set(['torrent', 'usenet', 'lidarr', 'friend']);
 
 /** Sources that hand back audio, not a file name with an extension to check. */
 const SERVICE_SOURCES = new Set([

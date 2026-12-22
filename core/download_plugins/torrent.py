@@ -87,6 +87,7 @@ from core.download_plugins.torrent_stall import (
 )
 from core.download_plugins.types import AlbumResult, DownloadStatus, TrackResult
 from core.download_plugins.query_variants import indexer_query_variants
+from core.indexer_client import IndexerClient
 from core.prowlarr_client import (
     DEFAULT_MUSIC_CATEGORIES,
     ProwlarrClient,
@@ -172,7 +173,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
     torrent client adapter."""
 
     def __init__(self) -> None:
-        self._prowlarr = ProwlarrClient()
+        # prowlarr and jackett together (#2860): torrent indexers from either
+        self._prowlarr = IndexerClient()
         # Track every download we've kicked off. Keyed by our own
         # uuid — NOT the adapter's hash — because the orchestrator
         # owns the lifecycle and we need a stable id even before

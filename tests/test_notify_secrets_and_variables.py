@@ -490,3 +490,24 @@ def test_profile_vars():
     assert profile_vars(db, [5]) == {"profile": "Ana", "profile_id": "5"}
     assert profile_vars(db, [5, 6]) == {}            # several people: nobody in particular
     assert profile_vars(db, None) == {}
+
+
+# ── New Release Found says what was found (#2932) ───────────────────────────
+
+def test_a_new_release_note_names_the_releases_the_tracks_and_a_cover():
+    from core.notify.variables import new_release_vars
+    found = [{"track": "Drift", "album": "Kintsugi", "image_url": ""},
+             {"track": "Glow", "album": "Kintsugi", "image_url": "https://i.example/k.jpg"},
+             {"track": "Solo", "album": "Solo", "image_url": "https://i.example/s.jpg"}]
+    assert new_release_vars(found) == {"releases": "Kintsugi, Solo", "tracks": "Drift, Glow, Solo",
+                                       "image_url": "https://i.example/k.jpg"}
+    many = [{"track": f"T{n}", "album": "Box", "image_url": "/local/only.jpg"} for n in range(14)]
+    said = new_release_vars(many)
+    assert said["tracks"].endswith("T9 and 4 more") and said["releases"] == "Box" and said["image_url"] == ""
+    assert new_release_vars(None) == {"releases": "", "tracks": "", "image_url": ""}
+
+
+def test_the_new_release_trigger_offers_what_it_sends():
+    from core.automation import blocks
+    trigger = next(b for b in blocks.TRIGGERS if b["type"] == "watchlist_new_release")
+    assert {"releases", "tracks", "image_url", "new_tracks", "added_to_wishlist"} <= set(trigger["variables"])

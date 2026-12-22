@@ -782,3 +782,26 @@ def test_retag_off_keeps_only_what_fill_writes_and_fill_closes_it(lib):
     drain(lib)
     assert tags(lib).get('genre')
     assert [f for f in findings(lib) if f['status'] == 'pending'] == []
+
+
+def test_a_pass_looks_at_so_many_files_and_the_next_goes_on_after_them(lib, monkeypatch):
+    """skipped files did not count: with a million open findings and few
+    blanks to fill, one pass walked them all (14 minutes for one tag) and
+    the repair worker's idle time never reached the long passes"""
+    import json as _json
+    with closing(lib.db._get_connection()) as conn, conn:
+        conn.executemany(
+            "INSERT INTO repair_findings(job_id, finding_type, status, details_json) "
+            "VALUES('library_retag','library_retag','pending',?)",
+            [(_json.dumps({'file_ids': [1000 + i]}),) for i in range(50)])
+    looked = []
+    monkeypatch.setattr(tag_fill, 'fill_file',
+                        lambda _db, file_id, **k: looked.append(file_id) or {'skip': 'nothing'})
+    drain(lib, look_limit=20)
+    assert looked == list(range(1000, 1020))
+    drain(lib, look_limit=20)
+    assert looked[20:] == list(range(1020, 1040))
+    drain(lib, look_limit=20)
+    assert looked[40:] == list(range(1040, 1050))
+    drain(lib, look_limit=20)            # the end reached: from the start again
+    assert looked[50:] == list(range(1000, 1020))

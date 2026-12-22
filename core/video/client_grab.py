@@ -177,6 +177,9 @@ def remove(source: str, ref: Any, *, delete_files: bool = True,
     its files here, whoever asks: the slow rule, a stall, Delete Title or the
     Downloads page."""
     source = str(source or "").lower()
+    if source == "friend":
+        from core.friends.copies_in import cancel
+        return cancel(ref) if ref else False
     if not ref or source not in ("torrent", "usenet"):
         return False
     if delete_files and source == "torrent":

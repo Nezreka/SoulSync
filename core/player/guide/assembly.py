@@ -10,7 +10,7 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from core.player.guide import channels as C
-from core.player.guide.schedule import GuideClock, hash_seed
+from core.player.guide.schedule import GuideClock
 
 PLAYLIST_CHANNELS = 8
 MUSIC_POOL = 300
@@ -21,11 +21,13 @@ def first_playlists(playlists: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]
     return [p for p in playlists if (p.get("track_count") or 0) > 2][:PLAYLIST_CHANNELS]
 
 
-def music_pool_page(total: int, date_string: str) -> int:
-    """which page of the library's songs the Music channel airs today:
-    hashSeed(`music|${new Date().toDateString()}`) % pages + 1"""
-    pages = max(1, math.ceil(total / MUSIC_POOL))
-    return hash_seed(f"music|{date_string}") % pages + 1
+def music_pool_path(date_string: str) -> str:
+    """the songs the Music channel airs today, from all over the library: drawn by
+    id with the day as the seed. it was one page of the songs list, and a page
+    deep in 300k songs held every guide build up for most of a minute. guide.tsx
+    asks the same way"""
+    from urllib.parse import quote
+    return f"/api/library/v2/songs/shuffle?count={MUSIC_POOL}&seed={quote(f'music|{date_string}')}"
 
 
 def js_date_string(ms: float, tz) -> str:
@@ -67,6 +69,10 @@ def guide_channel_list(parts: Dict[str, Any], now_ms: float, local_tz=None) -> L
             for t in songs]})
         if channel:
             out.append(channel)
+    for season in parts.get("seasons") or []:
+        channel = C.season_channel(season, catalog)
+        if channel:
+            out.append(channel)
     for mc in parts.get("musicChannels") or []:
         channel = C.server_music_channel(mc)
         if channel:
@@ -77,7 +83,7 @@ def guide_channel_list(parts: Dict[str, Any], now_ms: float, local_tz=None) -> L
         spec = saved["spec"]
         channel = C.spec_channel(saved, catalog, parts["today"],
                                  marathons.get(spec.get("show")) if spec.get("show") else None,
-                                 people_for(spec), ep_cache)
+                                 people_for(spec), ep_cache, marathons)
         if channel:
             out.append(channel)
     return out
@@ -141,5 +147,9 @@ def scheduled_channels(lined: Sequence[Dict[str, Any]], today: float, commercial
         if c.get("music"):
             out.append(c)
         else:
-            out.append({**c, "schedule": schedule_options(today, commercials, homes.get(c["id"]), clock)})
+            options = schedule_options(today, commercials, homes.get(c["id"]), clock)
+            # a made channel's own say in how it airs (picks, how often, blocks)
+            if c.get("air"):
+                options = {**options, **c["air"]}
+            out.append({**c, "schedule": options})
     return out

@@ -17,6 +17,7 @@ SoulSync-managed movie/show collections. Admin-only (gated in __init__.py).
     POST   /api/video/collections/server/delete   -> {ok,total}             (start bulk cleanup job)
     GET    /api/video/collections/server/delete/status -> job state         (polling fallback)
     POST   /api/video/collections/server/adopt    -> {ok,adopted,skipped}   (manage existing collections)
+    POST   /api/video/collections/kometa/folder   -> {ok,files}             (YAML of a Kometa folder, for the review)
     GET    /api/video/collections/artwork/default -> {default}              (adopted collections' art source)
     PUT    /api/video/collections/artwork/default -> {ok,default}
     POST   /api/video/collections/artwork/server/preview -> {ok,items,counts} (what a refresh would do)
@@ -675,6 +676,22 @@ def register_routes(bp):
         mt = d.get("media_type") if d.get("media_type") in ("movie", "show") else None
         return {"ids": ids, "filter": flt, "media_type": mt,
                 "include_custom": bool(d.get("include_custom"))}
+
+    @bp.route("/collections/kometa/folder", methods=["POST"])
+    def collections_kometa_folder():
+        """the YAML of a Kometa folder on the server, keys blanked, for the
+        read-only review (core/video/collections/kometa_folder.py)"""
+        from core.video.collections.kometa_folder import FolderError, read_folder
+        d = request.get_json(silent=True) or {}
+        try:
+            resp = jsonify({"ok": True, **read_folder(str(d.get("path") or ""))})
+        except FolderError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        except Exception:
+            logger.exception("reading a kometa folder failed")
+            return jsonify({"ok": False, "error": "Could not read that folder"}), 500
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @bp.route("/collections/artwork/default", methods=["GET"])
     def collections_art_default_get():

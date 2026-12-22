@@ -61,9 +61,10 @@ export const continueQuery = (itemTypes: string[] = []) =>
     queryFn: async () => {
       const body = await readJson<{ items?: ProgressRow[] }>(
         apiClient.get('player/continue', {
+          // with what you're part way through at a friend's: a card opens it there
           searchParams: itemTypes.length
-            ? { item_type: itemTypes.join(','), limit: 30 }
-            : { limit: 30 },
+            ? { item_type: itemTypes.join(','), limit: 30, friends: 1 }
+            : { limit: 30, friends: 1 },
         }),
       );
       return body.items ?? [];
@@ -155,6 +156,16 @@ export const guideCatalogQuery = () =>
     refetchInterval: 15 * 60_000,
   });
 
+/** visiting a friend: the kinds they share that this profile may see */
+export const sharedHereQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'shared-here'],
+    queryFn: () =>
+      apiClient.get('player/shared').json<{ movies: boolean; tv: boolean; music: boolean }>(),
+    staleTime: 5 * MINUTE,
+    retry: 1,
+  });
+
 // ── music (library v2) ─────────────────────────────────────────────────
 
 export const artistsQuery = (opts: {
@@ -241,6 +252,18 @@ export const songsQuery = (opts: {
         })
         .json<{ songs?: LibSong[]; pagination?: Pagination }>(),
     staleTime: 5 * MINUTE,
+  });
+
+/** the same songs from all over the library for a seed: the guide's music channel
+ *  for a day (core/player/guide/assembly.py music_pool_path asks the same way) */
+export const seededSongsQuery = (seed: string, count: number) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'songs', 'seeded', seed, count],
+    queryFn: () =>
+      apiClient
+        .get('library/v2/songs/shuffle', { searchParams: { count, seed } })
+        .json<{ songs?: LibSong[] }>(),
+    staleTime: 30 * MINUTE,
   });
 
 export const artistQuery = (id: number) =>
@@ -570,6 +593,42 @@ export const guidePremieresQuery = () =>
     staleTime: 2 * 60_000,
     refetchInterval: 5 * 60_000,
   });
+
+/** the holiday channels on today, from the same frozen pool as the rest */
+export const guideSeasonsQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'guide', 'seasons'],
+    queryFn: async () =>
+      (
+        await apiClient
+          .get('player/guide/seasons')
+          .json<{ channels?: import('./-lib/channels').ServerSeasonChannel[] }>()
+      ).channels ?? [],
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+
+export type SeasonsMode = 'season' | 'always' | 'off';
+
+export interface SeasonsConfig {
+  mode: SeasonsMode;
+  /** the holidays with channels on the guide now */
+  on: string[];
+  /** the next one, and the day its channels come on */
+  next: { name: string; from: string } | null;
+  can_edit: boolean;
+}
+
+export const seasonsConfigQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'seasons-config'],
+    queryFn: () => apiClient.get('player/guide/seasons/config').json<SeasonsConfig>(),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export const saveSeasonsConfig = (mode: SeasonsMode) =>
+  apiClient.put('player/guide/seasons/config', { json: { mode } }).json<SeasonsConfig>();
 
 export async function saveCommercialsConfig(
   changes: Partial<Pick<CommercialsConfig, 'enabled' | 'era' | 'mode'>>,
@@ -1067,6 +1126,29 @@ export const lineupQuery = () =>
     staleTime: 5 * MINUTE,
   });
 
+/** POST /api/player/guide/channels/preview; programs are rows named by fields,
+ *  start and end in seconds after base_s */
+export interface ChannelPreview {
+  count: number;
+  hours: number;
+  blurb: string;
+  art: string[];
+  base_s: string;
+  fields?: string[];
+  programs: [
+    number,
+    number,
+    string,
+    string,
+    number | null,
+    string,
+    string,
+    string | null,
+    number,
+    string | null,
+  ][];
+}
+
 export const guideEdits = {
   add: async (scope: 'server' | 'mine', spec: import('./-lib/channels').ChannelSpec) =>
     (
@@ -1081,6 +1163,19 @@ export const guideEdits = {
         .json<{ channel: import('./-lib/channels').SavedChannel }>()
     ).channel,
   remove: async (id: string) => apiClient.delete(`player/guide/channels/${id}`).json(),
+  /** what a channel being made would air: counted, and its next hours as the guide will air them */
+  preview: async (
+    spec: import('./-lib/channels').ChannelSpec,
+    channelId?: string | null,
+    signal?: AbortSignal,
+  ) =>
+    apiClient
+      .post('player/guide/channels/preview', {
+        json: { spec, ...(channelId ? { channel_id: `made-${channelId}` } : {}) },
+        signal,
+        timeout: 30_000,
+      })
+      .json<ChannelPreview>(),
   saveLineup: async (entries: import('./-lib/channels').LineupEntry[]) =>
     (
       await apiClient
@@ -2084,9 +2179,12 @@ export type WatchlistKind = 'movie' | 'show' | 'youtube';
 
 export interface WatchlistItem {
   item_type: WatchlistKind;
+  /** a library id, a youtube id, or "tmdb:<id>" for a title you don't own (#2845) */
   item_id: string;
   meta?: ProgressMeta | null;
   added_at: number;
+  /** the tmdb id when the server knows it */
+  tmdb_id?: number | null;
 }
 
 export const watchlistQuery = () =>
@@ -2108,6 +2206,113 @@ export async function addToWatchlist(
 export async function removeFromWatchlist(item_type: WatchlistKind, item_id: string) {
   await apiClient.delete('player/watchlist', { searchParams: { item_type, item_id } });
 }
+
+// ── watchlist sync with plex, jellyfin and emby (#2845) ─────────────────
+
+export type WatchlistService = 'plex' | 'jellyfin';
+export type SyncDirection = 'import' | 'export' | 'both';
+
+export interface WatchlistSyncCounts {
+  added_here: number;
+  removed_here: number;
+  added_there: number;
+  removed_there: number;
+  not_on_service?: number;
+  waiting: number;
+  held: number;
+  here: number;
+  there: number;
+}
+
+export interface WatchlistSyncService {
+  service: WatchlistService;
+  available: boolean;
+  connected: boolean;
+  account: string;
+  direction: SyncDirection;
+  auto: boolean;
+  last_run: number | null;
+  last_ok: number | null;
+  last_error: string | null;
+  counts: WatchlistSyncCounts | null;
+  synced_once: boolean;
+  holds: string;
+  can_use_server_account?: boolean;
+  uses_server_account?: boolean;
+  user_set?: boolean;
+}
+
+export interface WatchlistSyncStatus {
+  enabled: boolean;
+  is_admin: boolean;
+  services: WatchlistSyncService[];
+}
+
+export interface SyncTitle {
+  kind: 'movie' | 'show';
+  tmdb_id: number;
+  title: string;
+  year: number | null;
+}
+
+export interface WatchlistSyncResult {
+  status: 'ok' | 'partial' | 'error' | 'preview';
+  error?: string;
+  counts?: WatchlistSyncCounts & { here?: number; there?: number };
+  warnings?: string[];
+  errors?: string[];
+  first_sync?: boolean;
+  to_watchlist?: SyncTitle[];
+  off_watchlist?: SyncTitle[];
+  to_service?: SyncTitle[];
+  off_service?: SyncTitle[];
+  held?: number;
+  services?: WatchlistSyncService[];
+}
+
+export const watchlistSyncQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'watchlist-sync'],
+    queryFn: () => apiClient.get('player/watchlist/sync').json<WatchlistSyncStatus>(),
+    staleTime: 30_000,
+  });
+
+export const setWatchlistSyncEnabled = (enabled: boolean) =>
+  apiClient
+    .put('player/watchlist/sync/enabled', { json: { enabled } })
+    .json<{ enabled: boolean }>();
+
+export const startPlexWatchlistPin = () =>
+  apiClient.post('player/watchlist/sync/plex/pin').json<{ pin_id: number; url: string }>();
+
+export const checkPlexWatchlistPin = (pinId: number) =>
+  apiClient
+    .post(`player/watchlist/sync/plex/pin/${pinId}`)
+    .json<{ connected: boolean; services?: WatchlistSyncService[] }>();
+
+export const connectWatchlistService = (service: WatchlistService, serverAccount = false) =>
+  apiClient
+    .post(`player/watchlist/sync/${service}/connect`, { json: { server_account: serverAccount } })
+    .json<{ services: WatchlistSyncService[] }>();
+
+export const updateWatchlistSync = (
+  service: WatchlistService,
+  body: { direction?: SyncDirection; auto?: boolean },
+) =>
+  apiClient
+    .put(`player/watchlist/sync/${service}`, { json: body })
+    .json<{ services: WatchlistSyncService[] }>();
+
+export const disconnectWatchlistService = (service: WatchlistService) =>
+  apiClient.delete(`player/watchlist/sync/${service}`).json<{ services: WatchlistSyncService[] }>();
+
+export const runWatchlistSync = (
+  service: WatchlistService,
+  body: { preview?: boolean; force?: boolean } = {},
+) =>
+  apiClient
+    .post(`player/watchlist/sync/${service}/run`, { json: body, timeout: 120_000 })
+    .json<WatchlistSyncResult>();
 
 export interface ArtistQueueRow {
   track_id: number;
@@ -2513,3 +2718,58 @@ export function playTimeText(seconds: number | null | undefined): string {
   const m = Math.floor((s % 3600) / 60);
   return h ? `${h} h${m ? ` ${m} m` : ''}` : `${m} m`;
 }
+
+// ── link a device by the code on its screen (DESIGN-CONNECT 11) ──
+
+export interface DeviceLinkStatus {
+  success: boolean;
+  /** the connect service is reachable and hands out short codes */
+  available: boolean;
+  /** this profile may claim a code */
+  allowed: boolean;
+  words: string | null;
+  /** this server's fingerprint, for the device's Verify step; null when not allowed */
+  fingerprint: string | null;
+  /** the device joins as whoever approves it (the setting is on) */
+  binds_profile: boolean;
+  profile_name: string | null;
+  own_devices: boolean;
+  is_admin: boolean;
+}
+
+export interface DeviceLinkClaim {
+  claim_id: string;
+  code: string;
+  device_name: string;
+  app: string;
+  app_version: string;
+  binds_profile: boolean;
+  seconds_left: number;
+}
+
+export const deviceLinkQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'device-link'],
+    queryFn: () => apiClient.get('devices/link').json<DeviceLinkStatus>(),
+    staleTime: 15_000,
+  });
+
+export const claimDeviceCode = (code: string) =>
+  readJson<{ success: boolean; claim: DeviceLinkClaim; profile_name: string | null }>(
+    apiClient.post('devices/link/claim', { json: { code } }),
+  );
+
+export const approveDeviceLink = (claimId: string) =>
+  readJson<{ success: boolean; device_name: string; binds_profile: boolean }>(
+    apiClient.post(`devices/link/${encodeURIComponent(claimId)}/approve`),
+  );
+
+export const denyDeviceLink = (claimId: string) =>
+  readJson<{ success: boolean }>(
+    apiClient.post(`devices/link/${encodeURIComponent(claimId)}/deny`),
+  );
+
+export const setOwnDeviceLinking = (own_devices: boolean) =>
+  readJson<{ success: boolean; own_devices: boolean }>(
+    apiClient.put('devices/link/settings', { json: { own_devices } }),
+  );

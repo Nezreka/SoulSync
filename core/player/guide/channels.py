@@ -12,14 +12,14 @@ import math
 import re
 import unicodedata
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 MIN_POOL = 3
 KID_RATINGS = {"G", "PG", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG"}
 LITTLE_RATINGS = ("TV-Y", "TV-Y7", "TV-Y7-FV", "G")
 DAY_MS = 86_400_000
 
-CHANNEL_GROUPS = ["network", "pick", "server", "rule", "type", "genre", "studio",
+CHANNEL_GROUPS = ["season", "network", "pick", "server", "rule", "type", "genre", "studio",
                   "collection", "decade", "kids", "playlist", "vibe", "music"]
 
 
@@ -443,10 +443,35 @@ def server_music_channel(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return out[0] if out else None
 
 
+def season_channel(c: Dict[str, Any], catalog: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """a holiday's channel (core/player/seasons.py): films by id and episodes as
+    rows, since the catalog holds only a sample of a show's episodes"""
+    movies = {m["id"]: m for m in catalog["movies"]}
+    shows = {s["id"]: s for s in catalog["shows"]}
+    pool = [movie_item(movies[i]) for i in c.get("movies") or [] if i in movies]
+    for row in c.get("episodes") or []:
+        *episode, show_id = row
+        if show_id in shows:
+            pool += episode_items({**shows[show_id], "episodes": [episode]}, {})
+    out: List[Dict[str, Any]] = []
+    add(out, {"id": c["id"], "name": c["name"], "kind": "season", "blurb": c.get("blurb") or "", "pool": pool})
+    return out[0] if out else None
+
+
 def number_channels(channels: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     order = {k: i for i, k in enumerate(CHANNEL_GROUPS)}
     indexed = sorted(enumerate(channels), key=lambda ic: (order.get(ic[1]["kind"], 99), ic[0]))
-    return [{**c, "number": 101 + i} for i, (_, c) in enumerate(indexed)]
+    # the seasonal ones sit first with numbers of their own (11, 12, ...), so
+    # every other channel keeps its number all year
+    out: List[Dict[str, Any]] = []
+    seasonal = 0
+    for _, c in indexed:
+        if c["kind"] == "season":
+            out.append({**c, "number": 11 + seasonal})
+            seasonal += 1
+        else:
+            out.append({**c, "number": 101 + len(out) - seasonal})
+    return out
 
 
 # ── channels people make ───────────────────────────────────────────────────
@@ -503,6 +528,19 @@ def spec_matches(spec: Dict[str, Any], title: Dict[str, Any], kind: str, now: fl
 def spec_blurb(spec: Dict[str, Any], show_title: Optional[str] = None) -> str:
     if spec.get("show"):
         return f"{show_title if show_title is not None else 'one show'}, start to finish"
+    picks = spec.get("picks") or []
+    if picks:
+        counts = {"show": 0, "movie": 0, "youtube": 0}
+        for pick in picks:
+            if pick.get("type") in counts:
+                counts[pick["type"]] += 1
+        words = [f"{counts['show']} show{'' if counts['show'] == 1 else 's'}" if counts["show"] else "",
+                 f"{counts['movie']} film{'' if counts['movie'] == 1 else 's'}" if counts["movie"] else "",
+                 f"{counts['youtube']} YouTube channel{'' if counts['youtube'] == 1 else 's'}"
+                 if counts["youtube"] else ""]
+        picked = ", ".join(w for w in words if w)
+        rules = spec_blurb({**spec, "picks": []}) if spec.get("kinds") else ""
+        return " · ".join(b for b in (picked, f"plus {rules}" if rules else "") if b)
     kinds = " + ".join("TV" if k == "tv" else ("YouTube" if k == "youtube" else "movies")
                        for k in spec.get("kinds") or [])
     bits = [
@@ -520,7 +558,113 @@ def spec_blurb(spec: Dict[str, Any], show_title: Optional[str] = None) -> str:
     return " · ".join(b for b in bits if b)
 
 
-def spec_pool(spec: Dict[str, Any], catalog: Dict[str, Any], now: float, people, ep_cache) -> List[Dict[str, Any]]:
+def _pick_key(kind: str, ident: Any) -> str:
+    return f"{kind}:{_js_str_num(ident)}"
+
+
+def pick_items(spec: Dict[str, Any], catalog: Dict[str, Any], ep_cache,
+               full_shows: Optional[Dict[int, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """what the channel's picks put on it, in the order they were picked: a
+    show's episodes (only the seasons chosen, if any), a film, a YouTube
+    channel's videos. a pick no longer in the library adds nothing"""
+    shows = {s["id"]: s for s in catalog["shows"]}
+    movies = {m["id"]: m for m in catalog["movies"]}
+    out: List[Dict[str, Any]] = []
+    for pick in spec.get("picks") or []:
+        kind, ident = pick.get("type"), pick.get("id")
+        full = (full_shows or {}).get(ident) if kind == "show" else None
+        if full:
+            seasons = pick.get("seasons") or []
+            of = full.get("seasons") or []
+            out += ([it for i, it in enumerate(full["episodes"]) if i < len(of) and of[i] in seasons]
+                    if seasons else list(full["episodes"]))
+        elif kind == "show" and ident in shows:
+            show = shows[ident]
+            items = episode_items(show, ep_cache)
+            seasons = pick.get("seasons") or []
+            if seasons:
+                eps = show.get("episodes") or []
+                items = [it for it, ep in zip(items, eps, strict=False) if len(ep) > 1 and ep[1] in seasons]
+            out += items
+        elif kind == "movie" and ident in movies:
+            out.append(movie_item(movies[ident]))
+        elif kind == "youtube":
+            out += [youtube_item(y) for y in catalog["youtube"] if y.get("channel_id") == ident]
+    return out
+
+
+def spec_weights(spec: Dict[str, Any]) -> Dict[str, int]:
+    """how often each picked group airs, by rotation group (schedule.rotation_group)"""
+    out: Dict[str, int] = {}
+    for pick in spec.get("picks") or []:
+        kind, ident, w = pick.get("type"), pick.get("id"), pick.get("weight") or 2
+        if kind == "show":
+            key = f"/player/tv/{_js_str_num(ident)}"
+        elif kind == "movie":
+            key = "__movies__"
+            w = max(w, out.get(key, 0))
+        elif kind == "youtube":
+            key = "yt:/player/youtube/" + quote(str(ident), safe="")
+        else:
+            continue
+        out[key] = w
+    return out
+
+
+def spec_air(spec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """the channel's own broadcast options (how it airs), or None for the
+    guide's shared ones: a channel made before picks and air existed airs
+    exactly as it did"""
+    air = spec.get("air")
+    picks = spec.get("picks") or []
+    if not air and not picks:
+        return None
+    air = air or {}
+    out: Dict[str, Any] = {
+        "daypart": bool(air.get("daypart", not picks)),
+        "blocks": int(air.get("blocks") or 1),
+        "rotateShows": air.get("rotate", True) is not False,
+    }
+    if picks and out["rotateShows"]:
+        out["weights"] = spec_weights(spec)
+    return out
+
+
+def spec_pool(spec: Dict[str, Any], catalog: Dict[str, Any], now: float, people, ep_cache,
+              full_shows: Optional[Dict[int, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    pool = rule_pool(spec, catalog, now, people, ep_cache)
+    if spec.get("picks"):
+        seen = {i["key"] for i in pool}
+        for item in pick_items(spec, catalog, ep_cache, full_shows):
+            if item["key"] not in seen:
+                seen.add(item["key"])
+                pool.append(item)
+    if spec.get("exclude"):
+        gone = set()
+        for x in spec["exclude"]:
+            kind, ident = x.get("type"), x.get("id")
+            if kind == "youtube":
+                gone.add(("yt", ident))
+            else:
+                gone.add(_pick_key(kind, ident))
+        shows_out = {f"/player/tv/{_js_str_num(x.get('id'))}" for x in spec["exclude"] if x.get("type") == "show"}
+
+        def kept(item):
+            if item.get("kind") == "episode" and item.get("href") in shows_out:
+                return False
+            if item.get("kind") == "movie" and item["key"] in gone:
+                return False
+            if item.get("kind") == "youtube":
+                cid = (item.get("href") or "").split("?")[0].rsplit("/", 1)[-1]
+                if ("yt", unquote(cid)) in gone:
+                    return False
+            return True
+        pool = [i for i in pool if kept(i)]
+    return pool
+
+
+def rule_pool(spec: Dict[str, Any], catalog: Dict[str, Any], now: float, people, ep_cache) -> List[Dict[str, Any]]:
+    """everything the channel's rules (its kinds and filters) match"""
     pool: List[Dict[str, Any]] = []
     kinds = spec.get("kinds") or []
     if "movies" in kinds:
@@ -541,15 +685,19 @@ def spec_pool(spec: Dict[str, Any], catalog: Dict[str, Any], now: float, people,
 
 
 def spec_channel(saved: Dict[str, Any], catalog: Dict[str, Any], now: float, marathon, people,
-                 ep_cache) -> Optional[Dict[str, Any]]:
+                 ep_cache, full_shows: Optional[Dict[int, Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     spec = saved["spec"]
     pool = (marathon["episodes"] if marathon else []) if spec.get("show") else spec_pool(
-        spec, catalog, now, people, ep_cache)
+        spec, catalog, now, people, ep_cache, full_shows)
     out: List[Dict[str, Any]] = []
-    add(out, {"id": f"made-{saved['id']}", "name": spec.get("name"),
-              "kind": "server" if saved.get("scope") == "server" else "rule",
-              "blurb": spec_blurb(spec, marathon["title"] if marathon else None), "pool": pool,
-              "ordered": spec.get("order") == "in_order"})
+    channel = {"id": f"made-{saved['id']}", "name": spec.get("name"),
+               "kind": "server" if saved.get("scope") == "server" else "rule",
+               "blurb": spec_blurb(spec, marathon["title"] if marathon else None), "pool": pool,
+               "ordered": spec.get("order") == "in_order"}
+    air = None if spec.get("show") else spec_air(spec)
+    if air is not None:
+        channel["air"] = air
+    add(out, channel)
     return out[0] if out else None
 
 
@@ -584,6 +732,13 @@ def marathon_items(show: Dict[str, Any]) -> List[Dict[str, Any]]:
                         "seconds": (e.get("runtime_minutes") or 0) * 60, "href": href, "art": art,
                         "kind": "episode"})
     return out
+
+
+def marathon_seasons(show: Dict[str, Any]) -> List[Any]:
+    """the season of each of marathon_items' episodes, in the same order"""
+    seasons = sorted(show.get("seasons") or [], key=lambda s: s.get("season_number") or 999)
+    return [season.get("season_number") for season in seasons
+            for e in season.get("episodes") or [] if e.get("owned") is not False]
 
 
 def channel_art(channel: Dict[str, Any], n: int = 4) -> List[str]:

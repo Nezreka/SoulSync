@@ -836,6 +836,12 @@ def _pipeline_result_json(context: Dict[str, Any]) -> str:
     mbids = context.get("_acoustid_recording_mbids")
     if mbids:
         result["acoustid_recording_mbids"] = [str(m) for m in mbids if m]
+        # and what the import concluded about them: a later scan may only
+        # take "same recording" as confirmation of a file the import passed,
+        # never of one it couldn't confirm either (#2886)
+        verdict = str(context.get("_acoustid_result") or "").strip().lower()
+        if verdict:
+            result["acoustid_result"] = verdict
     version = context.get("_version_mismatch_fallback")
     if version:
         result["version_mismatch_fallback"] = str(version)
@@ -910,11 +916,13 @@ def _fallback_identity(context: Dict[str, Any],
     except Exception as exc:  # noqa: BLE001
         logger.debug("fallback tag read failed (%s): %s", file_path, exc)
     title = str(tags.get("title") or "").strip()
-    artist = str(tags.get("artist") or tags.get("album_artist") or "").strip()
+    # an album folder's name in either tag is nobody's (#2930)
+    from core.text.release_folder import artist_among
+    artist = artist_among(tags.get("artist"), tags.get("album_artist"))
     # the release belongs to its album artist ("Various Artists" for a
     # compilation), the performer is the track's credit: 3.6.1 grouped a
     # rescanned folder by album artist, so a compilation stayed one album
-    album_artist = str(tags.get("album_artist") or "").strip()
+    album_artist = artist_among(tags.get("album_artist"))
     album = str(tags.get("album") or "").strip()
 
     if not title or not artist:

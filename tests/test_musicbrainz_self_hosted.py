@@ -447,6 +447,7 @@ def test_mbid_scan_stops_retryably_without_false_missing_finding(tmp_path, monke
     context = JobContext(db=database, transfer_folder='/music', config_manager=None,
                          mb_client=SimpleNamespace(get_recording=lookup))
     context.report_progress = Mock()
+    monkeypatch.setattr(detector, 'SERVER_ISSUE_WAITS', (0, 0))
     monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_recording_finding',
                         Mock(side_effect=AssertionError('false missing finding')))
     monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_scan_album_releases',

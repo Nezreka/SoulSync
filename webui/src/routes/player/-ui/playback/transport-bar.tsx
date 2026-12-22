@@ -8,6 +8,8 @@
 
 import { useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import { current } from '../../-engine/queue';
 import { chapterAt } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
@@ -94,7 +96,7 @@ export function TransportBar() {
             </span>
           ) : null}
         </div>
-        {item.type === 'track' ? <SongActions item={item} /> : null}
+        {item.type === 'track' && !visiting() ? <SongActions item={item} /> : null}
       </div>
 
       <div className={s.center}>
@@ -202,15 +204,17 @@ export function TransportBar() {
           <QueueIcon />
         </button>
         <VolumeControl volume={state.volume} muted={state.muted} />
-        <ReportIssueButton
-          entityType={item.type}
-          entityId={item.id}
-          title={item.title}
-          subtitle={item.subtitle}
-          positionSec={state.position}
-          iconOnly
-          className={s.ctl}
-        />
+        {visiting() ? null : (
+          <ReportIssueButton
+            entityType={item.type}
+            entityId={item.id}
+            title={item.title}
+            subtitle={item.subtitle}
+            positionSec={state.position}
+            iconOnly
+            className={s.ctl}
+          />
+        )}
         <button
           type="button"
           className={s.ctl}

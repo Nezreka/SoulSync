@@ -9,7 +9,8 @@ The order is Radarr/Sonarr's: among releases that meet the profile,
      profile's preferences (codec, HDR, audio, repack, audio language)
   2. the custom format score
   3. small tie-breaks: lossless audio, then closeness to the preferred size
-  4. availability (seeders / free slots), then the bigger file
+  4. the indexer's priority in Prowlarr (#2858; 1 first, 25 when unknown)
+  5. availability (seeders / free slots), then the bigger file
 Each level only matters when everything above it ties. It used to be one
 flat sum, so a +100 MeGusta format lost to a release that only spelled out
 ENGLISH or carried Atmos.
@@ -48,7 +49,24 @@ def apply_formats(verdict: Dict[str, Any], name: Any, formats: Optional[List[Dic
     return out
 
 
-def rank_values(verdict: Dict[str, Any], avail: Any = 0, size_bytes: Any = 0) -> List[Any]:
+#: Prowlarr's priority scale: 1 is searched (and here, preferred) first
+DEFAULT_INDEXER_PRIORITY = 25
+MAX_INDEXER_PRIORITY = 50
+
+
+def indexer_points(priority: Any) -> int:
+    """an indexer priority as rank points, higher better: 1 is 49, 50 is 0.
+    a hit with no indexer (soulseek) sits on the default"""
+    try:
+        p = int(priority)
+    except (TypeError, ValueError):
+        p = DEFAULT_INDEXER_PRIORITY
+    p = min(MAX_INDEXER_PRIORITY, max(1, p))
+    return MAX_INDEXER_PRIORITY - p
+
+
+def rank_values(verdict: Dict[str, Any], avail: Any = 0, size_bytes: Any = 0,
+                indexer_priority: Any = None) -> List[Any]:
     """The values a release is compared on, most important first."""
     parts = verdict.get("parts") or {}
 
@@ -59,7 +77,16 @@ def rank_values(verdict: Dict[str, Any], avail: Any = 0, size_bytes: Any = 0) ->
             return 0
     return [1 if verdict.get("accepted") else 0, _n(parts.get("quality")),
             _n(parts.get("formats")), _n(parts.get("tiebreak")), _n(parts.get("size_fit")),
-            _n(avail), _n(size_bytes)]
+            indexer_points(indexer_priority), _n(avail), _n(size_bytes)]
+
+
+def indexer_line(priority: Any) -> Optional[Dict[str, Any]]:
+    """the breakdown line for an indexer priority, or None at the default"""
+    if priority is None or indexer_points(priority) == indexer_points(DEFAULT_INDEXER_PRIORITY):
+        return None
+    # its own group, no points: like the scope line it's an order, it never
+    # adds to the score (and the tie-break total stays the tie-break number)
+    return {"group": "indexer", "label": "Prowlarr priority %s" % int(priority), "points": 0}
 
 
 def rank_key(row: Dict[str, Any]) -> tuple:
@@ -70,6 +97,7 @@ def rank_key(row: Dict[str, Any]) -> tuple:
         return tuple(r)
     row = row if isinstance(row, dict) else {}
     return (1 if row.get("accepted") else 0, int(row.get("score") or 0), 0, 0, 0,
+            indexer_points(row.get("indexer_priority")),
             int(row.get("_avail") or 0), int(row.get("size_bytes") or 0))
 
 
@@ -119,14 +147,17 @@ def sort_by_scope(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def judge(parsed: Dict[str, Any], name: Any, profile: Dict[str, Any],
           formats: Optional[List[Dict[str, Any]]], *, avail: Any = 0, size_bytes: Any = 0,
-          **evaluate_kwargs: Any) -> Dict[str, Any]:
+          indexer_priority: Any = None, **evaluate_kwargs: Any) -> Dict[str, Any]:
     """evaluate_release + custom formats + rank, the whole judgement of one hit."""
     from core.video.quality_eval import evaluate_release
     verdict = evaluate_release(parsed, profile, **evaluate_kwargs)
     verdict = apply_formats(verdict, name, formats, profile)
-    verdict["rank"] = rank_values(verdict, avail, size_bytes)
+    verdict["rank"] = rank_values(verdict, avail, size_bytes, indexer_priority)
+    line = indexer_line(indexer_priority)
+    if line:
+        verdict["breakdown"] = [*(verdict.get("breakdown") or []), line]
     return verdict
 
 
-__all__ = ["GROUPS", "apply_formats", "rank_values", "rank_key", "sort_ranked", "scope_fit",
+__all__ = ["GROUPS", "apply_formats", "rank_values", "indexer_points", "indexer_line", "rank_key", "sort_ranked", "scope_fit",
            "sort_by_scope", "judge"]

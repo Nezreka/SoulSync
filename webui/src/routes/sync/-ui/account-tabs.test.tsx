@@ -8,6 +8,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setImportDestination } from '../-sync.destination';
 import { DeezerArlTab, SpotifyTab } from './account-tabs';
 import { type ImportLanding, ImportLandingProvider } from './use-importer';
 
@@ -51,6 +52,7 @@ const mirrorBody = () =>
 
 beforeEach(() => {
   mirrors = [];
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -295,5 +297,79 @@ describe('keep your own copy (#1913)', () => {
       expect(window.showToast).toHaveBeenCalledWith('Playlist name taken', 'error'),
     );
     expect(landMine).not.toHaveBeenCalled();
+  });
+});
+
+describe('import to My Playlists instead (#2921)', () => {
+  let mine: { id: number; name: string }[] = [];
+  const responses = (url: string) =>
+    url === '/api/spotify/playlists'
+      ? SPOTIFY_ROWS
+      : url.startsWith('/api/spotify/playlist/')
+        ? { name: 'x', tracks: [SPOTIFY_TRACK] }
+        : url === '/api/user-playlists'
+          ? { success: true, id: 88, added: 1, playlists: mine }
+          : {};
+
+  function renderSwitch() {
+    const landing = {
+      land: vi.fn<ImportLanding['land']>(),
+      showList: vi.fn(),
+      showMine: vi.fn(),
+      landMine: vi.fn(),
+    };
+    render(
+      <ImportLandingProvider value={landing}>
+        <SpotifyTab />
+      </ImportLandingProvider>,
+    );
+    return landing;
+  }
+  const made = () =>
+    calls
+      .filter((c) => c.url === '/api/user-playlists' && c.method === 'POST')
+      .map((c) => (c.body as { name: string }).name);
+
+  beforeEach(() => {
+    mine = [];
+    stubFetch();
+    responder = responses;
+  });
+
+  it('the switch sends Import to My Playlists, and it is remembered', async () => {
+    const landing = renderSwitch();
+    await waitFor(() => expect(screen.getByText('Late Night Drive')).toBeInTheDocument());
+    // mirrored until you say otherwise
+    expect(screen.getByRole('button', { name: 'Mirrored' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'My Playlists' }));
+    fireEvent.click(await screen.findByLabelText('Add Late Night Drive to My Playlists'));
+    await waitFor(() => expect(landing.landMine).toHaveBeenCalledWith(88, 'Late Night Drive'));
+    expect(made()).toEqual(['Late Night Drive']);
+    expect(mirrorBody()).toBeUndefined();
+    expect(localStorage.getItem('soulsync.sync.importTo')).toBe('mine');
+  });
+
+  it('Add all skips the ones already in My Playlists and shows that list', async () => {
+    window.showToast = vi.fn();
+    mine = [{ id: 5, name: 'gym' }];
+    setImportDestination('mine');
+    const landing = renderSwitch();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add all 2' }));
+    await waitFor(() => expect(landing.showMine).toHaveBeenCalled());
+    expect(made()).toEqual(['Late Night Drive']);
+    expect(landing.showList).not.toHaveBeenCalled();
+    expect(mirrorBody()).toBeUndefined();
+  });
+
+  it('the look-inside sheet still offers both', async () => {
+    setImportDestination('mine');
+    const landing = renderSwitch();
+    fireEvent.click(await screen.findByLabelText("See what's in Late Night Drive"));
+    fireEvent.click(await screen.findByRole('button', { name: 'Import as a mirror' }));
+    await waitFor(() => expect(landing.land).toHaveBeenCalledWith(61, 'Late Night Drive', false));
+    expect(made()).toEqual([]);
   });
 });

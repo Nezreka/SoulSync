@@ -24,14 +24,15 @@ logger = logging.getLogger(__name__)
 
 
 def search_kind(client, query: str, kind: str, source_name: Optional[str] = None,
-                prefer_free: bool = False) -> list:
+                prefer_free: bool = False, limit: int = 10) -> list:
     """Search one result type from a metadata source and normalize it.
 
     Provider errors return ``[]`` — preserved behavior for direct callers.
     (Logging happens inside the raw worker before it re-raises.)
     """
     try:
-        return _search_kind_raw(client, query, kind, source_name=source_name, prefer_free=prefer_free)
+        return _search_kind_raw(client, query, kind, source_name=source_name, prefer_free=prefer_free,
+                                limit=limit)
     except ValueError:
         raise
     except Exception:
@@ -39,7 +40,7 @@ def search_kind(client, query: str, kind: str, source_name: Optional[str] = None
 
 
 def _search_kind_raw(client, query: str, kind: str, source_name: Optional[str] = None,
-                   prefer_free: bool = False) -> list:
+                   prefer_free: bool = False, limit: int = 10) -> list:
     """Search one result type from a metadata source and normalize it.
 
     Identical to :func:`search_kind` except provider exceptions propagate
@@ -110,7 +111,7 @@ def _search_kind_raw(client, query: str, kind: str, source_name: Optional[str] =
             # entirely; for a query that names an artist this also runs the
             # exact-title search (other sources: unchanged).
             from core.metadata.song_search import search_typed_query
-            track_objs = search_typed_query(client, query, limit=10, **extra)
+            track_objs = search_typed_query(client, query, limit=limit, **extra)
             for track in track_objs:
                 artist_name = ', '.join(track.artists) if track.artists else 'Unknown Artist'
                 tracks.append({

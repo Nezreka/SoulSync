@@ -91,4 +91,29 @@ describe('the play HUD shows both sides', () => {
     expect(container.textContent).toContain('RTT 4 ms');
     expect(container.querySelector('[data-hud="game"]')).toBeNull();
   });
+
+  it('shows scale/pipeline timings, HEVC codec, and integer-scaled resolution', () => {
+    const { container } = render(
+      <GameHudLines
+        telemetry={{
+          ...browser,
+          host: {
+            ...host,
+            scale_ms: 0.4,
+            emu_to_send_ms: 5.1,
+            video_codec: 'hevc',
+            encoder: 'hevc_nvenc',
+            stream_width: 768,
+            stream_height: 672,
+          },
+        }}
+        fallback={{}}
+      />,
+    );
+    const text = container.textContent ?? '';
+    expect(text).toContain('scale 0.4 ms');
+    expect(text).toContain('pipeline 5.1 ms');
+    expect(text).toContain('768×672');
+    expect(text).toContain('HEVC · NVENC');
+  });
 });

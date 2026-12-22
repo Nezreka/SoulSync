@@ -11,6 +11,8 @@
  * album at zero — which is exactly what the vanilla did.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** A single file result. Mirrors `TrackResult`. */
 export interface BasicTrack {
   result_type: 'track';
@@ -107,15 +109,35 @@ export interface BasicSearchOutcome {
 // ── Filters ───────────────────────────────────────────────────────────────
 
 export const TYPE_FILTERS = [
-  { value: 'all', label: 'All' },
-  { value: 'album', label: 'Albums' },
-  { value: 'track', label: 'Tracks' },
+  {
+    value: 'all',
+    get label() {
+      return i18nT('search.basicFilters.all', { defaultValue: 'All' });
+    },
+  },
+  {
+    value: 'album',
+    get label() {
+      return i18nT('search.basicFilters.albums', { defaultValue: 'Albums' });
+    },
+  },
+  {
+    value: 'track',
+    get label() {
+      return i18nT('search.basicFilters.tracks', { defaultValue: 'Tracks' });
+    },
+  },
 ] as const;
 
 export type TypeFilter = (typeof TYPE_FILTERS)[number]['value'];
 
 export const FORMAT_FILTERS = [
-  { value: 'all', label: 'All' },
+  {
+    value: 'all',
+    get label() {
+      return i18nT('search.basicFilters.all', { defaultValue: 'All' });
+    },
+  },
   { value: 'flac', label: 'FLAC' },
   { value: 'mp3', label: 'MP3' },
   { value: 'ogg', label: 'OGG' },
@@ -134,13 +156,48 @@ export type FormatFilter = (typeof FORMAT_FILTERS)[number]['value'];
  * it is dropped; a pill can be added back with the key if it is ever wanted.
  */
 export const SORT_OPTIONS = [
-  { value: 'relevance', label: 'Relevance' },
-  { value: 'quality_score', label: 'Quality' },
-  { value: 'size', label: 'Size' },
-  { value: 'title', label: 'Name' },
-  { value: 'username', label: 'Uploader' },
-  { value: 'bitrate', label: 'Bitrate' },
-  { value: 'duration', label: 'Duration' },
+  {
+    value: 'relevance',
+    get label() {
+      return i18nT('search.basicFilters.relevance', { defaultValue: 'Relevance' });
+    },
+  },
+  {
+    value: 'quality_score',
+    get label() {
+      return i18nT('search.basicFilters.quality', { defaultValue: 'Quality' });
+    },
+  },
+  {
+    value: 'size',
+    get label() {
+      return i18nT('search.basicFilters.size', { defaultValue: 'Size' });
+    },
+  },
+  {
+    value: 'title',
+    get label() {
+      return i18nT('search.basicFilters.name', { defaultValue: 'Name' });
+    },
+  },
+  {
+    value: 'username',
+    get label() {
+      return i18nT('search.basicFilters.uploader', { defaultValue: 'Uploader' });
+    },
+  },
+  {
+    value: 'bitrate',
+    get label() {
+      return i18nT('search.basicFilters.bitrate', { defaultValue: 'Bitrate' });
+    },
+  },
+  {
+    value: 'duration',
+    get label() {
+      return i18nT('search.basicFilters.duration', { defaultValue: 'Duration' });
+    },
+  },
 ] as const;
 
 export type SortKey = (typeof SORT_OPTIONS)[number]['value'];

@@ -1,0 +1,104 @@
+# Builds the Remote Game Streaming Bridge (services/remote_bridge) for Windows
+# servers and publishes it as a SHA-256 verified GitHub release tagged by source
+# fingerprint (core/games/bridge_install.py), mirroring emu-host-windows.yml.
+name: Remote game bridge (Windows)
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "services/remote_bridge/**"
+      - "core/games/bridge_install.py"
+      - ".github/workflows/remote-bridge-windows.yml"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "services/remote_bridge/**"
+      - "core/games/bridge_install.py"
+      - ".github/workflows/remote-bridge-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: remote-bridge-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fingerprint the bridge source
+        id: fp
+        shell: pwsh
+        run: |
+          $fp = python -c "from core.games.bridge_install import source_fingerprint, release_tag; print(release_tag(source_fingerprint()))"
+          "tag=$fp" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "release tag: $fp"
+
+      - name: Already built?
+        id: have
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            "exists=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $assets = gh release view "${{ steps.fp.outputs.tag }}" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' 2>$null
+          $exists = if ($LASTEXITCODE -eq 0 -and ($assets -contains "soulsync-remote-bridge-windows-x86_64.zip")) { "true" } else { "false" }
+          "exists=$exists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0
+
+      - uses: msys2/setup-msys2@v2
+        if: steps.have.outputs.exists != 'true'
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+
+      - name: Build
+        if: steps.have.outputs.exists != 'true'
+        shell: pwsh
+        run: .\services\remote_bridge\build-windows.ps1 -Msys "${{ steps.msys2.outputs.msys2-location }}"
+
+      - name: Verify --caps smoke test
+        if: steps.have.outputs.exists != 'true'
+        shell: pwsh
+        run: |
+          $out = .\services\remote_bridge\bin\windows-x86_64\soulsync-remote-bridge.exe --caps
+          Write-Host "Bridge caps: $out"
+          if (-not ($out -match '"moonlight":true') -or -not ($out -match '"chiaki":true') -or -not ($out -match '"webrtc":true')) {
+            throw "Unexpected remote bridge caps output: $out"
+          }
+
+      - name: Package and publish
+        if: steps.have.outputs.exists != 'true' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $out = "services\remote_bridge\bin\windows-x86_64"
+          $zip = "soulsync-remote-bridge-windows-x86_64.zip"
+          Compress-Archive -Path "$out\*" -DestinationPath $zip -Force
+          $sum = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$sum  $zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
+          $notes = "SoulSync remote game streaming bridge (Moonlight/Sunshine + Chiaki/PS5) for Windows, built from ${{ steps.fp.outputs.tag }} (commit ${{ github.sha }}). sha256 $sum"
+          gh release view "${{ steps.fp.outputs.tag }}" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --clobber
+          } else {
+            gh release create "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --title "Remote bridge ${{ steps.fp.outputs.tag }}" --notes $notes --prerelease --target "${{ github.sha }}"
+            if ($LASTEXITCODE -ne 0) {
+              gh release upload "${{ steps.fp.outputs.tag }}" $zip "$zip.sha256" --repo "${{ github.repository }}" --clobber
+            }
+          }

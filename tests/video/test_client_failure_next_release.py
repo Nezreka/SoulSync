@@ -152,7 +152,8 @@ def test_a_stalled_torrent_is_a_failed_release_too(db, monkeypatch):
     # the tick hands both the client's "failed" and a stall to the same path
     import inspect
     src = inspect.getsource(monitor._tick)
-    assert src.count('client_failure=dl.get("source") in ("torrent", "usenet")') == 2
+    assert src.count('client_failure=dl.get("source") in CLIENT_SOURCES') == 2
+    assert {"torrent", "usenet"} <= set(monitor.CLIENT_SOURCES)
 
 
 def test_a_replaced_release_leaves_the_client_with_its_files(db):

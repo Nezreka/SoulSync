@@ -39,12 +39,15 @@ def test_cut_points_count_from_the_session_first_frame():
 def test_a_converted_session_forces_a_keyframe_at_every_cut():
     cmd = H.hls_command("ffmpeg", "in.mkv", converted(), 4, "/tmp/s", enc=hwaccel.CPU, end_seg=6)
     times = "6.000,12.000,18.000"
+    threads = str(hwaccel.cpu_threads())
     assert cmd == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", "24.000",
                    "-t", "24.000", "-i", "in.mkv", "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
                    "-vf", "scale=-2:'min(1080,ih)',format=yuv420p", "-c:v", "libx264",
+                   "-threads", threads,
                    "-preset", "veryfast", "-crf", "21", "-profile:v", "high",
                    "-force_key_frames", times, "-g", "48", "-sc_threshold", "0",
                    "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-output_ts_offset", "24.000",
+                   "-muxdelay", "0", "-muxpreload", "0",
                    "-f", "segment", "-segment_format", "mpegts", "-segment_times", times,
                    "-segment_list", os.path.join("/tmp/s", "list.csv"), "-segment_list_type", "csv",
                    "-reset_timestamps", "0", os.path.join("/tmp/s", "seg_%d.ts")]
@@ -351,3 +354,483 @@ def test_av1_is_converted_for_hls_even_when_the_device_decodes_it(monkeypatch, t
     cmd = seen["cmd"]
     assert "copy" not in cmd[cmd.index("-c:v") + 1]
     assert cmd[cmd.index("-c:a") + 1] == "aac"
+
+
+# ── the cast probe: what's learned is kept, a failure isn't ─────────────
+
+def _cast_source(path, duration=None):
+    from types import SimpleNamespace
+    return SimpleNamespace(mode="file", path=str(path), duration=duration,
+                           private={}, verdict={}, extra={})
+
+
+def _probe_setup(monkeypatch, tmp_path, answer):
+    """_probe_cast_media with ffprobe's answer scripted: answer() is the
+    JSON text, or raises. returns the list of probe calls made"""
+    import subprocess
+
+    import api.player_stream as PS
+    monkeypatch.setattr(PS, "_CAST_PROBE_CACHE", {})
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    calls = []
+
+    def fake_check_output(*a, **k):
+        calls.append(1)
+        return answer()
+    monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+    media = tmp_path / "m.mkv"
+    media.write_bytes(b"x" * 64)
+    return PS, _cast_source(media), calls
+
+
+def test_a_failed_cast_probe_is_not_kept(monkeypatch, tmp_path):
+    """one transient ffprobe hiccup must not fix a title's cast plan to
+    the fallback until the server restarts: a failed probe is asked again"""
+    import subprocess
+
+    def timed_out():
+        raise subprocess.TimeoutExpired("ffprobe", 8)
+    PS, src, calls = _probe_setup(monkeypatch, tmp_path, timed_out)
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert len(calls) == 2
+    assert PS._CAST_PROBE_CACHE == {}
+
+
+def test_a_cast_probe_that_learned_nothing_is_not_kept(monkeypatch, tmp_path):
+    PS, src, calls = _probe_setup(monkeypatch, tmp_path,
+                                  lambda: '{"streams": [], "format": {}}')
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert PS._probe_cast_media(src) == ("", "", None)
+    assert len(calls) == 2
+    assert PS._CAST_PROBE_CACHE == {}
+
+
+def test_a_learned_cast_probe_is_kept_until_the_file_changes(monkeypatch, tmp_path):
+    import os
+    PS, src, calls = _probe_setup(
+        monkeypatch, tmp_path,
+        lambda: '{"streams": [{"codec_type": "video", "codec_name": "hevc"},'
+                ' {"codec_type": "audio", "codec_name": "ac3"}],'
+                ' "format": {"duration": "95.5"}}')
+    assert PS._probe_cast_media(src) == ("hevc", "ac3", 95.5)
+    assert PS._probe_cast_media(src) == ("hevc", "ac3", 95.5)
+    assert len(calls) == 1  # the second answer came from the cache
+    # the file replaced at the same path (a better rip): probed again,
+    # because the cache is keyed on the file as it is now
+    path = Path(src.path)
+    path.write_bytes(b"y" * 128)
+    st = path.stat()
+    os.utime(path, (st.st_atime, st.st_mtime + 5))
+    assert PS._probe_cast_media(src) == ("hevc", "ac3", 95.5)
+    assert len(calls) == 2
+
+
+def test_cast_probe_skips_attached_cover_art_and_reuses_tracks_cache(monkeypatch, tmp_path):
+    """embedded cover art (attached_pic=1) must not shadow the real video
+    stream, and a file already in tracks._probe_cache skips spawning a second
+    ffprobe subprocess"""
+    from core.player import tracks as K
+    PS, src, calls = _probe_setup(
+        monkeypatch, tmp_path,
+        lambda: '{"streams": ['
+                ' {"codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},'
+                ' {"codec_type": "video", "codec_name": "hevc", "disposition": {"attached_pic": 0}},'
+                ' {"codec_type": "audio", "codec_name": "eac3"}],'
+                ' "format": {"duration": "120.0"}}')
+    assert PS._probe_cast_media(src) == ("hevc", "eac3", 120.0)
+    assert len(calls) == 1
+    # a second file already cached by tracks.probe needs no cast ffprobe at all
+    media2 = tmp_path / "cached.mkv"
+    media2.write_bytes(b"z" * 32)
+    key2 = K.file_key(str(media2), None)
+    K._probe_cache[key2] = K.parse_probe({
+        "streams": [{"codec_type": "video", "codec_name": "h264"},
+                    {"codec_type": "audio", "codec_name": "aac"}],
+        "format": {"duration": "45.0"},
+    })
+    try:
+        assert PS._probe_cast_media(_cast_source(media2)) == ("h264", "aac", 45.0)
+        assert len(calls) == 1  # no new ffprobe call
+    finally:
+        K._probe_cache.pop(key2, None)
+
+
+def test_hls_command_applies_audio_sync_delay():
+    later = T.plan("hevc", "aac", delay_ms=350)
+    cmd_late = H.hls_command("ffmpeg", "in.mkv", later, 0, "/tmp/s", enc=hwaccel.CPU, end_seg=2)
+    assert cmd_late[cmd_late.index("-af") + 1] == "adelay=350:all=1"
+    assert cmd_late[cmd_late.index("-c:a") + 1] == "aac"
+    earlier = T.plan("hevc", "aac", delay_ms=-400)
+    cmd_early = H.hls_command("ffmpeg", "in.mkv", earlier, 0, "/tmp/s", enc=hwaccel.CPU, end_seg=2)
+    assert cmd_early[cmd_early.index("-af") + 1] == "atrim=start=0.400,asetpts=PTS-STARTPTS"
+
+
+def test_hls_fallback_from_copy_to_convert_keeps_hdr_tonemap(monkeypatch, tmp_path):
+    """an HDR picture planned as copy that can't be copied into HLS (AV1 or
+    long GOP) must turn tonemap on when converting instead of washing out"""
+    p = T.plan("av1", "opus", quality="original", height=2160, hdr="HDR10", copyable=ROKU)
+    assert p.copy_video is True and p.tonemap is False
+    seen = {}
+
+    class _Proc:
+        pid = 1
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(H.subprocess, "Popen", lambda cmd, **kw: seen.__setitem__("cmd", cmd) or _Proc())
+    monkeypatch.setattr(H, "copy_ok", lambda *a, **k: None)
+    monkeypatch.setattr(H.tempfile, "mkdtemp", lambda prefix="": str(tmp_path))
+    H._start("k-hdr-av1", 0, "ffmpeg", "in.mkv", p, hwaccel.CPU, True, 0.0)
+    assert "tonemap=hable" in seen["cmd"][seen["cmd"].index("-vf") + 1]
+    # and without tonemap support in ffmpeg, no tonemap filter is emitted
+    seen.clear()
+    H._start("k-hdr-av1-no-tm", 0, "ffmpeg", "in.mkv", p, hwaccel.CPU, False, 0.0)
+    assert "tonemap" not in seen["cmd"][seen["cmd"].index("-vf") + 1]
+
+
+def test_hls_throttle_pauses_at_ahead_gap_and_resumes_from_serve_path(monkeypatch, tmp_path):
+    """§3a: SIGSTOP at AHEAD_SEGMENTS, never flagged GPU-stuck while parked,
+    and requesting an unwritten segment past produced frontier resumes immediately"""
+    import signal as _sig
+    if not hasattr(_sig, "SIGSTOP") or os.name == "nt":
+        pytest.skip("POSIX SIGSTOP/SIGCONT only")
+    assert H.WINDOW_SEGMENTS == 30
+    signals = []
+    out_dir = tmp_path / "sess"
+    out_dir.mkdir()
+
+    class _FakeProc:
+        def __init__(self):
+            self.pid = 4242
+
+        def poll(self):
+            return None
+
+        def send_signal(self, sig):
+            signals.append(sig)
+            if sig == _sig.SIGCONT:
+                # Resumed producer writes the requested segment 14 immediately!
+                (out_dir / "seg_14.ts").write_bytes(b"SEG14")
+                with open(out_dir / "list.csv", "a", encoding="utf-8") as f:
+                    f.write("seg_14.ts,84.0,90.0\n")
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    proc = _FakeProc()
+    # Producer already wrote segments 0..11 (12 segments ahead of served=0)
+    rows = []
+    for i in range(12):
+        (out_dir / f"seg_{i}.ts").write_bytes(f"S{i}".encode())
+        rows.append(f"seg_{i}.ts,{i * 6:.1f},{(i + 1) * 6:.1f}")
+    (out_dir / "list.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    sess = H._HlsSession(
+        key="thr:1", start_seg=0, out_dir=str(out_dir), proc=proc,
+        err_path=out_dir / "ffmpeg.log", highest_written=0,
+        hw_decode=("hevc", 10), end_seg=30,
+    )
+    sess.sync_throttle(requested_seg=0)
+    assert sess.throttled is True
+    assert signals == [_sig.SIGSTOP]
+    # Parked session must NEVER be misdiagnosed as a hung GPU decode
+    assert H._gpu_decode_stuck(sess, began=0.0) is False
+    assert sess.too_slow() is False
+    # Serve-path seek into unwritten segment 14 resumes immediately and serves it
+    with H._lock:
+        H._sessions["thr:1"] = sess
+    try:
+        path = H.get_segment_path("thr:1", 14, "ffmpeg", "in.mkv", converted(), enc=hwaccel.CPU)
+        assert path is not None and path.read_bytes() == b"SEG14"
+        assert _sig.SIGCONT in signals
+        assert sess.throttled is False
+    finally:
+        H.close_all()
+
+
+def test_shared_segment_store_reuses_bytes_and_invalidates_on_build_id(monkeypatch, tmp_path):
+    """§3c: second session hits shared content-addressed store with 0 ffmpeg spawns;
+    ffmpeg build change invalidates the signature"""
+    cache_root = tmp_path / "segcache"
+    monkeypatch.setattr(H, "segment_cache_dir", lambda: cache_root)
+    monkeypatch.setattr(H, "_segment_cache_cap_bytes", lambda: 10 * 1024 * 1024)
+    build = {"v": "ffmpeg version 8.0-build1"}
+    monkeypatch.setattr(H, "_ffmpeg_build_id", lambda ff: build["v"])
+    spawns = []
+
+    def fake_popen(cmd, **kw):
+        spawns.append(cmd)
+        out_dir = Path(cmd[-1]).parent
+        (out_dir / "seg_0.ts").write_bytes(b"TS-SEGMENT-ZERO")
+        (out_dir / "list.csv").write_text("seg_0.ts,0.0,6.0\n", encoding="utf-8")
+        return type("P", (), {"pid": 1, "returncode": 0, "poll": lambda self: 0, "kill": lambda self: None, "wait": lambda self, timeout=None: 0})()
+
+    monkeypatch.setattr(H.subprocess, "Popen", fake_popen)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"media")
+    plan = converted()
+    # Viewer 1 produces and writes through to store
+    p1 = H.get_segment_path("viewer:1", 0, "ffmpeg", str(src), plan, enc=hwaccel.CPU)
+    assert p1 is not None and p1.read_bytes() == b"TS-SEGMENT-ZERO" and len(spawns) == 1
+    H.close_all()
+    # Viewer 2 hits store directly — zero ffmpeg spawns!
+    p2 = H.get_segment_path("viewer:2", 0, "ffmpeg", str(src), plan, enc=hwaccel.CPU)
+    assert p2 is not None and p2.read_bytes() == b"TS-SEGMENT-ZERO" and len(spawns) == 1
+    # Distro ffmpeg upgrade changes signature -> re-encodes
+    build["v"] = "ffmpeg version 8.1-build2"
+    p3 = H.get_segment_path("viewer:3", 0, "ffmpeg", str(src), plan, enc=hwaccel.CPU)
+    assert p3 is not None and len(spawns) == 2
+    assert H.segment_cache_usage()["segments"] == 2
+    assert H.clear_segment_cache() == 2
+    H.close_all()
+
+
+def test_g1_master_playlist_and_segmented_webvtt_slicing():
+    subs = [
+        {"id": "s0", "kind": "text", "language": "eng", "label": "English", "default": True, "forced": False},
+        {"id": "s1", "kind": "image", "language": "eng", "label": "PGS"},
+    ]
+    # Default: AUTOSELECT=NO, DEFAULT=NO so clients never turn subs on unsolicited
+    master = H.render_master_playlist(18.0, query_string="ct=tok", subtitles=subs)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="eng"' in master
+    assert 'DEFAULT=NO,AUTOSELECT=NO' in master
+    assert 'URI="sub/s0/index.m3u8?ct=tok"' in master
+    assert 's1' not in master  # image subtitles stay burn-in only
+    assert 'SUBTITLES="subs"' in master and "media.m3u8?ct=tok" in master
+
+    # Opt-in autoselect restores DEFAULT=YES,AUTOSELECT=YES
+    master_auto = H.render_master_playlist(18.0, query_string="ct=tok", subtitles=subs, autoselect=True)
+    assert 'DEFAULT=YES,AUTOSELECT=YES' in master_auto
+
+    sub_pl = H.render_subtitle_playlist(18.0, query_string="ct=tok", seg_sec=6)
+    assert "seg/0.vtt?ct=tok" in sub_pl and "seg/2.vtt?ct=tok" in sub_pl and "#EXT-X-ENDLIST" in sub_pl
+
+    vtt = (
+        "WEBVTT\n\n"
+        "00:00:01.000 --> 00:00:04.000\nFirst cue\n\n"
+        "00:00:05.500 --> 00:00:08.000\nCrosses boundary\n\n"
+        "00:00:13.000 --> 00:00:15.000\nThird segment\n"
+    )
+    seg0 = H.slice_vtt_segment(vtt, 0, seg_sec=6)
+    assert "X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000" in seg0
+    assert "First cue" in seg0 and "Crosses boundary" in seg0 and "Third segment" not in seg0
+    seg1 = H.slice_vtt_segment(vtt, 1, seg_sec=6)
+    assert "Crosses boundary" in seg1 and "First cue" not in seg1 and "Third segment" not in seg1
+    seg2 = H.slice_vtt_segment(vtt, 2, seg_sec=6)
+    assert "Third segment" in seg2 and "First cue" not in seg2
+    empty = H.slice_vtt_segment(vtt, 5, seg_sec=6)
+    assert empty.startswith("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n")
+
+
+def test_cast_receiver_declarations_and_picks_parity(monkeypatch, tmp_path):
+    """§5 fixes 3-4: cast-token accepts receiver declarations (gated by
+    cast_declarations kill switch) and cast-hls routes honor audio/burn/delay"""
+    pytest.importorskip("flask")
+    from flask import Flask
+    import api.player_stream as PS
+    import api.player_tracks as PT
+    from core.player.playable import Source
+
+    app = Flask(__name__)
+    app.secret_key = "cast-decl-test"
+    app.register_blueprint(PS.create_blueprint())
+    src = Source("file", "video/x-matroska", path="/m/uhd.mkv", duration=120.0,
+                 verdict={"verdict": "no", "container": ".mkv", "video": "hevc", "audio": "ac3"},
+                 private={"video_codec": "hevc", "audio_codec": "ac3", "height": 2160, "audio_channels": 6})
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda s: ("hevc", "ac3", 120.0))
+    monkeypatch.setattr(PS, "_video_facts", lambda s: {})
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: True)
+    monkeypatch.setattr(T, "encoder", lambda ff: hwaccel.CPU)
+
+    # Without declaration: conservative CAST_COPYABLE + 1080p 'cast'
+    with app.test_request_context("/x"):
+        p_default = PS._cast_plan(src)
+    assert not p_default.copy_video and not p_default.copy_audio and p_default.quality == "cast"
+
+    # With HEVC + AC3 receiver declaration in signed token: copies BOTH at 'original'!
+    decl = PS._parse_cast_declaration({"containers": ["mkv", "mp4"], "vcodecs": ["h264", "hevc"], "acodecs": ["aac", "ac3"]})
+    with app.app_context():
+        tok = PS._sign_cast_token(1, "movie", "5", "10", cast_decl=decl)
+        pid, part, got_decl = PS._verify_cast_token_claims(tok, "movie", "5")
+    assert pid == 1 and part == "10" and "hevc" in got_decl["v"] and "ac3" in got_decl["a"]
+    with app.test_request_context("/x"):
+        p_decl = PS._cast_plan(src, cast_decl=got_decl)
+    assert p_decl.copy_video and p_decl.copy_audio and p_decl.quality == "original"
+
+    # Kill switch off restores conservative CAST_COPYABLE even with a declared token
+    monkeypatch.setattr(hwaccel, "settings", lambda: {
+        "slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask", "speed": "balanced",
+        "segment_cache_gb": 0.0, "browser_remux": True, "hls_throttle": True, "cast_declarations": False,
+    })
+    with app.test_request_context("/x"):
+        p_off = PS._cast_plan(src, cast_decl=got_decl)
+    assert not p_off.copy_video and p_off.quality == "cast"
+
+    # Cast HLS routes forward audio/burn/delay and enforce §13 burn validation
+    captured = []
+    monkeypatch.setattr(PS, "_resolve_cast_source", lambda t, i: (1, "10", src, None))
+    monkeypatch.setattr(PT, "source_tracks", lambda s: (
+        {"audio": [{"codec": "ac3", "channels": 6}, {"codec": "aac", "channels": 2}],
+         "subtitles": [{"external": False, "kind": "text", "codec": "subrip"}], "chapters": []},
+        "/m/uhd.mkv", "ffmpeg", ("k",),
+    ))
+    seg_file = tmp_path / "cast_seg.ts"
+    seg_file.write_bytes(b"TS")
+    monkeypatch.setattr(H, "get_segment_path",
+                        lambda **kw: captured.append((kw["session_key"], kw["plan"])) or seg_file)
+    client = app.test_client()
+    pl = client.get(f"/api/player/cast-hls/movie/5/index.m3u8?ct={tok}&audio=1&burn=0&delay=250").get_data(as_text=True)
+    assert "audio=1" in pl and "burn=0" in pl and "delay=250" in pl
+    seg = client.get(f"/api/player/cast-hls/movie/5/seg/0.ts?ct={tok}&audio=1&burn=0&delay=250")
+    assert seg.status_code == 200 and seg.get_data() == b"TS"
+    skey, splan = captured[-1]
+    assert splan.audio == 1 and splan.burn is None and splan.delay_ms == 250  # text burn dropped!
+    assert skey.endswith(":1:None:250") and skey.startswith("cast-hls:1:movie:5:10:")
+
+
+def test_review_fixes_token_hls_opt_in_master_burn_eviction_retry_pace_and_remote_throttle(monkeypatch, tmp_path):
+    """Verify PR #2873 review fixes:
+    - token-HLS /index.m3u8 stays a plain media playlist unless ?subs=1; /master.m3u8 is opt-in
+    - burn suppresses subtitle renditions in master playlist
+    - _send_hls_segment retries once on FileNotFoundError (cache eviction race)
+    - pace.Meter subtracts paused_s so SIGSTOP time never marks 4K slow
+    - remote_source (:// URL) never SIGSTOPs
+    - transcoding_sessions excludes copy-only casts
+    - mp4_codecs separates WebM VP9 direct-play from fMP4 VP9 remux"""
+    pytest.importorskip("flask")
+    import signal
+    from flask import Flask
+    import api.player_stream as PS
+    import api.player_tracks as PT
+    from core.player import pace
+    from core.player.playable import Source
+
+    app = Flask(__name__)
+    app.secret_key = "review-fixes"
+    app.register_blueprint(PS.create_blueprint())
+    src = Source("file", "video/x-matroska", path="/m/uhd.mkv", duration=60.0,
+                 verdict={"verdict": "no", "container": ".mkv", "video": "hevc", "audio": "ac3"},
+                 private={"video_codec": "hevc", "audio_codec": "ac3", "height": 1080})
+    monkeypatch.setattr(PS, "_resolve_cast_source", lambda t, i: (1, None, src, None))
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda s: ("hevc", "ac3", 60.0))
+    monkeypatch.setattr(PS, "_four_k_refused", lambda *a, **k: None)
+    monkeypatch.setattr(PS, "_admin_stopped", lambda *a, **k: None)
+    monkeypatch.setattr(PT, "source_tracks", lambda s: (
+        {"audio": [], "subtitles": [
+            {"id": "s0", "external": False, "kind": "text", "language": "eng", "label": "English", "default": True},
+        ], "chapters": []},
+        "/m/uhd.mkv", "ffmpeg", ("k",),
+    ))
+    client = app.test_client()
+    # Default /index.m3u8 stays plain VOD media playlist (Roku-safe)
+    plain = client.get("/api/player/token-transcode/movie/5/index.m3u8?t=tok").get_data(as_text=True)
+    assert "#EXT-X-MEDIA:TYPE=SUBTITLES" not in plain and "seg/0.ts" in plain
+    # Opt-in ?subs=1 and /master.m3u8 include AUTOSELECT=NO subtitle renditions
+    opt_in = client.get("/api/player/token-transcode/movie/5/index.m3u8?t=tok&subs=1").get_data(as_text=True)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES' in opt_in and "AUTOSELECT=NO" in opt_in
+    master = client.get("/api/player/token-transcode/movie/5/master.m3u8?t=tok").get_data(as_text=True)
+    assert '#EXT-X-MEDIA:TYPE=SUBTITLES' in master and "AUTOSELECT=NO" in master
+    # Burn-in suppresses subtitle renditions
+    burned = client.get("/api/player/token-transcode/movie/5/master.m3u8?t=tok&burn=0").get_data(as_text=True)
+    assert "#EXT-X-MEDIA:TYPE=SUBTITLES" not in burned
+
+    # Eviction race retry: first path vanished before open(), second succeeds
+    real_seg = tmp_path / "good.ts"
+    real_seg.write_bytes(b"GOOD_TS")
+    calls = {"n": 0}
+    def flaky_path(**kw):
+        calls["n"] += 1
+        return (tmp_path / "evicted.ts") if calls["n"] == 1 else real_seg
+    monkeypatch.setattr(H, "get_segment_path", flaky_path)
+    with app.test_request_context("/x"):
+        resp = PS._send_hls_segment(H, {"session_key": "k", "seg_idx": 0}, cache_control="no-store")
+        assert resp is not None and resp.status_code == 200
+        resp.direct_passthrough = False
+        assert resp.get_data() == b"GOOD_TS"
+        resp.close()
+    assert calls["n"] == 2
+
+    # pace.Meter subtracts paused_s so SIGSTOP time never triggers false slow-4K
+    recorded = []
+    monkeypatch.setattr(pace, "record", lambda k, spd: recorded.append(spd) or False)
+    m = pace.Meter("file:4k", clock=lambda: 0.0)
+    assert m.feed(1.0, now=0.0, paused_s=0.0) is None
+    # 20s wall clock passed, 15s of it was SIGSTOP paused -> only 5s active (< 10s window)
+    assert m.feed(6.0, now=20.0, paused_s=15.0) is None
+    # 30s wall clock passed, 15s paused -> 15s active, produced 15s -> 1.0x speed!
+    m.feed(16.0, now=30.0, paused_s=15.0)
+    assert m.done and recorded == [pytest.approx(1.0)]
+
+    # Remote source (://) never SIGSTOPs
+    sigs = []
+    class _P:
+        def poll(self): return None
+        def send_signal(self, s): sigs.append(s)
+    monkeypatch.setattr(signal, "SIGSTOP", 19, raising=False)
+    monkeypatch.setattr(signal, "SIGCONT", 18, raising=False)
+    monkeypatch.setattr(H.os, "name", "posix")
+    rs = H._HlsSession("r:1", 0, str(tmp_path), _P(), tmp_path / "e.log",
+                       highest_written=0, highest_produced=20, remote_source=True)
+    rs.sync_throttle()
+    assert sigs == [] and not rs.throttled
+
+    # transcoding_sessions excludes copy-only casts
+    H.close_all()
+    copy_s = H._HlsSession("c:1", 0, str(tmp_path), _P(), tmp_path / "e1.log", copy=True, enc=None)
+    enc_s = H._HlsSession("c:2", 0, str(tmp_path), _P(), tmp_path / "e2.log", copy=False, enc=hwaccel.CPU)
+    with H._lock:
+        H._sessions["c:1"] = copy_s
+        H._sessions["c:2"] = enc_s
+    assert H.watching_sessions() == 2
+    assert H.transcoding_sessions() == 1
+    assert H.cpu_transcoding_sessions() == 1
+    with H._lock:
+        H._sessions.clear()
+
+    # mp4_codecs splits WebM VP9 direct play from fMP4 VP9 copyable
+    with app.test_request_context("/x?codecs=h264,vp9&mp4_codecs=h264&acodecs=aac"):
+        vids, auds = PS._browser_copyable()
+        assert "vp9" not in vids and "h264" in vids
+        from core.player.auto_quality import Caps
+        caps = Caps.from_args(PS.request.args)
+        assert "vp9" in caps.codecs  # .webm VP9 direct play still preserved!
+
+
+def test_media_files_sync_preserves_probed_facts_when_size_unchanged(tmp_path):
+    """_set_media_file carries over persisted transcoder facts across library syncs
+    when size_bytes matches, and clears them when the file is replaced."""
+    from database.video_database import VideoDatabase
+    db = VideoDatabase(str(tmp_path / "v.db"))
+    with db.connect() as conn:
+        conn.execute("INSERT INTO movies (id, title, sort_title) VALUES (1, 'Dune', 'dune')")
+        VideoDatabase._set_media_file(conn, "movie_id", 1, {
+            "relative_path": "/m/dune.mkv", "size_bytes": 5000, "video_codec": "hevc",
+        })
+        conn.execute(
+            "UPDATE media_files SET bit_depth = 10, pix_fmt = 'yuv420p10le', "
+            "interlaced = 1, video_bitrate_kbps = 14500 WHERE movie_id = 1"
+        )
+        conn.commit()
+    # Rescan with same size preserves all 4 facts
+    with db.connect() as conn:
+        VideoDatabase._set_media_file(conn, "movie_id", 1, {
+            "relative_path": "/m/dune.mkv", "size_bytes": 5000, "video_codec": "hevc",
+        })
+        row = conn.execute(
+            "SELECT bit_depth, pix_fmt, interlaced, video_bitrate_kbps FROM media_files WHERE movie_id = 1"
+        ).fetchone()
+    assert tuple(row) == (10, "yuv420p10le", 1, 14500)
+    # Replaced file (different size) clears stale facts to NULL
+    with db.connect() as conn:
+        VideoDatabase._set_media_file(conn, "movie_id", 1, {
+            "relative_path": "/m/dune.mkv", "size_bytes": 9999, "video_codec": "h264",
+        })
+        row2 = conn.execute(
+            "SELECT bit_depth, pix_fmt, interlaced, video_bitrate_kbps FROM media_files WHERE movie_id = 1"
+        ).fetchone()
+    assert tuple(row2) == (None, None, None, None)

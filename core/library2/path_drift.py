@@ -116,6 +116,7 @@ def match_drifted_filename(
     *,
     expected_size: Optional[int] = None,
     size_of: Optional[Callable[[str], Optional[int]]] = None,
+    converted: bool = False,
 ) -> DriftMatch:
     """Pick the one file in ``listing`` that is plausibly ``stored_name``.
 
@@ -152,6 +153,25 @@ def match_drifted_filename(
         if same_size:
             size_matched.append(os.path.basename(name))
 
+    if not qualified and converted:
+        # converted in place: 'Song.flac' gone, 'Song.opus' there under the
+        # very same name (#2864, people who keep a lossy copy to save room).
+        # only the exact name in another audio format, and only one of them:
+        # 'Song.opus' and 'Song.mp3' both there is left for a person to pick.
+        # only for a caller that checks no other row owns it: SoulSync's own
+        # lossy copy sits beside its FLAC as a row of its own, never this one
+        want_stem = os.path.splitext(os.path.basename(stored_name))[0].casefold()
+        copies = sorted(
+            os.path.basename(name) for name in listing
+            if os.path.splitext(os.path.basename(name))[0].casefold() == want_stem
+            and os.path.splitext(name)[1].lower() in AUDIO_EXTENSIONS
+            and os.path.splitext(name)[1].lower() != want_ext)
+        if len(copies) == 1:
+            return DriftMatch(status="proposed", basename=copies[0],
+                              reason="same name, converted")
+        if len(copies) > 1:
+            return DriftMatch(status="ambiguous", reason="several converted copies",
+                              alternatives=tuple(copies))
     if not qualified:
         return DriftMatch(status="no_candidate", reason="no plausible file in directory")
     if len(qualified) == 1:
@@ -312,6 +332,7 @@ def scan_path_drift(
                     os.path.getsize(os.path.join(_dir, name))
                     if os.path.exists(os.path.join(_dir, name)) else None
                 ),
+                converted=True,
             )
             entry["reason"] = match.reason
             entry["alternatives"] = list(match.alternatives)
@@ -333,6 +354,33 @@ def scan_path_drift(
 
         return {"checked": checked, "truncated": truncated,
                 "proposals": proposals, "unresolved": unresolved}
+
+
+def _refresh_converted_facts(conn, file_id: int, target: str) -> None:
+    """A file converted in place (#2864): the row's format, size, bitrate and
+    tier described the old file. They are read from the new one; what can't
+    be read is cleared, never left saying FLAC for an Opus file."""
+    from core.imports.file_ops import probe_audio_quality
+    from core.library2.status import quality_tier
+    q = None
+    try:
+        q = probe_audio_quality(target)
+    except Exception as exc:  # noqa: BLE001 - the repoint stands without the facts
+        logger.debug("converted file probe failed (%s): %s", target, exc)
+    fmt = str(getattr(q, "format", "") or os.path.splitext(target)[1].lstrip(".")).lower()
+    bitrate = getattr(q, "bitrate", None)
+    bit_depth = getattr(q, "bit_depth", None)
+    try:
+        size = os.path.getsize(target)
+    except OSError:
+        size = None
+    conn.execute(
+        """UPDATE lib2_track_files
+              SET format=?, bitrate=?, sample_rate=?, bit_depth=?, size=?, quality_tier=?,
+                  content_hash=NULL, acquired_quality_json=NULL, profile_rank=NULL
+            WHERE id=?""",
+        (fmt, bitrate, getattr(q, "sample_rate", None), bit_depth, size,
+         quality_tier(fmt, bitrate, bit_depth), int(file_id)))
 
 
 def apply_path_drift_fix(
@@ -382,6 +430,8 @@ def apply_path_drift_fix(
                 WHERE id=?""",
             (proposed_stored, int(file_id)),
         )
+        if os.path.splitext(stored)[1].lower() != os.path.splitext(target)[1].lower():
+            _refresh_converted_facts(conn, int(file_id), target)
         if str(row["file_state"] or "active") in ("missing_suspected",
                                                   "missing_confirmed"):
             from core.library2.track_files import set_file_state

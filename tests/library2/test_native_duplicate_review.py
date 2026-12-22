@@ -672,3 +672,58 @@ def test_keep_best_on_one_group_reads_only_that_group(library):
                      and not p.startswith("SCAN json_each")
                      and any(name in sql for name in catalogue)]
             assert not scans, (sql, plan)
+
+
+# #2890: 44 of 48 reviews failed with "Files or recording identity changed":
+# 26 differed only in the file's inode or mtime, from SoulSync's own tag
+# writes, and one only had an empty MusicBrainz ID filled in by enrichment.
+
+def test_a_tag_write_since_the_review_is_not_a_change_2890(library, monkeypatch):
+    import core.library2.duplicate_review as dr
+    _a, af, pa = copy(library)
+    _b, _bf, pb = copy(library, album="Other")
+    candidate = review(library)[0]
+    pb.write_bytes(b"audio-with-new-tags")  # new size and mtime
+    os.utime(pb, (1, 1))
+    monkeypatch.setattr(dr, "_stream_facts", lambda path: (180.0, None))
+    result = apply(library, candidate, approved=True, keep_file_id=af)
+    assert result["success"] is True, result
+    assert pa.exists() and not pb.exists()
+
+
+def test_a_new_recording_at_the_same_path_still_stops_it_2890(library, monkeypatch):
+    import core.library2.duplicate_review as dr
+    _a, af, pa = copy(library)
+    _b, _bf, pb = copy(library, album="Other")
+    candidate = review(library)[0]
+    pb.write_bytes(b"a longer song")
+    monkeypatch.setattr(dr, "_stream_facts", lambda path: (241.0, None))
+    result = apply(library, candidate, approved=True, keep_file_id=af)
+    assert result["success"] is False and result["stale"] is True
+    assert "audio length" in result["error"]
+    assert pa.exists() and pb.exists()
+
+
+def test_an_id_enrichment_filled_in_is_not_a_change_2890(library):
+    a, af, pa = copy(library)
+    b, _bf, pb = copy(library, album="Other")
+    candidate = review(library)[0]
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='mbid-1' WHERE id=?", (b,))
+        conn.commit()
+    result = apply(library, candidate, approved=True, keep_file_id=af)
+    assert result["success"] is True, result
+    assert pa.exists() and not pb.exists()
+
+
+def test_a_copy_no_longer_in_the_library_retires_the_review_2890(library):
+    _a, af, pa = copy(library)
+    _b, bf, _pb = copy(library, album="Other")
+    candidate = review(library)[0]
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("DELETE FROM lib2_track_files WHERE id=?", (bf,))
+        conn.commit()
+    result = apply(library, candidate, approved=True, keep_file_id=af)
+    assert result["success"] is False and result["stale"] is True
+    assert "no longer in the library" in result["error"]
+    assert pa.exists()

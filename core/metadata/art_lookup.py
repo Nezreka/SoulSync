@@ -207,6 +207,12 @@ def _caa_art(artist: str, album: str, metadata: dict) -> Optional[str]:
     mbid = (metadata or {}).get("musicbrainz_release_id")
     if not mbid:
         return None
+    # a MusicBrainz id is no promise the archive has art: the artwork walk
+    # skipped a 404 here, then this fallback built the same dead link and it
+    # was saved as the cover (#2890). asked through the module so tests answer
+    from core.library2 import provider_adapters
+    if not provider_adapters._caa_has_front("release", mbid):
+        return None
     return f"https://coverartarchive.org/release/{mbid}/front-1200"
 
 

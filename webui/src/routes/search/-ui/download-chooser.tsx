@@ -2,6 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { useEffect, useState, type CSSProperties } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { DownloadMode, DownloadTarget } from '../-basic.types';
 
@@ -10,62 +11,75 @@ import styles from './download-chooser.module.css';
 
 const LAST_MODE_KEY = 'soulsync.basicSearch.downloadMode';
 
-const OPTIONS: {
+interface Option {
   mode: DownloadMode;
   title: string;
   text: string;
   tag?: string;
   icon: React.ReactNode;
-}[] = [
-  {
-    mode: 'plain',
-    title: 'Download as-is',
-    text: 'Keeps the file exactly as shared: its own name, its own tags. Lands in your music library folder.',
-    icon: (
-      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <path
-          d="M10 3v9M6 8.5l4 4 4-4M4 16h12"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    ),
-  },
-  {
-    mode: 'enriched',
-    title: 'Enriched download',
-    text: 'Matches it to a release, then tags, adds cover art and files it into your library.',
-    tag: 'Recommended',
-    icon: (
-      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <path
-          d="M10 2.5 11.6 8.4 17.5 10l-5.9 1.6L10 17.5l-1.6-5.9L2.5 10l5.9-1.6z"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
-        />
-      </svg>
-    ),
-  },
-  {
-    mode: 'manual',
-    title: 'Tag it yourself',
-    text: 'For recordings no service knows, like bootlegs, live sets and mixtapes. You fill in the details.',
-    icon: (
-      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <path
-          d="M13.5 3.5 16.5 6.5 7 16H4v-3zM11.5 5.5l3 3"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    ),
-  },
-];
+}
+
+function downloadOptions(): Option[] {
+  return [
+    {
+      mode: 'plain',
+      title: i18nT('search.downloadChooser.plainTitle', { defaultValue: 'Download as-is' }),
+      text: i18nT('search.downloadChooser.plainText', {
+        defaultValue:
+          'Keeps the file exactly as shared: its own name, its own tags. Lands in your music library folder.',
+      }),
+      icon: (
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M10 3v9M6 8.5l4 4 4-4M4 16h12"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ),
+    },
+    {
+      mode: 'enriched',
+      title: i18nT('search.downloadChooser.enrichedTitle', { defaultValue: 'Enriched download' }),
+      text: i18nT('search.downloadChooser.enrichedText', {
+        defaultValue:
+          'Matches it to a release, then tags, adds cover art and files it into your library.',
+      }),
+      tag: i18nT('search.downloadChooser.recommended', { defaultValue: 'Recommended' }),
+      icon: (
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M10 2.5 11.6 8.4 17.5 10l-5.9 1.6L10 17.5l-1.6-5.9L2.5 10l5.9-1.6z"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ),
+    },
+    {
+      mode: 'manual',
+      title: i18nT('search.common.tagItYourself', { defaultValue: 'Tag it yourself' }),
+      text: i18nT('search.downloadChooser.manualText', {
+        defaultValue:
+          'For recordings no service knows, like bootlegs, live sets and mixtapes. You fill in the details.',
+      }),
+      icon: (
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M13.5 3.5 16.5 6.5 7 16H4v-3zM11.5 5.5l3 3"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ),
+    },
+  ];
+}
 
 function lastMode(): DownloadMode {
   try {
@@ -83,9 +97,15 @@ function describe(target: DownloadTarget) {
     const { album } = target;
     const count = album.tracks?.length || album.track_count || 0;
     return {
-      title: album.album_title || 'Unknown album',
-      artist: album.artist || 'Unknown artist',
-      detail: `${count} ${count === 1 ? 'track' : 'tracks'}`,
+      title:
+        album.album_title || i18nT('search.common.unknownAlbum', { defaultValue: 'Unknown album' }),
+      artist:
+        album.artist || i18nT('search.common.unknownArtist', { defaultValue: 'Unknown artist' }),
+      detail: i18nT('search.downloadChooser.trackCount', {
+        count,
+        defaultValue_one: '{{count}} track',
+        defaultValue_other: '{{count}} tracks',
+      }),
       quality: qualityLabel(album),
       size: formatSize(album.total_size),
       uploader: album.username,
@@ -96,11 +116,11 @@ function describe(target: DownloadTarget) {
   const track = target.kind === 'track' ? target.track : target.album.tracks[target.trackIndex];
   const albumName = target.kind === 'albumTrack' ? target.album.album_title : (track?.album ?? '');
   return {
-    title: track?.title || 'Unknown title',
+    title: track?.title || i18nT('search.common.unknownTitle', { defaultValue: 'Unknown title' }),
     artist:
       track?.artist ||
       (target.kind === 'albumTrack' ? target.album.artist : '') ||
-      'Unknown artist',
+      i18nT('search.common.unknownArtist', { defaultValue: 'Unknown artist' }),
     detail: albumName || '',
     quality: track ? qualityLabel(track) : '',
     size: formatSize(track?.size),
@@ -125,7 +145,9 @@ export function DownloadChooser({
   onClose: () => void;
   onChoose: (target: DownloadTarget, mode: DownloadMode) => void;
 }) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<DownloadMode>(lastMode);
+  const options = downloadOptions();
 
   // re-read on each open, another tab may have changed it
   useEffect(() => {
@@ -172,7 +194,10 @@ export function DownloadChooser({
             ) : null}
           </div>
         </div>
-        <Dialog.Close className={styles.close} aria-label="Close">
+        <Dialog.Close
+          className={styles.close}
+          aria-label={t('search.common.close', { defaultValue: 'Close' })}
+        >
           ×
         </Dialog.Close>
       </div>
@@ -180,17 +205,19 @@ export function DownloadChooser({
       <div
         className={styles.body}
         role="radiogroup"
-        aria-label="How should this come in?"
+        aria-label={t('search.downloadChooser.chooseAria', {
+          defaultValue: 'How should this come in?',
+        })}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            const index = OPTIONS.findIndex((option) => option.mode === mode);
+            const index = options.findIndex((option) => option.mode === mode);
             const step = event.key === 'ArrowDown' ? 1 : -1;
-            setMode(OPTIONS[(index + step + OPTIONS.length) % OPTIONS.length].mode);
+            setMode(options[(index + step + options.length) % options.length].mode);
           }
         }}
       >
-        {OPTIONS.map((option) => (
+        {options.map((option) => (
           <button
             key={option.mode}
             type="button"
@@ -216,15 +243,27 @@ export function DownloadChooser({
 
       <div className={styles.foot}>
         <span className={styles.note}>
-          {info.files > 1 ? `${info.files} files · ` : ''}
+          {info.files > 1
+            ? `${t('search.common.filesCount', {
+                defaultValue: '{{count}} files',
+                count: info.files,
+              })} · `
+            : ''}
           {info.size}
-          {info.uploader ? ` from ${info.uploader}` : ''}
+          {info.uploader
+            ? ` ${t('search.downloadChooser.fromUploader', {
+                defaultValue: 'from {{uploader}}',
+                uploader: info.uploader,
+              })}`
+            : ''}
         </span>
         <button type="button" className={styles.button} onClick={onClose}>
-          Cancel
+          {t('search.common.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button type="button" className={`${styles.button} ${styles.primary}`} onClick={go}>
-          {mode === 'plain' ? 'Download' : 'Continue'}
+          {mode === 'plain'
+            ? t('search.common.download', { defaultValue: 'Download' })
+            : t('search.downloadChooser.continue', { defaultValue: 'Continue' })}
         </button>
       </div>
     </DialogFrame>

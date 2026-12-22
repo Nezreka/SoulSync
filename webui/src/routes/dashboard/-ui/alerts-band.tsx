@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type { ServiceStatusPayload } from '../-dash.api';
@@ -22,6 +23,8 @@ import { fetchServiceStatus } from '../-dash.api';
 import { useServiceStatusEvent } from '../-dash.events';
 
 export function AlertsBand() {
+  // the rows are worded in -dash.alerts.ts: drawn again when the language changes
+  useTranslation();
   const [payload, setPayload] = useState<ServiceStatusPayload | null>(null);
 
   useServiceStatusEvent(useCallback((p) => setPayload(p), []));

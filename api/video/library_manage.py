@@ -130,6 +130,19 @@ def register_routes(bp):
             logger.exception("extra stream failed to open %s", extra["path"])
             return jsonify({"error": "That file could not be opened for playback"}), 404
 
+    @bp.route("/detail/show/<int:item_id>/extras/<key>/special", methods=["POST"])
+    def video_extra_as_special(item_id, key):
+        """file one of a show's extras as one of its specials (#2857). body
+        {episode}: the special's number in season 0"""
+        from . import get_video_db
+        from core.video import extras
+        body = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"success": True, **extras.file_as_special(
+                get_video_db(), item_id, key, body.get("episode"))})
+        except extras.SpecialError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
+
     @bp.route("/detail/<kind>/<int:item_id>/library", methods=["GET"])
     def video_title_library(kind, item_id):
         from . import get_video_db

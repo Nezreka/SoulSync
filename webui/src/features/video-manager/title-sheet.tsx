@@ -12,11 +12,14 @@ import type { Facets, FileChange, FileRow, TitleKind, Undoable } from './types';
 
 import {
   type HistoryRow,
+  type PackNumbering,
   type TitleDetail,
   fetchChanges,
   fetchFiles,
+  fetchPackNumbering,
   fetchTitleDetail,
   fetchTitleHistory,
+  savePackNumbering,
   saveTitleFields,
   setFieldLock,
   startBulk,
@@ -147,6 +150,8 @@ export function TitleSheet({
   const [saving, setSaving] = useState(false);
   const [profile, setProfile] = useState<string>('');
   const [seriesType, setSeriesType] = useState('standard');
+  /** the order this show's packs are numbered by (#2861); null until read */
+  const [packs, setPacks] = useState<PackNumbering | null>(null);
   const [locked, setLocked] = useState(false);
   const [changesMade, setChangesMade] = useState<FileChange[] | null>(null);
   const [picking, setPicking] = useState(false);
@@ -168,6 +173,17 @@ export function TitleSheet({
         setLocked(Boolean(d.hands_off));
       })
       .catch((e: Error) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+  }, [kind, id]);
+
+  useEffect(() => {
+    if (kind !== 'show') return;
+    let live = true;
+    fetchPackNumbering(id)
+      .then((p) => live && setPacks(p))
+      .catch(() => live && setPacks({ current: null, groups: [], note: "Couldn't read it." }));
     return () => {
       live = false;
     };
@@ -265,6 +281,19 @@ export function TitleSheet({
       onChanged();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not set the series type', 'error');
+    }
+  };
+
+  const changePackNumbering = async (value: string) => {
+    const before = packs;
+    const picked = packs?.groups.find((g) => g.id === value);
+    setPacks((p) => p && { ...p, current: picked ? { id: picked.id, name: picked.name } : null });
+    try {
+      await savePackNumbering(id, value || null);
+      toast(picked ? `Packs read in ${picked.name}` : "Packs read in TMDB's numbering");
+    } catch (e) {
+      setPacks(before);
+      toast(e instanceof Error ? e.message : "Couldn't save it", 'error');
     }
   };
 
@@ -468,6 +497,34 @@ export function TitleSheet({
                 </select>
                 <span className={s.fieldHint}>
                   How its releases are named, which decides how they are searched for.
+                </span>
+              </label>
+            ) : null}
+            {kind === 'show' ? (
+              <label className={s.field}>
+                <span className={s.fieldLabel}>Packs numbered by</span>
+                <select
+                  className={s.select}
+                  value={packs?.current?.id ?? ''}
+                  disabled={!packs}
+                  onChange={(e) => void changePackNumbering(e.target.value)}
+                >
+                  <option value="">TMDB's own numbering</option>
+                  {packs?.current && !packs.groups.some((g) => g.id === packs.current?.id) ? (
+                    <option value={packs.current.id}>{packs.current.name}</option>
+                  ) : null}
+                  {(packs?.groups ?? []).map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                      {g.seasons ? ` (${plural(g.seasons, 'season', 'seasons')})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <span className={s.fieldHint}>
+                  {packs?.note ??
+                    (packs && !packs.groups.length
+                      ? 'TMDB has no other order for this show.'
+                      : "For a season pack cut another way, like a DVD or another country's seasons. Its episodes go in where TMDB has them.")}
                 </span>
               </label>
             ) : null}

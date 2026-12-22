@@ -340,8 +340,57 @@ def test_the_library_rule_stays_on_indexes(shapes):
     shapes.set_trace_callback(stmts.append)
     queries.list_artists(shapes)
     shapes.set_trace_callback(None)
-    page = next(s for s in stmts if "cc_completeness" in s)
+    # the page's rule is a statement of its own (#2854): plan its SELECT
+    page = next(s for s in stmts if "cc_completeness" in s).split(" AS ", 1)[1]
     plan = " | ".join(str(r[3]) for r in shapes.execute("EXPLAIN QUERY PLAN " + page))
     # (aa is the page's own artist_albums CTE there)
     for alias in ("wa", "al", "w", "tf", "ta", "st", "t"):
         assert f"SCAN {alias} " not in plan + " ", (alias, plan)
+
+
+_OPENS = {"OpenRead", "OpenWrite", "OpenEphemeral", "OpenAutoindex", "OpenPseudo",
+          "OpenDup", "SorterOpen", "OpenVirtual"}
+
+
+def _cursors(conn, sql, params=()):
+    """the highest cursor a statement opens: sqlite numbers them as it expands
+    each CTE reference, so this is how close it came to the limit"""
+    if sql.lstrip().upper().startswith("CREATE TEMP TABLE LIB2_ARTIST_PAGE_CC AS"):
+        sql = sql.split(" AS ", 1)[1]
+    return max((r[2] for r in conn.execute("EXPLAIN " + sql, params) if r[1] in _OPENS),
+               default=0)
+
+
+@pytest.mark.parametrize("kw", [
+    {}, {"search": "Do"}, {"watchlist_filter": "watched"},
+    {"monitored": "monitored", "letter": "d"}, {"review_filter": "unreviewed"},
+    {"sort": "completion"}, {"source_filter": "!spotify", "quality_filter": "upgradable"},
+])
+def test_the_artist_list_stays_far_below_sqlites_cursor_limit(lib, kw):
+    """#2854: sqlite 3.54 refuses a statement that opens 1000 cursors while
+    expanding its CTEs ("VIEWs and/or subqueries nested too deep"). the rule
+    names its members ~30 times, so with the page query inside them one
+    request opened 400+ on this tiny library and past 1000 on a real one."""
+    conn, _ids = lib
+    stmts = []
+
+    class Traced:
+        def __init__(self, c):
+            self._c = c
+
+        def __getattr__(self, name):
+            return getattr(self._c, name)
+
+        def execute(self, sql, params=()):
+            stmts.append((sql, params))
+            return self._c.execute(sql, params)
+
+    queries.list_artists(Traced(conn), **kw)
+    measured = [(_cursors(conn, sql, params), sql[:80]) for sql, params in stmts
+                if not sql.lstrip().upper().startswith(("DROP", "CREATE TEMP TABLE LIB2_ARTIST_PAGE_ROWS",
+                                                        "CREATE TEMP TABLE LIB2_ARTIST_PAGE_CANON",
+                                                        "CREATE TEMP TABLE LIB2_ARTIST_PAGE_MEMBERS"))]
+    # the rule's own statement is ~260 whatever the filters (they stay in the
+    # page statement, ~50); the limit is 1000
+    assert measured and max(measured)[0] < 300, max(measured)
+    assert _cursors(conn, AC.library_sql()) < 300

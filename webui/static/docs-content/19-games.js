@@ -113,6 +113,23 @@ Play needs the **game host**, the program that runs a game on your server and st
 - It uses your graphics card's video encoder when there is one (NVIDIA, AMD or Intel) and the processor otherwise.
 - **3D systems** (PlayStation, N64, PlayStation 2, Dreamcast, GameCube, PSP) draw on your graphics card through OpenGL. On Windows that's the card's own driver. In Docker it needs the card passed to the container (the NVIDIA runtime, or \`/dev/dri\` for Intel and AMD).
 
+## Emulator versions and settings
+
+A new build of an emulator now and then breaks a game the one before played fine: black tracks, missing textures, a crash. So SoulSync keeps versions side by side, and an admin picks which game runs on which. Everyone who plays gets the choice.
+
+**One game on another version**
+
+1. In the emulator core list (**Emulation & BIOS**), open **Versions & settings** on the emulator.
+2. Pick **An older release** and press **Get it**, or **Use a file** for a core you have yourself.
+3. Open the game's page. Under **Per-Game Play Overrides**, pick the version in **Emulator version**.
+
+**Make default** moves every game that isn't held to a version of its own. **Update** gets today's build and makes it the default; the one before stays in the list to go back to. A version a game is held to can't be removed.
+
+**Settings.** The same window lists every setting the emulator has, for every game on it. **Show emulator settings for this game** on a game's page changes them for that one game, and wins over the emulator's. "Default" says what it is when you leave it alone. A setting the chosen version doesn't have is skipped, so a game always starts.
+
+> [!NOTE]
+> Save states and Instant Resume only load on the version that made them. Memory cards and battery saves work on all of them, so save inside the game before you switch.
+
 ## How a game looks
 
 **Quality → Games** sets it for every game:
@@ -171,6 +188,41 @@ Each game you play is a **session** on the server.
 - Only the person who started a session (or an admin) can end or park it.
 - A game being played shows in **Server Activity** for admins, with the game host's frame rate, encoder and GPU. An admin's **Stop game** there is the same as your own End: the game saves first, and the web play screen says **Session ended.**
 - Games with your saves show in the player home's **Continue playing** row (web, phone and TV). If you've played in the last 2 weeks it sits right under *Continue watching*; otherwise it keeps its usual spot. A home you've arranged yourself in *Customize home* keeps your order.
+`
+        },
+        {
+            id: 'games-remote-play',
+            title: 'Remote play: PS5, PS4 and PC',
+            lede: 'Play your own console or PC from the Games page, a TV or a phone.',
+            body: `
+## Setting it up
+
+::: steps
+1. In **Settings → Games → Remote play**, install the remote bridge.
+2. Turn on Remote Play on the PlayStation, or run Sunshine or Apollo on the PC. Then press **Find consoles and PCs** and add yours.
+3. Press **Pair** and follow the steps on the card. A PlayStation shows 8 digits and needs your PSN account ID (a long number, not your name). A PC takes a 4 digit PIN you make up and enter on its own page too.
+:::
+
+It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. **Play** wakes it first when it's asleep. A PC lists its games with their covers.
+
+## A PC from the app
+
+Open the in-game menu for two things a PC needs and a controller doesn't have:
+
+- **Keyboard** puts a small keyboard over the picture and stays up until you close it. Pick keys with the D-pad and **A**, or a TV remote, or tap them on a phone. **X** deletes, **Y** is space, **LB** is Shift, **RB** shows symbols and F keys, **Start** is Enter. The sticks and triggers still work as the mouse, so you can click into a text box while it's up.
+- **Mouse mode** turns the controller into a mouse: left stick moves (hold **LB** for fine control), right trigger clicks, left trigger right-clicks, right stick scrolls. On a phone without a controller, the screen becomes a trackpad. Turn it off to play with the controller again. Starting **Desktop** turns it on by itself.
+
+A real keyboard or mouse works too, over Bluetooth or USB: connect it to the TV or phone and it's the PC's while you play.
+
+## Who can play
+
+The cog on a paired console, on the Games page or in Settings, says who may play it. Admins always can. Switch on anyone else and it shows up for them everywhere, TVs and phones included. They can only play: pairing, sharing and removing stay with admins. On a PC, whoever plays has the whole PC, so share that one with care.
+
+**More than one PSN account?** Sign in on the console as the next person, press **Add another account** behind the cog and pair it for them. Then pick who plays as which account, and everyone gets their own games, saves and passcode.
+
+A console plays to one screen at a time. When someone's on it, an admin can stop them or take over, and nobody else can start.
+
+**Play on TV and phone apps** is on to begin with. Turn it off and no TV or phone plays, whoever it belongs to. A profile without a PIN is open to whoever holds that remote.
 `
         },
         {
@@ -244,9 +296,22 @@ The core for that system isn't installed. **Open Games settings** goes to the co
 
 The game's system draws in 3D and this server's game host can't yet. Update the game host (**Emulation & BIOS → Game host**). In Docker, pass the graphics card to the container.
 
+## A game has black or missing textures, or runs wrong
+
+Try another version of its emulator: see **Emulator versions and settings**. If every version shows the same, change one emulator setting at a time on the game's page, starting with the renderer.
+
 ## "The game couldn't start"
 
 The game host started but the game didn't. The message under it is the host's own reason, for example a core that failed to load or a missing BIOS file.
+
+## "The stream couldn't reach your device" (Docker)
+
+The game started, but its picture travels over UDP, and in Docker's bridge network the game host only knows its container address. Publish a UDP port range and tell SoulSync about it:
+
+1. In your compose file, under \`ports:\`, add \`- "50000-50019:50000-50019/udp"\` and recreate the container.
+2. In **Settings → Connections → Games → Streaming from Docker**, set **Stream UDP ports** to \`50000-50019\`.
+
+SoulSync then offers the stream on the address you open it at. If that's a name or a proxy, set **Stream address** to the server's LAN IP. Twenty ports cover twenty streams at once (players and watchers together). Compose users can set \`SOULSYNC_GAMES_UDP_PORTS\` and \`SOULSYNC_GAMES_ADVERTISE_ADDRESS\` instead. Or skip all of it and run the container with \`network_mode: host\`.
 
 ## "Maximum concurrent sessions reached"
 

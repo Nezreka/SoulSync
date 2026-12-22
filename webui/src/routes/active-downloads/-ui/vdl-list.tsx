@@ -30,6 +30,7 @@ import {
   vdlFmtRuntime,
   vdlLangLabel,
   vdlFmtSize,
+  vdlFrom,
   vdlFmtSpeed,
   vdlFmtViews,
   vdlGroupKey,
@@ -158,14 +159,14 @@ function rowSub(
   }
   if (status === 'downloading' && clampPct(d.progress) === 0 && !d.speed_bps) {
     // nothing has moved yet: "0 MB of 0.9 GB" read as stalled, not starting
-    return { text: ['Connecting', d.username, d.source].filter(Boolean).join(' · '), tone: 'live' };
+    return { text: ['Connecting', vdlFrom(d)].filter(Boolean).join(' · '), tone: 'live' };
   }
   if (vdlIsActive(status)) {
     const pct = clampPct(d.progress);
     const got = d.size_bytes
       ? `${vdlFmtSize((d.size_bytes * pct) / 100)} of ${vdlFmtSize(d.size_bytes)}`
       : '';
-    return { text: [d.username, d.source, got].filter(Boolean).join(' · '), tone: 'live' };
+    return { text: [vdlFrom(d), got].filter(Boolean).join(' · '), tone: 'live' };
   }
   const channel = vdlRowType(d) === 'youtube' ? ctx.channel || ctx.channel_title : '';
   if (status === 'completed') {
@@ -616,7 +617,7 @@ function VdlSheet({
       ]
     : [
         ['Release', d.release_title || '', { mono: true }],
-        ['Source', [d.username, d.source].filter(Boolean).join(' · ')],
+        ['Source', vdlFrom(d)],
         ['Format', [d.resolution, d.codec].filter(Boolean).join(' · ')],
         ['Target', d.quality_label || ''],
         ['Languages', vdlLangLabel(d.release_langs)],

@@ -68631,7 +68631,6 @@ body.src-modal-open { overflow: hidden; }
 /* a bare green "1h ago" read like a countdown. say what it is, the dot
    already says it went fine */
 #dashboard-page .dash-side-card[data-card="automations"] .dash-autom-last:not(.dash-autom-last--bad) { color: rgba(var(--text-bright-rgb), 0.45); }
-#dashboard-page .dash-side-card[data-card="automations"] .dash-autom-last:not(.dash-autom-last--bad)::before { content: 'ran '; }
 /* narrow rail: run/pause float over the row on hover instead of holding a
    column open that squeezes the names */
 #dashboard-page .dash-side-card[data-card="automations"] .dash-autom-actions {
