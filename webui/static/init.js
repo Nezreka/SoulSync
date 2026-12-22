@@ -4936,6 +4936,13 @@ function initializeMobileNavigation() {
         }
     }, { passive: true });
 
+    // A drag that ends without a click must not latch either: the next click to
+    // come through here may be a page's tabs opening its nav button
+    // (nav-hubs.js), with no touchstart in the sidebar to clear it.
+    const settleTouch = () => setTimeout(() => { touchDragged = false; }, 400);
+    sidebar.addEventListener('touchend', settleTouch, { passive: true });
+    sidebar.addEventListener('touchcancel', settleTouch, { passive: true });
+
     sidebar.addEventListener('click', (event) => {
         if (!touchDragged) return;
         touchDragged = false;          // one click per gesture; never latch

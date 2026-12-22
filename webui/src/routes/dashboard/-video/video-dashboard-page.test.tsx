@@ -145,7 +145,7 @@ afterEach(() => {
 });
 
 describe('the music dashboard skeleton', () => {
-  it('is #dashboard-page, so the music styling applies: hero, the room, footer', async () => {
+  it('is #dashboard-page, so the music styling applies: hero, the room', async () => {
     stub();
     const { container } = mount();
     const page = container.querySelector('#dashboard-page');
@@ -160,11 +160,12 @@ describe('the music dashboard skeleton', () => {
           (name) =>
             name.startsWith('room-') || name.startsWith('video-board') || name === 'dash-footer',
         ),
-    ).toEqual(['room-top', 'video-board-wrap', 'room-shelves', 'dash-footer']);
+    ).toEqual(['room-top', 'video-board-wrap', 'room-shelves']);
     // the wrap is what the board measures itself against
     expect(page?.querySelector('.video-board-wrap > .room-board')).not.toBeNull();
     expect(page?.querySelector('.dash-side')).toBeNull();
-    expect(page?.querySelector(':scope > footer.dash-footer')).not.toBeNull();
+    // an admin has the look and feel switches in Settings
+    expect(page?.querySelector('.dash-footer')).toBeNull();
     expect(await screen.findByText('8,873')).toBeTruthy();
     expect(screen.getByText('105.7K')).toBeTruthy();
     expect(await screen.findByText('Plex library')).toBeTruthy();

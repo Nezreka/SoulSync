@@ -1,5 +1,5 @@
 /**
- * Media scan, metadata updater, backup manager.
+ * Media scan, metadata updater.
  *
  * The media scan tests are the important ones: this card is where the two bugs
  * from the bugfix PR lived, and the port has to carry the FIXED behaviour
@@ -9,7 +9,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BackupManagerCard, MediaScanCard, MetadataUpdaterCard } from './server-cards';
+import { MediaScanCard, MetadataUpdaterCard } from './server-cards';
 
 const fetchMock = vi.fn();
 const toastSpy = vi.fn();
@@ -393,134 +393,6 @@ describe('MetadataUpdaterCard', () => {
     await flush();
     const call = fetchMock.mock.calls.find(([url]) => url === '/api/metadata/start');
     expect(JSON.parse(call?.[1].body)).toEqual({ refresh_interval_days: 90 });
-  });
-});
-
-describe('BackupManagerCard', () => {
-  const twoBackups = {
-    success: true,
-    count: 2,
-    db_size_mb: 120,
-    backups: [
-      { filename: 'b2.db', created: '2026-08-03T09:00:00', size_mb: 42, version: '3.1.8' },
-      { filename: 'b1.db', created: '2026-08-01T09:00:00', size_mb: 40 },
-    ],
-  };
-
-  it('summarises the newest backup and the db size', async () => {
-    routes({ '/api/database/backups': twoBackups });
-    const { container } = render(<BackupManagerCard />);
-    await waitFor(() =>
-      expect(container.querySelector('#backup-stat-count')?.textContent).toBe('2'),
-    );
-    expect(container.querySelector('#backup-stat-latest-size')?.textContent).toBe('42 MB');
-    expect(container.querySelector('#backup-stat-db-size')?.textContent).toBe('120 MB');
-  });
-
-  it('says Never with no backups', async () => {
-    routes({ '/api/database/backups': { success: true, count: 0, db_size_mb: 5, backups: [] } });
-    const { container } = render(<BackupManagerCard />);
-    await waitFor(() =>
-      expect(container.querySelector('#backup-stat-last')?.textContent).toBe('Never'),
-    );
-    expect(container.querySelector('#backup-stat-latest-size')?.textContent).toBe('—');
-  });
-
-  it('renders a row per backup, with the version badge only when present', async () => {
-    routes({ '/api/database/backups': twoBackups });
-    const { container } = render(<BackupManagerCard />);
-    await waitFor(() => expect(container.querySelectorAll('.backup-list-item')).toHaveLength(2));
-    expect(container.querySelectorAll('.backup-list-version')).toHaveLength(1);
-    expect(container.querySelector('.backup-list-version')?.textContent).toBe('v3.1.8');
-  });
-
-  it('encodes the download link', async () => {
-    routes({
-      '/api/database/backups': {
-        success: true,
-        count: 1,
-        db_size_mb: 1,
-        backups: [{ filename: 'my backup.db', created: '2026-08-03T09:00:00', size_mb: 1 }],
-      },
-    });
-    const { container } = render(<BackupManagerCard />);
-    await waitFor(() => expect(container.querySelector('.backup-dl-btn')).not.toBeNull());
-    expect(
-      (container.querySelector('.backup-dl-btn') as HTMLAnchorElement).getAttribute('href'),
-    ).toBe('/api/database/backups/my%20backup.db/download');
-  });
-
-  it('confirms before restoring and does nothing when declined', async () => {
-    confirmSpy.mockResolvedValue(false);
-    routes({ '/api/database/backups': twoBackups });
-    const { container } = render(<BackupManagerCard />);
-    await waitFor(() => expect(container.querySelector('.backup-restore-btn')).not.toBeNull());
-    fireEvent.click(container.querySelector('.backup-restore-btn') as Element);
-    await flush();
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/restore'))).toBe(false);
-  });
-
-  it('re-confirms and forces on a version mismatch', async () => {
-    let restoreCalls = 0;
-    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-      if (String(url).includes('/restore')) {
-        restoreCalls += 1;
-        const body = init?.body ? JSON.parse(init.body as string) : undefined;
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: async () =>
-            body?.force
-              ? { success: true, restored_from: 'b2.db', artist_count: 5, safety_backup: 's.db' }
-              : { version_mismatch: true, backup_version: '3.1.0', current_version: '3.1.8' },
-        } as never);
-      }
-      return Promise.resolve({ ok: true, status: 200, json: async () => twoBackups } as never);
-    });
-    const { container } = render(<BackupManagerCard />);
-    await waitFor(() => expect(container.querySelector('.backup-restore-btn')).not.toBeNull());
-    fireEvent.click(container.querySelector('.backup-restore-btn') as Element);
-    await flush();
-    await flush();
-    expect(confirmSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Version Mismatch', destructive: true }),
-    );
-    expect(restoreCalls).toBe(2);
-  });
-
-  it('confirms before deleting', async () => {
-    confirmSpy.mockResolvedValue(false);
-    routes({ '/api/database/backups': twoBackups });
-    const { container } = render(<BackupManagerCard />);
-    await waitFor(() => expect(container.querySelector('.backup-delete-btn')).not.toBeNull());
-    fireEvent.click(container.querySelector('.backup-delete-btn') as Element);
-    await flush();
-    expect(confirmSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Delete Backup', destructive: true }),
-    );
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
-  });
-
-  it('shows Backing up… while a backup runs', async () => {
-    let resolveBackup: (value: unknown) => void = () => {};
-    fetchMock.mockImplementation((url: string) => {
-      if (url === '/api/database/backup') {
-        return new Promise((resolve) => {
-          resolveBackup = resolve;
-        });
-      }
-      return Promise.resolve({ ok: true, status: 200, json: async () => twoBackups } as never);
-    });
-    const { container } = render(<BackupManagerCard />);
-    await flush();
-    fireEvent.click(container.querySelector('#backup-now-button') as Element);
-    await flush();
-    expect((container.querySelector('#backup-now-button') as HTMLElement).textContent).toBe(
-      'Backing up...',
-    );
-    await act(async () => {
-      resolveBackup({ ok: true, status: 200, json: async () => ({ success: true, size_mb: 42 }) });
-    });
   });
 });
 

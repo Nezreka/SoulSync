@@ -155,6 +155,18 @@ const ACCENT_PRESETS: Array<{ hex: string; name: string }> = [
   { hex: '#14b8a6', name: 'Teal' },
 ];
 
+/** how the app looks, at the bottom of a dashboard, for whoever can't open
+ *  Settings. an admin has all of it in Settings > Appearance, so here it would
+ *  be a second place for the same switches. */
+export function DashboardFooter({ isAdmin }: { isAdmin: boolean }) {
+  if (isAdmin) return null;
+  return (
+    <footer className="dash-footer">
+      <QuickSettings />
+    </footer>
+  );
+}
+
 /** Boulder's quick switches (effects, performance, particles, orbs, accent),
  *  their own quiet footer at the bottom of the dashboard now. */
 export function QuickSettings() {

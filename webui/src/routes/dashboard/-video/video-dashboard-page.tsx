@@ -15,7 +15,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
-import { QuickSettings, AutomationsCard } from '../-ui/automations-card';
+import { AutomationsCard, DashboardFooter } from '../-ui/automations-card';
 import { RequestsAttentionBand } from '../-ui/requests-attention-band';
 import { calendarQueryOptions } from '../../calendar/-calendar.api';
 import { addDays, isoOf } from '../../calendar/-calendar.model';
@@ -126,9 +126,7 @@ export function VideoDashboardPage({
       <div className="room-shelves">
         <RecentBand items={recent} />
       </div>
-      <footer className="dash-footer">
-        <QuickSettings />
-      </footer>
+      <DashboardFooter isAdmin={isAdmin} />
     </div>
   );
 }

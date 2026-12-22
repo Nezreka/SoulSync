@@ -316,7 +316,7 @@ export interface ToolsSectionProps {
   title: string;
   /** One line on what the section is FOR. A title alone is a taxonomy; this
    *  is a reason to look. */
-  blurb?: string;
+  blurb?: ReactNode;
   /** `R,G,B` for `--tile-glow` — the same device the job families and the
    *  arcade tiles use, so the whole page reads as one system. */
   glow?: string;

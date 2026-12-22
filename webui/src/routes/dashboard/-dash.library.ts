@@ -179,7 +179,7 @@ export function formatDbSize(sizeMb: number): string {
   return `${sizeMb.toFixed(1)} MB`;
 }
 
-export type LibraryMessageKind = 'no-server' | 'disconnected' | 'empty';
+export type LibraryMessageKind = 'disconnected' | 'empty';
 
 export interface LibraryCardView {
   /** The card's full class string after the reset-then-add. */
@@ -246,7 +246,8 @@ export function libraryCardView(
     return {
       cardClass: 'library-status-card needs-setup',
       title: 'No Media Server',
-      subtitle: 'Connect a server to get started',
+      // the alerts under the hero already have the row with the way to Settings
+      subtitle: 'Connect Plex, Jellyfin or Navidrome to get started',
       scanVisible: false,
       scanScanning: false,
       scanLabel: 'Quick Scan',
@@ -254,7 +255,7 @@ export function libraryCardView(
       statsVisible: false,
       stats: null,
       progressVisible: false,
-      message: { kind: 'no-server', serverName: '' },
+      message: null,
     };
   }
 

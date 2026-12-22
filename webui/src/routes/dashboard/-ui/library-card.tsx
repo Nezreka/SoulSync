@@ -310,14 +310,14 @@ function SettingsLink() {
   );
 }
 
-/** One-click db backup — the same POST the Tools backup manager makes, with
+/** One-click db backup — the same POST Settings > System > Backups makes, with
  *  the strip's own confirm + toasts. Never window.confirm (house rule). */
 async function backupNow(): Promise<void> {
   const confirmed = await window.showConfirmDialog?.({
     title: 'Back Up Database',
     message:
       'Creates a snapshot of the SoulSync database (library, wishlist, history, enrichment).\n\n' +
-      'Backups are managed on the Tools page. Continue?',
+      'Backups are managed in Settings, under System. Continue?',
   });
   if (!confirmed) return;
   window.showToast?.('Backup started...', 'info');
@@ -622,12 +622,7 @@ function AdminLibraryCard() {
           id="library-status-message"
           style={view.message ? undefined : { display: 'none' }}
         >
-          {view.message?.kind === 'no-server' ? (
-            <>
-              SoulSync needs a media server to manage your library. Go to <SettingsLink /> to
-              connect Plex, Jellyfin, or Navidrome.
-            </>
-          ) : view.message?.kind === 'disconnected' ? (
+          {view.message?.kind === 'disconnected' ? (
             <>
               Your {view.message.serverName} server is configured but not responding. Check that
               it&apos;s running and the connection details are correct in <SettingsLink />.

@@ -122,6 +122,8 @@ export function refreshSectionLabels(root: ParentNode = document): void {
     while (el && !el.classList.contains('nav-section-label')) {
       if (
         el.classList.contains('nav-button') &&
+        // a hub only stands in for its pages, and those are counted themselves
+        !el.classList.contains('nav-hub') &&
         !el.classList.contains(HIDDEN) &&
         el.style.display !== 'none'
       ) {

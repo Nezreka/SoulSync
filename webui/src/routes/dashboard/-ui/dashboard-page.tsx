@@ -31,7 +31,7 @@ import { usePermNotOff } from '@/platform/shell/my-permissions';
 import { useDashboardHeader } from '../-dash.header';
 import { ActiveDownloadsShell } from './active-downloads-shell';
 import { AlertsBand } from './alerts-band';
-import { AutomationsCard, QuickSettings } from './automations-card';
+import { AutomationsCard, DashboardFooter } from './automations-card';
 import { ContentBand } from './content-rails';
 import { DashboardHeaderView, QuickNavTiles } from './dashboard-header';
 import { LibraryCard } from './library-card';
@@ -110,9 +110,7 @@ export function DashboardPage({ isAdmin }: { isAdmin: boolean }) {
       <div className="room-shelves room-shelves--last">
         <ListeningHistoryBand />
       </div>
-      <footer className="dash-footer">
-        <QuickSettings />
-      </footer>
+      <DashboardFooter isAdmin={isAdmin} />
     </div>
   );
 }

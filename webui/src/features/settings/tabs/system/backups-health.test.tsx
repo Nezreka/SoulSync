@@ -3,11 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
 
-import { BackupsView, checkedWhen } from './backups-view';
+import { BackupsView, checkedWhen, videoBackupLabel } from './backups-view';
 
 afterEach(() => {
   Reflect.deleteProperty(window, 'showConfirmDialog');
   Reflect.deleteProperty(window, 'showToast');
+  Reflect.deleteProperty(window, 'openConfigExportModal');
 });
 
 function serve(healthy: boolean | null, repair: Record<string, unknown> = {}) {
@@ -89,5 +90,50 @@ describe('database health on the Backups page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Repair' }));
     await new Promise((r) => setTimeout(r, 50));
     expect(calls).toEqual([]);
+  });
+});
+
+describe('the one place for backups', () => {
+  it('stages a video restore only after the confirm', async () => {
+    serve(true);
+    const staged: unknown[] = [];
+    server.use(
+      http.get('*/api/video/backups', () =>
+        HttpResponse.json({
+          success: true,
+          pending_restore: false,
+          backups: [{ name: 'v1.db', created_at: '2026-10-26T03:00:00', size_bytes: 2_500_000 }],
+        }),
+      ),
+      http.post('*/api/video/backups/restore', async ({ request }) => {
+        staged.push(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    window.showConfirmDialog = confirm;
+    render(<BackupsView shown opened={1} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(staged).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(staged).toEqual([{ name: 'v1.db' }]));
+  });
+
+  it('says what a kept video backup was kept for', () => {
+    const b = { name: 'video_library.db.backup_20261215_043000', size_bytes: 1 };
+    expect(videoBackupLabel({ ...b, pinned: true, label: 'before Free up space' })).toBe(
+      'Before Free up space (always kept)',
+    );
+    expect(videoBackupLabel(b)).toContain('2026');
+  });
+
+  it('exports and imports only the settings, which used to be a card on Tools', async () => {
+    serve(true);
+    const open = vi.fn();
+    window.openConfigExportModal = open;
+    render(<BackupsView shown opened={1} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Export or import settings' }));
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });

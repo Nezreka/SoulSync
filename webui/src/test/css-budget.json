@@ -1,13 +1,13 @@
 {
   "legacy": {
-    "hex": 3244,
-    "rgbLiterals": 3868,
-    "important": 2068,
+    "hex": 1472,
+    "rgbLiterals": 2258,
+    "important": 2022,
     "duplicateSelectors": 295
   },
   "modules": {
-    "hex": 663,
-    "rgbLiterals": 617,
+    "hex": 481,
+    "rgbLiterals": 445,
     "important": 228
   },
   "distinctZIndexValues": 84,

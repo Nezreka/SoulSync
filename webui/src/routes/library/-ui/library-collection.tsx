@@ -461,7 +461,7 @@ export function LibraryOverview() {
       <Stat
         label="Tracks missing"
         value={n(data?.missing_tracks)}
-        title="Open the Wanted list"
+        title="Show every missing track"
         onClick={() =>
           set({
             section: 'wanted',

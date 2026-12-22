@@ -5417,35 +5417,6 @@ const TOOL_HELP_CONTENT = {
             <p>You can add up to 3 then-actions per automation. For example: Fire Signal + Discord notification + Telegram notification — all run after the action completes.</p>
         `
     },
-    'backup-manager': {
-        title: 'Backup Manager',
-        content: `
-            <h4>What does this tool do?</h4>
-            <p>The Backup Manager lets you create, view, download, restore, and delete database backups directly from the dashboard.</p>
-
-            <h4>Features</h4>
-            <ul>
-                <li><strong>Backup Now:</strong> Create an instant backup of the current database using SQLite's hot-copy API</li>
-                <li><strong>Download:</strong> Download any backup file to your local machine</li>
-                <li><strong>Restore:</strong> Roll back the database to a previous backup state</li>
-                <li><strong>Delete:</strong> Remove old backups you no longer need</li>
-            </ul>
-
-            <h4>Auto-Backups</h4>
-            <p>SoulSync automatically creates a backup every 3 days via the automation engine. Up to 5 rolling backups are kept (oldest are removed when the limit is exceeded).</p>
-
-            <h4>Restore Safety</h4>
-            <p>When you restore from a backup, a <strong>safety backup</strong> of your current database is created first. This means you can always undo a restore if something goes wrong.</p>
-
-            <h4>Stats Explained</h4>
-            <ul>
-                <li><strong>Last Backup:</strong> When the most recent backup was created</li>
-                <li><strong>Backups:</strong> Total number of backup files available</li>
-                <li><strong>Latest Size:</strong> Size of the most recent backup</li>
-                <li><strong>DB Size:</strong> Current size of the live database</li>
-            </ul>
-        `
-    },
     'metadata-cache': {
         title: 'Metadata Cache',
         content: `
@@ -5471,23 +5442,6 @@ const TOOL_HELP_CONTENT = {
                 <li><strong>Albums:</strong> Total cached album records</li>
                 <li><strong>Tracks:</strong> Total cached track records</li>
                 <li><strong>Hits:</strong> Total number of times cached data was served instead of making an API call</li>
-            </ul>
-        `
-    },
-    'video-backups': {
-        title: 'Video Database Backups',
-        content: `
-            <h4>What is this?</h4>
-            <p>Automatic safety copies of the video library database (matches, wishlist, watchlist, settings — everything). A backup is taken on a schedule and kept in rotation; you can also take one on demand with <strong>Back up now</strong>.</p>
-
-            <h4>Restoring</h4>
-            <p>Restoring is <em>staged</em>: the backup you pick is applied on the next app restart, and the database it replaces is kept next to it as a <code>.pre-restore</code> copy — so even a restore is reversible. You can cancel a staged restore any time before restarting.</p>
-
-            <h4>Good to know</h4>
-            <ul>
-                <li>Backups only cover the video database — your actual media files are never touched.</li>
-                <li>The newest 8 backups are kept; older ones rotate out automatically.</li>
-                <li>Download a backup from the list to keep an off-machine copy.</li>
             </ul>
         `
     },

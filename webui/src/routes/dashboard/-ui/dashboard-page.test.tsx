@@ -56,31 +56,34 @@ describe('the page shell', () => {
     expect(root.querySelector('.dash-side')).toBeNull();
     expect(root.querySelector('.dash-layout')).toBeNull();
     // the order down the page: hero, the mixes, what just arrived, the
-    // system, what you played, then the switches. the wrap is what the board
+    // system, what you played. the wrap is what the board
     // measures itself against
     expect(
       Array.from(root.children)
         .map((child) => child.className)
         .filter((name) => name.startsWith('room-') || name === 'dash-footer'),
-    ).toEqual([
-      'room-top',
-      'room-shelves',
-      'room-board-wrap',
-      'room-shelves room-shelves--last',
-      'dash-footer',
-    ]);
+    ).toEqual(['room-top', 'room-shelves', 'room-board-wrap', 'room-shelves room-shelves--last']);
     expect(root.querySelector('.room-board-wrap > .room-board')).not.toBeNull();
     // watchlist + wishlist are tiles on the board, keeping the tour's ids
     expect(root.querySelector('.room-board #watchlist-button')).not.toBeNull();
     expect(root.querySelector('.room-board #wishlist-button')).not.toBeNull();
-    // Boulder's quick switches: their own footer, not inside a card
-    expect(root.querySelector('.dash-footer .dash-quick-settings')).not.toBeNull();
-    expect(root.querySelector('[data-card="automations"] .dash-quick-settings')).toBeNull();
+    // an admin has these in Settings > Appearance, not a second time here
+    expect(root.querySelector('.dash-quick-settings')).toBeNull();
 
     // worker-orbs' anchor selector must resolve against this tree.
     expect(
       view.container.querySelector('#dashboard-page .orb-stage .header-actions'),
     ).not.toBeNull();
+  });
+
+  it('gives a member, who has no Settings, the look and feel switches', async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<DashboardPage isAdmin={false} />);
+    });
+    const root = view.container.firstElementChild!;
+    expect(root.lastElementChild!.className).toBe('dash-footer');
+    expect(root.querySelector('.dash-footer .dash-quick-settings')).not.toBeNull();
   });
 
   it('re-pings worker-orbs after mount so the lazy re-anchor finds the header', async () => {
