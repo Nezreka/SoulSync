@@ -18,7 +18,7 @@ import requests as http_requests
 
 from core.settings import config_manager
 from core.async_utils import run_control
-from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.base import AdoptedRef, TorrentStatus, normalize_client_url, tracker_host
 from core.torrent_clients.status_board import (
     SharedClient, board_of, chunks, forget_torrent, shared_client)
 from utils.logging_config import get_logger
@@ -244,7 +244,10 @@ class TransmissionAdapter:
         torrent = data.get('torrent-added') or data.get('torrent-duplicate')
         if not torrent:
             return None
-        return str(torrent.get('hashString') or '') or None
+        found = str(torrent.get('hashString') or '')
+        if found and not data.get('torrent-added'):
+            return AdoptedRef(found)   # it was there before this add
+        return found or None
 
     async def list_files(self, torrent_id: str) -> Optional[List[str]]:
         """every file of this torrent, as paths under its save folder

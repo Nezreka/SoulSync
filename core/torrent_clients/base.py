@@ -158,7 +158,9 @@ class AdoptedRef(str):
     """A torrent ref for a torrent the client ALREADY had.
 
     Still a plain str to every caller. One that cares (the audiobook grab) can
-    tell the user the existing download was picked up rather than added.
+    tell the user the existing download was picked up rather than added. It can
+    be the user's own torrent, so a caller that cleans up after itself must
+    leave this one alone.
     """
 
 

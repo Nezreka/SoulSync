@@ -98,6 +98,7 @@ from core.prowlarr_client import (
 )
 from core.search.warnings import note_indexer_failure
 from core.torrent_clients import get_adapter_for_library as _adapter_for_library
+from core.torrent_clients.base import AdoptedRef
 
 
 def get_active_torrent_adapter():
@@ -457,6 +458,9 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             add_kw: Dict[str, Any] = {
                 'fallback_magnet': fallback_magnet,
                 'verify_files': _verify,
+                # one the client already holds comes back marked (AdoptedRef):
+                # it can be the user's own, so nothing here removes or limits it
+                'adopt_existing': True,
                 'pick_files': pick_files,
                 'selection': selection,
             }
@@ -492,6 +496,9 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         if cancelled:
             # review 5 W2-WC-5: cancelled while the add was in flight, so the
             # cancel had no hash to remove. retire the late torrent here
+            # (not one that was in the client before this grab)
+            if isinstance(torrent_hash, AdoptedRef):
+                return
             try:
                 run_async(adapter.remove(
                     torrent_hash,
@@ -586,15 +593,23 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         self._cleanup_torrent(torrent_hash, get_stall_action())
         self._mark_error(download_id, "Torrent download timed out")
 
-    def _cleanup_torrent(self, torrent_hash: str, action: str) -> None:
+    def _cleanup_torrent(self, torrent_hash: str, action: str) -> str:
         """Remove (abandon) or pause a dead/stalled/timed-out torrent in the
         client so it isn't left ORPHANED — active in qbit but no longer tracked
         here, which makes SoulSync re-grab the same dead torrent as a duplicate
         on the next attempt (noldevin). Best-effort: a client error is logged,
-        not raised, so the download still fails cleanly."""
+        not raised, so the download still fails cleanly.
+
+        One the client had before this grab is left as it is. Returns what
+        became of the torrent, in words for the error the user reads."""
+        if isinstance(torrent_hash, AdoptedRef):
+            logger.info("Torrent %s was in the client before this grab, leaving it there",
+                        torrent_hash[:8])
+            return "left in your client, it was there before"
+        verb = "paused" if action == "pause" else "removed"
         adapter = get_active_torrent_adapter()
         if adapter is None or not torrent_hash:
-            return
+            return verb
         try:
             if action == "pause":
                 run_async(adapter.pause(torrent_hash))
@@ -605,14 +620,14 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         except Exception as e:
             logger.warning("Torrent cleanup (%s) on %s failed: %s",
                            action, torrent_hash[:8] if torrent_hash else "?", e)
+        return verb
 
     def _handle_stalled(self, download_id: str, torrent_hash: str, action: str) -> None:
         """A torrent made no progress past the stall timeout. Abandon it
         (remove from client + delete its partial data) or pause it for the
         user, then fail the download so the worker frees up."""
         timeout_min = round(get_stall_timeout() / 60, 1)
-        self._cleanup_torrent(torrent_hash, action)
-        verb = "paused" if action == "pause" else "removed"
+        verb = self._cleanup_torrent(torrent_hash, action)
         self._mark_error(
             download_id,
             f"Torrent stalled (no progress for {timeout_min} min) — {verb}",
@@ -712,7 +727,12 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         the ratio/time limit into the torrent client so it enforces (arr-style);
         'soulsync' (default) records the grab for the seeding sweep. If a client
         push fails/isn't supported, fall back to recording so the goal still
-        applies. Best-effort — never raises into the completion path."""
+        applies. Best-effort — never raises into the completion path.
+
+        A torrent the client had before this grab keeps its own seeding: no
+        limit is set on it and the sweep never hears of it."""
+        if isinstance(torrent_hash, AdoptedRef):
+            return
         try:
             from core.settings import config_manager
             mode = config_manager.get('torrent_client.seed_mode', 'soulsync')
@@ -778,7 +798,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             # monitor cancels errored rows before retrying, and that used to
             # delete the torrent the user asked us to keep.
             already_handled = bool(row) and str(row.get('state', '')).endswith('Errored')
-        if adapter and torrent_hash and not already_handled:
+        if adapter and torrent_hash and not already_handled \
+                and not isinstance(torrent_hash, AdoptedRef):
             try:
                 await adapter.remove(torrent_hash, delete_files=remove)
             except Exception as e:
@@ -941,6 +962,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                 add_kw: Dict[str, Any] = {
                     'fallback_magnet': source.magnet_uri,
                     'verify_files': _verify,
+                    'adopt_existing': True,   # as in _download_thread
                 }
                 if ov_cat:
                     add_kw['category'] = ov_cat
@@ -986,10 +1008,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
 
         def _on_stall() -> str:
             nonlocal cleaned_up
-            action = get_stall_action()
-            self._cleanup_torrent(torrent_id, action)
+            verb = self._cleanup_torrent(torrent_id, get_stall_action())
             cleaned_up = True
-            verb = 'paused' if action == 'pause' else 'removed'
             return (f'Torrent stalled (no progress for '
                     f'{round(get_stall_timeout() / 60, 1)} min) — {verb}')
 

@@ -20,7 +20,7 @@ import requests as http_requests
 
 from core.settings import config_manager
 from core.async_utils import run_control
-from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.base import AdoptedRef, TorrentStatus, normalize_client_url, tracker_host
 from core.torrent_clients.status_board import (
     SharedClient, board_of, chunks, drop_session, ensure_login, forget_torrent,
     shared_client)
@@ -287,6 +287,8 @@ class QBittorrentAdapter:
         # the tag comes off again once the hash is known
         # (a magnet names its hash already: no tag needed)
         expected = _magnet_hash(url_or_magnet)
+        if expected and expected in {h.lower() for h in before}:
+            expected = AdoptedRef(expected)   # it was there before this add
         tag = None if expected else add_tag()
         data = {'urls': url_or_magnet, 'category': cat}
         if tag:
@@ -524,7 +526,7 @@ class QBittorrentAdapter:
         if existing and existing in {h.lower() for h in before}:
             logger.info("qBittorrent already holds %s — adopting the existing "
                         "torrent instead of adding it again", existing[:12])
-            return existing
+            return AdoptedRef(existing)
         data = {'category': cat}
         if save_path or self._save_path:
             data['savepath'] = save_path or self._save_path
