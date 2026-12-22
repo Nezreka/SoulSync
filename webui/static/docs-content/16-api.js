@@ -5077,6 +5077,7 @@ Every emit below is server → client, pushed from a background thread — none 
 | \`video:repair:progress\` | S→C | repair snapshot | Video repair worker progress. |
 | \`collections:sync\` | S→C | sync job state | Video collection sync progress. |
 | \`collections:cleanup\` | S→C | cleanup state | Video collection server-cleanup progress. |
+| \`collections:adopt\` | S→C | adopt job state | Progress of adopting collections that are already on the server. |
 | \`collections:artwork\` | S→C | poster-gen state | Collection artwork generation progress. |
 | \`collections:server-art\` | S→C | refresh state | Collection artwork from server refresh progress. |
 
