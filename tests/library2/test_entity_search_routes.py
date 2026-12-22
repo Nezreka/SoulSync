@@ -416,7 +416,8 @@ def test_a_blacklisted_or_failed_file_is_refused_in_the_verdict(env, monkeypatch
     verdicts = {row['username']: row['decision'] for row in body['results']}
     assert verdicts['alice']['accepted'] is True
     assert verdicts['bob'] == {**verdicts['bob'], 'accepted': False, 'code': 'blacklisted'}
-    assert verdicts['carol'] == {**verdicts['carol'], 'accepted': False, 'code': 'blacklisted'}
+    # a person may try this one again (failed_blocklist.unblock_candidate)
+    assert verdicts['carol'] == {**verdicts['carol'], 'accepted': False, 'code': 'quarantined'}
 
 
 def test_a_failed_tasks_own_finds_are_marked_when_blacklisted(env):  # noqa: F811

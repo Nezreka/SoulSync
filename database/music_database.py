@@ -26460,6 +26460,13 @@ class MusicDatabase:
             if conn:
                 conn.close()
 
+    def list_failed_download_names(self) -> list:
+        """Every entry's fingerprint, artist and title: what finding one song's
+        entries needs."""
+        with self._get_connection() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT fingerprint, artist, title FROM failed_download_blocklist")]
+
     def remove_failed_download(self, fingerprint: str) -> bool:
         """Unblock one fingerprint. True when a row was actually removed."""
         conn = None
