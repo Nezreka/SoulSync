@@ -22,6 +22,7 @@ import {
   postMirrorPlaylist,
 } from '@/routes/sync/-sync.api';
 import { buildMirrorPayload } from '@/routes/sync/-sync.import';
+import { keepAsMine } from '@/routes/sync/-sync.importer';
 
 import type { SearchPlaylist } from '../-search.types';
 
@@ -73,6 +74,8 @@ export function PlaylistPreviewModal({
   const [error, setError] = useState<string | null>(null);
   const [mirroring, setMirroring] = useState(false);
   const [mirrored, setMirrored] = useState(false);
+  // #2921: into My Playlists, as your own
+  const [mine, setMine] = useState<'adding' | 'added' | null>(null);
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
   // #2554: tick songs, then get them (the download dialog has Add to Wishlist too)
   const [selected, setSelected] = useState<number[]>([]);
@@ -86,6 +89,7 @@ export function PlaylistPreviewModal({
     setError(null);
     setTracks(null);
     setMirrored(false);
+    setMine(null);
     setSelected([]);
 
     const playlistId = String(playlist.id ?? '');
@@ -145,23 +149,28 @@ export function PlaylistPreviewModal({
     };
   }, [playlist.id, playlist.source]);
 
-  const handleMirror = useCallback(async () => {
-    if (mirroring || mirrored || !tracks || tracks.length === 0) return;
-    setMirroring(true);
-    try {
-      const payload = buildMirrorPayload(
+  const payloadOf = useCallback(
+    (list: unknown[]) =>
+      buildMirrorPayload(
         playlist.source || 'deezer',
         playlist.id ?? '',
         playlist.name ??
           i18nT('search.playlistModal.untitled', { defaultValue: 'Untitled Playlist' }),
-        tracks as never,
+        list as never,
         {
           owner: playlist.creator,
           image_url: playlist.image_url,
           description: playlist.link,
         },
-      );
-      const res = await postMirrorPlaylist(payload);
+      ),
+    [playlist],
+  );
+
+  const handleMirror = useCallback(async () => {
+    if (mirroring || mirrored || !tracks || tracks.length === 0) return;
+    setMirroring(true);
+    try {
+      const res = await postMirrorPlaylist(payloadOf(tracks));
       if (res.success === false) {
         window.showToast?.(
           res.error ||
@@ -192,7 +201,33 @@ export function PlaylistPreviewModal({
     } finally {
       setMirroring(false);
     }
-  }, [mirroring, mirrored, tracks, playlist]);
+  }, [mirroring, mirrored, tracks, playlist, payloadOf]);
+
+  const handleMine = useCallback(async () => {
+    if (mine || !tracks || tracks.length === 0) return;
+    setMine('adding');
+    try {
+      await keepAsMine(payloadOf(tracks));
+      setMine('added');
+      window.showToast?.(
+        i18nT('search.playlistModal.mineToast', {
+          defaultValue: '"{{name}}" is in My Playlists',
+          name: playlist.name,
+        }),
+        'success',
+      );
+    } catch (err) {
+      setMine(null);
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : i18nT('search.playlistModal.mineFailed', {
+              defaultValue: 'Could not add it to My Playlists',
+            }),
+        'error',
+      );
+    }
+  }, [mine, tracks, playlist.name, payloadOf]);
 
   const handlePlay = useCallback(
     (index: number) => {
@@ -318,7 +353,7 @@ export function PlaylistPreviewModal({
                 disabled={mirroring || mirrored || loading || !tracks || tracks.length === 0}
                 onClick={() => void handleMirror()}
                 title={t('search.playlistModal.mirrorTitle', {
-                  defaultValue: 'Add as a mirrored playlist in Playlists',
+                  defaultValue: 'Import it under Mirrored: it follows its source',
                 })}
               >
                 {mirroring
@@ -326,8 +361,23 @@ export function PlaylistPreviewModal({
                   : mirrored
                     ? t('search.playlistModal.mirrored', { defaultValue: 'Added ✓' })
                     : t('search.playlistModal.mirrorAction', {
-                        defaultValue: '+ Add to Playlists',
+                        defaultValue: '+ Mirrored',
                       })}
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm btn--secondary"
+                disabled={mine !== null || loading || !tracks || tracks.length === 0}
+                onClick={() => void handleMine()}
+                title={t('search.playlistModal.mineTitle', {
+                  defaultValue: 'Your own copy in My Playlists. It stays as it is',
+                })}
+              >
+                {mine === 'added'
+                  ? t('search.playlistModal.mineAdded', { defaultValue: 'In My Playlists ✓' })
+                  : mine === 'adding'
+                    ? t('search.playlistModal.mineAdding', { defaultValue: 'Adding…' })
+                    : t('search.playlistModal.mineAction', { defaultValue: '+ My Playlists' })}
               </button>
               <button
                 type="button"

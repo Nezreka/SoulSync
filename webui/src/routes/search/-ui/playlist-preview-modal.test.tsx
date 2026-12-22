@@ -24,6 +24,11 @@ vi.mock('@/routes/sync/-sync.import', () => ({
   buildMirrorPayload: (...args: unknown[]) => mockBuildMirrorPayload(...args),
 }));
 
+const mockKeepAsMine = vi.fn();
+vi.mock('@/routes/sync/-sync.importer', () => ({
+  keepAsMine: (...args: unknown[]) => mockKeepAsMine(...args),
+}));
+
 const samplePlaylist: SearchPlaylist = {
   id: '3155776842',
   name: 'Top Deezer Hits',
@@ -85,14 +90,25 @@ describe('PlaylistPreviewModal', () => {
     expect(mockFetchDeezerLinkPlaylist).toHaveBeenCalledWith('3155776842');
   });
 
-  it('mirrors playlist when "Add to Playlists" button is clicked', async () => {
+  it('adds it to My Playlists as your own, without mirroring it (#2921)', async () => {
+    window.showToast = vi.fn();
+    mockKeepAsMine.mockResolvedValue(12);
+    render(<PlaylistPreviewModal playlist={samplePlaylist} onClose={() => {}} />);
+    await screen.findByText('Hit Track 1');
+    fireEvent.click(screen.getByRole('button', { name: '+ My Playlists' }));
+    await screen.findByRole('button', { name: 'In My Playlists ✓' });
+    expect(mockKeepAsMine).toHaveBeenCalledTimes(1);
+    expect(mockPostMirrorPlaylist).not.toHaveBeenCalled();
+  });
+
+  it('mirrors playlist when "+ Mirrored" button is clicked', async () => {
     render(<PlaylistPreviewModal playlist={samplePlaylist} onClose={vi.fn()} />);
 
     await waitFor(() => {
       expect(screen.getByText('Hit Track 1')).toBeInTheDocument();
     });
 
-    const addBtn = screen.getByRole('button', { name: /\+ Add to Playlists/i });
+    const addBtn = screen.getByRole('button', { name: /\+ Mirrored/i });
     expect(addBtn).not.toBeDisabled();
 
     fireEvent.click(addBtn);
