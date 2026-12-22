@@ -17,6 +17,8 @@ change: a genuine refusal still fails, and a hash we cannot see is never invente
 
 from __future__ import annotations
 
+import base64
+
 from core.torrent_clients.qbittorrent import QBittorrentAdapter, _magnet_hash
 
 _HASH = "d880c485f7655d4122619a9a8fe6a82f0044fe1e"
@@ -39,11 +41,34 @@ def test_junk_never_raises():
         assert _magnet_hash(bad) is None
 
 
-def test_a_base32_magnet_is_not_guessed_at():
-    """Only v1 40-hex hashes are recognised. Half-reading a base32 magnet and
-    comparing it against qBittorrent's hex would silently never match — better
-    to return None and let the normal add path run."""
+def test_a_base32_magnet_names_the_same_hash():
+    """Some indexers write the same 20 bytes as 32 base32 letters. Clients only
+    ever report hex, so it's turned into that before anything compares it."""
+    base32 = base64.b32encode(bytes.fromhex(_HASH)).decode()
+    assert len(base32) == 32
+    assert _magnet_hash(f"magnet:?xt=urn:btih:{base32}&dn=x") == _HASH
+    assert _magnet_hash(f"magnet:?dn=x&xt=urn:btih:{base32.lower()}") == _HASH
+    # not the length of one: never half read
     assert _magnet_hash("magnet:?xt=urn:btih:MFRGGZDFMZTWQ2LKNNWG23TPOA") is None
+    assert _magnet_hash(f"magnet:?xt=urn:btih:{_HASH}ab") is None
+
+
+def test_every_client_finds_a_base32_magnets_torrent():
+    """the lookup in front of each client's own add (aria2 tracks a gid)"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from core.torrent_clients.base import add_torrent_smart
+
+    class Client:
+        async def get_all(self):
+            return [SimpleNamespace(info_hash=_HASH, id="gid-1")]
+
+        async def add_torrent(self, *a, **k):
+            raise AssertionError("added twice")
+
+    magnet = "magnet:?xt=urn:btih:" + base64.b32encode(bytes.fromhex(_HASH)).decode()
+    assert asyncio.run(add_torrent_smart(Client(), magnet, adopt_existing=True)) == "gid-1"
 
 
 # ── the adoption path ────────────────────────────────────────────────────────

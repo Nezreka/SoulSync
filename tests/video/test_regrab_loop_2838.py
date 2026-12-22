@@ -587,3 +587,16 @@ def test_the_monitor_parks_a_finished_download_it_cant_find(world, monkeypatch):
     row = db.get_video_download(dl_id)
     assert failed == [] and row["status"] == "import_failed", (failed, row["status"])
     assert acq_guard.parked_keys(db) == {("season", str(SHOW), 1)}
+
+
+def test_one_release_is_the_same_whichever_way_its_hash_is_written():
+    """a magnet with a base32 hash wasn't recognised as the release already tried"""
+    import base64
+    raw = bytes.fromhex("d880c485f7655d4122619a9a8fe6a82f0044fe1e")
+    base32 = base64.b32encode(raw).decode()
+    want = "hash:" + raw.hex()
+    for cand in ({"info_hash": raw.hex().upper()}, {"info_hash": base32}, {"magnet_uri": f"magnet:?xt=urn:btih:{base32}&dn=x"},
+                 {"download_url": f"magnet:?xt=urn:btih:{raw.hex()}"}):
+        assert acq_guard.ref_entries({"source": "torrent", **cand}) == [want]
+    # an indexer's own id is kept as it is
+    assert acq_guard.ref_entries({"source": "torrent", "info_hash": "ABC123"}) == ["hash:abc123"]

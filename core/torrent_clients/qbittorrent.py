@@ -20,6 +20,7 @@ import requests as http_requests
 
 from core.settings import config_manager
 from core.async_utils import run_control
+from core.download_plugins.release_identity import normalize_infohash
 from core.torrent_clients.base import AdoptedRef, TorrentStatus, normalize_client_url, tracker_host
 from core.torrent_clients.status_board import (
     SharedClient, board_of, chunks, drop_session, ensure_login, forget_torrent,
@@ -28,17 +29,17 @@ from utils.logging_config import get_logger
 
 logger = get_logger("torrent.qbittorrent")
 
-# v1 info-hashes are 40 hex chars; qBittorrent reports them lowercase.
-_BTIH = re.compile(r"\bxt=urn:btih:([0-9a-fA-F]{40})\b")
+# a v1 info-hash is 40 hex chars, or the same one written as 32 base32 ones
+_BTIH = re.compile(r"\bxt=urn:btih:([0-9a-z]+)", re.IGNORECASE)
 
 
 def _magnet_hash(url_or_magnet) -> Optional[str]:
-    """The v1 info-hash a magnet names, lowercased — or None for a .torrent URL
-    or a base32 magnet. Used to recognise "you already have this" so a duplicate
-    add resolves to the torrent already in the client instead of reading as a
-    refusal."""
+    """The v1 info-hash a magnet names, in the lowercase hex every client
+    reports — or None for a .torrent URL. Used to recognise "you already have
+    this" so a duplicate add resolves to the torrent already in the client
+    instead of reading as a refusal."""
     m = _BTIH.search(str(url_or_magnet or ""))
-    return m.group(1).lower() if m else None
+    return normalize_infohash(m.group(1)) if m else None
 
 
 #: a ref for an add qBittorrent took but hasn't made a torrent for yet
