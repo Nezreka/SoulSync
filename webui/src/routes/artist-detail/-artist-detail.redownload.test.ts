@@ -13,10 +13,11 @@ import {
 } from '../../features/downloads/inspector';
 import {
   startRedownloadRequest,
-  pollRedownloadProgress,
+  followRedownload,
   redownloadAlbumFlow,
   stopRedownloadProgress,
   streamRedownloadSources,
+  sureMatch,
   trackFormatBadge,
 } from './-artist-detail.redownload';
 
@@ -100,77 +101,93 @@ describe('the source stream', () => {
   });
 });
 
-describe('the progress poller', () => {
-  it('ticks transfer progress, then completes when the batch leaves', async () => {
+describe('following a redownload', () => {
+  const follow = (answers: (Record<string, unknown> | number)[]) => {
     vi.useFakeTimers();
-    let batchGone = false;
+    window.showToast = vi.fn() as never;
+    const asked: string[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === '/api/downloads/status') {
-          return new Response(
-            JSON.stringify({
-              transfers: batchGone
-                ? []
-                : [
-                    {
-                      state: 'InProgress',
-                      percentComplete: 40,
-                      bytesTransferred: 1048576,
-                      size: 2097152,
-                    },
-                  ],
-            }),
-          );
-        }
-        return new Response(
-          JSON.stringify({
-            active_processes: batchGone ? [] : [{ batch_id: 'redownload_batch_1' }],
-          }),
-        );
+        asked.push(String(input));
+        const next = answers.length > 1 ? answers.shift()! : answers[0];
+        return typeof next === 'number'
+          ? new Response('{}', { status: next })
+          : new Response(JSON.stringify({ phase: 'downloading', tasks: [next] }));
       }),
     );
-    window.showToast = vi.fn() as never;
-    const ticks: { pct: number; text: string }[] = [];
-    const onComplete = vi.fn();
-    pollRedownloadProgress({ onTick: (p) => ticks.push(p), onComplete, onTimeout: vi.fn() });
+    const seen = {
+      asked,
+      ticks: [] as string[],
+      onComplete: vi.fn(),
+      onFailed: vi.fn(),
+      onTimeout: vi.fn(),
+    };
+    followRedownload('redownload_batch_1', { ...seen, onTick: (p) => seen.ticks.push(p.text) });
+    return seen;
+  };
 
+  it('asks about its own batch only, and says where it is until it is done', async () => {
+    const seen = follow([
+      { status: 'searching' },
+      { status: 'downloading', progress: 40.4 },
+      { status: 'post_processing', progress: 95 },
+      { status: 'completed', progress: 100 },
+    ]);
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(seen.onComplete).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1500);
-    expect(ticks[0]).toEqual({ pct: 40, text: 'Downloading... 40% (1.0 / 2.0 MB)' });
-    expect(onComplete).not.toHaveBeenCalled();
-
-    batchGone = true;
-    await vi.advanceTimersByTimeAsync(1500);
-    expect(ticks.at(-1)).toEqual({ pct: 100, text: 'Complete! File replaced successfully.' });
-    expect(window.showToast).toHaveBeenCalledWith('Track redownloaded successfully', 'success');
-    expect(onComplete).toHaveBeenCalledTimes(1);
-
-    // Completed: no further polls.
-    const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(seen.ticks).toEqual([
+      'Looking for the file...',
+      'Downloading... 40%',
+      'Checking it and putting it in your library...',
+      'Done. The new file took the old one’s place.',
+    ]);
+    expect(seen.onComplete).toHaveBeenCalledTimes(1);
+    expect(window.showToast).toHaveBeenCalledTimes(1);
+    // over: nobody asks again
     await vi.advanceTimersByTimeAsync(10_000);
-    expect((fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
+    expect(seen.asked).toEqual(Array(4).fill('/api/playlists/redownload_batch_1/download_status'));
   });
 
-  it('gives up after five minutes with the dashboard hint', async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async (input: RequestInfo | URL) =>
-          new Response(
-            JSON.stringify(
-              String(input) === '/api/downloads/status'
-                ? { transfers: [] }
-                : { active_processes: [{ batch_id: 'redownload_batch_1' }] },
-            ),
-          ),
-      ),
-    );
-    const onTimeout = vi.fn();
-    pollRedownloadProgress({ onTick: vi.fn(), onComplete: vi.fn(), onTimeout });
+  it('a download that failed is never called done', async () => {
+    for (const status of ['failed', 'not_found', 'cancelled']) {
+      const seen = follow([{ status, error_message: 'the peer left' }]);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(seen.onFailed).toHaveBeenCalledWith('the peer left');
+      expect(seen.onComplete).not.toHaveBeenCalled();
+      expect(window.showToast).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops after five minutes, or when the batch was cleared away', async () => {
+    const slow = follow([{ status: 'queued' }]);
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(onTimeout).toHaveBeenCalledTimes(1);
+    expect(slow.onTimeout).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    const gone = follow([404]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(gone.onTimeout).toHaveBeenCalledTimes(1);
+    expect(gone.onComplete).not.toHaveBeenCalled();
+  });
+});
+
+describe('taking a song as known', () => {
+  const data = (best: Record<string, unknown>) => ({
+    best_match: { source: 'itunes' },
+    metadata_results: { itunes: [best], spotify: [{ name: 'Other', match_score: 0.99 }] },
+  });
+  it('its own match, or one nearly the same', () => {
+    expect(sureMatch(data({ name: 'A', match_score: 0.4, is_current_match: true }))).toEqual({
+      name: 'A',
+      match_score: 0.4,
+      is_current_match: true,
+      _source: 'itunes',
+    });
+    expect(sureMatch(data({ name: 'A', match_score: 0.9 }))?._source).toBe('itunes');
+    expect(sureMatch(data({ name: 'A', match_score: 0.89 }))).toBeNull();
+    expect(sureMatch({ metadata_results: {}, best_match: null })).toBeNull();
   });
 });
 
@@ -348,10 +365,10 @@ describe('rejected candidates', () => {
 
   it('sends the overridden rule with the start request, and nothing for a normal pick', async () => {
     const fetchSpy = vi.fn(
-      async () => new Response(JSON.stringify({ success: true, task_id: 't' })),
+      async () => new Response(JSON.stringify({ success: true, task_id: 't', batch_id: 'b' })),
     );
     vi.stubGlobal('fetch', fetchSpy);
-    await startRedownloadRequest(1, {}, rej('below_profile', 'quality'), true);
+    expect(await startRedownloadRequest(1, {}, rej('below_profile', 'quality'), true)).toBe('b');
     await startRedownloadRequest(
       1,
       {},
@@ -366,5 +383,18 @@ describe('rejected candidates', () => {
     );
     expect(bodies[0].override).toEqual({ code: 'below_profile', stage: 'quality' });
     expect(bodies[1].override).toBeUndefined();
+  });
+
+  it('without a pick it asks the server to find one', async () => {
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ success: true })));
+    vi.stubGlobal('fetch', fetchSpy);
+    await startRedownloadRequest(1, { name: 'Song' }, null, true);
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/library/track/1/redownload/start');
+    expect(JSON.parse(String(init.body))).toEqual({
+      metadata: { name: 'Song' },
+      auto: true,
+      delete_old_file: true,
+    });
   });
 });

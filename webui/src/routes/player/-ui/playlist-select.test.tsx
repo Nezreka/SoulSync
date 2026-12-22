@@ -91,6 +91,7 @@ vi.mock('@/platform/place', async (orig) => ({
 }));
 
 import { Route } from '../music/playlist.$playlistId';
+import { ContextMenuHost } from './context-menu';
 import { AddToPlaylistHost } from './music/add-to-playlist';
 import { NoticeHost } from './notice';
 
@@ -107,6 +108,7 @@ async function open(more: Partial<PlaylistDetail> = {}) {
       <Page />
       <AddToPlaylistHost />
       <NoticeHost />
+      <ContextMenuHost />
     </QueryClientProvider>,
   );
   await screen.findByRole('list', { name: `Songs in ${playlist.name}` });
@@ -282,5 +284,43 @@ describe('sorting a playlist', () => {
     await open({ songs: [song(1), song(2), song(3, { track_id: 11, title: 'Again' })] });
     fireEvent.click(screen.getByRole('button', { name: 'Play Again' }));
     expect(engine.playItems.mock.calls[0][1]).toBe(2);
+  });
+});
+
+describe('getting another copy of a song', () => {
+  const menu = async (n: number) => {
+    fireEvent.contextMenu(screen.getAllByText(`Song ${n}`)[0]);
+    return screen.findByRole('menu');
+  };
+  const as = (isAdmin: boolean) => {
+    window.getCurrentProfileContext = () => ({ profileId: 1, isAdmin }) as never;
+  };
+  afterEach(() => {
+    delete window.getCurrentProfileContext;
+  });
+
+  it('is in the menu of a song with a file, for an admin', async () => {
+    as(true);
+    await open();
+    fireEvent.click(within(await menu(2)).getByText('Get another copy'));
+    expect((await screen.findByRole('dialog', { name: 'Get another copy' })).textContent).toContain(
+      '“Song 2” keeps its place',
+    );
+  });
+
+  it("isn't for a song with no file", async () => {
+    as(true);
+    await open({ songs: [song(1), song(2, { track_id: null, unplayable: 'missing' })] });
+    expect(within(await menu(2)).queryByText('Get another copy')).toBeNull();
+  });
+
+  it.each([
+    ['anyone else', false, null],
+    ["a friend's server", true, { id: 1 }],
+  ])("isn't there for %s", async (_who, isAdmin, where) => {
+    as(isAdmin);
+    place.now = where;
+    await open();
+    expect(within(await menu(1)).queryByText('Get another copy')).toBeNull();
   });
 });

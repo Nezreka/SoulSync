@@ -56,7 +56,13 @@ export interface RedownloadMetadataResult {
 export interface RedownloadMetadataResponse {
   metadata_results: Record<string, RedownloadMetadataResult[]>;
   best_match?: { source?: string } | null;
-  current_track?: { id?: number | string; thumb_url?: string } | null;
+  current_track?: {
+    id?: number | string;
+    thumb_url?: string;
+    file_path?: string;
+    bitrate?: number;
+    duration_ms?: number;
+  } | null;
 }
 
 export async function searchRedownloadMetadata(
@@ -87,86 +93,108 @@ export function streamRedownloadSources(
   );
 }
 
+/** candidate null: the server looks for one itself and never takes a file the
+ *  song already came from. returns the batch to follow. */
 export async function startRedownloadRequest(
   trackId: unknown,
   metadata: RedownloadMetadataResult,
-  candidate: InspectorCandidate,
+  candidate: InspectorCandidate | null,
   deleteOldFile: boolean,
 ): Promise<string> {
   // A rejected row the user chose anyway: say which rule they overrode, for
   // this one grab. The server only acts on quality overrides.
   const override =
-    candidate.decision && !candidate.decision.accepted
+    candidate?.decision && !candidate.decision.accepted
       ? { code: candidate.decision.code, stage: candidate.decision.stage }
       : undefined;
   const response = await fetch(`/api/library/track/${trackId}/redownload/start`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ metadata, candidate, delete_old_file: deleteOldFile, override }),
+    body: JSON.stringify({
+      metadata,
+      ...(candidate ? { candidate } : { auto: true }),
+      delete_old_file: deleteOldFile,
+      override,
+    }),
   });
   const data = await response.json();
   if (!data.success) throw new Error(data.error);
-  return String(data.task_id ?? '');
+  return String(data.batch_id ?? '');
 }
 
 let progressTimer: ReturnType<typeof setInterval> | null = null;
 let progressSafetyTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** what the one download of a redownload batch is doing */
+interface RedownloadTask {
+  status?: string;
+  progress?: number;
+  error_message?: string | null;
+}
+
 /**
- * Poll real transfer progress every 1.5s (3813): slskd transfer % while one is
- * active, "Processing..." at 80% otherwise, done when the redownload batch
- * leaves /api/active-processes. A 5-minute safety stops polling with a
- * check-the-dashboard message.
+ * Follow the redownload's own batch every 1.5s until its one download is over.
+ * (It used to read every transfer on the server and call the batch leaving the
+ * active list a success, so a failed download said "File replaced".) Five
+ * minutes on it stops asking and says where to look.
  */
-export function pollRedownloadProgress(callbacks: {
-  onTick: (progress: { pct: number; text: string }) => void;
-  onComplete: () => void;
-  onTimeout: () => void;
-}): void {
+export function followRedownload(
+  batchId: string,
+  callbacks: {
+    onTick: (progress: { pct: number; text: string }) => void;
+    onComplete: () => void;
+    onFailed: (why: string) => void;
+    onTimeout: () => void;
+  },
+): void {
   stopRedownloadProgress();
-  let completed = false;
+  let over = false;
+  const stop = () => {
+    over = true;
+    stopRedownloadProgress();
+  };
 
   progressTimer = setInterval(() => {
-    if (completed) return;
+    if (over) return;
     void (async () => {
       try {
-        const dlResponse = await fetch('/api/downloads/status');
-        const dlData = await dlResponse.json();
-        const transfers = (dlData.transfers || []) as Record<string, unknown>[];
-        const active = transfers.find((t) => {
-          const state = String(t.state || '').toLowerCase();
-          return (
-            state.includes('inprogress') ||
-            state.includes('queued') ||
-            state.includes('initializing')
-          );
-        });
-
-        if (active) {
-          const pct = Number(active.percentComplete) || 0;
-          const transferred = Number(active.bytesTransferred) || 0;
-          const total = Number(active.size) || 0;
-          const text =
-            total > 0
-              ? `Downloading... ${Math.round(pct)}% (${(transferred / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB)`
-              : `Downloading... ${Math.round(pct)}%`;
-          callbacks.onTick({ pct: Math.min(95, pct), text });
-        } else {
-          callbacks.onTick({ pct: 80, text: 'Processing...' });
-        }
-
-        const procResponse = await fetch('/api/active-processes');
-        const procData = await procResponse.json();
-        const processes = (procData.active_processes || []) as { batch_id?: string }[];
-        const ourBatch = processes.find(
-          (p) => p.batch_id && p.batch_id.includes('redownload_batch_'),
+        const response = await fetch(
+          `/api/playlists/${encodeURIComponent(batchId)}/download_status`,
         );
-        if (!ourBatch) {
-          completed = true;
-          stopRedownloadProgress();
-          callbacks.onTick({ pct: 100, text: 'Complete! File replaced successfully.' });
-          window.showToast?.('Track redownloaded successfully', 'success');
-          callbacks.onComplete();
+        if (over) return;
+        if (response.status === 404) {
+          // finished and cleared away while nobody looked
+          stop();
+          callbacks.onTimeout();
+          return;
+        }
+        if (!response.ok) return;
+        const task = ((await response.json()) as { tasks?: RedownloadTask[] }).tasks?.[0];
+        if (over || !task) return;
+        const pct = Math.round(Number(task.progress) || 0);
+        switch (task.status) {
+          case 'completed':
+            stop();
+            callbacks.onTick({ pct: 100, text: 'Done. The new file took the old one’s place.' });
+            window.showToast?.('The new file took the old one’s place', 'success');
+            callbacks.onComplete();
+            break;
+          case 'failed':
+          case 'not_found':
+          case 'cancelled':
+          case 'skipped':
+          case 'already_owned':
+            stop();
+            callbacks.onFailed(String(task.error_message || ''));
+            break;
+          case 'downloading':
+            callbacks.onTick({ pct: Math.min(95, pct), text: `Downloading... ${pct}%` });
+            break;
+          case 'post_processing':
+            callbacks.onTick({ pct: 95, text: 'Checking it and putting it in your library...' });
+            break;
+          default:
+            callbacks.onTick({ pct: 0, text: 'Looking for the file...' });
         }
       } catch {
         /* ignore poll errors */
@@ -175,8 +203,8 @@ export function pollRedownloadProgress(callbacks: {
   }, 1500);
 
   progressSafetyTimer = setTimeout(() => {
-    if (!completed) {
-      stopRedownloadProgress();
+    if (!over) {
+      stop();
       callbacks.onTimeout();
     }
   }, 300_000);
@@ -187,6 +215,30 @@ export function stopRedownloadProgress(): void {
   if (progressSafetyTimer) clearTimeout(progressSafetyTimer);
   progressTimer = null;
   progressSafetyTimer = null;
+}
+
+/** the files the song came from so far, to tell them from another copy */
+export async function filesHad(trackId: unknown): Promise<Set<string>> {
+  try {
+    const response = await fetch(`/api/library/v2/tracks/${trackId}/source-info`);
+    const { downloads } = (await response.json()) as {
+      downloads?: { source_username?: string; source_filename?: string }[];
+    };
+    return new Set((downloads ?? []).map((d) => `${d.source_username}|${d.source_filename}`));
+  } catch {
+    return new Set();
+  }
+}
+
+/** close enough to the song to take without asking: its own match, or nearly
+ *  the same name, artist and length */
+export function sureMatch(data: RedownloadMetadataResponse): RedownloadMetadataResult | null {
+  const source = data.best_match?.source;
+  const best = source ? data.metadata_results[source]?.[0] : undefined;
+  if (!source || !best) return null;
+  return best.is_current_match || (best.match_score ?? 0) >= 0.9
+    ? { ...best, _source: source }
+    : null;
 }
 
 // ---- Album redownload (#911) ----

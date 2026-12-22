@@ -10,6 +10,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { HTTPError } from 'ky';
 import { useMemo, useState } from 'react';
 
+import { AnotherCopy } from '@/features/playlists/another-copy';
 import { editSongs, type BatchAction } from '@/features/playlists/batch-edit';
 import { FilesToo, filesText, useFilesPreview } from '@/features/playlists/files-too';
 import { SelectionBar } from '@/features/playlists/selection-bar';
@@ -191,6 +192,7 @@ function PlaylistPage() {
   });
   const [find, setFind] = useState('');
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [copying, setCopying] = useState<PlaylistSong | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   // an edit shows at once; the server's answer replaces it
@@ -207,6 +209,7 @@ function PlaylistPage() {
   }, [p, order]);
   const ids = useMemo(() => songIds(p?.songs ?? [], (x) => x.key), [p]);
   const sorted = useMemo(() => sortSongs(songs, sort), [songs, sort]);
+  const { isAdmin } = useMyPermissions();
   const needle = find.trim().toLowerCase();
   const shown = useMemo(
     () =>
@@ -591,6 +594,8 @@ function PlaylistPage() {
             selection={selection}
             onPlay={(i) => playAt(shown[i])}
             onRemove={canEdit ? (i) => void edit('remove', [shown[i]]) : undefined}
+            // the file is the library's: an admin's to replace, and never a friend's
+            onAnotherCopy={isAdmin && !visiting ? (i) => setCopying(shown[i]) : undefined}
             // dragging a filtered or sorted list would be guessing: only the whole list moves
             onMove={canEdit && !needle && sort === 'order' ? (a, b) => void move(a, b) : undefined}
           />
@@ -645,6 +650,21 @@ function PlaylistPage() {
         </div>
       ) : null}
 
+      {copying ? (
+        <AnotherCopy
+          song={{
+            trackId: copying.track_id,
+            title: copying.title,
+            artist: copying.artist,
+            album: copying.album,
+          }}
+          say={(text) => notify(text)}
+          onDone={() =>
+            void queryClient.invalidateQueries({ queryKey: ['player', 'playlist', p.id] })
+          }
+          onClose={() => setCopying(null)}
+        />
+      ) : null}
       {dialog === 'edit' ? <EditPlaylist playlist={p} onClose={() => setDialog(null)} /> : null}
       {dialog === 'delete' ? (
         <DeletePlaylist

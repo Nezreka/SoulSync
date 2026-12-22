@@ -348,6 +348,7 @@ export function TrackList({
   showAlbum,
   label = 'Songs',
   onRemove,
+  onAnotherCopy,
   onMove,
   selection,
 }: {
@@ -358,6 +359,8 @@ export function TrackList({
   label?: string;
   /** one of your playlists: take a row out */
   onRemove?: (index: number) => void;
+  /** swap a row's file for another one */
+  onAnotherCopy?: (index: number) => void;
   /** one of your playlists: move a row from one place to another */
   onMove?: (from: number, to: number) => void;
   selection?: TrackSelection;
@@ -475,6 +478,9 @@ export function TrackList({
       onRequest: !playable ? (row.onMissingAction ?? row.onRequest) : undefined,
       extraActions: [
         ...(selection ? [{ label: 'Select', onSelect: () => selection.toggle(row.key) }] : []),
+        ...(onAnotherCopy && id
+          ? [{ label: 'Get another copy', onSelect: () => onAnotherCopy(index) }]
+          : []),
         ...(onRemove
           ? [{ label: 'Remove from playlist', onSelect: () => onRemove(index), danger: true }]
           : []),

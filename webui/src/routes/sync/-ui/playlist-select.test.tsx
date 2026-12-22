@@ -243,3 +243,42 @@ describe('ticking songs on a playlist', () => {
     expect(document.querySelector('.mm-row-added')).toBeNull();
   });
 });
+
+describe('getting another copy of a song', () => {
+  const songs = [track(1, { status: 'in_library' }), track(2, { status: 'missing' }), track(3)];
+  const as = (isAdmin: boolean) => {
+    window.getCurrentProfileContext = () => ({ profileId: 1, isAdmin }) as never;
+  };
+  afterEach(() => {
+    delete window.getCurrentProfileContext;
+  });
+
+  it('is on every song that may have a file, for an admin', async () => {
+    as(true);
+    open({ ...MINE, tracks: songs });
+    expect(screen.queryByRole('button', { name: 'Get another copy of Song 2' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Get another copy of Song 3' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Get another copy of Song 1' }));
+    expect((await screen.findByRole('dialog', { name: 'Get another copy' })).textContent).toContain(
+      '“Song 1” keeps its place',
+    );
+  });
+
+  it('is with the ticked songs too, one at a time', async () => {
+    as(true);
+    open({ ...MINE, tracks: songs });
+    fireEvent.click(box(1));
+    fireEvent.click(box(3));
+    expect(within(bar()).queryByRole('button', { name: 'Get another copy' })).toBeNull();
+    fireEvent.click(box(3));
+    press('Get another copy');
+    expect(await screen.findByRole('dialog', { name: 'Get another copy' })).toBeTruthy();
+  });
+
+  it("isn't for anyone else", () => {
+    as(false);
+    open({ ...MINE, tracks: songs });
+    fireEvent.click(box(1));
+    expect(screen.queryByRole('button', { name: /^Get another copy/ })).toBeNull();
+  });
+});

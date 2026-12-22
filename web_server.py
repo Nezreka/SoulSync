@@ -25007,6 +25007,7 @@ _init_redownload(
     attempt_download_with_candidates_fn=_attempt_download_with_candidates,
     executor=missing_download_executor,
     monitor=download_monitor,
+    download_track_worker_fn=_download_track_worker,
 )
 
 _init_debug_info(

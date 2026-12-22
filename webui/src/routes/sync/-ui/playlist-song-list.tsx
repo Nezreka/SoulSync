@@ -15,6 +15,7 @@ import {
   AddToPlaylistButton,
   openAddToPlaylist,
 } from '../../../features/playlists/add-to-playlist';
+import { AnotherCopy } from '../../../features/playlists/another-copy';
 import {
   editSongs,
   type BatchAction,
@@ -33,6 +34,8 @@ import {
   type ProfileFace,
   type UserPlaylistTrack,
 } from '../../../features/playlists/user-playlists';
+import { useMyPermissions } from '../../../platform/shell/my-permissions';
+import styles from './playlist-song-list.module.css';
 import share from './share-sheet.module.css';
 
 /** what a row can ask for. one object for the life of the list, so a row that
@@ -40,6 +43,7 @@ import share from './share-sheet.module.css';
 interface RowActions {
   play: (index: number) => void;
   remove: (index: number) => void;
+  copy: (track: MirroredTrack) => void;
   tick: (track: MirroredTrack, range: boolean) => void;
   dragStart: (index: number) => void;
   dragOver: (index: number) => void;
@@ -58,6 +62,10 @@ function songOf(track: MirroredTrack): UserPlaylistTrack {
   };
 }
 
+/** the library may have it, so there's a file to get another copy of */
+const mayHaveFile = (track: MirroredTrack) =>
+  !track.hidden && (!track.status || track.status === 'in_library' || track.status === 'unchecked');
+
 const TrackRow = memo(function TrackRow({
   track,
   index,
@@ -73,6 +81,7 @@ const TrackRow = memo(function TrackRow({
   serverType,
   addedBy,
   showOrigin,
+  replaceable,
 }: {
   track: MirroredTrack;
   /** where it is in what's shown */
@@ -96,6 +105,8 @@ const TrackRow = memo(function TrackRow({
   addedBy?: ProfileFace | null;
   /** a curated mirror (#2506): tag the rows you put in or kept */
   showOrigin: boolean;
+  /** its file can be swapped for another one */
+  replaceable: boolean;
 }) {
   const cls = `mm-row${dragging ? ' mm-row--dragging' : ''}${over ? ' mm-row--over' : ''}${picked ? ' mm-row--picked' : ''}`;
   const chip = trackStatusChip(track.status);
@@ -184,7 +195,7 @@ const TrackRow = memo(function TrackRow({
       ) : (
         <span className="mm-row-art mm-art-empty" />
       )}
-      <div className="mm-row-main">
+      <div className={`mm-row-main ${styles.main}`}>
         <span className="mm-row-title">{track.track_name}</span>
         <span className="mm-row-artist">
           {addedBy !== undefined ? (
@@ -223,6 +234,29 @@ const TrackRow = memo(function TrackRow({
             </span>
           ) : null}
         </span>
+        {replaceable ? (
+          <button
+            type="button"
+            className={styles.copy}
+            title="Get another copy"
+            aria-label={`Get another copy of ${track.track_name ?? 'this song'}`}
+            onClick={() => act.copy(track)}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 9h13l-3.5-3.5M20 15H7l3.5 3.5" />
+            </svg>
+          </button>
+        ) : null}
       </div>
       <span className="mm-row-album">{track.album_name || ''}</span>
       {dated ? <span className="mm-row-added">{addedLabel(track.added_at)}</span> : null}
@@ -294,6 +328,9 @@ export function PlaylistSongList({
   empty,
   toolbar,
 }: PlaylistSongListProps) {
+  // replacing a library file is the admin's, as on the artist page
+  const { isAdmin } = useMyPermissions();
+  const [copying, setCopying] = useState<MirroredTrack | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const [data, setData] = useState(tracks);
@@ -343,6 +380,7 @@ export function PlaylistSongList({
   const now = useRef<RowActions>(null as never);
   now.current = {
     play: onPlayFrom,
+    copy: setCopying,
     remove: (index) => {
       const track = shown[index];
       if (track.source_track_id) void edit('remove', [track]);
@@ -371,6 +409,7 @@ export function PlaylistSongList({
   const [act] = useState<RowActions>(() => ({
     play: (i) => now.current.play(i),
     remove: (i) => now.current.remove(i),
+    copy: (t) => now.current.copy(t),
     tick: (t, range) => now.current.tick(t, range),
     dragStart: (i) => now.current.dragStart(i),
     dragOver: (i) => now.current.dragOver(i),
@@ -407,6 +446,9 @@ export function PlaylistSongList({
               { label: 'Play', run: () => play('play') },
               { label: 'Add to queue', run: () => play('queue') },
               send('Copy'),
+              ...(isAdmin && picked.length === 1 && mayHaveFile(picked[0])
+                ? [{ label: 'Get another copy', run: () => setCopying(picked[0]) }]
+                : []),
               ...(editable
                 ? [
                     send('Move'),
@@ -454,6 +496,7 @@ export function PlaylistSongList({
                 dated={dated}
                 serverType={serverType}
                 showOrigin={showOrigin}
+                replaceable={isAdmin && mayHaveFile(track)}
                 addedBy={addedBy?.(track)}
               />
             ))
@@ -462,6 +505,18 @@ export function PlaylistSongList({
         )}
         {more ? <div ref={end} className="mm-list-more" aria-hidden="true" /> : null}
       </div>
+      {copying ? (
+        <AnotherCopy
+          song={{
+            title: copying.track_name ?? '',
+            artist: copying.artist_name ?? '',
+            album: copying.album_name,
+            row: copying,
+          }}
+          onDone={onRefresh}
+          onClose={() => setCopying(null)}
+        />
+      ) : null}
     </>
   );
 }
