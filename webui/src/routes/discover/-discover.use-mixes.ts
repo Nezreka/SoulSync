@@ -52,6 +52,7 @@ import { seasonalHasPlaylist, seasonalMixTitles } from './-discover.seasonal';
  */
 
 const STALE = Number.POSITIVE_INFINITY;
+export const RECIPE_BUILD_POLL_MS = 3000;
 
 function mixQuery(key: string, fn: () => Promise<unknown>, enabled = true) {
   return {
@@ -159,7 +160,14 @@ export function useDiscoverMixes(belowFoldReady = true): DiscoverMixesController
   const moodsQuery = useQuery(mixQuery('moods', fetchMoodMixes, belowFoldReady));
   const soundQuery = useQuery(mixQuery('sound-mixes', fetchSoundMixes, belowFoldReady));
   // your recipes: server-built, renewed on their own schedule
-  const recipeQuery = useQuery(mixQuery('recipes', fetchRecipes));
+  const recipeQuery = useQuery({
+    ...mixQuery('recipes', fetchRecipes),
+    // one still being built fills itself in
+    refetchInterval: (query) =>
+      (query.state.data as { mixes?: RecipeMixCard[] } | undefined)?.mixes?.some((m) => m.building)
+        ? RECIPE_BUILD_POLL_MS
+        : false,
+  });
   const weekly = useQuery(mixQuery('discovery-weekly', fetchDiscoveryWeekly));
 
   const seasonalOutcome = seasonal.data as SectionOutcome<SeasonData> | undefined;

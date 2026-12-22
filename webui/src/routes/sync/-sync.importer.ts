@@ -9,7 +9,9 @@
  * one place a playlist is managed.
  *
  * A mirror is keyed by its source and that source's playlist id, the same key
- * the backend dedupes on, so importing twice opens the first one.
+ * the backend dedupes on, so importing twice opens the first one. A Spotify
+ * playlist has two keys, its id from your account and another from a pasted
+ * link; the backend sends the other one along (twin_source) and both open it.
  */
 
 import {
@@ -35,10 +37,21 @@ export async function fetchMirrorIndex(): Promise<Map<string, number>> {
   const rows = (await response.json()) as unknown;
   const index = new Map<string, number>();
   if (!Array.isArray(rows)) return index;
-  for (const row of rows as { id?: number; source?: string; source_playlist_id?: string }[]) {
+  const twins = new Map<string, number>();
+  for (const row of rows as {
+    id?: number;
+    source?: string;
+    source_playlist_id?: string;
+    twin_source?: string;
+    twin_source_playlist_id?: string;
+  }[]) {
     if (typeof row.id !== 'number' || !row.source || row.source_playlist_id == null) continue;
     index.set(mirrorKey(row.source, row.source_playlist_id), row.id);
+    if (row.twin_source && row.twin_source_playlist_id)
+      twins.set(mirrorKey(row.twin_source, row.twin_source_playlist_id), row.id);
   }
+  // one imported both ways before this: each keeps opening its own
+  for (const [key, id] of twins) if (!index.has(key)) index.set(key, id);
   return index;
 }
 

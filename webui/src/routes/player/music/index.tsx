@@ -17,6 +17,7 @@ import {
   musicListeningQuery,
   playlistsQuery,
   recentAlbumsQuery,
+  shuffledSongs,
 } from '../-player.api';
 import {
   CardGrid,
@@ -35,6 +36,7 @@ import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { TrackList } from '../-ui/music/track-list';
 import { NotPartOfProfile } from '../-ui/not-part';
+import { notify } from '../-ui/notice';
 import { StyledRow, usePageRows } from '../-ui/page-rows';
 import { getEngine, playItems } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
@@ -188,8 +190,17 @@ function MusicBrowse() {
     tab === 'artists' ? artists : tab === 'albums' ? albums : tab === 'songs' ? songs : null;
   const count = current?.data?.total ?? 0;
 
-  const playLibraryShuffle = () => {
-    const pool = songs.data?.items ?? [];
+  const playLibraryShuffle = async () => {
+    // a friend's server doesn't offer the draw: theirs is the songs loaded here
+    let pool = songs.data?.items ?? [];
+    if (!sections.visiting) {
+      try {
+        pool = await shuffledSongs();
+      } catch {
+        notify("Couldn't shuffle your library. Try again.", 'error');
+        return;
+      }
+    }
     if (!pool.length) return;
     const queue = songItems(pool);
     playItems(queue, Math.floor(Math.random() * queue.length));
@@ -328,7 +339,7 @@ function MusicBrowse() {
                 type="button"
                 className={m.mixCard}
                 data-tone="accent"
-                onClick={playLibraryShuffle}
+                onClick={() => void playLibraryShuffle()}
                 data-nav
               >
                 <div className={m.mixCover}>
@@ -537,7 +548,11 @@ function MusicBrowse() {
           <>
             <div className={s.heroActions} style={{ marginTop: 8 }}>
               <PlayButton label="Play all" onPlay={() => playItems(songItems(songs.data!.items))} />
-              <PlayButton label="Shuffle" primary={false} onPlay={playLibraryShuffle} />
+              <PlayButton
+                label="Shuffle"
+                primary={false}
+                onPlay={() => void playLibraryShuffle()}
+              />
             </div>
             <div className={m.albumTrackCard}>
               <TrackList

@@ -49,7 +49,9 @@ LIKED_NAME = 'Liked Songs'
 # only an old random-hash mirror or a release doesn't (has_upstream).
 # 'metasync' charts are pushed by the MetaSync node each week
 # (core/metasync_charts.py updates every copy), never pulled.
-NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync')
+# 'soulsync_mix' is a mix you kept (core/personalized/recipes.keep): a copy of
+# that day, on purpose.
+NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync', 'soulsync_mix')
 
 # sources the pipeline won't run at all (it 400s them). user playlists are
 # NOT in here, they get the whole pipeline. beatport is decided per mirror

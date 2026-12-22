@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import random
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -439,6 +441,77 @@ def test_the_recipe_routes(client, db):
     assert client.delete(f'/api/discover/recipes/{rid}').get_json()['success']
     assert client.delete(f'/api/discover/recipes/{rid}').status_code == 404
     assert client.get('/api/discover/recipes').get_json()['mixes'] == []
+
+
+@pytest.fixture()
+def slow_build(monkeypatch):
+    """a build that waits for you, on a big library"""
+    go = threading.Event()
+    real = R.generate
+
+    def generate(*a, **k):
+        assert go.wait(20)
+        return real(*a, **k)
+
+    monkeypatch.setattr(R, 'generate', generate)
+    monkeypatch.setattr(R, 'BUILD_WAIT', 0.05)
+    yield go
+    go.set()
+
+
+def _wait_built(rid):
+    deadline = time.time() + 20
+    while R.is_building(1, rid) and time.time() < deadline:
+        time.sleep(0.01)
+    assert not R.is_building(1, rid)
+
+
+def test_a_slow_build_never_holds_up_the_save(client, db, slow_build):
+    """the browser gave up after 10 seconds, the save looked failed, and trying
+    again made a second copy"""
+    body = {'name': 'Prog', 'seeds': ['Tool'], 'length': 10,
+            'mix': {'library': 0.5, 'discovery': 0.5, 'trending': 0}}
+    made = client.post('/api/discover/recipes', json=body).get_json()
+    assert made['success'] and made['mix']['building'] and made['mix']['tracks'] == []
+    rid = made['mix']['recipe_id']
+
+    # the list says so too, and doesn't start a second build to answer
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert (listed['name'], listed['building'], listed['tracks']) == ('Prog', True, [])
+
+    slow_build.set()
+    _wait_built(rid)
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert not listed['building'] and set(_names(listed['tracks'])) == {'Tool', 'Soen'}
+
+
+def test_an_edited_mix_keeps_its_songs_while_it_rebuilds(client, db, slow_build):
+    slow_build.set()
+    body = {'name': 'Prog', 'seeds': ['Tool'], 'length': 10,
+            'mix': {'library': 0.5, 'discovery': 0.5, 'trending': 0}}
+    rid = client.post('/api/discover/recipes', json=body).get_json()['mix']['recipe_id']
+    _wait_built(rid)
+    slow_build.clear()
+    upd = client.put(f'/api/discover/recipes/{rid}', json={
+        **body, 'mix': {'library': 1, 'discovery': 0, 'trending': 0}}).get_json()
+    assert upd['success'] and upd['mix']['building']
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert listed['building'] and set(_names(listed['tracks'])) == {'Tool', 'Soen'}
+    slow_build.set()
+    _wait_built(rid)
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert not listed['building'] and _names(listed['tracks']) == ['Tool']
+
+
+def test_a_recipe_that_fails_to_build_is_still_saved(client, db, monkeypatch):
+    """it is in the list already, so the save has to say yes"""
+    real = R.generate
+    monkeypatch.setattr(R, 'generate', lambda *a, **k: 1 / 0)
+    made = client.post('/api/discover/recipes', json={'name': 'Prog', 'seeds': ['Tool']}).get_json()
+    assert made['success'] and not made['mix']['building']
+    monkeypatch.setattr(R, 'generate', real)
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert _names(listed['tracks'])
 
 
 def test_a_new_block_takes_its_tracks_out_of_a_listed_mix(client, db):

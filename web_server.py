@@ -12678,6 +12678,14 @@ def library_play_track():
                 logger.debug("better copy lookup failed: %s", e)
             if better_copy:
                 file_path = better_copy.pop('path')
+            elif not os.path.exists(file_path):
+                # a queue saved before the files moved still holds the old
+                # path: play the song's file where it is now
+                try:
+                    from core.player.sources.music import moved_file
+                    file_path = moved_file(data.get('lib2_track_id'), file_path) or file_path
+                except Exception as e:  # noqa: BLE001 - the path sent is still tried
+                    logger.debug("current file lookup failed: %s", e)
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -23668,6 +23676,18 @@ def mirror_playlist_endpoint():
             return profile_err
 
         database = get_database()
+
+        # one spotify playlist, two ways in: from the account it is kept by its
+        # id, from a pasted link by a hash of the link. when it's already here
+        # the other way, that mirror is the answer, left as it is (a pasted
+        # link can carry fewer songs than the account does)
+        from core.playlists.source_refs import spotify_twin_ref
+        twin = spotify_twin_ref(source, source_playlist_id, data.get('description'))
+        if twin and not database.get_mirrored_playlist_by_source(
+                source, str(source_playlist_id), profile_id):
+            already = database.get_mirrored_playlist_by_source(*twin, profile_id)
+            if already:
+                return jsonify({"success": True, "playlist_id": already['id'], "already_mirrored": True})
 
         # #1656: refuse to REPLACE a non-empty mirror with an empty track
         # list. An empty payload is what a failed client-side fetch looks

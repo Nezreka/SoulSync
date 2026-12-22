@@ -173,6 +173,23 @@ def normalize_mirrored_source_ref(
     return MirroredSourceRef(source_ref, existing_description or None)
 
 
+def spotify_twin_ref(source: str, source_playlist_id: object, description: object = "") -> Optional[tuple]:
+    """``(source, source_playlist_id)`` the same spotify playlist has when it
+    comes in the other way: from an account it is kept by its id, from a pasted
+    link by a hash of the link. None when there is no other way in."""
+    ref = str(source_playlist_id or "").strip()
+    if source == "spotify" and re.fullmatch(r"[A-Za-z0-9]{22}", ref):
+        return "spotify_public", _short_hash(f"https://open.spotify.com/playlist/{ref}")
+    if source == "spotify_public":
+        parsed = _parse_spotify_ref(str(description or ""))
+        # the hash has to be this link's: a request list copied from a link
+        # mirror keeps the link but isn't the playlist
+        if parsed and parsed["type"] == "playlist" and ref == _short_hash(
+                f"https://open.spotify.com/playlist/{parsed['id']}"):
+            return "spotify", parsed["id"]
+    return None
+
+
 def require_refresh_url(source: str, description: str, playlist_name: str = "") -> str:
     """Return a URL required by hash-backed refresh sources, or raise clearly."""
     source = (source or "").strip().lower()

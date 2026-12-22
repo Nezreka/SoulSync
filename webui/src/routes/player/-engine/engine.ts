@@ -1711,21 +1711,23 @@ export class PlayerEngine {
     );
     if (!orderedIds || orderedIds.length < 2) return false;
 
-    const byId = new Map<string, PlayItem>();
-    for (const it of aheadTracks) byId.set(it.id, it);
+    // by place in the queue, not by id: a song queued twice is two rows. the
+    // order names it once; the other copy goes after, with what wasn't placed
+    const placesOf = new Map<string, number[]>();
+    ahead.forEach((it, place) => {
+      if (it.type === 'track') placesOf.set(it.id, [...(placesOf.get(it.id) ?? []), place]);
+    });
     const reordered: PlayItem[] = [];
-    const placed = new Set<string>();
+    const placed = new Set<number>();
     for (const id of orderedIds) {
-      if (id === current.id || placed.has(id)) continue;
-      const found = byId.get(id);
-      if (found) {
-        reordered.push(found);
-        placed.add(id);
-      }
+      const place = id === current.id ? undefined : placesOf.get(id)?.shift();
+      if (place === undefined) continue;
+      reordered.push(ahead[place]);
+      placed.add(place);
     }
-    for (const it of ahead) {
-      if (it.type !== 'track' || !placed.has(it.id)) reordered.push(it);
-    }
+    ahead.forEach((it, place) => {
+      if (!placed.has(place)) reordered.push(it);
+    });
 
     const nextItems = [...q.items.slice(0, q.index + 1), ...reordered];
     this.set({

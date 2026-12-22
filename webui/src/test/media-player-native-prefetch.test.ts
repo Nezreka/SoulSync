@@ -91,9 +91,9 @@ function harness(auto = false) {
     'document',
     `
     ${globals}
-    let npQueue = [], npQueueIndex = -1, npRepeatMode = 'off', npRadioMode = false;
+    let npQueue = [], npQueueIndex = -1, npRepeatMode = 'off', npRadioMode = false, npShuffleOn = false;
     ${prefetchGlobals}
-    const npCancelCrossfade = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {}, npSetPlayContext = () => {}, npScheduleQueuePrefetch = () => {}, npStartQueuePrefetchPolling = () => {};
+    const npNotePlayed = () => {}, npCancelCrossfade = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {}, npSetPlayContext = () => {}, npScheduleQueuePrefetch = () => {}, npStartQueuePrefetchPolling = () => {};
     const clearQueue = () => { npQueue = []; };
     const stopStream = async () => {};
     ${functions}

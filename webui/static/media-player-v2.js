@@ -3780,8 +3780,10 @@ function npv2HandleKeys(event) {
         return;
     }
     if (!npv2ModalOpen()) return;
-    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (document.activeElement && document.activeElement.isContentEditable)) return;
+    // the same rules as the player's own keys (media-player.js). altgr is how
+    // some keyboards type [ and ]
+    if ((event.ctrlKey || event.metaKey || event.altKey) && !event.getModifierState?.('AltGraph')) return;
+    if (npFieldTakesKey(document.activeElement, event.key)) return;
     switch (event.key) {
         case 'l':
         case 'L':

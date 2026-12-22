@@ -7,7 +7,7 @@ import { server } from '@/test/msw';
 import { createTestQueryClient } from '@/test/query-client';
 
 import { fetchDiscoveryWeekly, fetchReleaseRadar, fetchSeasonalPlaylist } from './-discover.api';
-import { mixCardsFrom, useDiscoverMixes } from './-discover.use-mixes';
+import { mixCardsFrom, RECIPE_BUILD_POLL_MS, useDiscoverMixes } from './-discover.use-mixes';
 
 /**
  * The Your Mixes registry hook.
@@ -280,6 +280,45 @@ describe('useDiscoverMixes', () => {
     expect(result.current.registry['hidden_gems']).toBeDefined();
     expect(result.current.registry['decade_1980']).toBeDefined();
   });
+});
+
+describe('a recipe still being built', () => {
+  it('says so, and fills itself in when the server is done', async () => {
+    stub();
+    let asked = 0;
+    server.use(
+      http.get('*/api/discover/recipes', () => {
+        asked += 1;
+        const building = asked === 1;
+        return HttpResponse.json({
+          success: true,
+          mixes: [
+            {
+              key: 'recipe_4',
+              recipe_id: 4,
+              name: 'Prog',
+              recipe: {},
+              tracks: building ? [] : [track('p')],
+              building,
+            },
+          ],
+        });
+      }),
+    );
+    const { result } = mount();
+    await waitFor(() => expect(result.current.registry['recipe_4']).toBeDefined());
+    expect(result.current.registry['recipe_4']).toMatchObject({
+      blurb: 'Building this mix now',
+      tracks: [],
+    });
+    await waitFor(() => expect(result.current.registry['recipe_4'].tracks).toHaveLength(1), {
+      timeout: RECIPE_BUILD_POLL_MS + 3000,
+    });
+    expect(result.current.registry['recipe_4'].blurb).toBeUndefined();
+    // built: it stops asking
+    await new Promise((resolve) => setTimeout(resolve, RECIPE_BUILD_POLL_MS + 300));
+    expect(asked).toBe(2);
+  }, 15000);
 });
 
 describe('the feeder fetchers', () => {

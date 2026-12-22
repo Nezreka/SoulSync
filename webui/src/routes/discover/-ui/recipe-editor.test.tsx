@@ -72,6 +72,20 @@ describe('RecipeEditor', () => {
     });
   });
 
+  it('says it is still building when the server answered before it was done', async () => {
+    server.use(
+      http.post('*/api/discover/recipes', () =>
+        HttpResponse.json({ success: true, mix: { recipe_id: 9, building: true, tracks: [] } }),
+      ),
+    );
+    const onSaved = vi.fn();
+    render(<RecipeEditor onClose={vi.fn()} onSaved={onSaved} />);
+    fireEvent.change(screen.getByPlaceholderText('Late night prog'), { target: { value: 'Prog' } });
+    fireEvent.change(screen.getByPlaceholderText('Tool, Deftones'), { target: { value: 'Tool' } });
+    fireEvent.click(screen.getByText('Build it'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith("Saved Prog. It's still building"));
+  });
+
   it('edits and deletes an existing one, asking once before deleting', async () => {
     const calls: string[] = [];
     server.use(

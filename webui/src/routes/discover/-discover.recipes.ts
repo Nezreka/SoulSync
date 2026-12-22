@@ -66,6 +66,8 @@ export interface RecipeMixCard {
   replaced?: number;
   broadened?: string[];
   generated_at?: string | null;
+  /** just saved and still being built; its songs are what it had until now */
+  building?: boolean;
 }
 
 type Result = { success?: boolean; error?: string };
@@ -107,11 +109,23 @@ export function recipeVerb(onclick: string): [string, number] | null {
 
 export function recipeMix(card: RecipeMixCard): DiscoverMix {
   const id = card.recipe_id;
+  const edit: MixAction = { label: 'Edit mix', closeFirst: true, onclick: `recipe-edit:${id}` };
+  if (card.building) {
+    const line = 'Building this mix now';
+    return {
+      key: card.key,
+      title: card.name,
+      subtitle: line,
+      blurb: line,
+      tracks: card.tracks,
+      actions: [edit],
+    };
+  }
   const actions: MixAction[] = [
     { label: 'Download', closeFirst: true, onclick: 'download' },
     { label: 'New tracks', onclick: `recipe-refresh:${id}` },
     { label: 'Keep this one', primary: true, onclick: `recipe-keep:${id}` },
-    { label: 'Edit mix', closeFirst: true, onclick: `recipe-edit:${id}` },
+    edit,
   ];
   const subtitle = explanationLine(card.explanation) || 'Your mix';
   const mixLine = sourceMixLine(card.explanation);

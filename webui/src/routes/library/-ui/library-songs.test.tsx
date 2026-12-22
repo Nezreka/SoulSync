@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
+import { AddToPlaylistHost, closeAddToPlaylist } from '@/features/playlists/add-to-playlist';
 import { createTestQueryClient } from '@/test/query-client';
 import { createShellBridge } from '@/test/shell-bridge';
 
@@ -67,6 +68,9 @@ let capped = false;
 let songPages = 0;
 let artistRows: { id: number; name: string }[] = [{ id: 1, name: 'Morgan Wallen' }];
 let copiesRows: LibrarySong[] = [];
+/** every id the filters match, for "select all matching" */
+let matching: number[] = [];
+let songsFail = false;
 /** the disk refuses the delete: the route answers success with a failed item */
 let fileDeleteFails = false;
 /** a search whose request never answers, to see the list while it loads */
@@ -108,6 +112,20 @@ function stubFetch() {
         };
       } else if (url.includes('/file-delete') || url.includes('/file-remove')) {
         body = { success: true, operation: { id: 'op', status: 'completed', items: [] } };
+      } else if (url.includes('/api/library/v2/songs/ids')) {
+        body = { success: true, ids: matching, total: matching.length, capped: false };
+      } else if (songsFail && url.includes('/api/library/v2/songs')) {
+        body = { success: false, error: 'database is busy' };
+      } else if (matching.length && url.includes('owned_only=1')) {
+        // the matches themselves, a page at a time as the server gives them
+        const asked = new URL(url, 'http://x').searchParams;
+        const limit = Number(asked.get('limit'));
+        const page = Number(asked.get('page'));
+        body = {
+          success: true,
+          songs: matching.slice((page - 1) * limit, page * limit).map((id) => song({ id })),
+          pagination: { page, limit, has_next: page * limit < matching.length },
+        };
       } else if (url.includes('/api/library/v2/songs')) {
         const page = Number(new URL(url, 'http://x').searchParams.get('page') ?? 1);
         body = {
@@ -171,6 +189,8 @@ beforeEach(() => {
   songPages = 0;
   artistRows = [{ id: 1, name: 'Morgan Wallen' }];
   copiesRows = [];
+  matching = [];
+  songsFail = false;
   fileDeleteFails = false;
   holdSearch = '';
   canWrite = true;
@@ -526,6 +546,104 @@ describe('best in class: choosing songs', () => {
     fireEvent.click(screen.getByText('Clear'));
     expect(screen.queryByText(/selected$/)).toBeNull();
     delete window.playTrackList;
+  });
+
+  describe('select all matching', () => {
+    const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    const queued = (fn: ReturnType<typeof vi.fn>) =>
+      (fn.mock.calls[0]![0] as { lib2_track_id: number }[]).map((t) => t.lib2_track_id);
+
+    /** three songs on screen, ``n`` that match, all of them ticked */
+    async function selectAll(n: number) {
+      songs = THREE;
+      songTotal = n;
+      matching = upTo(n);
+      renderPage('/library?section=songs&songSort=artist');
+      await screen.findByText('You Proof');
+      fireEvent.click(screen.getByLabelText('Select Hangin On'));
+      fireEvent.click(screen.getByText(`Select all ${n.toLocaleString()} matching`));
+      await screen.findByText(`${n.toLocaleString()} selected`);
+    }
+
+    it('Play and Add to queue take every match, in the order shown', async () => {
+      const playTrackList = vi.fn(async () => ({}));
+      const addTracksToQueue = vi.fn();
+      window.playTrackList = playTrackList as never;
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(1200);
+      fireEvent.click(screen.getByText('▶ Play'));
+      await waitFor(() => expect(playTrackList).toHaveBeenCalled());
+      expect(queued(playTrackList)).toEqual(upTo(1200));
+      expect(lastSongsParams().get('sort')).toBe('artist');
+      fireEvent.click(await screen.findByText('Add to queue'));
+      await waitFor(() => expect(addTracksToQueue).toHaveBeenCalled());
+      expect(queued(addTracksToQueue)).toEqual(upTo(1200));
+      expect(window.showToast).not.toHaveBeenCalled();
+      delete window.playTrackList;
+      delete window.addTracksToQueue;
+    });
+
+    it('leaves out a song unticked afterwards', async () => {
+      const addTracksToQueue = vi.fn();
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(600);
+      fireEvent.click(row(2));
+      await screen.findByText('599 selected');
+      fireEvent.click(screen.getByText('Add to queue'));
+      await waitFor(() => expect(addTracksToQueue).toHaveBeenCalled());
+      expect(queued(addTracksToQueue)).toEqual(upTo(600).filter((id) => id !== 2));
+      delete window.addTracksToQueue;
+    });
+
+    it('Like likes every match', async () => {
+      await selectAll(600);
+      fireEvent.click(screen.getByText('♥ Like'));
+      await waitFor(() =>
+        expect(window.showToast).toHaveBeenCalledWith('Liked 600 songs', 'success'),
+      );
+      // all of them, so the same button takes them back
+      expect(screen.getByText('Unlike')).toBeTruthy();
+    });
+
+    it('Add to playlist hands the picker every match', async () => {
+      await selectAll(600);
+      render(<AddToPlaylistHost />);
+      fireEvent.click(screen.getByText('Add to playlist'));
+      const picker = await screen.findByRole('dialog', { name: 'Add to playlist' });
+      expect(within(picker).getByText('600 songs')).toBeTruthy();
+      act(() => closeAddToPlaylist());
+    });
+
+    it('past the cap it says how many it takes', async () => {
+      const addTracksToQueue = vi.fn();
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(5600);
+      fireEvent.click(screen.getByText('Add to queue'));
+      await waitFor(() => expect(addTracksToQueue).toHaveBeenCalled());
+      expect(queued(addTracksToQueue)).toEqual(upTo(5000));
+      expect(window.showToast).toHaveBeenCalledWith(
+        '5,600 songs selected, using the first 5,000',
+        'info',
+      );
+      delete window.addTracksToQueue;
+    });
+
+    it('says so when the songs will not load, and does nothing', async () => {
+      const addTracksToQueue = vi.fn();
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(600);
+      songsFail = true;
+      fireEvent.click(screen.getByText('Add to queue'));
+      await waitFor(() =>
+        expect(window.showToast).toHaveBeenCalledWith(
+          "Couldn't load the selected songs: database is busy",
+          'error',
+        ),
+      );
+      expect(addTracksToQueue).not.toHaveBeenCalled();
+      expect(screen.getByText('600 selected')).toBeTruthy();
+      delete window.addTracksToQueue;
+    });
   });
 
   it('the heart likes a song, and says so', async () => {

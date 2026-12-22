@@ -339,7 +339,7 @@ def get_mirrored_playlists_endpoint():
     if profile_err:
         return profile_err
     try:
-        from core.playlists.source_refs import describe_mirrored_source_ref
+        from core.playlists.source_refs import describe_mirrored_source_ref, spotify_twin_ref
         from core.playlists.naming import effective_mirrored_name
         database = get_database()
         is_req_param = request.args.get('is_request_list')
@@ -385,6 +385,11 @@ def get_mirrored_playlists_endpoint():
             pl['source_ref_kind'] = source_ref.source_ref_kind
             pl['source_ref_status'] = source_ref.source_ref_status
             pl['source_ref_error'] = source_ref.source_ref_error
+            # the key this playlist would come in under the other way (account
+            # or pasted link), so the import tabs know it's already here
+            twin = spotify_twin_ref(pl.get('source'), pl.get('source_playlist_id'), pl.get('description'))
+            if twin:
+                pl['twin_source'], pl['twin_source_playlist_id'] = twin
             # The name the UI should show / sync uses: custom alias if set, else
             # the upstream name. Single source of truth so card + sync agree.
             pl['display_name'] = effective_mirrored_name(pl)
