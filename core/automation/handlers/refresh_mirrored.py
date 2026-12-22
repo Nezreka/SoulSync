@@ -222,6 +222,11 @@ def _refresh_playlists(
                 )
                 continue
 
+            # the songs that didn't load would leave the mirror, with their
+            # matches, and come back as new ones the next time
+            if detail.incomplete:
+                raise ValueError("only part of it loaded, so your songs were kept. it's read again next time")
+
             # Sources that return MB-metadata-only tracks (LB, Last.fm)
             # mark them ``needs_discovery=True``. Hand them to the
             # adapter's matcher so the resulting mirror rows carry

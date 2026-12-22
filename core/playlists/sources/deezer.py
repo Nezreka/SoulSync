@@ -64,7 +64,7 @@ class DeezerPlaylistSource(PlaylistSource):
         tracks_raw = data.get("tracks") or []
         tracks = [self._track_from_dict(t, idx) for idx, t in enumerate(tracks_raw)]
         meta.track_count = len(tracks)
-        return PlaylistDetail(meta=meta, tracks=tracks)
+        return PlaylistDetail(meta=meta, tracks=tracks, incomplete=data.get("incomplete") is True)
 
     def refresh_playlist(self, playlist_id: str) -> Optional[PlaylistDetail]:
         return self.get_playlist(playlist_id)

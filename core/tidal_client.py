@@ -100,6 +100,12 @@ def rate_limited(func):
         raise last_exception
     return wrapper
 
+def _could_still_load(e: Exception) -> bool:
+    """a read that failed on the way, not one tidal answered with a no"""
+    status = http_error_status(e)
+    return status is None or status in (401, 408, 429) or status >= 500
+
+
 @dataclass
 class Track:
     """Tidal track data structure compatible with existing Track objects"""
@@ -130,6 +136,8 @@ class Playlist:
     # didn't return (not in the account's region, or a batch that failed)
     skipped_videos: int = 0
     unavailable_tracks: int = 0
+    # a page or a batch didn't load, so there are songs missing here
+    incomplete: bool = False
     
     def __post_init__(self):
         if self.tracks is None:
@@ -1574,6 +1582,7 @@ class TidalClient:
                     tracks=collection_tracks,
                     owner={'name': 'You'},
                     public=False,
+                    incomplete=getattr(self, '_collection_cut_short', False),
                 )
 
             if not self._ensure_valid_token():
@@ -1608,6 +1617,7 @@ class TidalClient:
             MAX_PAGE_RETRIES = 3
             skipped_videos = 0
             unavailable_tracks = 0
+            incomplete = False
 
             while True:
                 page_num += 1
@@ -1630,11 +1640,15 @@ class TidalClient:
                             continue
                         else:
                             logger.error(f"Playlist pagination failed after {MAX_PAGE_RETRIES} retries, returning {total_fetched} tracks fetched so far")
+                            incomplete = True
                             break
                     else:
                         logger.error(f"Error fetching playlist page {page_num}: {e}")
+                        incomplete = True
                         break
 
+                if tracks_page is None:  # no answer, which isn't the end of the list
+                    incomplete = True
                 if not tracks_page or not tracks_page.get("data"):
                     logger.info("No more tracks found, stopping pagination")
                     break
@@ -1674,6 +1688,7 @@ class TidalClient:
                                 by_id[str(t.id)] = t
                         except Exception as e:
                             logger.error(f"Error fetching track details for page {page_num}: {e}")
+                            incomplete = incomplete or _could_still_load(e)
                             # Lose this chunk but keep going — remaining chunks/pages can still load
                             continue
 
@@ -1705,6 +1720,7 @@ class TidalClient:
                 public=playlist_attrs.get('accessType', '') == "PUBLIC",
                 skipped_videos=skipped_videos,
                 unavailable_tracks=unavailable_tracks,
+                incomplete=incomplete,
             )
 
             # Extract cover image URL from relationships (same logic as get_user_playlists_metadata_only)
@@ -1850,7 +1866,7 @@ class TidalClient:
 
             return hydrated_tracks
 
-        except requests.exceptions.HTTPError:
+        except requests.exceptions.RequestException:
             raise  # Let HTTP errors (429, 503, etc.) propagate to rate_limited decorator for retry
         except Exception as e:
             logger.error(f"Error getting tracks batch: {e}")
@@ -2009,6 +2025,7 @@ class TidalClient:
         # Reset on every call so a successful walk clears any stale flag
         # left from a prior failed attempt.
         self._collection_needs_reconnect = False
+        self._collection_cut_short = False
 
         if not self._ensure_valid_token():
             logger.debug("Tidal not authenticated — cannot fetch collection %s", expected_type)
@@ -2048,6 +2065,7 @@ class TidalClient:
                 )
             except Exception as e:
                 logger.warning(f"Tidal collection page request failed: {e}")
+                self._collection_cut_short = True
                 break
 
             # Rate limited mid-walk → retry the SAME cursor page with backoff
@@ -2070,9 +2088,11 @@ class TidalClient:
                     f"{MAX_PAGE_RETRIES} retries — returning {len(ids)} IDs "
                     f"(PARTIAL: the collection may be larger)"
                 )
+                self._collection_cut_short = True
                 break
 
             if resp.status_code != 200:
+                self._collection_cut_short = True
                 # 401/403 = scope/permission issue. Token predates the
                 # `collection.read` scope expansion or the user revoked
                 # it — flag for the UI hint and bail.
@@ -2095,6 +2115,7 @@ class TidalClient:
                 data = resp.json()
             except ValueError as e:
                 logger.debug(f"Tidal collection response not JSON: {e}")
+                self._collection_cut_short = True
                 break
 
             for item in data.get('data', []):
@@ -2175,6 +2196,7 @@ class TidalClient:
                     logger.debug(
                         f"Tidal collection batch hydration failed for IDs {batch}: {e}"
                     )
+                    self._collection_cut_short = getattr(self, '_collection_cut_short', False) or _could_still_load(e)
 
             logger.info(
                 f"Retrieved {len(hydrated)}/{len(track_ids)} tracks from Tidal Favorite Tracks"

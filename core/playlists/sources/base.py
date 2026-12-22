@@ -113,6 +113,8 @@ class PlaylistDetail:
 
     meta: PlaylistMeta
     tracks: List[NormalizedTrack] = field(default_factory=list)
+    # part of it didn't load. fine to look at, never what a mirror becomes
+    incomplete: bool = False
 
 
 class PlaylistSource(ABC):
