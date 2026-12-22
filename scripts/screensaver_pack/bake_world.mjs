@@ -153,7 +153,7 @@ await page.evaluate(async ({ base, files, seed }) => {
   window.J = new S.journey.Journey(c, map, seed);
   // road() also stamps the city scene's sidewalk props (manifest art, not
   // journey.json's): load them too or downtown's sidewalks come out bare
-}, { base: pathToFileURL(art).href + '/', files: [...plan.art, ...fs.readdirSync(art).filter(f => /^fest-.*\.png$/.test(f)), 'sp-hotdog.png', 'sp-hydrant.png', 'sp-mailbox.png', 'sp-newsstand.png'], seed: SEED });
+}, { base: pathToFileURL(art).href + '/', files: [...plan.art, ...fs.readdirSync(art).filter(f => /^fest-.*\.png$/.test(f)), 'sleigh.png', 'sp-hotdog.png', 'sp-hydrant.png', 'sp-mailbox.png', 'sp-newsstand.png'], seed: SEED });
 
 // Export the same moving artwork for SceneGraph and Canvas. The anchor
 // stays in scene pixels after transparent margins are cropped by pack.py.
@@ -195,7 +195,10 @@ for(let i=0;i<4;i++) {
   visitor('thanksgiving','flock',[-790,1380,2930,4780][i],935,0,0,0,i%2?1:-1,3.2);
   visitor('halloween','bat',i%2?-1540:5860,285+i*53,7400,132+i*13,i*1561,i%2?1:-1,.51);
 }
-visitor('christmas','sleigh',-1750,318,8500,107,4940,1,9);
+// An integer number of journeys per loop keeps the workshop flyby on cue.
+const pass = await page.evaluate(()=>window.SS.seasons.workshopFlight);
+const flight = pass.speed * pass.lap / 6;
+visitor('christmas','sleigh',pass.x-flight/2,318,flight,pass.speed,(flight/2-pass.at*pass.speed+4*flight)%flight,1,9);
 visitor('fireworks','balloon',-1630,407,7940,21,5400,1,11);
 for(const actor of new Set(Object.values(visitors).flat().map(v=>v.actor))) {
   for(let frame=0;frame<8;frame++) cuts.push({key:actor+'-'+frame,actor,frame});
@@ -231,10 +234,10 @@ for (const cut of cuts) {
         for(let i=0;i<24;i++){
           const p=(i*.293+n/8)%1;
           c.globalAlpha=1-p;
-          j.oval(ax-86-p*195,ay-29+p*28*Math.sin(i*71)+10*Math.sin(p*5),2,2,'#fff2af');
+          j.oval(ax-121-p*192,ay-29+p*28*Math.sin(i*71)+10*Math.sin(p*5),2,2,'#fff2af');
         }
         c.globalAlpha=1;
-        draw([560,907,429,209],0,0,195);
+        window.SS.seasons.drawSleigh(j,ax,ay,n*Math.PI/4);
       }
       if(cut.actor==='balloon') {
         draw([1001,858,253,375],0,0,122);
@@ -300,10 +303,10 @@ for (const [key,url] of await page.evaluate(()=>{
       if(mask)result.push(['emit-'+name+'-'+i,mask.toDataURL()]);
     });
   }
-  for (const name of ['harbor','light','castle','coach','engine']) {
+  for (const name of ['harbor','light','castle','coach','engine','cove']) {
     const id = name==='light'||name==='harbor' ? 'coast' : 'winter';
-    const source = window.J.art.get('fest-'+id+'.png');
-    const rect = window.SS.atlas.frames[id][name];
+    const source = window.J.art.get('fest-'+(name==='cove'?'cove':id)+'.png');
+    const rect = name==='cove' ? [0,0,source.width,source.height] : window.SS.atlas.frames[id][name];
     const width = Math.min(540,Math.round(rect[2]/2));
     journey.lightBanks(source,rect,width,Math.round(width*rect[3]/rect[2])).forEach((mask,i)=>{
       if(mask)result.push(['emit-winter-'+name+'-'+i,mask.toDataURL()]);
@@ -474,7 +477,7 @@ for (let k = 0; k < tiles; k++) {
         const ctx = glass.getContext('2d', {willReadFrequently:true});
         const live = new S.journey.Journey(ctx,j.art,7);
         live.holiday = holiday;
-        for (const kind of holiday ? ['rooms'] : ['rooms','shops']) {
+        for (const kind of holiday ? ['rooms','guests'] : ['rooms','guests','shops']) {
           const sequence = [];
           if (kind==='shops' && scroll >= 4320) continue;
           for (let n=0;n<8;n++) {
@@ -484,8 +487,8 @@ for (let k = 0; k < tiles; k++) {
             for (const {matrix:m,args} of rooms) {
               ctx.save();
               ctx.setTransform(m.a/2,0,0,m.d/2,m.e/2,m.f/2);
-              if (holiday) live.windows(...args,n);
-              else if (kind==='rooms') live.windows(args[1],args[0],args[2],args[3],args[1].width/plan.referenceWidth,n);
+              if (holiday) live.windows(...args,n,kind==='guests');
+              else if (kind!=='shops') live.windows(args[1],args[0],args[2],args[3],args[1].width/plan.referenceWidth,n,kind==='guests');
               else live.interiorLayer(args[0],args[1],[],args[3]);
               ctx.restore();
             }
@@ -495,7 +498,9 @@ for (let k = 0; k < tiles; k++) {
           }
           // An empty phase means every light is on. Keep that slot in the
           // manifest so both clients can distinguish it from a cache miss.
-          if (sequence.some(p=>p.url)) {
+          if (kind==='guests') {
+            panels.push(...sequence.filter(p=>p.url));
+          } else if (sequence.some(p=>p.url)) {
             ctx.clearRect(0,0,w/2,540);
             for (const p of sequence) panels.push({...p,url:p.url??glass.toDataURL()});
           }

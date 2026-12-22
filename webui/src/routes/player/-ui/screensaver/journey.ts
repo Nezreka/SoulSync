@@ -1825,6 +1825,7 @@ export class Journey {
     key: number,
     ratio: number,
     frame?: number,
+    guestsOnly = false,
   ) {
     const c = this.c,
       // The TV panels are held for seconds. Sampling curtain motion and
@@ -1837,7 +1838,20 @@ export class Journey {
     const track = windowTrack(name, key - this.seed * 37);
     const clock = key + name.charCodeAt(0) * 103 + name.length;
     rooms.forEach(([u, v, w, h], i) => {
-      const { light, crossing, arrival } = facadeRoomLife(t, clock, i, rooms.length, frame, track);
+      const life = facadeRoomLife(t, clock, i, rooms.length, frame, track);
+      const { light, arrival } = life;
+      // TV glass is held for several seconds. Export an arriving guest separately
+      // so the clients can ease them across only the pane that just lit up.
+      if (
+        guestsOnly &&
+        (frame === undefined ||
+          !light ||
+          !arrival ||
+          frame % 2 !== 0 ||
+          facadeRoomLife(t, clock, i, rooms.length, mod(frame - 1, 8), track).light)
+      )
+        return;
+      const crossing = guestsOnly ? 0.5 : frame === undefined ? life.crossing : -1;
       // Tint the glass only. The lit state reveals the actual painted room.
       if (light < 1) {
         c.globalAlpha = alpha * (1 - light);
@@ -1853,13 +1867,13 @@ export class Journey {
         c.globalAlpha *= 0.61 + 0.23 * wave(t * 1.19) + 0.16 * wave(t * 2.6);
         this.glow(u + w / 2, v + h / 2, w, '#76caff78');
         c.globalAlpha = alpha * light;
-      } else if (w >= 15 && light > 0) {
+      } else if (!guestsOnly && w >= 15 && light > 0) {
         // Warm spill fades with the switch and never stays behind on dark panes.
         c.globalAlpha *= 1 - this.daylight;
         this.glow(u + w * 0.5, v + h * 0.6, Math.max(w, h) * 0.88, '#ffbf5a1e');
         c.globalAlpha = alpha * light;
       }
-      if (w >= 6 && h >= 9 && !tv) {
+      if (!guestsOnly && w >= 6 && h >= 9 && !tv) {
         c.save();
         c.beginPath();
         c.rect(u, v, w, h);
@@ -1942,14 +1956,14 @@ export class Journey {
       c.clip();
       const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
       const stride = crossing * (w / h + 0.6) * 8;
-      const size = downtown ? Math.min(11, h * 0.6) : h;
+      const size = Math.min(w * 0.94, h * (downtown ? 0.58 : 0.72), ratio === 1 ? 24 : 15);
       c.translate(
         cx,
         v +
           (h - size) * 0.82 +
           size * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)),
       );
-      c.scale(size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
+      c.scale(guestsOnly ? size : size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
       c.fillStyle = '#271e32';
       c.globalAlpha *= downtown ? 0.5 : 0.8;
       // A single filled profile keeps head, shoulders and swinging arm at the same opacity.
@@ -3190,7 +3204,8 @@ export class Journey {
       c.save();
       c.translate(center, track);
       c.scale(-side, 1);
-      this.cutout('parks', plan.parks[1], 0, 15, span);
+      if (!winter || !painting(this, 'forest', 0, 34, span))
+        this.cutout('parks', plan.parks[1], 0, 15, span);
       c.restore();
     }
     // The snow sprite includes a transparent apron. Bury its uneven edge
@@ -3245,7 +3260,7 @@ export class Journey {
     this.box(x, track - 3, block, 1, '#e2b893');
     // Paint the intact bore beneath the train. Only the front layer
     // has a clearance mask, so the sky cannot show through the opening.
-    const tunnel = this.art.get('tunnel.png');
+    const tunnel = (winter && this.art.get('fest-tunnel.png')) || this.art.get('tunnel.png');
     if (tunnel)
       for (const side of [-1, 1]) {
         const portal = side === 1 ? x + block - 494 : x + 494;
@@ -3351,7 +3366,9 @@ export class Journey {
     }
   }
   stamp(name: string, x: number, bottom: number, width: number) {
-    const img = this.art.get(name + '.png');
+    const img =
+      (name === 'cove' && this.holiday === 'christmas' && this.art.get('fest-cove.png')) ||
+      this.art.get(name + '.png');
     if (!img) return false;
     const h = (width * img.height) / img.width;
     this.c.drawImage(

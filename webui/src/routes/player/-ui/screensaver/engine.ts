@@ -8,6 +8,7 @@ import type { HolidayId } from './holidays';
  */
 import type { SaverWeather, LocalWeather } from './weather';
 
+import { workshopTime } from './city-seasons';
 import { cockpit } from './cockpit';
 import { trenchShadow } from './expeditions';
 import { DENSITY_STEPS, FramePacer, type FrameProbe } from './frame-stats';
@@ -3446,6 +3447,16 @@ export class SceneRenderer {
         sp.wait -= dt;
         if (!sp.active) {
           if (sp.wait <= 0 && dt > 0) {
+            // Delay the random pass offscreen so it cannot meet the workshop
+            // sleigh. Finish any flight already in view without cutting it off.
+            if (sp.def.image === 'sleigh.png') {
+              const until = -workshopTime(this.time);
+              const travel = (sceneW + w) / Math.max(1, Math.abs(sp.speed));
+              if (until > -45 && until < travel + 45) {
+                sp.wait = until + 75;
+                continue;
+              }
+            }
             sp.active = true;
             sp.hovered = false;
             sp.hoverLeft = 0;
@@ -3727,7 +3738,10 @@ export class SceneRenderer {
 
     // the season's dressing on the city: christmas lights strung
     // along the street, a pumpkin-lit window cluster at halloween
-    if (scene.id === 'city' && this.holiday === 'christmas') this.drawStringLights(ctx, sceneW);
+    // Journey hangs wreaths directly from each lamp. The old strip uses a
+    // different street height and would draw a second cord through the road.
+    if (scene.id === 'city' && this.holiday === 'christmas' && scene.layers.length)
+      this.drawStringLights(ctx, sceneW);
     if (scene.id === 'city' && this.holiday === 'halloween') {
       this.drawPumpkinWindows(ctx, sceneW);
       this.drawPumpkins(ctx);

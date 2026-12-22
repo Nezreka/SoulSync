@@ -301,6 +301,8 @@ def pack_sprites(checkout: Path, out: Path) -> dict:
     # the cove cabin (stamp: left = cabin - 192, bottom = track + 6, width 1030)
     rel = 'sprites/cove.png'
     s['cove'] = {'file': rel, **sprite(Image.open(art / 'cove.png').convert('RGBA'), 1030, out, rel)}
+    rel = 'sprites/winter-cove.png'
+    s['winter-cove'] = {'file': rel, **sprite(sheet('fest-cove'), 1030, out, rel)}
     # the lighthouse (stamp light: left a - 134, bottom 712, width 324), the
     # liner (harbor: left a - 398, bottom 738, width 796), the sea serpent
     for key, width in (('light', 324), ('harbor', 796), ('serpent', 166)):
