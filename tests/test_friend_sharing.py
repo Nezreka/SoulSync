@@ -193,6 +193,16 @@ def test_every_shared_route_is_real_and_reads(friend):
         assert "GET" in rules[rule], rule
 
 
+def test_every_picture_a_card_shows_is_shared(friend):
+    """the episode cards' show banner wasn't: every one was blank at a friend's"""
+    from core.player import card_art
+    urls = [*card_art.episode_art(1, 2, 3, True, True, True).values(), *card_art.episode_art(1, 2, 3, True, False, False).values(),
+            *card_art.movie_art(4, True, True).values()]
+    adapter = web_server.app.url_map.bind("localhost")
+    rules = {adapter.match(u.split("?")[0], method="GET", return_rule=True)[0].rule for u in urls}
+    assert len(rules) == 3 and rules <= SH.ROUTES, rules - SH.ROUTES
+
+
 def test_the_admin_sets_the_share(friend):
     c = web_server.app.test_client()
     with c.session_transaction() as s:

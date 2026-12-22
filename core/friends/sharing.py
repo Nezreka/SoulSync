@@ -71,6 +71,7 @@ ROUTES = frozenset({
     "/api/video/detail/movie/<int:movie_id>",
     "/api/video/poster/<kind>/<int:item_id>",
     "/api/video/backdrop/<kind>/<int:item_id>",
+    "/api/video/banner/show/<int:show_id>",
     "/api/video/img",
     "/api/player/shared",
 }) | M.ROUTES
