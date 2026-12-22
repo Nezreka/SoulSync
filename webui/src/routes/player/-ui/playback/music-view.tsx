@@ -51,6 +51,7 @@ import {
 import { LyricsPanel } from './lyrics-panel';
 import { MarkButton, useMarks } from './marks';
 import s from './music-view.module.css';
+import { OutputMenu } from './output-menu';
 import { PlayOnMenu } from './play-on-menu';
 import { startsSimilar } from './queue-panel';
 import { SeekBar } from './seek-bar';
@@ -508,6 +509,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
             ) : null}
             <MarkButton item={item} />
             <VolumeControl volume={state.volume} muted={state.muted} />
+            <OutputMenu />
             {music ? (
               <button
                 type="button"

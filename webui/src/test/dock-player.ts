@@ -68,6 +68,7 @@ export function loadDock(
     let currentTrack = null, audioPlayer = null, isPlaying = false;
     const API = { stream: { start: '/api/stream/start', stop: '/api/stream/stop', status: '/api/stream/status' } };
     ${SCRIPTS}
+    const initVisualizerForReal = npInitVisualizer;
     npInitVisualizer = () => {}; startSidebarVisualizer = () => {}; stopSidebarVisualizer = () => {};
     initializeMediaPlayer(); initExpandedPlayer();
     return (code) => eval(code);

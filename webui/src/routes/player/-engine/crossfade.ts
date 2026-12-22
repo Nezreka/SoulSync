@@ -9,11 +9,13 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { onOutput } from '@/platform/audio-output';
 import { appURL } from '@/platform/url-base';
 
 import type { Loudness } from './loudness';
 import type { PlayItem } from './types';
 
+import { notify } from '../-ui/notice';
 import { loudnessFromHeaders } from './loudness';
 
 export const CROSSFADE_OPTIONS = [0, 2, 4, 6, 8, 10, 12] as const;
@@ -271,6 +273,7 @@ export function startEqualPowerCrossfade(
   const clampedVol = Math.max(0, Math.min(1, targetVolume));
   const outLevel = levels.outLevel ?? 1;
   const outEl = document.createElement('audio');
+  onOutput(outEl, notify);
   outEl.src = primaryEl.currentSrc || primaryEl.src;
   outEl.currentTime = primaryEl.currentTime;
   outEl.playbackRate = primaryEl.playbackRate;

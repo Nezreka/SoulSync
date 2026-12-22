@@ -49,6 +49,7 @@ import {
   StatsIcon,
 } from './icons';
 import { MarkButton, useMarks } from './marks';
+import { OutputMenu } from './output-menu';
 import {
   handleWatchPartyPlayerToggle,
   PartyReactionsOverlay,
@@ -370,6 +371,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
             <StartOverButton state={state} />
             <ChannelButtons state={state} />
             <VolumeControl volume={state.volume} muted={state.muted} />
+            <OutputMenu />
             <span className={s.fullClock}>
               {clock(state.position)} / {clock(state.duration)}
             </span>

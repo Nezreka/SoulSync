@@ -3390,7 +3390,52 @@ function npv2SelectTab(name) {
         }
         if (name === 'history') npv2RenderHistory();
         if (name === 'details') npv2RenderDetails();
+        if (name === 'settings') npv2ShowOutputs();
     } catch (e) {}
+}
+
+// ---------------------------------------------------------------------------
+// Output device: the picker both players share (src/platform/audio-output.ts)
+// ---------------------------------------------------------------------------
+
+function npv2ShowOutputs() {
+    const out = window.SoulSyncAudioOutput;
+    const sel = document.getElementById('np-v2-output');
+    if (!out || !sel || !out.canPickOutput()) return;
+    document.getElementById('np-v2-output-row').classList.remove('hidden');
+    if (!sel.dataset.wired) {
+        sel.dataset.wired = '1';
+        sel.addEventListener('change', () => void npv2PickOutput(sel.value));
+        out.subscribeOutput(npv2RenderOutputs);
+    }
+    npv2RenderOutputs();
+    void out.refreshOutputs();
+}
+
+function npv2RenderOutputs() {
+    const sel = document.getElementById('np-v2-output');
+    const { chosen, missing, outputs, more } = window.SoulSyncAudioOutput.outputState();
+    const all = chosen && !outputs.some((o) => o.id === chosen.id) ? [...outputs, chosen] : outputs;
+    const rows = [['', 'Default output']];
+    all.forEach((o) => rows.push([o.id, missing && o.id === chosen.id ? o.label + ' (not connected)' : o.label]));
+    if (more) rows.push(['more', more === 'ask' ? 'Choose another…' : 'Show all outputs…']);
+    sel.replaceChildren(...rows.map(([value, label]) => new Option(label, value)));
+    sel.value = chosen ? chosen.id : '';
+    document.getElementById('np-v2-output-note').textContent = more === 'allow'
+        ? 'To show all of them your browser asks for the microphone. Nothing is recorded.'
+        : 'The speakers or headphones this browser plays through.';
+}
+
+async function npv2PickOutput(id) {
+    const out = window.SoulSyncAudioOutput;
+    const { chosen, outputs, more } = out.outputState();
+    const output = id ? outputs.find((o) => o.id === id) || chosen : null;
+    if (id === 'more') {
+        if (!(await out.moreOutputs()) && more === 'allow') npv2Toast("Your browser didn't allow it", 'info');
+    } else if (!(await out.chooseOutput(output))) {
+        npv2Toast("Couldn't play on " + (output ? output.label : 'the default output'), 'error');
+    }
+    npv2RenderOutputs();
 }
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ import { mountSettingsHost } from '@/features/settings/host';
 import { mountPersonEditorHost } from '@/features/settings/tabs/people/editor';
 import { mountVideoLibraryTabHost } from '@/features/video-library/host';
 import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
+import { installDockOutput } from '@/platform/audio-output';
 import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { ROUTER_ROOT_ID } from '@/platform/shell/route-controllers';
@@ -101,6 +102,8 @@ window.mountServerCollections = async (host, toast) => {
   host.replaceChildren();
   return mount(host, toast);
 };
+// which speakers the dock player plays through (window.SoulSyncAudioOutput)
+installDockOutput();
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings

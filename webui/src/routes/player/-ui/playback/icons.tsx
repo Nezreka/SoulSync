@@ -30,6 +30,14 @@ export const VolumeIcon = ({ level }: { level: 0 | 1 | 2 }) => (
   </Icon>
 );
 
+export const HeadphonesIcon = () => (
+  <Icon>
+    <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+    <path d="M4 14.5h2.5a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5.5A1.5 1.5 0 0 1 4 18.5z" />
+    <path d="M20 14.5h-2.5a1 1 0 0 0-1 1V19a1 1 0 0 0 1 1h1a1.5 1.5 0 0 0 1.5-1.5z" />
+  </Icon>
+);
+
 export const QueueIcon = () => (
   <Icon>
     <path d="M4 6h12M4 12h12M4 18h8" />

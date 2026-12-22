@@ -6,6 +6,7 @@
  */
 
 import { apiClient } from '@/app/api-client';
+import { onOutput, speakers } from '@/platform/audio-output';
 import { appURL } from '@/platform/url-base';
 
 import type { FourKQuestion } from '../-ui/playback/fourk-ask';
@@ -18,6 +19,7 @@ import type { MediaKind, PlayItem } from './types';
 import { progressPayload } from '../-lib/progress';
 import { moreLike } from '../-lib/radio';
 import { moreShuffled } from '../-lib/shuffle';
+import { notify } from '../-ui/notice';
 import { askFourK } from '../-ui/playback/fourk-ask';
 import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
 import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
@@ -38,6 +40,7 @@ function createMedia(kind: MediaKind): HTMLMediaElement {
     el.playsInline = true;
     el.disablePictureInPicture = false;
   }
+  onOutput(el, notify);
   return el;
 }
 
@@ -362,7 +365,7 @@ function graph(el: HTMLMediaElement): Graph | null {
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.6;
     ctx.createMediaElementSource(el).connect(level).connect(eq.input);
-    eq.output.connect(gain).connect(ctx.destination);
+    eq.output.connect(gain).connect(speakers(ctx));
     gain.connect(analyser);
     const made = { ctx, level, eq, gain, analyser };
     graphs.set(el, made);
@@ -423,7 +426,7 @@ function levelDetached(el: HTMLMediaElement, linear: number): (() => void) | nul
     const source = ctx.createMediaElementSource(el);
     const gain = ctx.createGain();
     gain.gain.value = linear;
-    source.connect(gain).connect(ctx.destination);
+    source.connect(gain).connect(speakers(ctx));
     return () => {
       try {
         source.disconnect();

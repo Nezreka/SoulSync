@@ -237,6 +237,17 @@ declare global {
       | void
       | { status: string; error?: string }
       | Promise<void | { status: string; error?: string }>;
+    /** platform/audio-output.ts — the output picker, for the dock player. */
+    SoulSyncAudioOutput?: Pick<
+      typeof import('@/platform/audio-output'),
+      | 'canPickOutput'
+      | 'chooseOutput'
+      | 'moreOutputs'
+      | 'outputState'
+      | 'refreshOutputs'
+      | 'speakers'
+      | 'subscribeOutput'
+    >;
     /** media-player.js — shuffle everything a library view shows (the songs
      *  list's filters), however much that is: the queue fills up as it runs
      *  low. rejects when the songs can't be loaded. */

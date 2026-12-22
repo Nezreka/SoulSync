@@ -8,6 +8,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { speakers } from '@/platform/audio-output';
+
 import type { PlayItem } from './types';
 
 import { getCrossfadeSeconds } from './crossfade';
@@ -427,7 +429,7 @@ export function scheduleWebAudioBridge(
     src.playbackRate.linearRampToValueAtTime(1, startAt + fade);
   }
 
-  src.connect(gain).connect(ctx.destination);
+  src.connect(gain).connect(speakers(ctx));
   const playDur = opts.bridgeDurationSec
     ? Math.min(buffer.duration - opts.offsetSec, opts.bridgeDurationSec)
     : undefined;

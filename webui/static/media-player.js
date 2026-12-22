@@ -3671,7 +3671,8 @@ function npInitVisualizer() {
             npAnalyser.fftSize = 64;
             npAnalyser.smoothingTimeConstant = 0.8;
             npMediaSource.connect(npAnalyser);
-            npAnalyser.connect(npAudioContext.destination);
+            // out of the speakers or headphones that were picked
+            npAnalyser.connect(window.SoulSyncAudioOutput?.speakers(npAudioContext) || npAudioContext.destination);
         }
         npVizInitialized = true;
         // Freshly created contexts start suspended — resume so the rerouted
