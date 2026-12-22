@@ -266,6 +266,15 @@ export const seededSongsQuery = (seed: string, count: number) =>
     staleTime: 30 * MINUTE,
   });
 
+/** songs from all over the library, a new draw each time: only ones this
+ *  profile may play (its own library, no explicit songs when it hides them) */
+export async function shuffledSongs(count = 500): Promise<LibSong[]> {
+  const body = await apiClient
+    .get('library/v2/songs/shuffle', { searchParams: { count } })
+    .json<{ songs?: LibSong[] }>();
+  return body.songs ?? [];
+}
+
 export const artistQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'music', 'artist', id],
