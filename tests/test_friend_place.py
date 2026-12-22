@@ -21,17 +21,23 @@ class Answer:
     def __init__(self, r):
         self.status, self.headers, self._data = r.status_code, dict(r.headers), r.get_data()
 
+    # a real answer is read once: whatever is asked for second is empty
+    def _once(self):
+        data, self._left = getattr(self, "_left", self._data), b""
+        return data
+
     def stream(self, size):
-        yield self._data
+        yield self._once()
 
     def read(self):
-        return self._data
+        return self._once()
 
     def release_conn(self):
         pass
 
     @property
     def data(self):
+        self._once()
         return self._data
 
 
@@ -120,6 +126,16 @@ def test_everyone_visits_unless_kept_out(friend):
         assert _client(pid).get(f"/api/friends/{fid}/api/player/libraries").status_code == 200
     finally:
         db.delete_profile(pid)
+
+
+def test_why_the_friend_refused_reaches_you(friend):
+    from core.friends import sharing
+    fid = friend["row"]["id"]
+    r = _client().get(f"/api/friends/{fid}/api/player/playable/track/1")
+    assert r.status_code == 403 and r.get_json()["error"], r.data        # music isn't shared
+    sharing.forget(web_server.get_database(), F._identity().lookup_id)
+    r = _client().get(f"/api/friends/{fid}/api/player/libraries")
+    assert (r.status_code, r.get_json()["error"]) == (403, "nothing_shared")
 
 
 def test_an_offline_friend_says_so(friend):
