@@ -72,6 +72,17 @@ def _allowed_sonic_ids(db):
         )
 
 
+def _blocked_artist_ids(db):
+    """library artists this profile blocked, or said not now to"""
+    from core.discovery.blocked import BlockedArtists
+    from core.profile_context import get_current_profile_id
+    return BlockedArtists.load(db, get_current_profile_id()).library_artist_ids()
+
+
+def _id_list(raw, cap: int = 200):
+    return [int(p) for p in str(raw or "").split(",") if p.strip().isdigit()][:cap]
+
+
 def _track_visible(db, track_id: int) -> bool:
     from core.profile_visibility import can_see_item, current_rules
     rules = current_rules()
@@ -241,7 +252,8 @@ def get_similar_tracks(track_id: int):
     except (TypeError, ValueError):
         limit = 20
     allowed = _allowed_sonic_ids(db)
-    items = sonic.similar_tracks(db, track_id, limit=limit, allowed_ids=allowed)
+    items = sonic.similar_tracks(db, track_id, limit=limit, allowed_ids=allowed,
+                                 skip_artists=_blocked_artist_ids(db))
     return jsonify({"success": True, "track_id": track_id, "similar": items})
 
 
@@ -261,7 +273,10 @@ def get_sonic_adventure():
     if not _track_visible(db, start_id) or not _track_visible(db, end_id):
         return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
     allowed = _allowed_sonic_ids(db)
-    path = sonic.sonic_adventure(db, start_id, end_id, steps=steps, allowed_ids=allowed)
+    # ?avoid= the songs of the path you already saw: another way there
+    path = sonic.sonic_adventure(db, start_id, end_id, steps=steps, allowed_ids=allowed,
+                                 avoid=_id_list(request.args.get("avoid")),
+                                 skip_artists=_blocked_artist_ids(db))
     return jsonify({"success": True, "path": path})
 
 
