@@ -13,6 +13,50 @@ export const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
 export function arrangements(id: string, original: SceneAudio): Arrangement[] {
   const options: Arrangement[] = [{ title: 'Original', audio: original }];
+  if (id === 'toybox') {
+    options[0].melody = [
+      [76, 79, 83, 81],
+      [76, 72, 69],
+      [72, 76, 79, 76],
+      [74, 71, 67],
+    ];
+    options[0].attack = 0.025;
+    options[0].decay = 2.6;
+    for (const [world, title, audio] of [
+      [
+        'sea',
+        'Deep Sea',
+        {
+          chords: [
+            [196, 246.94, 293.66, 392],
+            [174.61, 220, 261.63, 349.23],
+            [146.83, 220, 293.66, 440],
+            [164.81, 246.94, 329.63, 392],
+          ],
+          volume: 0.6,
+          wave: 'sine',
+        },
+      ],
+      [
+        'voyage',
+        'Voyage',
+        {
+          chords: [
+            [220, 329.63, 440, 554.37],
+            [196, 293.66, 392, 493.88],
+            [174.61, 261.63, 349.23, 440],
+            [146.83, 220, 293.66, 369.99],
+          ],
+          volume: 0.5,
+          wave: 'sine',
+        },
+      ],
+    ] as [string, string, SceneAudio][]) {
+      const [base, ...alternatives] = arrangements(world, audio);
+      options.push({ ...base, title }, ...alternatives);
+    }
+    return options;
+  }
   if (!Object.hasOwn(scores, id)) return options;
   for (const score of scores[id as keyof typeof scores]) {
     options.push({

@@ -30,6 +30,7 @@ import {
   type SceneLayer,
   type SceneSprite,
 } from './scenes';
+import { drawToybox } from './toybox';
 
 /** keep an offset inside one tile: (-tile, 0] */
 export function wrapOffset(offset: number, tile: number): number {
@@ -3655,6 +3656,13 @@ export class SceneRenderer {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     ctx.globalAlpha = 1;
+    if (scene.id === 'toybox' && this.journey) {
+      drawToybox(ctx, this.journey.art, sceneW, this.time);
+      if (scene.clock) this.drawClock(ctx, sceneW);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      probe?.end();
+      return;
+    }
     if (scene.id === 'voyage' && this.journey) {
       ctx.fillStyle = scene.background;
       ctx.fillRect(0, 0, sceneW, SCENE_HEIGHT);

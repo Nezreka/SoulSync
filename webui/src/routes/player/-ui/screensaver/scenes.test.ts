@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { decodePng } from './assets.test';
 import { buildKitbashCycle, SceneRenderer, seededRandom, type KitDistrictOpt } from './engine';
+import { retired } from './retired-scenes.fixture';
 import {
   BUILTIN_SCENES,
   MAX_BEACONS,
@@ -91,8 +92,8 @@ describe('the manifest', () => {
     expect(someJunk.audio?.chords).toEqual([[220, 330], [440]]);
   });
 
-  it('the builtin scenes are the three launches, each with art to load', () => {
-    expect(BUILTIN_SCENES.map((s) => s.id)).toEqual(['city', 'sea', 'voyage']);
+  it('the builtin scenes are the current launches, each with art to load', () => {
+    expect(BUILTIN_SCENES.map((s) => s.id)).toEqual(['city', 'toybox']);
     for (const scene of BUILTIN_SCENES) {
       expect(scene.layers.length).toBeGreaterThan(0);
       expect(sceneImages(scene).length).toBeGreaterThan(0);
@@ -111,7 +112,7 @@ describe('the manifest', () => {
   });
 
   it('far sea layers are faded back', () => {
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     // depth: the murk behind everything is a faint tinted band,
     // and the reef planes sit on rising depth planes — the far
     // reef melts toward the haze, the near one stays rich
@@ -186,7 +187,7 @@ describe('the manifest', () => {
   });
 
   it('the sea builds its reefs from parts and grades them by depth', () => {
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     // three reef planes are kitbash assemblies now, not tiled
     // strips: only the murk behind and the framing silhouette in
     // front keep whole art
@@ -211,7 +212,7 @@ describe('the manifest', () => {
   });
 
   it('the voyage gets shooting stars', () => {
-    expect(BUILTIN_SCENES[2].shootingStars).toBe(true);
+    expect(retired[1].shootingStars).toBe(true);
   });
 
   it('the blimp stays small', () => {
@@ -497,7 +498,7 @@ describe('the manifest', () => {
   });
 
   it('the sea animates: bending fish, pulsing jellies, a ribbon school', () => {
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     // the mid-lane fish bend as they swim
     for (const name of ['angel-1.png', 'grouper-1.png', 'needle-1.png']) {
       expect(sea.sprites.find((sp) => sp.image === name)?.swim, name).toBeGreaterThan(0);
@@ -531,7 +532,7 @@ describe('the manifest', () => {
   });
 
   it('the sea has residents: clownfish at their anemones, seahorses, a crab', () => {
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     // two anemones, each with its own clownfish variant darting at it
     const anemones = sea.sprites.filter(
       (sp) => sp.image === 'rn-anemone-1.png' || sp.image === 'rn-anemone-2.png',
@@ -567,7 +568,7 @@ describe('the manifest', () => {
   });
 
   it('the sea keeps its lanes: giants far, cameos mid, nothing far in front', () => {
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     const whale = sea.sprites.find((sp) => sp.image === 'whale-a.png');
     const shark = sea.sprites.find((sp) => sp.image === 'shark-a.png');
     for (const giant of [whale, shark]) {
@@ -608,7 +609,7 @@ describe('the manifest', () => {
   });
 
   it('the voyage is a journey: field planes, five regions, painterly heroes', () => {
-    const voyage = BUILTIN_SCENES[2];
+    const voyage = retired[1];
     // the flat vector cast is gone for good: one painterly direction
     const files = sceneImages(voyage);
     for (const gone of [
@@ -658,7 +659,7 @@ describe('the manifest', () => {
   });
 
   it('the voyage cast: comet, probe, rocket, shuttle, astronaut, derelict', () => {
-    const voyage = BUILTIN_SCENES[2];
+    const voyage = retired[1];
     const comet = voyage.sprites.find((sp) => sp.image === 'sp-comet.png');
     expect(comet?.speed).toBeLessThan(0);
     expect(comet?.layer).toBe(2);
@@ -677,7 +678,7 @@ describe('the manifest', () => {
   });
 
   it('voyage foreground framing stays rare: every framer is a timed visitor', () => {
-    const voyage = BUILTIN_SCENES[2];
+    const voyage = retired[1];
     // the framers ride the front pass (no layer pin): the astronaut,
     // the derelict, the moon limb, the rocks. framing only frames
     // when it is rare — none of them may be a permanent resident,
@@ -716,7 +717,7 @@ describe('the manifest', () => {
     const cars = city.sprites.filter((sp) => sp.image === 'car.png');
     for (const lane of cars) expect(lane.layer).toBe(4);
 
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     expect(sea.layers.map((l) => l.image)).toEqual(['sea-murk.png', '', '', '', 'sea-front.png']);
     for (const l of sea.layers.slice(1, 4)) expect(l.reef).toBeDefined();
     expect(sea.shimmer).toBe(true);
@@ -725,7 +726,7 @@ describe('the manifest', () => {
     const front = sea.layers[sea.layers.length - 1];
     expect(front.speed).toBeLessThanOrEqual(0.5);
 
-    const voyage = BUILTIN_SCENES[2];
+    const voyage = retired[1];
     expect(voyage.starBand).toBe(true);
     expect(voyage.motes).toBe(true);
     // foreground asteroids drift the front, rarely, fading at the edges:
@@ -1395,7 +1396,7 @@ describe('the cleaning layer guards', () => {
 
 describe('the sea reef', () => {
   it('zones the mid and near reefs, with the wreck as a guaranteed place', () => {
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     for (const layer of [sea.layers[2], sea.layers[3]]) {
       const names = (layer.reef?.zones ?? []).map((z) => z.name);
       expect(names).toContain('shallows');
@@ -1510,7 +1511,7 @@ describe('the sea reef', () => {
     expect(cityPass.avg).toBeGreaterThanOrEqual(4.5);
     expect(cityPass.avg).toBeLessThanOrEqual(7.5);
     expect(nearCity.kitbash!.cycleMin).toBeLessThanOrEqual(4500);
-    const sea = BUILTIN_SCENES[1];
+    const sea = retired[0];
     const nearSea = sea.layers[3];
     const seaPass = passMinutes(nearSea.reef!.zones!, Math.abs(nearSea.speed));
     expect(seaPass.avg).toBeGreaterThanOrEqual(4.5);
@@ -1528,7 +1529,7 @@ describe('the sea reef', () => {
     // plane — the one a viewer lives in — brings every region back
     // in roughly five to seven minutes, and even the far plane's
     // long hero dwells come back inside twenty
-    const voyage = BUILTIN_SCENES[2];
+    const voyage = retired[1];
     const midVoyage = voyage.layers[2];
     const voyagePass = passMinutes(midVoyage.field!.regions!, Math.abs(midVoyage.speed));
     expect(voyagePass.avg).toBeGreaterThanOrEqual(4.5);

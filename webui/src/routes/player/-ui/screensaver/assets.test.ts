@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
+import { retired } from './retired-scenes.fixture';
+
 /**
  * the asset gate (v5): a sprite whose art runs into its own frame
  * edge draws as a rectangle in the scene — the silhouette becomes
@@ -188,7 +190,10 @@ function classify(): Classification {
   const groundedCity = new Set<string>();
   const spanCity = new Set<string>();
   const opensCity = new Set<string>();
-  for (const scene of raw.scenes) {
+  for (const scene of [...raw.scenes, ...retired.map((sc) => ({ ...sc }))] as Record<
+    string,
+    unknown
+  >[]) {
     const sceneArt = new Set<string>();
     artStrings(scene, sceneArt);
     const layers = (scene.layers as Record<string, unknown>[]) ?? [];

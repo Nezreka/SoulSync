@@ -33,6 +33,7 @@ import {
   breeze,
   solarHour,
 } from './journey';
+import { retired } from './retired-scenes.fixture';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 import { streetSecret } from './street-secrets';
 
@@ -295,7 +296,7 @@ it.each(['sea', 'voyage'] as const)(
     const route = plan.expeditions[world];
     expect(route.length).toBeGreaterThanOrEqual(6);
     expect(new Set(route.map((r) => r.landmark)).size).toBe(route.length);
-    const files = playbackImages(playbackScene(BUILTIN_SCENES.find((sc) => sc.id === world)!));
+    const files = playbackImages(playbackScene(retired.find((sc) => sc.id === world)!));
     expect(files).toContain('relics.png');
     expect(files).not.toContain('curios.png');
     expect(files).not.toContain(world === 'sea' ? 'cosmos.png' : 'thalassa.png');

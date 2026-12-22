@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
 import { contactAt, planetAt } from './cockpit';
+import { retired } from './retired-scenes.fixture';
 
 it('grows worlds from a point until their trailing edge clears the canopy', () => {
   for (let turn = 0; turn < plan.flight.worlds.length; turn++) {
@@ -17,7 +18,7 @@ it('grows worlds from a point until their trailing edge clears the canopy', () =
     expect(Math.abs(last.dx) - last.width / 2).toBeGreaterThan(836 + 43);
   }
 });
-import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
+import { playbackImages, playbackScene } from './scenes';
 
 it('keeps close traffic outside the central flight lane', () => {
   const seen = new Set<string>();
@@ -44,7 +45,7 @@ it('keeps close traffic outside the central flight lane', () => {
 });
 
 it('only loads cockpit artwork for Voyage', () => {
-  const sc = playbackScene(BUILTIN_SCENES.find((s) => s.id === 'voyage')!);
+  const sc = playbackScene(retired[1]);
   expect(sc.layers).toHaveLength(0);
   expect(sc.sprites).toHaveLength(0);
   const files = playbackImages(sc);

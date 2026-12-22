@@ -59,7 +59,8 @@ export function ScreensaverOverlay({
 
   const sceneAt = useCallback(
     (list: SceneDef[]) => {
-      const at = list.findIndex((sc) => sc.id === prefs.sceneId);
+      const id = prefs.sceneId === 'sea' || prefs.sceneId === 'voyage' ? 'toybox' : prefs.sceneId;
+      const at = list.findIndex((sc) => sc.id === id);
       return at >= 0 ? at : 0;
     },
     [prefs.sceneId],
