@@ -355,6 +355,32 @@ The row only shows while you have favorites and the video side is on. It is a no
 **Your channels**, next to **Make a channel**, lists every channel you made: **Edit** one to rename it or change what's on it, or **Delete** it. A channel with nothing to air right now isn't in the guide, but it's in this list. The Android and Roku apps have the same button. You can also pick the channel in the guide to change it. **Save a copy** keeps the old one and saves the changes as a new channel. Channels made before picks existed air exactly as they did until you change them.
 `
         },
+        {
+            id: 'player-seasonal-channels',
+            title: 'Seasonal Channels',
+            lede: 'Holiday channels made from your own library, on the guide around each holiday.',
+            body: `
+When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and one for kids. You get the ones you have enough for.
+
+| Holiday | On the guide |
+|---|---|
+| Valentine's Day | February 1 to 15 |
+| St. Patrick's Day | March 10 to 18 |
+| Easter | two weeks before, to the day after |
+| Fourth of July | June 28 to July 5 |
+| Halloween | October 1 to November 1 |
+| Thanksgiving | two weeks before, to the weekend after |
+| Hanukkah | five days before, through the last night |
+| Christmas | November 15 to January 6 |
+| New Year's | December 27 to January 2 |
+
+**How it knows**: from the title and the description, when an episode first aired, and a list of films that belong without saying so, like Die Hard. A film whose description never mentions the holiday can be missed: make a channel and pick it by hand.
+
+They are numbered from 11, so no other channel's number moves. Everyone sees only what their profile can already see, and you can hide or rename one in **Your lineup** like any other.
+
+**For admins**: **Player > Settings > Live guide > Seasonal channels** keeps them on **All year** or turns them **Off**, for everyone.
+`
+        },
     ]
 });
 
@@ -576,6 +602,22 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 - It arrives as a notification and on their Home under **Sent to you**. Opening it shows a card with your note and **Play from 1:02:05**. They can send a reaction back.
 - When they play it through you hear about it, unless they turned **Let people know when I've watched what they sent** off.
 - Someone who can't watch it (a rating limit, a hidden library) is left out, and the sheet says so. A kid's profile sends no free text, only the title, the moment and a reaction, and up to 8 sends a day (40 for everyone else). The guest can't send or receive.
+`
+        },
+        {
+            id: 'psocial-share-link',
+            title: 'One-Time Share Links',
+            lede: 'Give someone with no account one title, once, for a day.',
+            body: `
+Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
+
+- **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
+- They have **24 hours to press Play**, then **24 hours to watch** as often as they like. A refresh is fine. Closing the tab ends it.
+- The page is this same player with only that title in it, in order: an album's songs, a season's episodes, or a whole show season by season with the specials last. Nothing else on the server can be reached with the link, and nothing they play is recorded.
+- They see what **you** can see. A library hidden from you, your age limit and the quality limit for watching away from home all count.
+- **Settings \u2192 Shared links** lists your links, says when one was opened and what's playing, and **End** stops it. Admins see everyone's.
+- Only people with **Share links** turned on in their permissions can make them; admins always can.
+- For someone outside your home the server needs an address that works from outside (Settings \u2192 Devices). The share window says so when it doesn't have one, and warns you when this server doesn't ask anyone to sign in.
 `
         },
         {

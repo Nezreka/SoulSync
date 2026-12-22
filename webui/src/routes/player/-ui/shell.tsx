@@ -60,6 +60,7 @@ import { RateSheetHost } from './ratings/rate-sheet';
 import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
 import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
+import { ShareLinkHost } from './share-link';
 import { Sheet } from './sheet';
 import { SendSheetHost } from './social/send-sheet';
 import { focusFirstIn, useSpatialNav } from './use-spatial-nav';
@@ -613,6 +614,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <AdventureHost />
       <AddToVideoPlaylistHost />
       <SendSheetHost />
+      <ShareLinkHost />
       <RatePromptHost />
       <RateSheetHost />
       <ContextMenuHost />

@@ -14,6 +14,7 @@ import {
   GridIcon,
   GuideIcon,
   InfoIcon,
+  LinkIcon,
   ListIcon,
   MusicIcon,
   PeopleIcon,
@@ -33,6 +34,7 @@ export type SectionId =
   | 'notifications'
   | 'watchlist'
   | 'sharing'
+  | 'share-links'
   | 'link'
   | 'setup'
   | 'downloads'
@@ -66,6 +68,7 @@ export const SECTION_IDS: readonly SectionId[] = [
   'notifications',
   'watchlist',
   'sharing',
+  'share-links',
   'link',
   'setup',
   'downloads',
@@ -225,9 +228,9 @@ const SERVER: SectionInfo[] = [
     group: 'server',
     icon: <GuideIcon />,
     title: 'Live guide',
-    inside: 'Retro commercial breaks',
+    inside: 'Seasonal channels, retro commercials',
     description:
-      'Broadcast commercial breaks built into the Live Guide clock, so every viewer sees the same spots and comes back to the next show in sync.',
+      'Holiday channels made from your library, and commercial breaks built into the guide’s clock, so every viewer sees the same spots and comes back to the next show in sync.',
     scope: 'Server-wide',
   },
   {
@@ -252,8 +255,23 @@ const MY_REPORTS: SectionInfo = {
   scope: 'My reports',
 };
 
-export function sectionsFor(isAdmin: boolean): SectionInfo[] {
-  return isAdmin ? [...YOU, ...SERVER] : [...YOU, MY_REPORTS];
+/** for whoever an admin lets share one-time links */
+const SHARE_LINKS: SectionInfo = {
+  id: 'share-links',
+  group: 'you',
+  icon: <LinkIcon />,
+  title: 'Shared links',
+  inside: 'One-time links you made',
+  description:
+    'Links you gave people with no account. Each opens once and lasts a day. End one here and it stops playing for them.',
+  scope: 'This profile',
+};
+
+export function sectionsFor(isAdmin: boolean, canShareLinks = isAdmin): SectionInfo[] {
+  const you = canShareLinks
+    ? YOU.flatMap((x) => (x.id === 'sharing' ? [x, SHARE_LINKS] : [x]))
+    : YOU;
+  return isAdmin ? [...you, ...SERVER] : [...you, MY_REPORTS];
 }
 
 /** the section to show: the asked one when this person may see it */

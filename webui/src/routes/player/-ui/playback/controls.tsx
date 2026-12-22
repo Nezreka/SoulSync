@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 
 import { jobWords, useAiSubtitles } from '@/features/video-library/ai-subtitles';
+import { visiting } from '@/platform/share-visit';
 
 import type { PlayerState, Quality } from '../../-engine/engine';
 
@@ -295,7 +296,9 @@ export function SubtitleMenu({ state, onFind }: { state: PlayerState; onFind?: (
   const current = subs.find((t) => t.id === state.subtitle);
   const delay = state.subtitleDelay;
   const item = state.item;
-  const kind = item?.type === 'movie' || item?.type === 'episode' ? item.type : null;
+  // making new ones is for people with a profile here
+  const kind =
+    (item?.type === 'movie' || item?.type === 'episode') && !visiting() ? item.type : null;
   // the language ai makes: the one picked before, else the browser's
   const lang = current?.language?.slice(0, 2) || startLang();
   const ai = useAiSubtitles(
@@ -404,7 +407,7 @@ export function SubtitleMenu({ state, onFind }: { state: PlayerState; onFind?: (
                 key: 'earlier-1s',
                 group: 'Sync',
                 label: 'A second earlier',
-                detail: 'Saved for this subtitle file, on every screen',
+                detail: visiting() ? undefined : 'Saved for this subtitle file, on every screen',
                 keepOpen: true,
                 onSelect: () => step(-1000),
               },

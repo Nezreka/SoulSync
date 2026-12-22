@@ -305,10 +305,12 @@ def process_watchlist_scan_automatically(automation_id=None, profile_id=None, de
                         try:
                             if deps.automation_engine:
                                 from core.automation.owners import owned
+                                from core.notify.variables import new_release_vars
                                 deps.automation_engine.emit('watchlist_new_release', owned({
                                     'artist': artist_name,
                                     'new_tracks': str(new_tracks),
                                     'added_to_wishlist': str(added),
+                                    **new_release_vars(payload.get('found')),
                                 }, payload.get('owner_profile_id') or payload.get('profile_id')))
                         except Exception as e:
                             logger.debug("watchlist_new_release emit failed: %s", e)

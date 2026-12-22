@@ -8,6 +8,7 @@
  * device's download together, which is what decides a stream.
  */
 
+import { shareHeaders } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
 const SPEED_KEY = 'ss.player.kbps';
@@ -108,6 +109,7 @@ export function measuredKbps(): Promise<number | null> {
       const res = await fetch(appURL(`/api/player/speedtest?bytes=${PROBE_BYTES}`), {
         cache: 'no-store',
         credentials: 'same-origin',
+        headers: shareHeaders('/api/player/speedtest'),
       });
       if (!res.ok) return null;
       const bytes = (await res.arrayBuffer()).byteLength;

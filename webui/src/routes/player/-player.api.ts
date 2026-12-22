@@ -594,6 +594,42 @@ export const guidePremieresQuery = () =>
     refetchInterval: 5 * 60_000,
   });
 
+/** the holiday channels on today, from the same frozen pool as the rest */
+export const guideSeasonsQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'guide', 'seasons'],
+    queryFn: async () =>
+      (
+        await apiClient
+          .get('player/guide/seasons')
+          .json<{ channels?: import('./-lib/channels').ServerSeasonChannel[] }>()
+      ).channels ?? [],
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+
+export type SeasonsMode = 'season' | 'always' | 'off';
+
+export interface SeasonsConfig {
+  mode: SeasonsMode;
+  /** the holidays with channels on the guide now */
+  on: string[];
+  /** the next one, and the day its channels come on */
+  next: { name: string; from: string } | null;
+  can_edit: boolean;
+}
+
+export const seasonsConfigQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'seasons-config'],
+    queryFn: () => apiClient.get('player/guide/seasons/config').json<SeasonsConfig>(),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export const saveSeasonsConfig = (mode: SeasonsMode) =>
+  apiClient.put('player/guide/seasons/config', { json: { mode } }).json<SeasonsConfig>();
+
 export async function saveCommercialsConfig(
   changes: Partial<Pick<CommercialsConfig, 'enabled' | 'era' | 'mode'>>,
 ): Promise<CommercialsConfig> {

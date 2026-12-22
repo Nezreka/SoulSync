@@ -63,9 +63,10 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
     where an empty build would have been kept and shown as no channels"""
     first = ["/api/player/video-catalog?guide=1", "/api/player/playlists", "/api/player/collections",
              "/api/player/commercials/config?guide=1", "/api/player/guide/premieres",
-             "/api/player/guide/lineup", "/api/player/guide/channels", "/api/player/music-channels"]
+             "/api/player/guide/lineup", "/api/player/guide/channels", "/api/player/music-channels",
+             "/api/player/guide/seasons"]
     (wire, playlists_wire, collections, commercials, premieres, lineup_wire, made,
-     music_channels) = _fetch_all(fetch, first)
+     music_channels, seasons) = _fetch_all(fetch, first)
     if wire is None:
         raise InputsUnreadable("the video catalog could not be read")
     music_ok = playlists_wire is not None
@@ -77,6 +78,7 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         "premieres": (premieres or {}).get("premieres") or [],
         "lineup": (lineup_wire or {}).get("entries") or [],
         "made": made or {},
+        "seasons": (seasons or {}).get("channels") or [],
         "playlists": [], "music_channels": [], "music_pool": [],
     }
     made = out["made"]
@@ -151,6 +153,7 @@ def build(inputs: Dict[str, Any], now_ms: Optional[float] = None) -> Dict[str, A
         "studioCollections": inputs.get("collections"),
         "musicPool": A.music_pool_tracks(inputs.get("music_pool") or []),
         "playlists": inputs.get("playlists") or [],
+        "seasons": inputs.get("seasons") or [],
         "musicChannels": inputs.get("music_channels") or [],
         "made": inputs.get("made_list") or [],
         "marathons": marathons,

@@ -15,6 +15,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 
 import {
@@ -83,7 +85,7 @@ function UpNextList({ state }: { state: PlayerState }) {
   if (!ahead.length) return <div className={s.lyricsEmpty}>Nothing after this.</div>;
   return (
     <div className={s.upNextWrap}>
-      {state.item?.type === 'track' && musicAhead >= 2 ? (
+      {state.item?.type === 'track' && musicAhead >= 2 && !visiting() ? (
         <div className={s.upNextHeader}>
           <button
             type="button"
@@ -313,7 +315,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
           )}
         </div>
         <div className={s.topEnd}>
-          <PlayOnMenu state={state} />
+          {visiting() ? null : <PlayOnMenu state={state} />}
           {music ? <VisualsMenu /> : null}
           <button
             type="button"
@@ -385,7 +387,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
               {loading ? <div className={s.loading}>{loading.title}</div> : null}
               {state.status === 'error' ? <div className={s.error}>{state.error}</div> : null}
             </div>
-            {music ? <SongActions item={item} journeys /> : null}
+            {music && !visiting() ? <SongActions item={item} journeys /> : null}
           </div>
           <div className={s.seek}>
             <SeekBar
@@ -481,7 +483,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
           </div>
           <div className={s.extras}>
             <ChannelButtons state={state} />
-            {music ? (
+            {music && !visiting() ? (
               <button
                 type="button"
                 className={s.autoMixPill}
@@ -497,7 +499,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                 AutoMix: {autoMixModeLabel(autoMixMode)}
               </button>
             ) : null}
-            <MarkButton item={item} />
+            {visiting() ? null : <MarkButton item={item} />}
             <VolumeControl volume={state.volume} muted={state.muted} />
             {music ? (
               <button

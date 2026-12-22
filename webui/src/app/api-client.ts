@@ -3,6 +3,7 @@ import type { ResponsePromise } from 'ky';
 import ky, { HTTPError } from 'ky';
 
 import { placePath } from '@/platform/place';
+import { shareHeaders } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
 const apiBaseUrl =
@@ -20,6 +21,10 @@ export const apiClient = ky.create({
   hooks: {
     // visiting a friend's server in the player (platform/place.ts)
     beforeRequest: [
+      // someone with a one-time link: their key, and only their calls
+      ({ request }) => {
+        for (const [k, v] of Object.entries(shareHeaders(request.url))) request.headers.set(k, v);
+      },
       async ({ request }) => {
         const url = new URL(request.url);
         const base = new URL(apiBaseUrl).pathname.replace(/\/api\/$/, '');

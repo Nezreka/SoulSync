@@ -7,6 +7,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayItem } from '../../-engine/types';
 import type { SeekMark } from './seek-bar';
 
@@ -20,7 +22,7 @@ import { getEngine } from './use-player';
 const MARKABLE = new Set(['movie', 'episode', 'track', 'audiobook', 'youtube']);
 
 export function useMarks(item: PlayItem | null): SeekMark[] {
-  const ok = !!item && MARKABLE.has(item.type);
+  const ok = !!item && MARKABLE.has(item.type) && !visiting();
   const notes = useQuery({ ...notesQuery(item?.type ?? '', item?.id ?? ''), enabled: ok });
   if (!ok) return [];
   return (notes.data ?? [])

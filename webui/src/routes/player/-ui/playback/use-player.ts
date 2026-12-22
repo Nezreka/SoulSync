@@ -6,6 +6,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayOptions, PlayerState } from '../../-engine/engine';
 import type { PlayItem } from '../../-engine/types';
 
@@ -22,7 +24,7 @@ export function getEngine(): PlayerEngine {
   if (!engine) {
     engine = new PlayerEngine(browserDeps());
     // one music queue across your devices, and one playing tab per browser
-    installQueueSync(engine);
+    if (!visiting()) installQueueSync(engine);
     // the page going away or out of sight: save where we are now
     const save = () => engine?.saveNow();
     document.addEventListener('visibilitychange', () => document.hidden && save());
@@ -104,7 +106,8 @@ export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   const first = items[Math.min(start, items.length - 1)];
   setVideoOpen(MEDIA_KIND[first.type] === 'video');
 
-  const follow = upNextFor(items, options?.live);
+  // a shared link is what's in it, and nothing after
+  const follow = visiting() ? null : upNextFor(items, options?.live);
   if (follow) {
     const startedType = follow.type;
     const startedId = follow.id;
