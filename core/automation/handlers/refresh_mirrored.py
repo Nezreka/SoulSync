@@ -413,6 +413,14 @@ def _commit_refresh(
     old_ids = {t.get('source_track_id') for t in old_tracks if t.get('source_track_id')}
     new_ids = {t.get('source_track_id') for t in tracks if t.get('source_track_id')}
 
+    # #1656's rule, for refreshes too: an empty list over a mirror with songs
+    # is what a failed read looks like. keep the songs, count it as an error
+    if old_tracks and not tracks:
+        raise ValueError(
+            f"the source came back empty, so your {len(old_tracks)} songs were kept. "
+            "if the playlist really is empty, delete the mirror and add it again"
+        )
+
     # Preserve existing extra_data (matched_data + discovery state)
     # for tracks that still exist in the refreshed snapshot, unless
     # the adapter already provided fresh extra_data for that track.
