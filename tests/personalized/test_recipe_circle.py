@@ -416,6 +416,18 @@ def test_an_artist_without_genres_goes_by_the_albums_without_reading_everybody(d
     assert read == [1]
 
 
+def test_whose_albums_say_the_genre_isnt_kept_for_the_next_profile(db, monkeypatch):
+    """somebody with a library of their own got the answer made for another's"""
+    from core.library2 import sql_util
+    _artist(db, 1, 'Kraan', songs=['a'], album_genres='["krautrock"]')
+    _artist(db, 2, 'Abba', songs=['b'], album_genres='["pop"]')
+    whose = ['t.album_id = 10']
+    monkeypatch.setattr(sql_util, 'owned_sql', lambda *a, **k: whose[0])
+    assert set(Library(db, 1).album_genres()) == {1}
+    whose[0] = 't.album_id = 20'
+    assert set(Library(db, 2).album_genres()) == {2}
+
+
 # ── opening the page ──
 
 def test_the_list_never_waits_for_every_mix_that_is_due(db, monkeypatch):

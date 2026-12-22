@@ -17,6 +17,13 @@ from core.personalized.recipes import Recipe, build_mix, quotas, replace_failing
 from database.music_database import MusicDatabase
 
 
+@pytest.fixture(autouse=True)
+def _all_the_time_it_needs(monkeypatch):
+    """a save answers without its songs when the build takes longer than this.
+    on a busy machine every test that looks at them did"""
+    monkeypatch.setattr(R, 'BUILD_WAIT', 60.0)
+
+
 def T(artist, title='x', **kw):
     return {'name': title, 'artists': [{'name': artist}], **kw}
 

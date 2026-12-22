@@ -56,6 +56,8 @@ class Library:
     def __init__(self, database: Any, profile_id: int, *, tempo: bool = False):
         self.db, self.profile_id, self.tempo = database, int(profile_id), tempo
         self._artists: Optional[List[Artist]] = None
+        from core.library2.sql_util import owned_sql
+        self._owned = owned_sql("track", "t")       # whose songs count as here
         if tempo:
             from core.analysis.music_analysis import ensure_tables
             ensure_tables(database)      # where a song's measured tempo is
@@ -64,8 +66,7 @@ class Library:
         """everyone with a song here: an album's artist, or the first credit
         on somebody else's (a compilation)"""
         if self._artists is None:
-            from core.library2.sql_util import owned_sql
-            owned = owned_sql("track", "t")
+            owned = self._owned
 
             def read():
                 with self.db._get_connection() as conn:
@@ -106,7 +107,7 @@ class Library:
                         (json.dumps(bare),)):
                     out.setdefault(int(artist), {})[genres] = None
             return {a: list(g) for a, g in out.items()}
-        return _keep((_where(self.db), "album genres"), read)
+        return _keep((_where(self.db), f"album genres {self._owned}"), read)
 
     def by_artists(self, ids: Iterable[int]) -> List[Dict[str, Any]]:
         return self._songs(_BY, [json.dumps([int(i) for i in ids])])
