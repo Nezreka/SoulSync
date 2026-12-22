@@ -225,9 +225,9 @@ const SERVER: SectionInfo[] = [
     group: 'server',
     icon: <GuideIcon />,
     title: 'Live guide',
-    inside: 'Retro commercial breaks',
+    inside: 'Seasonal channels, retro commercials',
     description:
-      'Broadcast commercial breaks built into the Live Guide clock, so every viewer sees the same spots and comes back to the next show in sync.',
+      'Holiday channels made from your library, and commercial breaks built into the guide’s clock, so every viewer sees the same spots and comes back to the next show in sync.',
     scope: 'Server-wide',
   },
   {

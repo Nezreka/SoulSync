@@ -61,6 +61,13 @@ vi.mock('@/app/api-client', () => {
     if (url === 'player/settings') return { settings: { autoplay_next: true } };
     if (url === 'player/commercials/config') return { enabled: false, can_edit: nav.admin };
     if (url === 'player/commercials/status') return { total_count: 0 };
+    if (url === 'player/guide/seasons/config')
+      return {
+        mode: 'season',
+        on: ['Christmas'],
+        next: { name: "New Year's", from: '2026-12-27' },
+        can_edit: nav.admin,
+      };
     if (url === 'player/issues')
       return {
         success: true,
@@ -183,6 +190,17 @@ describe('player settings', () => {
     expect(screen.getByRole('button', { name: /Open player setup/ })).toBeTruthy();
     expect(await screen.findByText("Kid can't see Movies 4K.")).toBeTruthy();
     expect(await screen.findByText('The Den')).toBeTruthy();
+  });
+
+  it('an admin says when the holiday channels are on, and sees what is next', async () => {
+    nav.search = { section: 'guide' };
+    mount();
+    const pick = await screen.findByRole('radiogroup', { name: 'Seasonal channels' });
+    expect(
+      await screen.findByText(/On now: Christmas\. Next: New Year's, from December 27/),
+    ).toBeTruthy();
+    expect(within(pick).getByRole('radio', { name: 'Around each holiday' })).toBeChecked();
+    expect(within(pick).getByRole('radio', { name: 'All year' })).toBeEnabled();
   });
 
   it('a member never sees the server half, even from a link', async () => {

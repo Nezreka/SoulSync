@@ -19,7 +19,7 @@ KID_RATINGS = {"G", "PG", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG"}
 LITTLE_RATINGS = ("TV-Y", "TV-Y7", "TV-Y7-FV", "G")
 DAY_MS = 86_400_000
 
-CHANNEL_GROUPS = ["network", "pick", "server", "rule", "type", "genre", "studio",
+CHANNEL_GROUPS = ["season", "network", "pick", "server", "rule", "type", "genre", "studio",
                   "collection", "decade", "kids", "playlist", "vibe", "music"]
 
 
@@ -443,10 +443,35 @@ def server_music_channel(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return out[0] if out else None
 
 
+def season_channel(c: Dict[str, Any], catalog: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """a holiday's channel (core/player/seasons.py): films by id and episodes as
+    rows, since the catalog holds only a sample of a show's episodes"""
+    movies = {m["id"]: m for m in catalog["movies"]}
+    shows = {s["id"]: s for s in catalog["shows"]}
+    pool = [movie_item(movies[i]) for i in c.get("movies") or [] if i in movies]
+    for row in c.get("episodes") or []:
+        *episode, show_id = row
+        if show_id in shows:
+            pool += episode_items({**shows[show_id], "episodes": [episode]}, {})
+    out: List[Dict[str, Any]] = []
+    add(out, {"id": c["id"], "name": c["name"], "kind": "season", "blurb": c.get("blurb") or "", "pool": pool})
+    return out[0] if out else None
+
+
 def number_channels(channels: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     order = {k: i for i, k in enumerate(CHANNEL_GROUPS)}
     indexed = sorted(enumerate(channels), key=lambda ic: (order.get(ic[1]["kind"], 99), ic[0]))
-    return [{**c, "number": 101 + i} for i, (_, c) in enumerate(indexed)]
+    # the seasonal ones sit first with numbers of their own (11, 12, ...), so
+    # every other channel keeps its number all year
+    out: List[Dict[str, Any]] = []
+    seasonal = 0
+    for _, c in indexed:
+        if c["kind"] == "season":
+            out.append({**c, "number": 11 + seasonal})
+            seasonal += 1
+        else:
+            out.append({**c, "number": 101 + len(out) - seasonal})
+    return out
 
 
 # ── channels people make ───────────────────────────────────────────────────

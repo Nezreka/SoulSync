@@ -65,6 +65,7 @@ def test_settings_default_then_save_per_profile(db):
         "canvas_theme": "dark",
         "commercials_enabled": False,
         "commercials_era": "auto",
+        "seasonal_channels": "season",
         "commercials_mode": "cable",
         "loudness_mode": "smart",
         "loudness_target": -18.0,

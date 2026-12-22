@@ -11,6 +11,7 @@
 import { appURL } from '@/platform/url-base';
 
 import type {
+  CatalogEpisode,
   CatalogHome,
   CatalogMovie,
   CatalogShow,
@@ -24,6 +25,7 @@ import { youtubeThumb } from './images';
 import { backdropUrl, posterUrl, youtubeVideoHref } from './rails';
 
 export type ChannelKind =
+  | 'season'
   | 'type'
   | 'genre'
   | 'network'
@@ -532,6 +534,35 @@ export function serverMusicChannel(c: ServerMusicChannel): Channel | null {
   return out[0] ?? null;
 }
 
+/** a holiday's channel from the server (core/player/seasons.py): films by id,
+ *  and its episodes as rows, since the catalog holds only a sample of a show's */
+export interface ServerSeasonChannel {
+  id: string;
+  name: string;
+  holiday: string;
+  blurb: string;
+  movies: number[];
+  /** a catalog episode row and its show's id */
+  episodes: [...CatalogEpisode, showId: number][];
+}
+
+export function seasonChannel(c: ServerSeasonChannel, catalog: VideoCatalog): Channel | null {
+  const movies = new Map(catalog.movies.map((m) => [m.id, m]));
+  const shows = new Map(catalog.shows.map((s) => [s.id, s]));
+  const pool: GuideItem[] = c.movies.flatMap((id) => {
+    const movie = movies.get(id);
+    return movie ? [movieItem(movie)] : [];
+  });
+  for (const row of c.episodes) {
+    const show = shows.get(row[row.length - 1] as number);
+    if (show)
+      pool.push(...episodeItems({ ...show, episodes: [row.slice(0, -1) as CatalogEpisode] }));
+  }
+  const out: Channel[] = [];
+  add(out, { id: c.id, name: c.name, kind: 'season', blurb: c.blurb, pool });
+  return out[0] ?? null;
+}
+
 export type ChannelFilter = 'all' | 'favorites' | 'video' | 'music' | 'kids';
 
 /** networks made for kids: a live station or a library network channel by
@@ -550,6 +581,8 @@ const KIDS_GROUP = /\b(kids?|children'?s?|cartoons?|preschool|animation)\b/i;
  *  Channel and the rest were left out) */
 export function isKidsChannel(channel: Channel): boolean {
   if (channel.kind === 'kids') return true;
+  // "Christmas for kids", not every Christmas film
+  if (channel.kind === 'season') return channel.id.endsWith('-kids');
   if (channel.kind === 'rule') return channel.blurb.includes('kids');
   // TMDB's "Kids" genre (not Animation: that has the grown-up cartoons too)
   if (channel.kind === 'genre') return /^kids$/i.test(channel.name.trim());
@@ -579,6 +612,7 @@ export function matchesFilter(
 }
 
 export const CHANNEL_GROUPS: { kind: ChannelKind; label: string }[] = [
+  { kind: 'season', label: 'In season' },
   { kind: 'network', label: 'Networks' },
   { kind: 'pick', label: 'Picks' },
   { kind: 'server', label: 'Channels for everyone' },
@@ -594,13 +628,19 @@ export const CHANNEL_GROUPS: { kind: ChannelKind; label: string }[] = [
   { kind: 'music', label: 'Music' },
 ];
 
-/** channel numbers in guide order, from 101: stable while the library is */
+/** channel numbers in guide order, from 101: stable while the library is. the
+ *  seasonal ones are first, with numbers of their own (11, 12, ...), so a
+ *  holiday coming or going moves no other channel's number */
 export function numberChannels(channels: readonly Channel[]): Channel[] {
   const order = new Map(CHANNEL_GROUPS.map((g, i) => [g.kind, i]));
-  return channels
+  const sorted = channels
     .map((c, i) => ({ c, i }))
-    .sort((a, b) => (order.get(a.c.kind) ?? 99) - (order.get(b.c.kind) ?? 99) || a.i - b.i)
-    .map(({ c }, i) => ({ ...c, number: 101 + i }));
+    .sort((a, b) => (order.get(a.c.kind) ?? 99) - (order.get(b.c.kind) ?? 99) || a.i - b.i);
+  const seasonal = sorted.filter(({ c }) => c.kind === 'season').length;
+  return sorted.map(({ c }, i) => ({
+    ...c,
+    number: i < seasonal ? 11 + i : 101 + i - seasonal,
+  }));
 }
 
 // ── channels people make: a spec over the library ──────────────────────

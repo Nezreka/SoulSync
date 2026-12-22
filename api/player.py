@@ -641,6 +641,51 @@ def youtube_poster(video_id):
     abort(404)
 
 
+def _shaped_catalog(view, force=False):
+    """the catalog as this view may see it; view is _video_view()'s answer"""
+    sees_movies, sees_shows, sees_youtube, cap = view
+    raw = _read_catalog(sees_movies, sees_shows, sees_youtube, force=force)
+    out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap)
+    out["libraries"] = _visible_libraries(sees_movies, sees_shows)
+    return out
+
+
+def _guide_catalog(view, force=False):
+    """(the view's key, the guide's pool): frozen for the day, so the shared
+    timeline doesn't re-seed when the library changes (core/player/guide_day.py)"""
+    from core.player import guide_day
+    from api.video.kids import hidden_libraries
+    sees_movies, sees_shows, sees_youtube, cap = view
+    # a profile with a library hidden gets its own frozen pool: the day's
+    # guide for everyone else must not be built from, or shown to, it
+    gone = ",".join(str(i) for i in sorted(hidden_libraries(cap)))
+    # libraries kept out of the guide (home videos by default)
+    from core.player import libraries as player_libraries
+    off = player_libraries.guide_off(player_db())
+    key = (f"catalog:{int(bool(sees_movies))}{int(bool(sees_shows))}{int(bool(sees_youtube))}:{cap}"
+           + (f":hide{gone}" if gone else "")
+           + (f":off{','.join(str(i) for i in sorted(off))}" if off else ""))
+
+    def pool():
+        out = guide_pool(_shaped_catalog(view, force), off)
+        # home video libraries switched into the guide (off by default)
+        try:
+            from api.player_home import guide_items
+            out["home"] = guide_items(player_db(), get_video_db(), hidden_libraries(cap))
+        except Exception:  # noqa: BLE001 - a guide without home videos, never a broken one
+            logger.debug("guide: home videos unreadable", exc_info=True)
+            out["home"] = []
+        return out
+
+    home_on = ",".join(str(lib["id"]) for lib in player_libraries.libraries(player_db())
+                       if lib["kind"] == "home" and lib["in_guide"])
+    if home_on:
+        key += f":home{home_on}"
+    return key, guide_day.frozen(
+        player_db(), key, pool,
+        keep=lambda c: bool(c.get("movies") or c.get("shows") or c.get("youtube")))
+
+
 @bp.route("/api/player/video-catalog", methods=["GET"])
 @device_playback
 @requires_any("movies.access", "tv.access")
@@ -655,49 +700,14 @@ def video_catalog():
             sees_movies = sees_shows = sees_youtube = False
         force = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
 
-        def shaped():
-            raw = _read_catalog(sees_movies, sees_shows, sees_youtube, force=force)
-            out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap)
-            out["libraries"] = _visible_libraries(sees_movies, sees_shows)
-            return out
-
+        view = (sees_movies, sees_shows, sees_youtube, cap)
         if str(request.args.get("guide") or "") == "1":
-            # the guide's pool: frozen for the day, so the shared timeline
-            # doesn't re-seed when the library changes (core/player/guide_day.py)
             from core.player import guide_day
-            from api.video.kids import hidden_libraries
-            # a profile with a library hidden gets its own frozen pool: the day's
-            # guide for everyone else must not be built from, or shown to, it
-            gone = ",".join(str(i) for i in sorted(hidden_libraries(cap)))
-            # libraries kept out of the guide (home videos by default)
-            from core.player import libraries as player_libraries
-            off = player_libraries.guide_off(player_db())
-            view = (f"catalog:{int(bool(sees_movies))}{int(bool(sees_shows))}{int(bool(sees_youtube))}:{cap}"
-                    + (f":hide{gone}" if gone else "")
-                    + (f":off{','.join(str(i) for i in sorted(off))}" if off else ""))
-            def pool():
-                out = guide_pool(shaped(), off)
-                # home video libraries switched into the guide (off by default)
-                try:
-                    from api.player_home import guide_items
-                    out["home"] = guide_items(player_db(), get_video_db(), hidden_libraries(cap))
-                except Exception:  # noqa: BLE001 - a guide without home videos, never a broken one
-                    logger.debug("guide: home videos unreadable", exc_info=True)
-                    out["home"] = []
-                return out
-
-            home_on = ",".join(str(lib["id"]) for lib in player_libraries.libraries(player_db())
-                               if lib["kind"] == "home" and lib["in_guide"])
-            if home_on:
-                view += f":home{home_on}"
-            day = guide_day.frozen(
-                player_db(), view, pool,
-                keep=lambda c: bool(c.get("movies") or c.get("shows") or c.get("youtube")),
-            )
+            _key, day = _guide_catalog(view, force)
             # and the clock the day is counted on, so every device seeds the
             # same schedule whatever timezone it is in
             return jsonify({"success": True, **day, "frozen": True, "clock": guide_day.clock()})
-        out = shaped()
+        out = _shaped_catalog(view, force)
         # this profile's watched titles and where it is in the ones it started,
         # a small layer over the shared catalog: the home rows' cards show a
         # check or a bar (core/player/watched_overlay.py). the rows are the
@@ -823,6 +833,87 @@ def guide_premieres():
         logger.exception("guide premieres failed")
         # no premieres is a guide without them, never a broken guide
         return jsonify({"success": True, "now": 0, "premieres": []})
+
+
+def _season_mode():
+    from core.player import settings
+    return settings.get(player_db(), 0)["seasonal_channels"]
+
+
+@bp.route("/api/player/guide/seasons", methods=["GET"])
+@device_playback
+@requires_any("movies.access", "tv.access")
+def guide_seasons():
+    """the holiday channels on the guide today (core/player/seasons.py), made
+    from the same frozen pool as the rest of it: only what this profile sees.
+    kept for the day like the pool, so a film added at noon moves nothing"""
+    import datetime as _datetime
+    from core.player import guide_day, seasons
+    mode = _season_mode()
+    try:
+        sees_movies, sees_shows, sees_youtube, cap = _video_view()
+        if "video" in _off_sides() or mode == "off":
+            return jsonify({"success": True, "mode": mode, "channels": []})
+        key, pool = _guide_catalog((sees_movies, sees_shows, sees_youtube, cap))
+
+        def make():
+            conn = get_video_db()._get_connection()
+            try:
+                return seasons.build(conn, pool, _datetime.date.fromisoformat(guide_day.today()), mode)
+            finally:
+                conn.close()
+
+        # a catalog that isn't there yet (the server is starting) isn't kept
+        channels = guide_day.frozen(player_db(), f"seasons:{mode}:{key}", make,
+                                    keep=lambda _c: bool(pool.get("movies") or pool.get("shows")))
+        return jsonify({"success": True, "mode": mode, "channels": channels})
+    except StillBuilding:
+        return _busy_building()
+    except Exception:  # noqa: BLE001
+        logger.exception("guide seasons failed")
+        # a guide without them, never a broken guide
+        return jsonify({"success": True, "mode": mode, "channels": []})
+
+
+@bp.route("/api/player/guide/seasons/config", methods=["GET"])
+@device_playback
+@self_only
+def get_guide_seasons_config():
+    """when the holiday channels are on the guide, for everyone: {mode, on:
+    [names on now], next: {name, from}, can_edit}"""
+    if _profile() is None:
+        return _signed_out()
+    return jsonify({"success": True, **_season_config()})
+
+
+def _season_config():
+    import datetime as _datetime
+    from core.player import guide_day, seasons
+    mode = _season_mode()
+    day = _datetime.date.fromisoformat(guide_day.today())
+    return {"mode": mode, "on": [h.name for h in seasons.on_now(day, mode)],
+            "next": seasons.upcoming(day) if mode == "season" else None, "can_edit": _is_player_admin()}
+
+
+@bp.route("/api/player/guide/seasons/config", methods=["PUT"])
+@device_playback
+@self_only
+def put_guide_seasons_config():
+    """{mode: season | always | off}: an admin's, for everyone's guide"""
+    from core.player import settings
+    if _profile() is None:
+        return _signed_out()
+    if not _is_player_admin():
+        return jsonify({"success": False, "error": "admin_required",
+                        "message": "Only an admin can change the guide's seasonal channels."}), 403
+    try:
+        settings.put(player_db(), 0, {"seasonal_channels": (request.get_json(silent=True) or {}).get("mode")})
+    except settings.SettingsError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("seasonal channels save", "Couldn't save that setting.")
+    _guide_stale(None)
+    return jsonify({"success": True, **_season_config()})
 
 
 @bp.route("/api/player/collections/<int:collection_id>/poster", methods=["GET"])
