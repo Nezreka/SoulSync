@@ -292,8 +292,9 @@ def test_every_player_route_declares_its_access():
     library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
     # library includes POST /playable (#2525): which owned titles can play here
     # and the guide's holiday channels, made from the titles this profile sees
+    # playlists includes pinning one and putting them in your own order
     # own includes the watchlist sync's 8 (#2845), and when those channels are on (2)
-    assert len(own) == 83 and len(library) == 17 and len(music) == 2 and len(playlists) == 8
+    assert len(own) == 83 and len(library) == 17 and len(music) == 2 and len(playlists) == 10
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:
