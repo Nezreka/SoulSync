@@ -12678,6 +12678,14 @@ def library_play_track():
                 logger.debug("better copy lookup failed: %s", e)
             if better_copy:
                 file_path = better_copy.pop('path')
+            elif not os.path.exists(file_path):
+                # a queue saved before the files moved still holds the old
+                # path: play the song's file where it is now
+                try:
+                    from core.player.sources.music import moved_file
+                    file_path = moved_file(data.get('lib2_track_id'), file_path) or file_path
+                except Exception as e:  # noqa: BLE001 - the path sent is still tried
+                    logger.debug("current file lookup failed: %s", e)
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
