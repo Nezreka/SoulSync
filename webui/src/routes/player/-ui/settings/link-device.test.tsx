@@ -12,6 +12,14 @@ const api = vi.hoisted(() => ({
   status: {} as Record<string, unknown>,
   calls: [] as { method: string; url: string; json?: unknown }[],
   claimFails: false,
+  confirms: true,
+}));
+
+vi.mock('@/platform/step-up', () => ({
+  confirmIdentity: async () => {
+    api.calls.push({ method: 'confirm', url: '' });
+    return api.confirms;
+  },
 }));
 
 vi.mock('@/app/api-client', () => {
@@ -75,6 +83,7 @@ beforeEach(() => {
   api.status = { ...base };
   api.calls = [];
   api.claimFails = false;
+  api.confirms = true;
 });
 
 describe('link a device', () => {
@@ -101,6 +110,27 @@ describe('link a device', () => {
     expect(await screen.findByText('Living room TV is linked')).toBeInTheDocument();
     expect(screen.getByText(/fingerprint it shows should be 7EC6-B624-DE80/)).toBeInTheDocument();
     expect(api.calls.some((c) => c.url === 'devices/link/c1/approve')).toBe(true);
+  });
+
+  it("asks to confirm it's you before the approval, and a cancel keeps the device waiting", async () => {
+    api.confirms = false;
+    mount();
+    fireEvent.change(await screen.findByLabelText('Code on the device'), {
+      target: { value: 'ABC123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    fireEvent.click(approve);
+    await waitFor(() => expect(api.calls.some((c) => c.method === 'confirm')).toBe(true));
+    await waitFor(() => expect(approve).toBeEnabled());
+    expect(api.calls.some((c) => c.url.endsWith('/approve'))).toBe(false);
+    expect(screen.getByText('Living room TV wants to join')).toBeInTheDocument();
+
+    api.confirms = true;
+    fireEvent.click(approve);
+    expect(await screen.findByText('Living room TV is linked')).toBeInTheDocument();
+    const order = api.calls.filter((c) => c.method === 'confirm' || c.url.endsWith('/approve'));
+    expect(order.map((c) => c.url)).toEqual(['', '', 'devices/link/c1/approve']);
   });
 
   it('says who the device joins as when the setting binds it', async () => {

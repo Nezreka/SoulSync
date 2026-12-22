@@ -213,8 +213,10 @@
            the profile layers (a pin pad, a forgotten pin) open over the picker
            and have to show too: hidden, a pin pad flashed and was gone. a
            dialog the app opens over the player (Report a problem) portals into
-           <body> too ([data-base-ui-portal]): hidden, it opened invisible */
-        html.ss-player-boot body > *:not([data-player-root]):not(#launch-pin-overlay):not(#login-overlay):not(#profile-picker-overlay):not(.pf-layer):not(#toast-container):not([data-base-ui-portal]) {
+           <body> too ([data-base-ui-portal]): hidden, it opened invisible. so
+           did "confirm it's you" (#step-up-overlay): approving a device in the
+           player waited on a password box nobody could see */
+        html.ss-player-boot body > *:not([data-player-root]):not(#launch-pin-overlay):not(#login-overlay):not(#profile-picker-overlay):not(.pf-layer):not(#toast-container):not(#step-up-overlay):not([data-base-ui-portal]) {
             opacity: 0;
             pointer-events: none;
         }
