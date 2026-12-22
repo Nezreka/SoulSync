@@ -1881,13 +1881,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except (TypeError, ValueError):
                 return default
 
+        from core.profile_visibility import current_rules
+
         q = (request.args.get("q") or "").strip()[:200]
+        want = {"artists": _n("artists", 12), "albums": _n("albums", 12), "songs": _n("songs", 20)}
+        # a profile that hides explicit music has rows taken out below: read
+        # past them, or the clean ones behind them never show
+        spare = 3 if current_rules().is_music_restricted else 1
         with closing(_conn()) as conn:
-            result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
-                                  songs=_n("songs", 20))
-            result["artists"] = _hidden_out(conn, result["artists"], "artist")
-            result["songs"] = _hidden_out(conn, result["songs"], "song")
-            result["albums"] = _hidden_out(conn, result["albums"], "album")
+            result = quick_search(conn, q, **{k: n * spare for k, n in want.items()})
+            for key, kind in (("artists", "artist"), ("songs", "song"), ("albums", "album")):
+                result[key] = _hidden_out(conn, result[key], kind)[:want[key]]
         for a in result["artists"]:
             _apply_artwork_urls(a, "artist")
         for a in result["albums"]:
