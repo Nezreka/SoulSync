@@ -83,7 +83,7 @@ it('keeps the large town sheets out of regular sessions', () => {
   }
 });
 
-it('renders all four squares and clips the extra snowfall to the winter district', () => {
+it('renders all four squares and keeps snow on both sides of the winter district', () => {
   const noop = () => {};
   const ctx = new Proxy(
     {
@@ -113,7 +113,8 @@ it('renders all four squares and clips the extra snowfall to the winter district
     flakes++;
   };
   winterFlurries(j, 8000, 1920, 753);
-  expect(flakes).toBe(0);
+  expect(flakes).toBeGreaterThan(0);
+  flakes = 0;
   winterFlurries(j, -1200, 1920, 753);
   expect(flakes).toBeGreaterThan(0);
 });
