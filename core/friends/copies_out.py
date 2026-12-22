@@ -474,7 +474,10 @@ def stop(db, copy_id: str, *, by: str = "", now: Optional[float] = None) -> bool
 
 def waiting_count(db) -> int:
     with db._get_connection() as conn:
-        return int(conn.execute("SELECT COUNT(*) FROM friend_copies WHERE state = ?", (ASKED,)).fetchone()[0])
+        # a whole show or album is one thing to answer, as the page draws it
+        return int(conn.execute(
+            "SELECT COUNT(DISTINCT lookup_id || '|' || kind || '|' || CASE kind WHEN 'episode' THEN title "
+            "WHEN 'track' THEN subtitle ELSE id END) FROM friend_copies WHERE state = ?", (ASKED,)).fetchone()[0])
 
 
 def listing(db, *, history: int = 50, now: Optional[float] = None) -> Dict[str, Any]:

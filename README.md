@@ -369,6 +369,14 @@ In Docker, publish the port as well (`- "8443:8443"` under `ports:`); the defaul
 
 Through a tunnel, SoulSync treats every request as coming from the internet: with **Require login** off, a browser gets a short notice instead of the profile picker (paired apps and music apps work as normal), and home pairing doesn't answer there. Nothing here talks to Tailscale's or Cloudflare's servers, and nothing costs money.
 
+## Friend servers
+
+Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: one of you makes a code, the other types it, and the two servers talk straight to each other. Linking shares nothing until you tick it.
+
+- **Visit each other's libraries** from the server switcher on the web, in the app, on Android TV and on Roku: the movie, TV and music libraries you each picked, under the age, speed and stream limits you set. Your place in a movie and your play counts stay on your own server, and a friend never sees your playlists, likes, wishlists or history.
+- **Keep a copy** (off until the friend turns it on): **Copy to our server** on a friend's title asks their admin, or starts on its own if they allow that. Movies come in about as fast as they play and songs at four times that, inside daily limits and one upload cap the friend sets, then your server names, tags and files them like any download.
+- **Let the wishlist look there too.** Tick a friend and the wishlist searches what they have after all your own sources, or wherever you put them in the order.
+
 ## Remote access certificates
 
 Home pairing works right away, and so does the app away from home. Until your server has its public certificate it serves a local one it made itself. The app is fine with that: it never trusts a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.

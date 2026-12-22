@@ -672,11 +672,21 @@ Link your SoulSync with a friend's, in **Settings > Devices > Friend servers**. 
 - **Everyone on your server can visit a friend's place** from the server switcher, people you add later too. Untick anyone in **Sharing**.
 - **Your people keep their own limits there.** A profile's age limit, the kinds it can see and **Hide explicit music** all hold at a friend's place, on top of the friend's own limit. The stricter one wins.
 - **What you watch and play there is yours.** It goes in your history here, and the friend's server records nothing about you. A title or song you have too is marked on your own copy.
+- **Copies to keep** are off until the admin sharing turns them on, in **Sharing > Copies they can keep**: **Ask me each time** or **Automatic**, with a daily limit each for movies, episodes and songs. See below.
 - **Unlink** ends it for both of you right away. If the other server is off, it finds out the next time it says hello.
 - When a home gets a new address, the two find each other again through \`connect.ssync.net\`. It only passes on a sealed note it can't read: no media, no library and no list of friends goes through it.
 - A friend code can't pair a phone or a TV, and a device code can't link a server.
 
 The card shows up once this server is connected to \`connect.ssync.net\`. Only admins see it.
+
+### Copies from a friend
+
+When a friend lets you keep copies, an admin visiting them gets **Copy to our server** on their movies, episodes, seasons, albums and songs. The copy is named, tagged and filed by your own SoulSync, like any download.
+
+- **With Ask me each time**, it waits on their **Requests** page until they press **Approve** or **Decline**. A show or an album is one line to answer. Yours waits on your Requests page, where you can cancel it.
+- **It comes in slowly on purpose.** A movie takes about as long as it plays, a song about a quarter of that, so copying never uses more of your friend's upload than watching would. The friend sets one speed for all copies together, and people streaming from them come first.
+- **Search a friend for your wishlist:** tick **Search ... for what's on the wishlist** in **Sharing > Copies from ...**. They're asked last, after your own sources. To ask them sooner, add **Friend servers** to the order in **Settings > Downloads > Sources**. Your wishlist never leaves your server: SoulSync keeps a list of what they have and looks through it here.
+- If a friend's server goes away part way, the copy waits and carries on from where it stopped.
 
 ## Remote access certificates
 

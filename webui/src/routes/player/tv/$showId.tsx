@@ -26,6 +26,7 @@ import {
 } from '../-player.api';
 import { Comments } from '../-ui/comments';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../-ui/context-menu';
+import { CopyButton } from '../-ui/copy-button';
 import {
   DetailLayout,
   ExtrasVideos,
@@ -679,6 +680,15 @@ function ShowPage() {
               }
               why="There are no episodes on disk yet."
             />
+            {firstOwnedEpisode ? (
+              <CopyButton
+                key={id}
+                kind="show"
+                id={String(id)}
+                title={show.title}
+                label="Copy every episode"
+              />
+            ) : null}
             <WatchlistButton kind="show" id={id} />
             <RateButton kind="show" id={String(id)} meta={{ title: show.title }} />
             <TrailerButton kind="show" id={id} />
@@ -797,6 +807,17 @@ function ShowPage() {
                               : `Season ${current.season_number}`,
                           subtitle: show.title,
                         }}
+                      />
+                    ) : null}
+                    {(current.episode_owned ?? 0) > 0 ? (
+                      <CopyButton
+                        key={current.season_number}
+                        kind="show"
+                        id={String(id)}
+                        season={current.season_number}
+                        title={`${show.title} · ${current.season_number === 0 ? 'Specials' : `Season ${current.season_number}`}`}
+                        label="Copy season"
+                        small
                       />
                     ) : null}
                     {(current.episode_owned ?? 0) > 0 ? (

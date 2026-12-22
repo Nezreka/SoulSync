@@ -51,6 +51,7 @@ const KEYED_SERVICES = new Set([
   'amazon',
   'torrent',
   'usenet',
+  'friend',
 ]);
 
 /**

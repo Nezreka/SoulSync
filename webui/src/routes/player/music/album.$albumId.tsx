@@ -12,6 +12,7 @@ import { albumItems, isLibTrackOwned } from '../-lib/play-items';
 import { sharePageLink } from '../-lib/share';
 import { albumMoreQuery, albumQuery, artistQuery, requestMusicTrack } from '../-player.api';
 import { Comments } from '../-ui/comments';
+import { CopyButton } from '../-ui/copy-button';
 import { DownloadButton } from '../-ui/download-button';
 import { DownloadIcon, PlusIcon } from '../-ui/icons';
 import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit';
@@ -235,6 +236,9 @@ function AlbumPage() {
               id={String(id)}
               meta={{ title: a.title, subtitle: a.primary_artist?.name ?? null }}
             />
+            {queue.length ? (
+              <CopyButton key={a.id} kind="album" id={String(a.id)} title={a.title} />
+            ) : null}
             {queue.length ? (
               <DownloadButton type="album" id={String(a.id)} title={a.title} />
             ) : null}

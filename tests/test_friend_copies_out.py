@@ -281,6 +281,24 @@ def test_songs_can_be_copied_too(friend, tmp_path, monkeypatch):
 
 # ── the admin's words ────────────────────────────────────────────────────
 
+def test_the_badge_counts_what_there_is_to_answer(friend):
+    db = web_server.get_database()
+    ask = [("movie", "Wild Robot", "2024"), ("movie", "Heat", "1995"), ("episode", "Severance", "S01E01"),
+           ("episode", "Severance", "S01E02"), ("track", "Tracy", "Mogwai · Young Team"),
+           ("track", "Yes!", "Mogwai · Young Team")]
+    with db._get_connection() as conn:
+        for n, (kind, title, sub) in enumerate(ask):
+            conn.execute("INSERT INTO friend_copies (id, lookup_id, kind, item_id, title, subtitle, state, asked_at) "
+                         "VALUES (?, ?, ?, ?, ?, ?, 'asked', 1)", (f"t{n}", FRIEND.lookup_id, kind, n, title, sub))
+        conn.commit()
+    try:
+        assert OUT.waiting_count(db) == 4        # two movies, a show, an album
+    finally:
+        with db._get_connection() as conn:
+            conn.execute("DELETE FROM friend_copies WHERE id LIKE 't%'")
+            conn.commit()
+
+
 def test_the_form_is_checked():
     assert OUT.clean({"copies": "auto", "copy_day": {"movie": "2"}})["copy_day"]["movie"] == 2
     for bad in ({"copies": "yes"}, {"copy_day": {"movie": -1}}, {"copy_day": {"movie": "x"}}, {"copy_day": 4}):

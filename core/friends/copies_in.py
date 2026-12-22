@@ -641,8 +641,8 @@ def listing(db, *, history: int = 50) -> Dict[str, Any]:
     """copies asked for here: waiting for a yes, on their way, and what was"""
     def seen(r):
         live = _speed.get(r["ref"]) or {}
-        out = {k: r[k] for k in ("ref", "friend_id", "friend_name", "kind", "title", "subtitle", "size", "state",
-                                 "note", "asked_by", "created_at", "moved_at")}
+        out = {k: r[k] for k in ("ref", "friend_id", "friend_name", "kind", "item_id", "title", "subtitle", "size",
+                                 "state", "note", "asked_by", "created_at", "moved_at")}
         out["got"] = int(live.get("got") or r["got"])
         out["kbps"] = int(live["bps"] * 8 / 1000) if live else None
         return out

@@ -35,6 +35,7 @@ import {
 } from '../-player.api';
 import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import m from './context-menu.module.css';
+import { COPIED_AS, COPIES_KEY, copyHome, copyKindOf, useCopying } from './copy-button';
 import { DownloadSheet } from './download-sheet';
 import {
   CheckIcon,
@@ -432,6 +433,7 @@ export function ContextMenuHost() {
   const offline = useQuery({ ...offlineSettingsQuery(), retry: false });
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
+  const copying = useCopying();
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -803,6 +805,19 @@ export function ContextMenuHost() {
       icon: <PlusIcon />,
       run: song ? () => openAddToPlaylist([song]) : () => runAddAlbumToPlaylist(),
       keepOpen: !song,
+    });
+  }
+  const copyKind = copyKindOf(target.kind);
+  if (isOwned && copying && copyKind && target.id && copying.kinds.includes(COPIED_AS[copyKind])) {
+    const { place } = copying;
+    items.push({
+      key: 'copy',
+      label: 'Copy to our server',
+      icon: <DownloadIcon />,
+      run: () =>
+        void copyHome(place, { kind: copyKind, id: String(target.id) }, target.title).then(() =>
+          qc.invalidateQueries({ queryKey: COPIES_KEY }),
+        ),
     });
   }
   const videoPlaylistKind: 'movie' | 'episode' | 'youtube' | 'home' | null =

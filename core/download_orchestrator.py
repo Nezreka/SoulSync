@@ -29,7 +29,7 @@ from core.download_engine import DownloadEngine
 from core.download_plugins.registry import DownloadPluginRegistry, build_default_registry
 from core.download_plugins.types import TrackResult, AlbumResult, DownloadStatus, track_candidates
 from core.quality.selection import load_search_mode
-from core.downloads.source_policy import resolve_source_policy
+from core.downloads.source_policy import place_friends, resolve_source_policy
 from core.quality.source_map import quality_profile_context
 from core.downloads.track_hint import track_hint_context
 
@@ -164,21 +164,15 @@ class DownloadOrchestrator:
         logger.info(f"Download Orchestrator settings reloaded - Mode: {self.mode}")
 
     def refresh_friends(self):
-        """put friends' servers (core/friends) after every source of your own
-        while the wishlist searches one, unless the order already places them.
-        with a single source on, that source and the friends are the order;
-        torrent, usenet and lidarr alone take whole releases, and stay alone."""
-        mode = config_manager.get('download_source.mode', 'soulseek')
-        order = list(config_manager.get('download_source.hybrid_order', ['hifi', 'youtube', 'soulseek']) or [])
+        """friends' servers join the order, or leave it (place_friends)"""
+        self.mode, self.hybrid_order = place_friends(
+            config_manager.get('download_source.mode', 'soulseek'),
+            config_manager.get('download_source.hybrid_order', ['hifi', 'youtube', 'soulseek']),
+            self.searches_friends(), primary=self.hybrid_primary, secondary=self.hybrid_secondary)
+
+    def searches_friends(self) -> bool:
         friends = self.client('friend')
-        on = friends is not None and friends.is_configured()
-        if mode == 'hybrid' and not order:
-            order = [s for s in (self.hybrid_primary, self.hybrid_secondary) if s]
-        if on and mode not in ('hybrid', 'torrent', 'usenet', 'lidarr', 'friend'):
-            mode, order = 'hybrid', [mode]
-        if on and mode == 'hybrid' and 'friend' not in order:
-            order.append('friend')
-        self.mode, self.hybrid_order = mode, order
+        return friends is not None and friends.is_configured()
 
     def client(self, name):
         """Generic accessor for a download source client by name.

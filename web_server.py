@@ -10333,6 +10333,11 @@ def _list_available_download_sources() -> tuple:
         if client:
             sources.append(_make_entry(download_mode))
 
+    # a searched friend is a source without being placed in the order
+    friends = download_orchestrator.client('friend')
+    if friends and friends.is_configured() and all(s['id'] != 'friend' for s in sources):
+        sources.append(_make_entry('friend'))
+
     return download_mode, sources
 
 

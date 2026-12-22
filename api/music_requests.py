@@ -448,7 +448,8 @@ def music_request_counts():
         media = len(db.list_media_requests(status="pending"))
         # approved asks waiting for a release pick (#2199) are the admin's too
         return jsonify({"success": True,
-                        "pending": len(_pending_groups(db)) + videos + media + _awaiting_count(db),
+                        "pending": (len(_pending_groups(db)) + videos + media + _awaiting_count(db)
+                                    + _friends_waiting(db)),
                         "updates": 0,
                         "active": len(db.list_music_requests(status="approved"))})
     if _may_answer(None):
@@ -1043,6 +1044,16 @@ def _awaiting_groups(db, only_pid=None):
 def _awaiting_media(db):
     from core.requests.media import AUDIOBOOK
     return db.list_media_requests(status=AWAITING, kind=AUDIOBOOK)
+
+
+def _friends_waiting(db) -> int:
+    """friends' servers waiting for a yes to a copy (core/friends/copies_out.py)"""
+    try:
+        from core.friends.copies_out import waiting_count
+        return waiting_count(db)
+    except Exception:  # noqa: BLE001 - the badge still counts everything else
+        logger.debug("friend asks not counted", exc_info=True)
+        return 0
 
 
 def _awaiting_count(db) -> int:

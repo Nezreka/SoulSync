@@ -68,6 +68,24 @@ export interface FriendShare {
   /** 0: no limit */
   max_kbps: number;
   streams: number;
+  /** may their server copy titles to keep: "ask" waits for a yes each time */
+  copies: 'off' | 'ask' | 'auto';
+  /** how many a day, 0 is no limit */
+  copy_day: { movie: number; episode: number; track: number };
+}
+
+/** every friend's copies together */
+export interface CopyLimits {
+  /** 0: no limit */
+  total_kbps: number;
+  at_once: number;
+}
+
+/** copying from a friend: what they allow, and does our wishlist search them */
+export interface FriendCopying {
+  copies: 'off' | 'ask' | 'auto';
+  kinds: ('movie' | 'episode' | 'track')[];
+  auto: boolean;
 }
 
 export interface ShareOptions {
@@ -87,6 +105,18 @@ export const saveShare = (id: number, share: FriendShare) =>
   call<{ share: FriendShare }>(`${BASE}/${id}/share`, {
     method: 'PUT',
     body: JSON.stringify(share),
+  });
+export const getCopyLimits = () => call<CopyLimits>(`${BASE}/copy-limits`);
+export const saveCopyLimits = (limits: CopyLimits) =>
+  call<CopyLimits>(`${BASE}/copy-limits`, {
+    method: 'PUT',
+    body: JSON.stringify({ total_kbps: limits.total_kbps, at_once: limits.at_once }),
+  });
+export const getCopying = (id: number) => call<FriendCopying>(`${BASE}/${id}/copies`);
+export const searchFriend = (id: number, auto: boolean) =>
+  call<{ auto: boolean }>(`${BASE}/${id}/search`, {
+    method: 'PUT',
+    body: JSON.stringify({ auto }),
   });
 export const getVisitors = (id: number) => call<Visitors>(`${BASE}/${id}/visitors`);
 export const saveVisitors = (id: number, profiles: number[], tell_names: boolean) =>

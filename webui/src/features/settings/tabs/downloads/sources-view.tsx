@@ -311,6 +311,11 @@ export function SourcesView({
   const hasPanel = (id: string) => !!SOURCE_CONFIG_ID_BY_SRC[id];
 
   function change(next: string[], what: OrderChange) {
+    // a friend can be away for days: never the only place to look
+    if (next.length && next.every((id) => id === 'friend')) {
+      shell().showToast?.('Keep one source of your own beside friend servers.', 'info');
+      return;
+    }
     const previous = full.slice();
     model.commit([...next, ...unknown]);
     shell().showToast?.(changeText(kind, what, next), 'success', null, {
@@ -326,6 +331,18 @@ export function SourcesView({
   }
 
   const settingsButton = (id: string): ReactNode => {
+    if (id === 'friend')
+      return (
+        <Btn
+          kind="ghost"
+          small
+          icon="gear"
+          aria-label="Friend servers settings"
+          onClick={() => nav.go('devices')}
+        >
+          Settings
+        </Btn>
+      );
     if (!hasPanel(id)) return null;
     return unready[id] ? (
       <Btn
@@ -392,7 +409,10 @@ export function SourcesView({
       id,
       name: look.name,
       mark: <SourceMark id={id} size="sm" />,
-      line: `${look.group} · ${elsewhere.length ? usedIn(elsewhere) : statusOf(id, state).text}`,
+      line:
+        id === 'friend'
+          ? 'Asked last by itself once you search a friend. Add it to ask sooner.'
+          : `${look.group} · ${elsewhere.length ? usedIn(elsewhere) : statusOf(id, state).text}`,
       action: hasPanel(id) ? (
         <Btn
           kind="ghost"
