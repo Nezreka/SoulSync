@@ -8,8 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MirroredTrack } from '../-sync.mirrored';
 
-import { MirroredDetailModal, sortedOrder, sortTracks, TRACK_SORTS } from './mirrored-detail-modal';
 import { undoOrder } from '../../../features/playlists/user-playlists';
+import { MirroredDetailModal, sortedOrder, sortTracks, TRACK_SORTS } from './mirrored-detail-modal';
 import { LikedArt } from './playlist-art';
 
 const playPlaylist = vi.hoisted(() => vi.fn(async () => true));

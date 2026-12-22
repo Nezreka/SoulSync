@@ -1573,7 +1573,10 @@ export class PlayerEngine {
     let more: PlayItem[];
     try {
       more = await this.deps.moreLike(
-        played.slice(-KEEP_SEEDS).map((x) => x.id).reverse(),
+        played
+          .slice(-KEEP_SEEDS)
+          .map((x) => x.id)
+          .reverse(),
         tracks,
       );
     } catch {

@@ -226,7 +226,9 @@ function Adventure({ from, onClose }: { from: PlayItem; onClose: () => void }) {
         <ol className={s.pickList} aria-label="The way there">
           {plan.path.map((x) => (
             <li key={x.id} className={s.pickRow}>
-              {x.artwork ? <img className={s.pickArt} src={x.artwork} alt="" loading="lazy" /> : null}
+              {x.artwork ? (
+                <img className={s.pickArt} src={x.artwork} alt="" loading="lazy" />
+              ) : null}
               <span className={s.pickText}>
                 <span className={s.pickName}>{x.title}</span>
                 <span className={s.pickSub}>{x.subtitle}</span>

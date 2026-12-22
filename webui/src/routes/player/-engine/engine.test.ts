@@ -1565,7 +1565,8 @@ describe('resume or start over', () => {
 });
 
 describe('keeping the music going', () => {
-  const like = (...ids: string[]) => vi.fn(async (_r: readonly string[], _q: readonly string[]) => ids.map(track));
+  const like = (...ids: string[]) =>
+    vi.fn(async (_r: readonly string[], _q: readonly string[]) => ids.map(track));
   const ids = (t: ReturnType<typeof setup>) => t.engine.getState().queue.items.map((x) => x.id);
 
   it('two songs from the end, more like the last few go on the end', async () => {

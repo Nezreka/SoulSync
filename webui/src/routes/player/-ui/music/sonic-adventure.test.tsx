@@ -168,13 +168,13 @@ describe('sonic adventure', () => {
     const [url, body] = api.saved[0] as [string, { name: string; tracks: { title: string }[] }];
     expect(url).toBe('user-playlists');
     expect(body.name).toBe('Teardrop to Angel');
-    expect(body.tracks.map((x) => [x.title, (x as { lib2_track_id?: number }).lib2_track_id])).toEqual(
-      [
-        ['Teardrop', 5],
-        ['song 8', 8],
-        ['song 42', 42],
-      ],
-    );
+    expect(
+      body.tracks.map((x) => [x.title, (x as { lib2_track_id?: number }).lib2_track_id]),
+    ).toEqual([
+      ['Teardrop', 5],
+      ['song 8', 8],
+      ['song 42', 42],
+    ]);
     expect(api.played).toEqual([]);
   });
 
