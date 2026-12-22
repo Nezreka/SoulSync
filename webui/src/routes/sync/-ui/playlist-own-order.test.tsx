@@ -162,6 +162,7 @@ describe('pinning', () => {
     await shown(['Alpha', 'Bravo']);
     expect(menu('Bravo')).toEqual([
       'Open',
+      'Start radio',
       'Copy to My Playlists',
       'Pin to the top',
       'Leave playlist',
