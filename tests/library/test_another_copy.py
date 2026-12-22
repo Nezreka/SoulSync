@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from flask import Flask
+from flask import Flask, g
 
 from core.library import redownload as rd
 from database.music_database import MusicDatabase
@@ -28,6 +28,7 @@ def start(tmp_path, monkeypatch):
     run = SimpleNamespace(tid=tid, db=db, batches={}, tasks={}, submitted=[])
     monkeypatch.setattr(rd, "download_batches", run.batches)
     monkeypatch.setattr(rd, "download_tasks", run.tasks)
+    monkeypatch.setattr("core.downloads.cancel.download_tasks", run.tasks)
     monkeypatch.setattr(rd, "get_database", lambda: db)
     monkeypatch.setattr(rd, "_resolve_library_file_path", lambda p: p)
     monkeypatch.setattr(rd, "download_monitor", Mock())
@@ -36,8 +37,9 @@ def start(tmp_path, monkeypatch):
                         SimpleNamespace(submit=lambda *a: run.submitted.append(a)))
     app = Flask(__name__)
 
-    def post(body):
+    def post(body, profile=1):
         with app.test_request_context(json=body):
+            g.profile_id, g.is_admin = profile, profile == 1
             got = rd.redownload_start(tid)
         return got if isinstance(got, tuple) else (got, 200)
     run.post = post
@@ -78,6 +80,7 @@ def test_a_file_you_picked_is_still_that_file(start):
     assert batch["requeue_failed_to_wishlist"] is True
     assert start.submitted[0][0] != "the worker"
     # keeping the old file is keeping it
+    task["status"] = "completed"
     answer = start.post({"metadata": SONG, "candidate": pick, "delete_old_file": False})[0].get_json()
     assert start.batches[answer["batch_id"]]["force_replace"] is False
 
@@ -86,3 +89,40 @@ def test_a_file_you_picked_is_still_that_file(start):
 def test_it_needs_a_file_or_a_song_to_look_for(start, body):
     got, status = start.post(body)
     assert status == 400 and start.tasks == {}
+
+
+PICK = {"metadata": SONG, "candidate": {"username": "peer", "filename": "Song.flac"}}
+
+
+@pytest.mark.parametrize("body", [PICK, {"auto": True, "metadata": SONG}])
+def test_only_an_admin_replaces_a_song_of_the_shared_library(start, body):
+    got, status = start.post(body, profile=7)
+    assert status == 403
+    assert got.get_json()["error"] == "Only an admin can replace a song in the shared library"
+    assert (start.tasks, start.batches, start.submitted) == ({}, {}, [])
+    # another copy beside the old one takes nothing away
+    assert start.post({**body, "delete_old_file": False}, profile=7)[1] == 200
+
+
+def test_a_library_of_your_own_is_yours_to_change(start, monkeypatch):
+    monkeypatch.setattr("core.library2.sql_util.owner_clause", lambda column: "")
+    with start.db._get_connection() as conn:
+        conn.execute("UPDATE lib2_track_files SET owner_profile_id = 7")
+        conn.commit()
+    assert start.post(PICK, profile=7)[1] == 200
+    assert start.post(PICK, profile=8)[1] == 403
+
+
+@pytest.mark.parametrize("status, again", [
+    ("queued", 409), ("downloading", 409), ("failed", 200), ("cancelled", 200), ("completed", 200)])
+def test_one_at_a_time(start, status, again):
+    """a second one took over the first one's batch, and nobody followed that any more"""
+    first = start.post(PICK)[0].get_json()
+    start.tasks[first["task_id"]]["status"] = status
+    before = start.batches[first["batch_id"]]
+    got, code = start.post(PICK)
+    assert code == again
+    assert (start.batches[first["batch_id"]] is before) is (again == 409)
+    assert len(start.submitted) == (1 if again == 409 else 2)
+    if again == 409:
+        assert "already being replaced" in got.get_json()["error"]

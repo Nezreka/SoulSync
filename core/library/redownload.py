@@ -16,6 +16,7 @@ from core.runtime_state import (
     download_tasks,
     tasks_lock,
 )
+from core.downloads.cancel import batch_is_running
 from core.downloads.decisions import is_quality_override
 from core.metadata.album_tracks import get_album_for_source
 from core.metadata.registry import (
@@ -201,6 +202,13 @@ def redownload_start(track_id):
         except (KeyError, IndexError):
             library_owner = owner_for_new_file(requester)
 
+        # the shared library's files are the admin's to change. your own
+        # library's are yours
+        if delete_old and row is not None and library_owner != requester:
+            from core.profile_context import is_admin_request
+            if not is_admin_request():
+                return jsonify({"success": False, "error": "Only an admin can replace a song in the shared library"}), 403
+
         old_file_path = None
         old_stored_path = None
         if row and row['file_path'] and delete_old:
@@ -308,6 +316,10 @@ def redownload_start(track_id):
 
         # Create batch
         with tasks_lock:
+            # one at a time: a second would take over the first one's batch
+            if batch_is_running(download_batches.get(batch_id)):
+                return jsonify({"success": False, "error": "This song is already being replaced. "
+                                "Cancel that in Downloads to pick another."}), 409
             download_batches[batch_id] = {
                 'queue': [task_id],
                 'queue_index': 1,  # Already past the first (only) item
