@@ -15,19 +15,22 @@ const rows: ServerCollection[] = ['Alien', 'Bond', 'Cars', 'Dune', 'Elf'].map((n
   managed: name === 'Dune',
 }));
 const toast = vi.fn();
+let status: Record<string, unknown> = {};
 let posts: { url: string; body: { ids?: string[]; items?: { name: string }[] } }[] = [];
 
 beforeEach(() => {
   posts = [];
+  status = {};
+  localStorage.clear();
   toast.mockClear();
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === 'POST') posts.push({ url, body: JSON.parse(String(init.body)) });
       const body = url.endsWith('/status')
-        ? { running: false }
+        ? { running: false, ...(url.includes('/adopt/') ? status : {}) }
         : init?.method === 'POST'
-          ? { ok: true, adopted: [1], total: 1 }
+          ? { ok: true, total: JSON.parse(String(init.body)).items?.length ?? 1 }
           : { ok: true, collections: rows };
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     }),
@@ -35,6 +38,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -111,6 +115,62 @@ it("adopts only what SoulSync doesn't manage yet", async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Adopt 4' }));
   const dialog = await screen.findByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Adopt' }));
-  await waitFor(() => expect(toast).toHaveBeenCalledWith('1 adopted'));
+  await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0].body.items?.map((i) => i.name)).toEqual(['Alien', 'Bond', 'Cars', 'Elf']);
+});
+
+const LEFT = [
+  { server_id: '1', name: 'Bond', reason: 'member read failed: timeout', failed: true },
+  { server_id: '2', name: 'Cars', reason: 'no members matched to the library' },
+];
+
+it('says it is adopting at once, how far it is, and what it left alone and why (#2939)', async () => {
+  await open();
+  fireEvent.click(screen.getByRole('checkbox', { name: /Select all/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Adopt 4' }));
+  status = { running: true, phase: 'running', done: 1, total: 4, adopted: 1, name: 'Bond' };
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Adopt' }));
+  await screen.findByText('Adopting… 0 of 4 (0%)');
+  // nothing to click twice while it runs
+  expect(screen.queryByRole('button', { name: /^(Adopt|Delete)/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(1300);
+  expect(await screen.findByText('Adopting… 1 of 4 (25%)')).toBeTruthy();
+  expect(screen.getByRole<HTMLProgressElement>('progressbar', { name: 'Adopting' }).value).toBe(1);
+  expect(screen.getAllByText('Bond').length).toBe(2);
+  status = {
+    running: false,
+    phase: 'done',
+    finished_at: 50,
+    done: 4,
+    total: 4,
+    adopted: 2,
+    skipped: 1,
+    failed: 1,
+    left: LEFT,
+  };
+  await vi.advanceTimersByTimeAsync(1300);
+  await waitFor(() =>
+    expect(toast).toHaveBeenCalledWith('2 adopted · 1 left alone · 1 failed', true),
+  );
+  const report = screen.getByRole('region', { name: 'Last adoption' });
+  expect(report.textContent).toContain('member read failed: timeout');
+  expect(report.textContent).toContain('no members matched to the library');
+});
+
+it('picks up a run it finds going, and reports one that ended meanwhile only once', async () => {
+  status = { running: true, phase: 'running', done: 214, total: 535, name: 'Westerns' };
+  await open();
+  expect(await screen.findByText('Adopting… 214 of 535 (40%)')).toBeTruthy();
+  expect(screen.getByText('Westerns')).toBeTruthy();
+  cleanup();
+
+  status = { running: false, phase: 'done', finished_at: 90, adopted: 535, left: [] };
+  await open();
+  const report = await screen.findByRole('region', { name: 'Last adoption' });
+  expect(within(report).getByText('535 adopted')).toBeTruthy();
+  fireEvent.click(within(report).getByRole('button', { name: 'Close' }));
+  cleanup();
+  await open();
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Last adoption' })).toBeNull());
 });

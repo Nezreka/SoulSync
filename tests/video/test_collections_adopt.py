@@ -141,6 +141,99 @@ def test_adopt_api(tmp_path, monkeypatch):
                         lambda: _Source({"k1": ["m1", "m2"]}))
 
     r = client.post("/api/video/collections/server/adopt",
-                    json={"items": [{"server_id": "k1", "name": "Kometa Faves"}]}).get_json()
-    assert r["ok"] and r["adopted"][0]["name"] == "Kometa Faves"
+                    json={"items": [{"server_id": "k1", "name": "Kometa Faves"}, {"server_id": "gone"}]})
+    assert r.get_json() == {"ok": True, "total": 2}
+    s = _finished(lambda: client.get("/api/video/collections/server/adopt/status").get_json())
+    assert (s["phase"], s["done"], s["adopted"], s["skipped"], s["failed"]) == ("done", 2, 1, 1, 0)
+    assert s["left"] == [{"server_id": "gone", "name": "Adopted collection gone",
+                          "reason": "collection no longer exists"}]
+    assert [c["name"] for c in videoapi._video_db.list_collection_definitions()] == ["Kometa Faves"]
     assert client.post("/api/video/collections/server/adopt", json={}).status_code == 400
+
+
+# ── the background job (#2939) ───────────────────────────────────────────────
+def _finished(status):
+    import time
+    for _ in range(200):
+        s = status()
+        if not s["running"] and s["phase"] in ("done", "error"):
+            return s
+        time.sleep(0.02)
+    raise AssertionError(f"still running: {status()}")
+
+
+@pytest.fixture()
+def job(monkeypatch):
+    from core.video.collections import server_art, server_cleanup as sc
+    art = []
+    monkeypatch.setattr(server_art, "start_refresh", lambda db, ids=None, **kw: art.append(ids) or {"ok": True})
+    sc._adopt_channel.job.update(running=False, phase="idle")
+    yield sc, art
+    sc._adopt_channel.job.update(running=False, phase="idle")
+    sc._adopt_channel.set_emitter(None)
+
+
+def test_adopting_answers_at_once_and_says_where_it_is(db, job):
+    import threading
+    sc, art = job
+    _seed(db)
+    gate, reading = threading.Event(), threading.Event()
+
+    class Slow(_Source):
+        def collection_member_ids(self, sid):
+            if sid == "k2":
+                reading.set()
+                assert gate.wait(5)
+            if sid == "bad":
+                raise RuntimeError("Plex went away")
+            return super().collection_member_ids(sid)
+    events = []
+    sc.set_cleanup_progress_emitter(lambda name, payload: events.append((name, payload)))
+    src = Slow({"k1": ["m1"], "k2": ["m2"], "empty": ["zzz"]})
+    items = [{"server_id": "k1", "name": "One"}, {"server_id": "k2", "name": "Two"},
+             {"server_id": "bad", "name": "Three"}, {"server_id": "empty", "name": "Four"},
+             {"server_id": "k1", "name": "One again"}]
+    assert sc.start_adopt(db, items, source=src) == {"ok": True, "total": 4}
+    assert reading.wait(5)
+    s = sc.adopt_status()
+    assert (s["running"], s["done"], s["total"], s["adopted"], s["name"]) == (True, 1, 4, 1, "Two")
+    # the same click again joins nothing and starts nothing
+    again = sc.start_adopt(db, items, source=src)
+    assert again["ok"] is False and "already being adopted" in again["error"]
+    gate.set()
+    s = _finished(sc.adopt_status)
+    assert (s["done"], s["adopted"], s["skipped"], s["failed"]) == (4, 2, 1, 1)
+    assert [(x["name"], x.get("failed", False)) for x in s["left"]] == [("Three", True), ("Four", False)]
+    assert "Plex went away" in s["left"][0]["reason"]
+    assert events[0][0] == "collections:adopt" and events[0][1]["phase"] == "starting"
+    assert events[-1][1]["phase"] == "done"
+    for _ in range(100):
+        if art:
+            break
+        threading.Event().wait(0.02)
+    assert len(art) == 1 and len(art[0]) == 2       # both posters, one refresh
+
+
+def test_one_that_breaks_never_stops_the_rest(db, job, monkeypatch):
+    sc, _art = job
+    _seed(db)
+    real = db.items_by_server_ids
+
+    def broken(ids, **kw):
+        if ids == ["m1"]:
+            raise RuntimeError("database is locked")
+        return real(ids, **kw)
+    monkeypatch.setattr(db, "items_by_server_ids", broken)
+    assert sc.start_adopt(db, [{"server_id": "k1", "name": "One"}, {"server_id": "k2", "name": "Two"}],
+                          source=_Source({"k1": ["m1"], "k2": ["m2"]}))["ok"]
+    s = _finished(sc.adopt_status)
+    assert (s["phase"], s["adopted"], s["failed"]) == ("done", 1, 1)
+    assert s["left"][0]["reason"] == "database is locked"
+
+
+def test_the_adoption_shows_in_activity(db, job):
+    from core.activity.sources import channel_job
+    row = channel_job("collections:adopt", {"started_at": 5, "phase": "done", "running": False,
+                                            "done": 3, "total": 3, "adopted": 2, "skipped": 1, "failed": 0})
+    assert row["type"] == "Collection adoption"
+    assert row["summary"] == "2 adopted, 1 skipped"

@@ -164,12 +164,53 @@ def enqueue_tracks(conn, track_ids: List[int], monitored: bool, *,
     Runs on the CALLER's connection so the outbox rows commit atomically with
     the monitor-flag change. Returns the created outbox row ids.
     """
+    planned = _plan_tracks(conn, track_ids, monitored,
+                           profile_id=profile_id, user_initiated=user_initiated)
+    return _insert_planned(conn, planned, profile_id=profile_id, user_initiated=user_initiated)
+
+
+def _insert_planned(conn, planned: List[tuple], *, profile_id: int,
+                    user_initiated: bool, projected: bool = False) -> List[int]:
+    """Write the rows ``_plan_tracks`` worked out. Returns their ids.
+
+    ``projected``: a row is only queued while its track's wanted state is
+    still the one it was built from. The reads run without the write lock, so
+    someone can unmonitor a track in between, and this row, being newer,
+    would have overridden theirs and put the track back.
+    """
+    outbox_ids: List[int] = []
+    for track_id, monitored, op, data in planned:
+        values = (op, json.dumps(data), profile_id, 1 if user_initiated else 0)
+        if projected:
+            cur = conn.execute(
+                "INSERT INTO lib2_mirror_outbox(op, payload, profile_id, user_initiated) "
+                "SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM lib2_wanted_tracks "
+                "WHERE profile_id=? AND track_id=? AND wanted=?)",
+                (*values, int(profile_id), int(track_id), 1 if monitored else 0))
+            if not cur.rowcount:
+                continue
+        else:
+            cur = conn.execute(
+                "INSERT INTO lib2_mirror_outbox(op, payload, profile_id, user_initiated) "
+                "VALUES(?,?,?,?)", values)
+        outbox_ids.append(cur.lastrowid)
+    return outbox_ids
+
+
+def _plan_tracks(conn, track_ids: List[int], monitored: bool, *,
+                 profile_id: int, user_initiated: bool) -> List[tuple]:
+    """``(track_id, monitored, op, data)`` for every row to queue.
+
+    Reads only, all of it before the first insert: a payload is a dozen
+    queries, and the insert of the first one used to take the write lock
+    through the building of all the others (509 s on a big library, #2937).
+    """
     from core.library2.wishlist_mirror import track_wishlist_payload, track_wishlist_release
     from core.library_scope import library_scope, library_scope_for_profile
 
     # a withdrawal only needs the row's ids (#2200)
     build = track_wishlist_payload if monitored else track_wishlist_release
-    outbox_ids: List[int] = []
+    planned: List[tuple] = []
     for tid in track_ids:
         # Payload construction is part of the authoritative monitor mutation's
         # transaction boundary.  Propagate failures so the caller can roll back
@@ -227,12 +268,8 @@ def enqueue_tracks(conn, track_ids: List[int], monitored: bool, *,
         else:
             op = "wishlist_remove"
             data = _remove_payload(payload, release_key)
-        cur = conn.execute(
-            "INSERT INTO lib2_mirror_outbox(op, payload, profile_id, user_initiated) "
-            "VALUES(?,?,?,?)",
-            (op, json.dumps(data), profile_id, 1 if user_initiated else 0))
-        outbox_ids.append(cur.lastrowid)
-    return outbox_ids
+        planned.append((tid, monitored, op, data))
+    return planned
 
 
 def _remove_payload(payload: Dict[str, Any], release_key: str) -> Dict[str, Any]:
@@ -257,18 +294,14 @@ def enqueue_projected_tracks(
     """Queue mirrors from authoritative wanted states, never flag guesses."""
     from core.library2.wanted import track_wanted_states
     states = track_wanted_states(conn, track_ids, profile_id=profile_id)
-    outbox_ids: List[int] = []
+    planned: List[tuple] = []
     for wanted in (False, True):
         selected = [track_id for track_id, state in states.items() if state is wanted]
         if selected:
-            outbox_ids.extend(enqueue_tracks(
-                conn,
-                selected,
-                wanted,
-                profile_id=profile_id,
-                user_initiated=user_initiated,
-            ))
-    return outbox_ids
+            planned.extend(_plan_tracks(conn, selected, wanted, profile_id=profile_id,
+                                        user_initiated=user_initiated))
+    return _insert_planned(conn, planned, profile_id=profile_id,
+                           user_initiated=user_initiated, projected=True)
 
 
 def _shared_library_member_profile(db, profile_id: int) -> bool:

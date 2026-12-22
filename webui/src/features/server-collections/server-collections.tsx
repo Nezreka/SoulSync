@@ -251,14 +251,93 @@ function ConfirmDialog({
   );
 }
 
+interface Left {
+  server_id: string;
+  name: string;
+  reason: string;
+  failed?: boolean;
+}
 interface Job {
+  kind: 'adopt' | 'delete';
+  name?: string | null;
+  adopted?: number;
+  skipped?: number;
+  left?: Left[];
+  finished_at?: number | null;
   running?: boolean;
   phase?: string;
   done?: number;
   total?: number;
   failed?: number;
   deleted?: number;
-  error?: string;
+  error?: string | null;
+}
+const JOB = {
+  adopt: { path: '/adopt/status', doing: 'Adopting', stopped: 'Adopting stopped' },
+  delete: { path: '/delete/status', doing: 'Deleting', stopped: 'Deleting stopped' },
+} as const;
+const counts = (parts: [number | undefined, string][]) =>
+  parts.filter(([k]) => k).map(([k, word]) => `${k} ${word}`);
+
+/** the last adoption this browser has been told about: one that ended while
+ *  nobody was looking is still reported, once */
+const SEEN = 'vce-adopt-seen';
+const seen = {
+  read: () => {
+    try {
+      return Number(localStorage.getItem(SEEN)) || 0;
+    } catch {
+      return 0;
+    }
+  },
+  write: (at: number) => {
+    try {
+      localStorage.setItem(SEEN, String(at));
+    } catch {
+      /* private mode: it is told again next time */
+    }
+  },
+};
+
+/** how an adoption went, and what it left alone and why */
+function Report({ job, onClose }: { job: Job; onClose: () => void }) {
+  const left = job.left ?? [];
+  const failed = left.filter((x) => x.failed);
+  const rest = left.filter((x) => !x.failed);
+  const group = (title: string, rows: Left[]) =>
+    rows.length ? (
+      <details open={rows.length <= PREVIEW}>
+        <summary>
+          {title} ({rows.length})
+        </summary>
+        <ul>
+          {rows.map((x) => (
+            <li key={x.server_id}>
+              <span>{x.name}</span>
+              <small>{x.reason}</small>
+            </li>
+          ))}
+        </ul>
+      </details>
+    ) : null;
+  return (
+    <section className={s.report} aria-label="Last adoption">
+      <div className={s.reportHead}>
+        <strong>
+          {counts([
+            [job.adopted || 0, 'adopted'],
+            [job.skipped, 'left alone'],
+            [job.failed, 'failed'],
+          ]).join(' · ') || 'Nothing adopted'}
+        </strong>
+        <button type="button" className={s.link} onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {group('Failed', failed)}
+      {group('Left alone', rest)}
+    </section>
+  );
 }
 
 export function ServerCollections({ toast }: { toast: (text: string, bad?: boolean) => void }) {
@@ -272,6 +351,7 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
   /** a phone keeps the filters folded: they'd fill the screen before the list */
   const [open, setOpen] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
+  const [report, setReport] = useState<Job | null>(null);
   const anchor = useRef<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
 
@@ -290,24 +370,42 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
   }, []);
   useEffect(() => {
     void load();
-    // a delete started before (or in another tab) is picked up where it is
-    call('/delete/status')
-      .then((j) => (j as Job).running && setJob(j as Job))
-      .catch(() => {});
+    // a run started before (or in another tab) is picked up where it is, and
+    // an adoption that ended meanwhile is reported once
+    for (const kind of ['delete', 'adopt'] as const)
+      call(JOB[kind].path)
+        .then((raw) => {
+          const j = { ...raw, kind } as Job;
+          if (j.running) setJob(j);
+          else if (kind === 'adopt' && j.phase === 'done' && (j.finished_at || 0) > seen.read())
+            setReport(j);
+        })
+        .catch(() => {});
   }, [load]);
 
   const running = Boolean(job?.running || job?.phase === 'starting');
+  const kind = job?.kind ?? 'delete';
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => {
-      call('/delete/status')
+      call(JOB[kind].path)
         .then((raw) => {
-          const j = raw as Job;
+          const j = { ...raw, kind } as Job;
           setJob(j);
           if (j.running || j.phase === 'starting') return;
           setJob(null);
-          if (j.phase === 'error') toast(j.error || 'Deleting stopped', true);
-          else
+          if (j.phase === 'error') toast(j.error || JOB[kind].stopped, true);
+          else if (kind === 'adopt') {
+            setReport(j);
+            toast(
+              counts([
+                [j.adopted || 0, 'adopted'],
+                [j.skipped, 'left alone'],
+                [j.failed, 'failed'],
+              ]).join(' · ') || 'Nothing adopted',
+              Boolean(j.failed),
+            );
+          } else
             toast(
               `${j.deleted || 0} deleted` + (j.failed ? ` · ${j.failed} failed` : ''),
               Boolean(j.failed),
@@ -317,7 +415,7 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
         .catch(() => {});
     }, 1200);
     return () => clearInterval(timer);
-  }, [running, load, toast]);
+  }, [running, kind, load, toast]);
 
   const q = useDeferredValue(filters.q);
   const shown = useMemo(() => {
@@ -388,15 +486,14 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
       const d = await call('/adopt', {
         items: adoptable.map((c) => ({ server_id: c.server_id, name: c.name })),
       });
-      const skipped = (d.skipped as unknown[] | undefined)?.length;
-      toast(
-        `${(d.adopted as unknown[] | undefined)?.length ?? 0} adopted` +
-          (skipped ? ` · ${skipped} skipped` : ''),
-      );
+      setReport(null);
       setPicked(new Set());
-      await load();
+      setJob({ kind: 'adopt', running: true, total: Number(d.total) || adoptable.length, done: 0 });
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Adopt failed', true);
+      const text = e instanceof Error ? e.message : 'Adopt failed';
+      // someone else's run, or this one clicked twice: follow it
+      if (/already being/i.test(text)) setJob({ kind: 'adopt', running: true });
+      else toast(text, true);
     } finally {
       setBusy(false);
     }
@@ -405,10 +502,10 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
     setBusy(true);
     try {
       await call('/delete', { ids: selected.map((c) => c.server_id) });
-      setJob({ running: true, total: n, done: 0 });
+      setJob({ kind: 'delete', running: true, total: n, done: 0 });
     } catch (e) {
       const text = e instanceof Error ? e.message : 'Delete failed';
-      if (/already running/i.test(text)) setJob({ running: true });
+      if (/already running/i.test(text)) setJob({ kind: 'delete', running: true });
       else toast(text, true);
     } finally {
       setBusy(false);
@@ -580,6 +677,15 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
           ) : null}
         </span>
       </div>
+      {report ? (
+        <Report
+          job={report}
+          onClose={() => {
+            seen.write(report.finished_at || 0);
+            setReport(null);
+          }}
+        />
+      ) : null}
       {shown.length ? (
         <ul className={s.list} ref={list} onKeyDown={keys} aria-label="Collections on the server">
           {shown.map((c) => (
@@ -597,10 +703,22 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
       <div className={s.foot}>
         {running ? (
           <>
-            <progress className={s.progress} max={job?.total || 1} value={job?.done || 0} />
+            <progress
+              className={s.progress}
+              aria-label={JOB[kind].doing}
+              max={job?.total || 1}
+              value={job?.done || 0}
+            />
             <span role="status">
-              Deleting… {job?.done || 0} of {job?.total || 0}
-              {job?.failed ? ` · ${job.failed} failed` : ''}
+              {JOB[kind].doing}… {job?.done || 0} of {job?.total || 0}
+              {job?.total ? ` (${Math.floor((100 * (job.done || 0)) / job.total)}%)` : ''}
+              {counts([
+                [job?.skipped, 'left alone'],
+                [job?.failed, 'failed'],
+              ]).map((x) => ` · ${x}`)}
+            </span>
+            <span className={s.now} title={job?.name || undefined}>
+              {job?.name || 'You can leave this page, it keeps going.'}
             </span>
           </>
         ) : (
