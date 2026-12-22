@@ -920,7 +920,8 @@ def _fallback_identity(context: Dict[str, Any],
     # the release belongs to its album artist ("Various Artists" for a
     # compilation), the performer is the track's credit: 3.6.1 grouped a
     # rescanned folder by album artist, so a compilation stayed one album
-    album_artist = str(tags.get("album_artist") or "").strip()
+    from core.imports.compilation import tagged_album_artist
+    album_artist = tagged_album_artist(tags, file_path)
     album = str(tags.get("album") or "").strip()
 
     if not title or not artist:

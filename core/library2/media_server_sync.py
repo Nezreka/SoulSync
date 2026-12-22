@@ -725,7 +725,8 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
             logger.warning("%s scan left out %s: not playable audio (%s)",
                            server_source, path, tags["error"])
             return False
-        artist = tags.get("album_artist") or tags.get("artist")
+        from core.imports.compilation import tagged_album_artist
+        artist = tagged_album_artist(tags, path) or tags.get("artist")
         track_info = {"name": tags.get("title"), "artist": artist, "album": tags.get("album"),
                       "track_number": tags.get("track_number"),
                       "disc_number": tags.get("disc_number")} if artist and tags.get("title") else {}
