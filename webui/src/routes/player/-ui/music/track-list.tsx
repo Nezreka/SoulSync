@@ -7,8 +7,10 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { SongTick } from '@/features/playlists/selection-bar';
+import { useStretch } from '@/features/playlists/use-song-selection';
 import { currentPlace } from '@/platform/place';
 
 import type { PlayItem } from '../../-engine/types';
@@ -69,6 +71,276 @@ function songKey(artist: string | undefined, title: string): string {
   return `${(artist ?? '').trim().toLowerCase()}|${title.trim().toLowerCase()}`;
 }
 
+/** ticking songs of a list to do something with them together */
+export interface TrackSelection {
+  picked: ReadonlySet<string>;
+  /** songs are being ticked: a click on a row ticks it instead of playing it */
+  picking: boolean;
+  toggle: (key: string, range?: boolean) => void;
+}
+
+/** what a row asks of its list. one object for the life of the list, so only
+ *  the rows that changed draw again: the player says where the song is up to
+ *  several times a second, and a playlist runs to thousands */
+interface RowActs {
+  play: (index: number) => void;
+  menu: (row: TrackRow, index: number, at: { clientX: number; clientY: number }) => void;
+  target: (row: TrackRow, index: number) => Omit<ContextMenuTarget, 'x' | 'y'>;
+  like: (row: TrackRow) => void;
+  move: (from: number, to: number) => void;
+  dragStart: (index: number) => void;
+  /** is a row of this list being dragged */
+  dragOver: (index: number) => boolean;
+  dragEnd: () => void;
+  drop: (index: number) => void;
+}
+
+const Row = memo(function Row({
+  row,
+  index,
+  act,
+  playing,
+  paused,
+  liked,
+  showArt,
+  showAlbum,
+  movable,
+  removable,
+  dragging,
+  over,
+  onTick,
+  picked,
+  picking,
+}: {
+  row: TrackRow;
+  index: number;
+  act: RowActs;
+  playing: boolean;
+  paused: boolean;
+  liked: boolean;
+  showArt: boolean;
+  showAlbum: boolean;
+  movable: boolean;
+  removable: boolean;
+  dragging: boolean;
+  over: 'before' | 'after' | undefined;
+  onTick?: TrackSelection['toggle'];
+  picked: boolean;
+  picking: boolean;
+}) {
+  const playable = row.playable !== undefined ? row.playable : row.trackId !== null;
+  const requestable = !playable && !!(row.onRequest || row.onMissingAction);
+  const interactive = playable || requestable;
+  const activate = () => {
+    if (playable) act.play(index);
+    else if (row.onMissingAction) row.onMissingAction();
+    else if (row.onRequest) row.onRequest();
+  };
+  const press = useMemo(() => longPress((e) => act.menu(row, index, e)), [act, row, index]);
+  return (
+    <div
+      role="listitem"
+      className={s.track}
+      data-track-id={row.trackId ?? undefined}
+      data-playing={playing ? 'true' : undefined}
+      data-off={playable ? undefined : 'true'}
+      data-drag={dragging ? 'true' : undefined}
+      data-over={over}
+      data-picked={picked ? 'true' : undefined}
+      title={
+        playable
+          ? undefined
+          : requestable
+            ? `Click to request "${row.title}"`
+            : (row.why ?? 'Not in your library')
+      }
+      draggable={movable}
+      onDragStart={(e) => {
+        act.dragStart(index);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      onDragOver={(e) => {
+        if (act.dragOver(index)) e.preventDefault();
+      }}
+      onDragEnd={act.dragEnd}
+      onDrop={(e) => {
+        e.preventDefault();
+        act.drop(index);
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        act.menu(row, index, e);
+      }}
+      {...press}
+    >
+      {onTick ? (
+        <SongTick
+          title={row.title}
+          picked={picked}
+          className={s.trackCheck}
+          onTick={(range) => onTick(row.key, range)}
+        />
+      ) : null}
+      <div
+        className={s.trackHit}
+        role="button"
+        tabIndex={interactive || picking ? 0 : -1}
+        aria-pressed={picking ? picked : undefined}
+        aria-label={
+          picking
+            ? `Select ${row.title}`
+            : playable
+              ? `Play ${row.title}`
+              : requestable
+                ? `Request ${row.title}`
+                : `${row.title}, ${row.why ?? 'not in your library'}`
+        }
+        aria-disabled={!interactive && !picking}
+        // a shift-click would select the text between the two rows
+        onMouseDown={(e) => onTick && e.shiftKey && e.preventDefault()}
+        onClick={(e) => {
+          if (onTick && (picking || e.shiftKey || e.ctrlKey || e.metaKey))
+            onTick(row.key, e.shiftKey);
+          else activate();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (picking) onTick?.(row.key);
+            else activate();
+          } else if (movable && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            e.preventDefault();
+            e.stopPropagation();
+            act.move(index, index + (e.key === 'ArrowUp' ? -1 : 1));
+          }
+        }}
+        data-nav={interactive || picking ? true : undefined}
+      >
+        <span className={s.trackNum}>
+          {playing ? (
+            <EqBars paused={paused} />
+          ) : (
+            <>
+              <span className={s.trackNumText}>{row.number ?? index + 1}</span>
+              {playable ? (
+                <span className={s.trackNumPlay}>
+                  <PlayIcon />
+                </span>
+              ) : requestable ? (
+                <span className={s.trackNumPlay}>
+                  <DownloadIcon />
+                </span>
+              ) : null}
+            </>
+          )}
+        </span>
+        {showArt ? (
+          <span className={s.trackArt}>
+            {row.art ? <RetryImg src={row.art} alt="" loading="lazy" decoding="async" /> : null}
+          </span>
+        ) : null}
+        <span className={s.trackMain}>
+          <span className={s.trackTitle}>
+            <span className={s.trackTitleText}>{row.title}</span>
+            {row.explicit ? (
+              <span className={s.explicit} title="Explicit" aria-label="Explicit">
+                E
+              </span>
+            ) : null}
+            {!playable ? <span className={s.missingTag}>Missing</span> : null}
+          </span>
+          {row.artist ? (
+            <span className={s.trackSub}>
+              {row.artistHref ? (
+                <PlayerLink href={row.artistHref} onClick={(e) => e.stopPropagation()} data-nav>
+                  {row.artist}
+                </PlayerLink>
+              ) : (
+                row.artist
+              )}
+              {!playable ? (
+                <span className={s.trackWhy}> · {row.why ?? 'Not in your library'}</span>
+              ) : null}
+            </span>
+          ) : null}
+        </span>
+        {showAlbum ? (
+          <span className={s.trackAlbum}>
+            {row.album && row.albumHref ? (
+              <PlayerLink href={row.albumHref} onClick={(e) => e.stopPropagation()} data-nav>
+                {row.album}
+              </PlayerLink>
+            ) : (
+              row.album
+            )}
+          </span>
+        ) : null}
+      </div>
+      <span
+        className={s.trackActions}
+        style={liked || (!playable && row.onMissingAction) ? { opacity: 1 } : undefined}
+      >
+        {playable && row.song ? (
+          <button
+            type="button"
+            className={s.trackBtn}
+            aria-pressed={liked}
+            aria-label={liked ? `Remove ${row.title} from Liked Songs` : `Like ${row.title}`}
+            title={liked ? 'In Liked Songs' : 'Add to Liked Songs'}
+            style={liked ? { color: 'var(--accent-light, #f43f5e)' } : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              act.like(row);
+            }}
+            data-nav
+          >
+            <HeartIcon filled={liked} />
+          </button>
+        ) : null}
+        {playable || removable ? (
+          <MoreButton label={row.title} target={() => act.target(row, index)} />
+        ) : null}
+        {!playable && row.onMissingAction ? (
+          <button
+            type="button"
+            className={s.trackBtn}
+            style={{
+              width: 'auto',
+              padding: '0 10px',
+              height: 26,
+              fontSize: '0.76rem',
+              fontWeight: 600,
+              borderRadius: 999,
+              border: '1px solid rgba(255,255,255,0.16)',
+              background: row.missingActionDone
+                ? 'rgba(255,255,255,0.06)'
+                : 'rgba(var(--accent-rgb), 0.22)',
+              color: '#fff',
+            }}
+            disabled={row.missingActionBusy || row.missingActionDone}
+            onClick={(e) => {
+              e.stopPropagation();
+              row.onMissingAction?.();
+            }}
+            data-nav
+          >
+            {row.missingActionLabel ?? 'Request'}
+          </button>
+        ) : null}
+        {movable ? (
+          <span className={s.trackGrip} title="Drag to move (or alt + up/down)" aria-hidden="true">
+            <GripIcon />
+          </span>
+        ) : null}
+      </span>
+      <span className={s.trackEnd}>
+        {row.end ? <span className={s.trackNote}>{row.end}</span> : null}
+        <span>{row.duration ? clock(row.duration) : ''}</span>
+      </span>
+    </div>
+  );
+});
+
 export function TrackList({
   rows: given,
   onPlay,
@@ -77,6 +349,7 @@ export function TrackList({
   label = 'Songs',
   onRemove,
   onMove,
+  selection,
 }: {
   rows: TrackRow[];
   onPlay: (index: number) => void;
@@ -87,10 +360,15 @@ export function TrackList({
   onRemove?: (index: number) => void;
   /** one of your playlists: move a row from one place to another */
   onMove?: (from: number, to: number) => void;
+  selection?: TrackSelection;
 }) {
   // a friend's songs have no heart and join no playlist of yours
   const visiting = currentPlace() !== null;
-  const rows = visiting ? given.map((r) => ({ ...r, song: null })) : given;
+  const rows = useMemo(
+    () => (visiting ? given.map((r) => ({ ...r, song: null })) : given),
+    [given, visiting],
+  );
+  const { count, more, end } = useStretch(rows.length);
   const player = usePlayer();
   const queryClient = useQueryClient();
   const playingId = player.item?.type === 'track' ? Number(player.item.id) : null;
@@ -119,12 +397,21 @@ export function TrackList({
     return { byId, byName };
   }, [likedDetail.data]);
 
-  const isRowLiked = (row: TrackRow): boolean => {
-    if (row.key in optimisticLiked) return optimisticLiked[row.key];
-    if (row.trackId !== null && likedSets.byId.has(row.trackId)) return true;
-    const artist = row.song?.artist ?? row.artist;
-    return likedSets.byName.has(songKey(artist, row.title));
-  };
+  const isRowLiked = useCallback(
+    (row: TrackRow): boolean => {
+      if (row.key in optimisticLiked) return optimisticLiked[row.key];
+      if (row.trackId !== null && likedSets.byId.has(row.trackId)) return true;
+      const artist = row.song?.artist ?? row.artist;
+      return likedSets.byName.has(songKey(artist, row.title));
+    },
+    [optimisticLiked, likedSets],
+  );
+
+  // looked up once, not for every row each time the song moves on a second
+  const liked = useMemo(
+    () => new Set(rows.filter((r) => r.song && isRowLiked(r)).map((r) => r.key)),
+    [rows, isRowLiked],
+  );
 
   const toggleLike = async (row: TrackRow) => {
     if (!row.song) return;
@@ -186,11 +473,52 @@ export function TrackList({
         ? { entityType: 'track', entityId: id, title: row.title, subtitle: artist ?? undefined }
         : null,
       onRequest: !playable ? (row.onMissingAction ?? row.onRequest) : undefined,
-      extraActions: onRemove
-        ? [{ label: 'Remove from playlist', onSelect: () => onRemove(index), danger: true }]
-        : undefined,
+      extraActions: [
+        ...(selection ? [{ label: 'Select', onSelect: () => selection.toggle(row.key) }] : []),
+        ...(onRemove
+          ? [{ label: 'Remove from playlist', onSelect: () => onRemove(index), danger: true }]
+          : []),
+      ],
     };
   };
+
+  const now = useRef<RowActs>(null as never);
+  now.current = {
+    play: onPlay,
+    menu: (row, index, at) =>
+      openContextMenu({ ...rowTarget(row, index), x: at.clientX, y: at.clientY }),
+    target: rowTarget,
+    like: (row) => void toggleLike(row),
+    move: (from, to) => {
+      if (to >= 0 && to < rows.length) onMove?.(from, to);
+    },
+    dragStart: setDrag,
+    dragOver: (index) => {
+      if (drag === null) return false;
+      setOver(index);
+      return true;
+    },
+    dragEnd: () => {
+      setDrag(null);
+      setOver(null);
+    },
+    drop: (index) => {
+      if (drag !== null && drag !== index) onMove?.(drag, index);
+      setDrag(null);
+      setOver(null);
+    },
+  };
+  const [act] = useState<RowActs>(() => ({
+    play: (i) => now.current.play(i),
+    menu: (row, i, at) => now.current.menu(row, i, at),
+    target: (row, i) => now.current.target(row, i),
+    like: (row) => now.current.like(row),
+    move: (a, b) => now.current.move(a, b),
+    dragStart: (i) => now.current.dragStart(i),
+    dragOver: (i) => now.current.dragOver(i),
+    dragEnd: () => now.current.dragEnd(),
+    drop: (i) => now.current.drop(i),
+  }));
 
   return (
     <div
@@ -198,231 +526,41 @@ export function TrackList({
       data-art={showArt ? 'true' : undefined}
       data-album={showAlbum ? 'true' : undefined}
       data-end={rows.some((r) => r.end) ? 'true' : undefined}
+      data-picking={selection?.picking ? 'true' : undefined}
       role="list"
       aria-label={label}
     >
-      {rows.map((row, index) => {
+      {rows.slice(0, count).map((row, index) => {
         const playable = row.playable !== undefined ? row.playable : row.trackId !== null;
-        const requestable = !playable && !!(row.onRequest || row.onMissingAction);
-        const interactive = playable || requestable;
         const playing = playable && row.trackId !== null && row.trackId === playingId;
-        const liked = !!row.song && isRowLiked(row);
-        const activate = () => {
-          if (playable) onPlay(index);
-          else if (row.onMissingAction) row.onMissingAction();
-          else if (row.onRequest) row.onRequest();
-        };
-        const openRowMenu = (e: { clientX: number; clientY: number }) =>
-          openContextMenu({ ...rowTarget(row, index), x: e.clientX, y: e.clientY });
         return (
-          <div
+          <Row
             key={row.key}
-            role="listitem"
-            className={s.track}
-            data-track-id={row.trackId ?? undefined}
-            data-playing={playing ? 'true' : undefined}
-            data-off={playable ? undefined : 'true'}
-            data-drag={drag === index ? 'true' : undefined}
-            data-over={
+            row={row}
+            index={index}
+            act={act}
+            playing={playing}
+            paused={playing && paused}
+            liked={liked.has(row.key)}
+            showArt={!!showArt}
+            showAlbum={!!showAlbum}
+            movable={!!onMove}
+            removable={!!onRemove}
+            dragging={drag === index}
+            over={
               over === index && drag !== null && drag !== index
                 ? drag < index
                   ? 'after'
                   : 'before'
                 : undefined
             }
-            title={
-              playable
-                ? undefined
-                : requestable
-                  ? `Click to request "${row.title}"`
-                  : (row.why ?? 'Not in your library')
-            }
-            draggable={!!onMove}
-            onDragStart={(e) => {
-              setDrag(index);
-              e.dataTransfer.effectAllowed = 'move';
-            }}
-            onDragOver={(e) => {
-              if (drag === null) return;
-              e.preventDefault();
-              setOver(index);
-            }}
-            onDragEnd={() => {
-              setDrag(null);
-              setOver(null);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (drag !== null && drag !== index) onMove?.(drag, index);
-              setDrag(null);
-              setOver(null);
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              openRowMenu(e);
-            }}
-            {...longPress((e) => openRowMenu(e))}
-          >
-            <div
-              className={s.trackHit}
-              role="button"
-              tabIndex={interactive ? 0 : -1}
-              aria-label={
-                playable
-                  ? `Play ${row.title}`
-                  : requestable
-                    ? `Request ${row.title}`
-                    : `${row.title}, ${row.why ?? 'not in your library'}`
-              }
-              aria-disabled={!interactive}
-              onClick={activate}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  activate();
-                } else if (onMove && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const to = index + (e.key === 'ArrowUp' ? -1 : 1);
-                  if (to >= 0 && to < rows.length) onMove(index, to);
-                }
-              }}
-              data-nav={interactive ? true : undefined}
-            >
-              <span className={s.trackNum}>
-                {playing ? (
-                  <EqBars paused={paused} />
-                ) : (
-                  <>
-                    <span className={s.trackNumText}>{row.number ?? index + 1}</span>
-                    {playable ? (
-                      <span className={s.trackNumPlay}>
-                        <PlayIcon />
-                      </span>
-                    ) : requestable ? (
-                      <span className={s.trackNumPlay}>
-                        <DownloadIcon />
-                      </span>
-                    ) : null}
-                  </>
-                )}
-              </span>
-              {showArt ? (
-                <span className={s.trackArt}>
-                  {row.art ? (
-                    <RetryImg src={row.art} alt="" loading="lazy" decoding="async" />
-                  ) : null}
-                </span>
-              ) : null}
-              <span className={s.trackMain}>
-                <span className={s.trackTitle}>
-                  <span className={s.trackTitleText}>{row.title}</span>
-                  {row.explicit ? (
-                    <span className={s.explicit} title="Explicit" aria-label="Explicit">
-                      E
-                    </span>
-                  ) : null}
-                  {!playable ? <span className={s.missingTag}>Missing</span> : null}
-                </span>
-                {row.artist ? (
-                  <span className={s.trackSub}>
-                    {row.artistHref ? (
-                      <PlayerLink
-                        href={row.artistHref}
-                        onClick={(e) => e.stopPropagation()}
-                        data-nav
-                      >
-                        {row.artist}
-                      </PlayerLink>
-                    ) : (
-                      row.artist
-                    )}
-                    {!playable ? (
-                      <span className={s.trackWhy}> · {row.why ?? 'Not in your library'}</span>
-                    ) : null}
-                  </span>
-                ) : null}
-              </span>
-              {showAlbum ? (
-                <span className={s.trackAlbum}>
-                  {row.album && row.albumHref ? (
-                    <PlayerLink href={row.albumHref} onClick={(e) => e.stopPropagation()} data-nav>
-                      {row.album}
-                    </PlayerLink>
-                  ) : (
-                    row.album
-                  )}
-                </span>
-              ) : null}
-            </div>
-            <span
-              className={s.trackActions}
-              style={liked || (!playable && row.onMissingAction) ? { opacity: 1 } : undefined}
-            >
-              {playable && row.song ? (
-                <button
-                  type="button"
-                  className={s.trackBtn}
-                  aria-pressed={liked}
-                  aria-label={liked ? `Remove ${row.title} from Liked Songs` : `Like ${row.title}`}
-                  title={liked ? 'In Liked Songs' : 'Add to Liked Songs'}
-                  style={liked ? { color: 'var(--accent-light, #f43f5e)' } : undefined}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void toggleLike(row);
-                  }}
-                  data-nav
-                >
-                  <HeartIcon filled={liked} />
-                </button>
-              ) : null}
-              {playable || onRemove ? (
-                <MoreButton label={row.title} target={() => rowTarget(row, index)} />
-              ) : null}
-              {!playable && row.onMissingAction ? (
-                <button
-                  type="button"
-                  className={s.trackBtn}
-                  style={{
-                    width: 'auto',
-                    padding: '0 10px',
-                    height: 26,
-                    fontSize: '0.76rem',
-                    fontWeight: 600,
-                    borderRadius: 999,
-                    border: '1px solid rgba(255,255,255,0.16)',
-                    background: row.missingActionDone
-                      ? 'rgba(255,255,255,0.06)'
-                      : 'rgba(var(--accent-rgb), 0.22)',
-                    color: '#fff',
-                  }}
-                  disabled={row.missingActionBusy || row.missingActionDone}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    row.onMissingAction?.();
-                  }}
-                  data-nav
-                >
-                  {row.missingActionLabel ?? 'Request'}
-                </button>
-              ) : null}
-              {onMove ? (
-                <span
-                  className={s.trackGrip}
-                  title="Drag to move (or alt + up/down)"
-                  aria-hidden="true"
-                >
-                  <GripIcon />
-                </span>
-              ) : null}
-            </span>
-            <span className={s.trackEnd}>
-              {row.end ? <span className={s.trackNote}>{row.end}</span> : null}
-              <span>{row.duration ? clock(row.duration) : ''}</span>
-            </span>
-          </div>
+            onTick={selection?.toggle}
+            picked={selection?.picked.has(row.key) ?? false}
+            picking={selection?.picking ?? false}
+          />
         );
       })}
+      {more ? <div ref={end} className={s.trackMore} aria-hidden="true" /> : null}
     </div>
   );
 }

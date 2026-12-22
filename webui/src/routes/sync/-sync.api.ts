@@ -554,7 +554,7 @@ export interface MirroredPlaylistDetail {
     album_name?: string;
     duration_ms?: number;
     image_url?: string;
-    source_track_id?: string;
+    source_track_id?: string | null;
     /** when it joined the playlist; null for rows from before that was kept */
     added_at?: string | null;
     /** the profile that put it there (a shared playlist shows their face) */

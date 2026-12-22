@@ -51,6 +51,23 @@ export function songFromItem(item: PlayItem): SongRef | null {
   };
 }
 
+export type SongSort = 'order' | 'added' | 'title' | 'artist' | 'album' | 'length';
+
+/** a playlist's songs in another order. ties keep the playlist's own */
+export function sortSongs(songs: PlaylistSong[], sort: SongSort): PlaylistSong[] {
+  if (sort === 'order') return songs;
+  const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  const by: Record<Exclude<SongSort, 'order'>, (a: PlaylistSong, b: PlaylistSong) => number> = {
+    // newest first; the ones nobody kept a date for go last
+    added: (a, b) => (b.added_at ?? '').localeCompare(a.added_at ?? ''),
+    title: (a, b) => text(a.title, b.title),
+    artist: (a, b) => text(a.artist, b.artist) || text(a.album, b.album),
+    album: (a, b) => text(a.album, b.album),
+    length: (a, b) => a.duration_ms - b.duration_ms,
+  };
+  return [...songs].sort(by[sort]);
+}
+
 /** a playlist song as the routes take it */
 export function songFromRow(x: PlayableSong): SongRef {
   return {

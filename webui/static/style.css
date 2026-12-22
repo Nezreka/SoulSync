@@ -69747,8 +69747,71 @@ body.src-modal-open { overflow: hidden; }
 .mm-sort select:hover { color: var(--text-1); background-color: var(--elev-a08); }
 .mm-list { background: rgb(var(--s18-rgb)); padding: 0 0 12px; }
 .mm-list-head { background: rgb(var(--s18-rgb)); margin: 0 12px; padding: 0 22px; }
-.mm-row { height: 56px; margin: 0 12px; padding: 0 22px; border-radius: var(--radius-control); }
+/* a row off screen costs nothing to lay out: playlists run to thousands */
+.mm-row {
+    position: relative;
+    height: 56px;
+    margin: 0 12px;
+    padding: 0 22px;
+    border-radius: var(--radius-control);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
+}
 .mm-row:hover { background: var(--elev-a06); }
+
+/* ticking songs. the box sits in the row's own left margin, and the bar is as
+   tall as the sort line it takes the place of, so nothing moves under the
+   pointer when the first song is ticked */
+.mm-sortbar,
+.mm-selectbar { box-sizing: border-box; min-height: 48px; }
+.mm-selectbar { flex-shrink: 0; padding: 0 12px; background: rgb(var(--s18-rgb)); }
+.mm-select {
+    height: 30px;
+    padding: 0 14px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--elev-a05);
+    color: var(--fg-a70);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.mm-select:hover { background: var(--elev-a08); color: var(--text-1); }
+.mm-select:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.7); outline-offset: 1px; }
+.mm-row-check {
+    position: absolute;
+    top: 50%;
+    left: 4px;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    opacity: 0;
+    transform: translateY(-50%);
+}
+.mm-row:hover .mm-row-check,
+.mm-row-check:focus-visible,
+.mm-list[data-picking] .mm-row-check { opacity: 1; }
+.mm-list[data-picking] .mm-row { cursor: pointer; user-select: none; }
+.mm-row--picked,
+.mm-row--picked:hover { background: rgba(var(--accent-rgb), 0.12); }
+
+.mm-list-more { height: 1px; }
+
+/* when each song was added, where there's room for it */
+.mm-row-added { display: none; color: var(--fg-a45); font-size: 13px; white-space: nowrap; }
+.mm-list-head .mm-row-added { color: inherit; font-size: inherit; }
+@media (min-width: 1181px) {
+    .mm-row-added { display: block; }
+    .mm-list--dated .mm-list-head,
+    .mm-list--dated .mm-row {
+        grid-template-columns: 34px 40px minmax(0, 1.6fr) minmax(0, 1.1fr) 96px 56px 28px;
+    }
+    .mm-list--dated.mm-list--editable .mm-list-head,
+    .mm-list--dated.mm-list--editable .mm-row {
+        grid-template-columns: 34px 40px minmax(0, 1.6fr) minmax(0, 1.1fr) 96px 56px 28px 28px;
+    }
+}
 
 /* the number becomes play-from-here on hover */
 .mm-row-pos { position: relative; display: grid; place-items: center; }

@@ -184,7 +184,11 @@ export function mirroredDetailSourceLabel(source: string): string {
 }
 
 export interface MirroredTrack {
+  /** its row. the same one through a batch edit, a new one after any other */
+  id?: number;
   position?: number;
+  /** which song it is, for a batch edit; none on a song hidden from you */
+  source_track_id?: string | null;
   track_name?: string;
   artist_name?: string;
   album_name?: string;
@@ -262,7 +266,7 @@ export function mirroredRowDuration(durationMs: number | null | undefined): stri
  * `artists` is a single-element array of the flat artist_name, not a list.
  */
 export function mirroredDiscoveryTracks(
-  tracks: readonly { id?: number; source_track_id?: string; [key: string]: unknown }[],
+  tracks: readonly { id?: number; source_track_id?: string | null; [key: string]: unknown }[],
 ): {
   id: string;
   name: unknown;

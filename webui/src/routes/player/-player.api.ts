@@ -327,6 +327,8 @@ export interface PlaylistSummary {
 export interface PlaylistSong {
   /** 1-based, in order: what remove and reorder take */
   position: number;
+  /** which song it is, with its position: what the batch edit takes */
+  key?: string | null;
   title: string;
   artist: string;
   album: string;

@@ -1,0 +1,133 @@
+/* on the playlists page (px) and in the player, whose --u grows with the screen */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u, 1rem) * 0.6);
+  min-width: 0;
+  padding: calc(var(--u, 1rem) * 0.45) calc(var(--u, 1rem) * 0.6) calc(var(--u, 1rem) * 0.45)
+    calc(var(--u, 1rem) * 0.9);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+  box-shadow: 0 8px 24px var(--shadow-a45);
+}
+
+.count {
+  flex: none;
+  color: var(--text-1);
+  font-size: calc(var(--u, 1rem) * 0.85);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.actions {
+  display: flex;
+  flex: 1;
+  gap: calc(var(--u, 1rem) * 0.4);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.action,
+.quiet {
+  flex: none;
+  padding: calc(var(--u, 1rem) * 0.42) calc(var(--u, 1rem) * 0.8);
+  border: 1px solid var(--line-a14);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a05);
+  color: var(--text-1);
+  font: inherit;
+  font-size: calc(var(--u, 1rem) * 0.8);
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.action:hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.6);
+  background: rgba(var(--accent-rgb), 0.16);
+}
+
+.action[data-danger]:hover:not(:disabled) {
+  border-color: rgba(var(--danger-rgb), 0.7);
+  background: rgba(var(--danger-rgb), 0.16);
+}
+
+.action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--fg-a70);
+}
+
+.quiet:hover {
+  color: var(--text-1);
+}
+
+.action:focus-visible,
+.quiet:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.8);
+  outline-offset: -2px;
+}
+
+/* the bar is two lines on a phone: the actions get one to themselves */
+@media (max-width: 720px) {
+  .bar {
+    flex-wrap: wrap;
+    row-gap: calc(var(--u, 1rem) * 0.3);
+  }
+
+  .count {
+    flex: 1;
+  }
+
+  .actions {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+
+/* the box on a row. drawn here, not the browser's own: that one is bright
+   white on a dark page unless every theme says otherwise. where it sits and
+   how big it is belong to the list */
+.tick {
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--fg-a45);
+  border-radius: var(--radius-xs);
+  background: var(--elev-a06);
+  appearance: none;
+  cursor: pointer;
+}
+
+.tick::before {
+  width: 62%;
+  height: 62%;
+  background: var(--bg-raised);
+  clip-path: polygon(14% 47%, 0 62%, 40% 100%, 100% 22%, 85% 9%, 38% 69%);
+  content: '';
+  opacity: 0;
+}
+
+.tick:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.tick:checked::before {
+  opacity: 1;
+}
+
+.tick:hover {
+  border-color: var(--accent);
+}
+
+.tick:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.8);
+  outline-offset: 2px;
+}

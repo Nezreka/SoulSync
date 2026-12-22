@@ -11,6 +11,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, useSyncExternalStore } from 'react';
 
+import type { SendTo } from '@/features/playlists/add-to-playlist';
+
 import type { SongRef } from '../../-player.api';
 
 import { songCount } from '../../-lib/playlists';
@@ -21,18 +23,19 @@ import sh from '../sheet.module.css';
 import s from './music.module.css';
 import { PlaylistCover } from './playlist-cover';
 
-let pending: SongRef[] | null = null;
+let pending: { songs: SongRef[]; send?: SendTo } | null = null;
 const listeners = new Set<() => void>();
 
 function emit() {
   for (const l of listeners) l();
 }
 
-/** open the picker for these songs (one, or a whole album) */
-export function openAddToPlaylist(songs: SongRef[]) {
+/** open the picker for these songs (one, or a whole album). ``send``: they're
+ *  in a playlist already, so it only asks which one to copy or move them to */
+export function openAddToPlaylist(songs: SongRef[], send?: SendTo) {
   const usable = songs.filter((x) => x.title && x.artist);
   if (!usable.length) return;
-  pending = usable;
+  pending = { songs: usable, send };
   emit();
 }
 
@@ -48,11 +51,12 @@ function usePending() {
 }
 
 export function AddToPlaylistHost() {
-  const songs = usePending();
-  if (!songs) return null;
+  const asked = usePending();
+  if (!asked) return null;
   return (
     <AddToPlaylist
-      songs={songs}
+      songs={asked.songs}
+      send={asked.send}
       onClose={() => {
         pending = null;
         emit();
@@ -61,7 +65,15 @@ export function AddToPlaylistHost() {
   );
 }
 
-function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => void }) {
+function AddToPlaylist({
+  songs,
+  send,
+  onClose,
+}: {
+  songs: SongRef[];
+  send?: SendTo;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
   const lists = useQuery(playlistsQuery());
   const membership = useQuery({
@@ -71,6 +83,7 @@ function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => vo
       songs.map((x) => `${x.artist}|${x.title}`).join('/'),
     ],
     queryFn: () => playlistEdits.membership(songs),
+    enabled: !send,
     staleTime: 0,
   });
   const [busy, setBusy] = useState<number | 'new' | null>(null);
@@ -79,8 +92,10 @@ function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => vo
   const [making, setMaking] = useState(false);
   const [name, setName] = useState('');
 
-  const yours = (lists.data?.yours ?? []).filter((p) =>
-    p.name.toLowerCase().includes(filter.trim().toLowerCase()),
+  const yours = (lists.data?.yours ?? []).filter(
+    (p) =>
+      p.name.toLowerCase().includes(filter.trim().toLowerCase()) &&
+      (!send || (p.id !== send.not && p.role !== 'viewer')),
   );
   const holds = (id: number) => membership.data?.playlists[String(id)] ?? 0;
 
@@ -93,6 +108,11 @@ function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => vo
   };
 
   const toggle = async (id: number, listName: string) => {
+    if (send) {
+      onClose();
+      send.run({ id, name: listName });
+      return;
+    }
     setBusy(id);
     setNote(null);
     try {
@@ -117,6 +137,12 @@ function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => vo
     setBusy('new');
     setNote(null);
     try {
+      if (send) {
+        const made = await playlistEdits.create(clean);
+        onClose();
+        send.run({ id: made.id, name: clean });
+        return;
+      }
       await playlistEdits.create(clean, songs);
       await refresh();
       setNote(`Made ${clean}`);
@@ -132,7 +158,7 @@ function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => vo
   const what = songs.length === 1 ? songs[0].title : songCount(songs.length);
   return (
     <Sheet
-      title="Add to playlist"
+      title={send ? `${send.verb} to` : 'Add to playlist'}
       subtitle={songs.length === 1 ? `${what} · ${songs[0].artist}` : what}
       onClose={onClose}
     >
@@ -190,7 +216,7 @@ function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => vo
               type="button"
               role="listitem"
               className={s.pickRow}
-              aria-pressed={all}
+              aria-pressed={send ? undefined : all}
               disabled={busy !== null}
               onClick={() => void toggle(p.id, p.name)}
               data-nav
@@ -203,9 +229,11 @@ function AddToPlaylist({ songs, onClose }: { songs: SongRef[]; onClose: () => vo
                   {n && !all ? ` · ${n} of these already` : ''}
                 </span>
               </span>
-              <span className={s.pickTick} data-on={all ? 'true' : undefined} aria-hidden="true">
-                {busy === p.id ? '…' : all ? <CheckIcon /> : <PlusIcon />}
-              </span>
+              {send ? null : (
+                <span className={s.pickTick} data-on={all ? 'true' : undefined} aria-hidden="true">
+                  {busy === p.id ? '…' : all ? <CheckIcon /> : <PlusIcon />}
+                </span>
+              )}
             </button>
           );
         })}
