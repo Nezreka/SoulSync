@@ -208,6 +208,23 @@ def pack_vehicle(sheet: Image.Image, rect, width: float, dir_: int, out: Path, r
     return size
 
 
+def lit_part(img: Image.Image, key: str, out: Path) -> dict:
+    """the part of a light mask with any light in it, as its own file and where
+    it sits in the whole mask (0..1). a mask covers its whole tile and is nearly
+    all empty: five a tile, drawn screen high, were most of what a roku drew
+    (15 frames a second at the coast, 30 without them). snapped to 3 px so the
+    2/3 copy lands on whole pixels, with an empty edge left round the light"""
+    box = img.getchannel('A').point(lambda a: 255 if a > 2 else 0).getbbox()
+    if not box:
+        return {'w': 0, 'h': 0}
+    x0, y0 = (max(0, (v - 3) // 3 * 3) for v in box[:2])
+    x1, y1 = (min(edge, -(-(v + 3) // 3) * 3) for v, edge in zip(box[2:], img.size, strict=True))
+    rel = f'sprites/lit/{key}.png'
+    both_scales(img.crop((x0, y0, x1, y1)), out, rel)
+    return {'file': rel, 'x': round(x0 / img.width, 5), 'y': round(y0 / img.height, 5),
+            'w': round((x1 - x0) / img.width, 5), 'h': round((y1 - y0) / img.height, 5)}
+
+
 def pack_actors(bake: Path, out: Path, actors: dict) -> dict:
     sprites = {}
     for key, origin in actors.items():
@@ -216,6 +233,8 @@ def pack_actors(bake: Path, out: Path, actors: dict) -> dict:
             # The transparent extent encodes the parent's coordinate system.
             rel = f'sprites/{key}.png'
             sprites[key] = {'file': rel, **both_scales(img, out, rel)}
+            if not key.startswith('emit-motion-'):
+                sprites[key]['lit'] = lit_part(img, key, out)
             continue
         box = img.getchannel('A').getbbox()
         if not box and ('rooms-' in key or key.startswith('shops-')):
