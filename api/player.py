@@ -1990,6 +1990,29 @@ def music_track_radio(track_id):
     return jsonify({"success": True, **out})
 
 
+@bp.route("/api/player/music/radio/<kind>/<int:ref>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_set_radio(kind, ref):
+    """a radio from an album, an artist or a playlist (yours, mirrored or
+    shared with you): opens with one of its songs (``seed``), then what fits
+    it. ?count= up to 100. to keep it going, the radio from a song above"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.player import radio
+    from core.player.sources.music import _scope, hides_explicit
+    if kind not in radio.SETS:
+        return _bad("a radio starts from an album, an artist or a playlist")
+    try:
+        with get_database()._get_connection() as conn:
+            out = radio.set_radio(conn, get_database(), kind, ref, scope=_scope(), hide_explicit=hides_explicit(),
+                                  count=request.args.get("count", 50, type=int) or 50, profile_id=pid)
+    except Exception:  # noqa: BLE001
+        return _failed("radio", "Couldn't start that radio.")
+    return jsonify({"success": True, **out})
+
+
 @bp.route("/api/player/music/adventure", methods=["GET"])
 @device_playback
 @requires("music.access")

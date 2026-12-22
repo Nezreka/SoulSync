@@ -19,6 +19,7 @@ import type { ShareItem } from '../-player.types';
 import { resumeFrom } from '../-engine/resume';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
+import { radioSetOf } from '../-lib/radio';
 import { backdropUrl } from '../-lib/rails';
 import {
   addToWatchlist,
@@ -53,7 +54,7 @@ import {
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
-import { openAdventure, startRadio } from './music/sonic-adventure';
+import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
 import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
@@ -777,6 +778,22 @@ export function ContextMenuHost() {
       label: 'Sonic adventure',
       icon: <SendIcon />,
       run: () => openAdventure(seed),
+    });
+  }
+  const radioFrom =
+    target.page || !isOwned || currentPlace()
+      ? null
+      : target.kind === 'album' && target.id
+        ? { kind: 'album' as const, id: target.id }
+        : target.kind === 'other'
+          ? radioSetOf(target.href)
+          : null;
+  if (radioFrom) {
+    items.push({
+      key: 'radio',
+      label: 'Start radio',
+      icon: <SparkIcon />,
+      run: () => void startSetRadio(radioFrom, target.title),
     });
   }
   if (canQueue) {

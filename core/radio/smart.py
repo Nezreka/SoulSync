@@ -37,6 +37,7 @@ logger = get_logger("radio.smart")
 ON_DEMAND_MAX = 2            # songs analysed on the spot per request, a few seconds each
 SEEDS = 5                    # how many of the last songs steer it
 SEED_FADE = 0.66             # each song further back counts this much of the one after it
+SET_SEEDS = 12               # how many songs of an album, artist or playlist stand for it
 SIMILAR_ARTISTS = 60
 PER_ARTIST_POOL = 12         # songs one artist may put in the draw
 SAME_ARTIST_SHARE = 0.2
@@ -333,19 +334,21 @@ def flow(rows: List[Dict[str, Any]], idx: Any, start: Optional[int] = None) -> L
 
 
 def pick(database, seeds: Sequence[Any], *, limit: int = 50, exclude: Iterable[Any] = (),
-         anchor: Any = None, profile_id: int = 1, allow: Optional[Allow] = None,
+         anchor: Any = None, profile_id: int = 1, allow: Optional[Allow] = None, even: bool = False,
          rng: Optional[random.Random] = None, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """radio rows for ``seeds`` (library song ids, the newest first), at most
     ``limit``; [] when nothing here knows the seeds. ``anchor`` is the song the
     radio started from: it keeps pulling, so an hour in it's still that radio
     and not wherever the last five songs drifted. ``allow`` answers which of a
-    list of songs this profile may play"""
+    list of songs this profile may play. ``even``: the seeds are a set (songs
+    of an album, an artist, a playlist), not the last ones played: each counts
+    the same, and what's near a few of them is in"""
     from core.discovery.blocked import BlockedArtists
     from core.discovery.feedback import Taste
     from core.holiday_music import policy
     from core.listening_scope import listening_owner
 
-    seeds = _ints(seeds)[:SEEDS]
+    seeds = _ints(seeds)[:SET_SEEDS if even else SEEDS]
     limit = max(1, int(limit))
     if not seeds:
         return []
@@ -355,7 +358,7 @@ def pick(database, seeds: Sequence[Any], *, limit: int = 50, exclude: Iterable[A
     blocked = BlockedArtists.load(database, profile_id)
     skip = blocked.library_artist_ids()
     taste = Taste.load(database, profile_id)
-    seed_weight = {t: SEED_FADE ** i for i, t in enumerate(seeds)}
+    seed_weight = {t: 1.0 if even else SEED_FADE ** i for i, t in enumerate(seeds)}
     for t in _ints([anchor]):
         seed_weight[t] = max(ANCHOR, seed_weight.get(t, 0.0))
         out_ids.add(t)
@@ -367,7 +370,7 @@ def pick(database, seeds: Sequence[Any], *, limit: int = 50, exclude: Iterable[A
         idx = sonic.get_index(database)
         sims = {m["track_id"]: m["score"] for m in sonic.match(
             database, seed_weight, limit=limit * 6, per_artist=6, exclude=out_ids, skip_artists=skip,
-            blend=True, allow=allow) if m["score"] >= SOUND_MIN}
+            blend=not even, allow=allow) if m["score"] >= SOUND_MIN}
     except Exception as exc:  # noqa: BLE001 - no analysis yet is the normal case on a new server
         logger.debug("radio without the sonic index: %s", exc)
 
@@ -389,7 +392,9 @@ def pick(database, seeds: Sequence[Any], *, limit: int = 50, exclude: Iterable[A
     pool = [found[t] for t in ids if t in found and found[t]["artist_id"] not in skip]
     # christmas songs only in season, unless that's what you're playing (#2332)
     rules = policy(database)
-    if not any(rules.is_holiday(_holiday_row(r)) for r in seed_rows.values()):
+    festive = sum(bool(rules.is_holiday(_holiday_row(r))) for r in seed_rows.values())
+    # one christmas song in a playlist doesn't make it a christmas playlist
+    if not festive or (even and festive * 2 < len(seed_rows)):
         pool = [r for r in pool if rules.keep(_holiday_row(r))]
     if not pool:
         return []
@@ -399,8 +404,8 @@ def pick(database, seeds: Sequence[Any], *, limit: int = 50, exclude: Iterable[A
         rest = [int(r["id"]) for r in pool if int(r["id"]) not in sims and int(r["id"]) in idx.row]
         known = [(idx.row[t], w) for t, w in seed_weight.items() if t in idx.row]
         if rest and known:
-            w = np.array([k[1] for k in known], np.float32)
-            got = idx.vecs[[idx.row[t] for t in rest]] @ idx.vecs[[k[0] for k in known]].T @ (w / w.sum())
+            got = sonic.closeness(idx.vecs[[idx.row[t] for t in rest]] @ idx.vecs[[k[0] for k in known]].T,
+                                  np.array([k[1] for k in known], np.float32), blend=not even)
             sims.update({t: float(s) for t, s in zip(rest, got, strict=True)})
     sound = sound_factor({int(r["id"]): sims[int(r["id"])] for r in pool if int(r["id"]) in sims})
     liked = _liked(database, profile_id)

@@ -15,6 +15,7 @@ import { artistQuery, artistQueue, topTracksQuery } from '../-player.api';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import m from '../-ui/music/music.module.css';
+import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playShuffle } from '../-ui/playback/play-shuffle';
@@ -183,6 +184,9 @@ function ArtistPage() {
               primary={false}
               onPlay={() => void playArtist(a.id, true)}
             />
+            {allOwned.length + appears.length && !sections.visiting ? (
+              <RadioButton from={{ kind: 'artist', id: String(a.id) }} title={a.name} />
+            ) : null}
           </>
         }
       />

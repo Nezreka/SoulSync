@@ -1,9 +1,10 @@
 import { apiClient } from '@/app/api-client';
 
 /**
- * a radio from one song, and a sonic adventure between two (the app's track
- * radio and journey, plexamp's): the server's sonic index picks the songs
- * (/api/player/music/radio and /adventure), only ones this profile may play.
+ * a radio from one song or from an album, an artist or a playlist, and a sonic
+ * adventure between two songs (the app's track radio and journey): the
+ * server's sonic index picks the songs (/api/player/music/radio and
+ * /adventure), only ones this profile may play.
  */
 import type { PlayItem } from '../-engine/types';
 
@@ -93,6 +94,25 @@ export function adventureWords(answer: RadioAnswer): string | null {
 export async function fetchRadio(trackId: string, count = 50): Promise<RadioAnswer> {
   return apiClient
     .get(`player/music/radio/${encodeURIComponent(trackId)}`, { searchParams: { count } })
+    .json<RadioAnswer>();
+}
+
+/** what a radio starts from besides a song */
+export interface RadioSet {
+  kind: 'album' | 'artist' | 'playlist';
+  id: string;
+}
+
+/** the album, artist or playlist something leads to, by its page */
+export function radioSetOf(href: string | null | undefined): RadioSet | null {
+  const at = /\/player\/music\/(album|artist|playlist)\/(\d+)(?:[/?#]|$)/.exec(href ?? '');
+  return at ? { kind: at[1] as RadioSet['kind'], id: at[2] } : null;
+}
+
+/** its `seed` is the song it opens with, another one each time */
+export async function fetchSetRadio(from: RadioSet, count = 50): Promise<RadioAnswer> {
+  return apiClient
+    .get(`player/music/radio/${from.kind}/${from.id}`, { searchParams: { count } })
     .json<RadioAnswer>();
 }
 

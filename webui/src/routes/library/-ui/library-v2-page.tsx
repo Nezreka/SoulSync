@@ -62,7 +62,6 @@ import type {
   ArtistDetailResponse,
 } from '../../artist-detail/-artist-detail.types';
 
-import { playLibraryV2ArtistRadio } from '../-artist-radio';
 import { bitrateKbps, formatBitrate, formatQuality, qualityParts } from '../-bitrate';
 import { catalogueAbout } from '../-library-v2.about';
 import {
@@ -3629,6 +3628,18 @@ export function AlbumOverflowMenu({
               >
                 Copy link
               </button>
+              {album.owns_files ? (
+                <button
+                  type="button"
+                  className={styles.overflowMenuItem}
+                  onClick={() => {
+                    setOpen(false);
+                    void window.startSetRadio?.('album', album.id, album.title || 'this album');
+                  }}
+                >
+                  Start radio
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={styles.overflowMenuItem}
@@ -9032,7 +9043,7 @@ function CatalogueArtistHero({
           <button
             type="button"
             className={`library-artist-radio-btn ${styles.heroSecondary}`}
-            onClick={() => void playLibraryV2ArtistRadio(artist.id, artist.name)}
+            onClick={() => void window.startSetRadio?.('artist', artist.id, artist.name)}
           >
             <SvgIcon name="radio" />
             Artist Radio

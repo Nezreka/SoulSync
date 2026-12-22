@@ -13819,6 +13819,25 @@ def download_request_pick():
 from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_response as _hide_blocked_artists  # noqa: E402
 
 
+def _set_radio_rows(kind, set_id, limit):
+    """a radio from an album, an artist or a playlist as player rows, the
+    song it opens with first"""
+    from core.player.radio import set_radio
+    from core.player.sources.music import _scope, hides_explicit
+    from core.radio.smart import rows_for
+    database = get_database()
+    with database._get_connection() as conn:
+        out = set_radio(conn, database, kind, set_id, scope=_scope(), hide_explicit=hides_explicit(),
+                        count=limit, profile_id=get_current_profile_id())
+        ids = [int(t["track_id"]) for t in [out["seed"], *out["tracks"]] if t]
+        rows = rows_for(conn, ids)
+    found = [rows[i] for i in ids if i in rows]
+    for row in found:
+        if row.get('image_url'):
+            row['image_url'] = fix_artist_image_url(row['image_url'])
+    return found
+
+
 @app.route('/api/library/radio')
 @requires("music.access")
 # radio keeps its own holiday check: a christmas seed plays christmas (#2332)
@@ -13826,10 +13845,18 @@ from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_resp
 def library_radio():
     """Get a smart queue of similar tracks for radio mode auto-play.
 
-    Two modes: seeded (track_id → similar tracks, the classic radio refill)
-    and seedless (?library=1 → ranked-random across the whole library, the
-    Library Radio starter)."""
+    Three modes: seeded (track_id → similar tracks, the classic radio refill),
+    from a set (?kind=album|artist|playlist&id= → one of its songs, then what
+    fits it: a whole queue to start with) and seedless (?library=1 →
+    ranked-random across the whole library, the Library Radio starter)."""
     try:
+        from core.player.radio import SETS
+        kind, set_id = request.args.get('kind'), request.args.get('id', type=int)
+        if kind:
+            if kind not in SETS or not set_id:
+                return jsonify({"success": False, "error": "kind and id are required"}), 400
+            return jsonify({"success": True, "tracks": _set_radio_rows(
+                kind, set_id, max(1, min(request.args.get('limit', 25, type=int), 100)))})
         track_id = request.args.get('track_id')
         library_mode = request.args.get('library') in ('1', 'true')
         if not track_id and not library_mode:

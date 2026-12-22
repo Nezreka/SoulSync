@@ -542,6 +542,27 @@ describe('MirroredTab — deferred controls and click dispatch', () => {
     expect(screen.getByText('Edit source link')).toBeInTheDocument();
   });
 
+  it('starts a radio from the playlist, from the card and from the playlist itself', async () => {
+    const radio = (window.startSetRadio = vi.fn(async () => true));
+    stubFetch();
+    responder = (url) =>
+      url === '/api/mirrored-playlists'
+        ? [{ ...ROW, track_count: 1 }]
+        : url === '/api/mirrored-playlists/3'
+          ? { name: 'Road Trip', tracks: [{ position: 1, track_name: 'A', artist_name: 'B' }] }
+          : { states: [] };
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText('Road Trip')).toBeInTheDocument());
+    runCardAction('Start radio');
+    expect(radio).toHaveBeenCalledWith('playlist', 3, 'Road Trip');
+    fireEvent.click(screen.getByText('Road Trip'));
+    fireEvent.click(await screen.findByLabelText('More actions'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Start radio/ }));
+    expect(radio).toHaveBeenCalledTimes(2);
+    expect(radio).toHaveBeenLastCalledWith('playlist', 3, 'Road Trip');
+    delete window.startSetRadio;
+  });
+
   it('a FRESH card click opens the tracks detail modal (641), not the discovery one', async () => {
     stubFetch();
     responder = (url) =>

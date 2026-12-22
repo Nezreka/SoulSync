@@ -22,6 +22,7 @@ import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
+import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { notify } from '../-ui/notice';
@@ -242,7 +243,7 @@ function PlaylistPage() {
                   ? 'Smart playlist'
                   : from
                     ? `Mirrored from ${from}`
-                  : 'Mirrored playlist'}
+                    : 'Mirrored playlist'}
           </span>
           <h1 className={m.plTitle}>{p.name}</h1>
           {p.description ? <p className={m.plAbout}>{p.description}</p> : null}
@@ -279,6 +280,9 @@ function PlaylistPage() {
               <ShuffleIcon />
               Shuffle
             </button>
+            {queue.length ? (
+              <RadioButton from={{ kind: 'playlist', id: String(p.id) }} title={p.name} />
+            ) : null}
             <button
               type="button"
               className={k.btn}

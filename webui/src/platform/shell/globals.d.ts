@@ -221,6 +221,13 @@ declare global {
       options: { toast: boolean; fetchIfNeeded: boolean },
     ) => void;
     startLibraryRadio?: () => void | Promise<void>;
+    /** media-player.js: a radio from an album, an artist or a playlist.
+     *  false when nothing plays; it says why itself. */
+    startSetRadio?: (
+      kind: 'album' | 'artist' | 'playlist',
+      id: number,
+      name: string,
+    ) => Promise<boolean>;
     /** media-player.js — the track the player has loaded (title, artist,
      *  album, image_url, artist_id...), or null. */
     getCurrentTrack?: () => unknown;

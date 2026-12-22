@@ -1427,6 +1427,21 @@ export function MirroredDetailModal({
                     anchor={moreAnchor}
                     onClose={() => setMoreAnchor(null)}
                     items={[
+                      ...(tracks.length && !data.is_request_list
+                        ? [
+                            {
+                              label: 'Start radio',
+                              hint: 'one of these songs, then more that go with them',
+                              onSelect: () => {
+                                void window.startSetRadio?.(
+                                  'playlist',
+                                  playlistId,
+                                  data.display_name || data.name || 'this playlist',
+                                );
+                              },
+                            },
+                          ]
+                        : []),
                       ...(!own && onMakeMine
                         ? [
                             {

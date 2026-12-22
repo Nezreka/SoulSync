@@ -1,7 +1,8 @@
-"""a radio started from one song: what sounds like it, by artists like its
-own, weighed by what this profile plays (core/radio/smart.py picks). a song
-the analysis can't read still gets one from artists alone, and when even that
-is thin, the artist's own songs, so the button never comes back empty.
+"""a radio started from one song, or from an album, an artist or a playlist:
+what sounds like it, by artists like its own, weighed by what this profile
+plays (core/radio/smart.py picks). a song the analysis can't read still gets
+one from artists alone, and when even that is thin, the artist's own songs,
+so the button never comes back empty.
 
 every song is one this profile may play (its own library, explicit hidden
 when the profile hides it). the seed comes back on its own, not in the
@@ -22,6 +23,10 @@ logger = get_logger("player.radio")
 # below this many sonic matches the radio leans on the artist instead
 MIN_SONIC = 8
 MAX_COUNT = 100
+
+# what a radio starts from besides a song
+SETS = ("album", "artist", "playlist")
+ARTIST_TOP = 20              # an artist is their most played songs
 
 
 def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit: bool,
@@ -65,6 +70,72 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
             extra = [int(t["track_id"]) for t in theirs if int(t["track_id"]) not in have]
             rng.shuffle(extra)
         picked, kind = picked + extra, "artist"
+    return _answer(conn, kind, seed_id, seed, picked, count)
+
+
+def set_songs(conn, music_db: Any, kind: str, ref: int, *, scope: Any, hide_explicit: bool,
+              profile_id: int = 1) -> List[int]:
+    """the songs of an album, an artist (their most played) or a playlist
+    this profile may play. [] when there are none, or it isn't its playlist"""
+    from core.player.playlists import detail, playable_ids, top_tracks
+    if kind == "artist":
+        return [int(t["track_id"]) for t in top_tracks(conn, int(ref), scope=scope, hide_explicit=hide_explicit,
+                                                       limit=ARTIST_TOP)]
+    if kind == "playlist":
+        found = detail(music_db, profile_id, int(ref), scope=scope, hide_explicit=hide_explicit)
+        ids = [s["track_id"] for s in (found or {}).get("songs", []) if s["track_id"] is not None]
+        return [int(i) for i in dict.fromkeys(ids)]
+    ids = [int(r[0]) for r in conn.execute("SELECT id FROM lib2_tracks WHERE album_id = ? ORDER BY id", (int(ref),))]
+    allowed = playable_ids(conn, ids, scope=scope, hide_explicit=hide_explicit)
+    return [i for i in ids if i in allowed]
+
+
+def set_radio(conn, music_db: Any, kind: str, ref: int, *, scope: Any, hide_explicit: bool,
+              count: int = 50, profile_id: int = 1, rng: Optional[random.Random] = None) -> Dict[str, Any]:
+    """``track_radio``'s answer for one of ``SETS``: "seed" is one of its
+    songs, the one the radio opens with, another one each time"""
+    from core.player.playlists import _facts, playable_ids, top_tracks
+    from core.radio import smart
+    count = max(1, min(int(count or 50), MAX_COUNT))
+    rng = rng or random.Random()
+    songs = set_songs(conn, music_db, kind, ref, scope=scope, hide_explicit=hide_explicit, profile_id=profile_id)
+    if kind == "playlist" and songs:
+        from core.discovery.blocked import BlockedArtists
+        skip = BlockedArtists.load(music_db, profile_id).library_artist_ids()
+        if skip:
+            by = _facts(conn, songs)
+            songs = [i for i in songs if by.get(i, {}).get("artist_id") not in skip]
+    if not songs:
+        return {"kind": "none", "seed": None, "tracks": []}
+    seeds = rng.sample(songs, min(len(songs), smart.SET_SEEDS))
+    analyse_missing(music_db, seeds)
+    picked: List[int] = []
+    sounds = False
+    try:
+        from core.analysis import sonic
+        sounds = any(sonic.in_index(music_db, t) for t in seeds)
+        picked = [int(r["id"]) for r in smart.pick(
+            music_db, seeds, limit=count, profile_id=profile_id, rng=rng, even=True,
+            allow=lambda ids: playable_ids(conn, ids, scope=scope, hide_explicit=hide_explicit))]
+    except Exception as exc:  # noqa: BLE001 - its own songs still answer
+        logger.warning("radio pick failed: %s", exc)
+    first = seeds[0]
+    info = _facts(conn, [first])
+    if len(picked) < MIN_SONIC:
+        extra = [i for i in songs if i != first]
+        artist_id = (info.get(first) or {}).get("artist_id")
+        if artist_id:
+            extra += [int(t["track_id"]) for t in top_tracks(conn, int(artist_id), scope=scope,
+                                                             hide_explicit=hide_explicit, limit=50)]
+        extra = [i for i in dict.fromkeys(extra) if i != first and i not in picked]
+        rng.shuffle(extra)
+        picked = picked + extra
+    return _answer(conn, "sonic" if sounds else "artist", first, _row(first, info[first]), picked, count)
+
+
+def _answer(conn, kind: str, seed_id: int, seed: Optional[Dict[str, Any]], picked: List[int],
+            count: int) -> Dict[str, Any]:
+    from core.player.playlists import _facts
     info = _facts(conn, picked + [seed_id])
     # one song once: a library with the same song on two releases (an album
     # and its deluxe, a single and the album) had both copies in the radio,

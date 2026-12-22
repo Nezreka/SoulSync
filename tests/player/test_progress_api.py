@@ -292,7 +292,7 @@ def test_every_player_route_declares_its_access():
     library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
     # library includes POST /playable (#2525): which owned titles can play here
     # own includes the watchlist sync's 8 (#2845)
-    assert len(own) == 81 and len(library) == 16 and len(music) == 2 and len(playlists) == 7
+    assert len(own) == 81 and len(library) == 16 and len(music) == 2 and len(playlists) == 8
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:

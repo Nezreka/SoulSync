@@ -17,11 +17,15 @@ import {
   adventureWords,
   fetchAdventure,
   fetchRadio,
+  fetchSetRadio,
   radioItem,
   radioQueue,
   radioWords,
+  type RadioSet,
 } from '../../-lib/radio';
 import { playlistEdits } from '../../-player.api';
+import { SparkIcon } from '../icons';
+import { styles as k } from '../kit';
 import { notify } from '../notice';
 import { getEngine, playItems } from '../playback/use-player';
 import { Sheet } from '../sheet';
@@ -46,6 +50,42 @@ export async function startRadio(seed: PlayItem): Promise<void> {
   } catch {
     notify("Couldn't start a radio from this song", 'error');
   }
+}
+
+/** a radio from an album, an artist or a playlist: opens with one of its songs */
+export async function startSetRadio(from: RadioSet, title: string): Promise<void> {
+  try {
+    const answer = await fetchSetRadio(from);
+    if (!answer.seed || !answer.tracks.length) {
+      notify(`No radio from ${title} yet`);
+      return;
+    }
+    playItems(radioQueue(radioItem(answer.seed), answer));
+    notify(`Radio from ${title}`);
+  } catch {
+    notify(`Couldn't start a radio from ${title}`, 'error');
+  }
+}
+
+/** a page's own Start radio, next to Shuffle */
+export function RadioButton({ from, title }: { from: RadioSet; title: string }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className={k.btn}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void startSetRadio(from, title).finally(() => setBusy(false));
+      }}
+      title="One of these songs, then more that go with them"
+      data-nav
+    >
+      <SparkIcon />
+      Start radio
+    </button>
+  );
 }
 
 let pending: PlayItem | null = null;
@@ -226,7 +266,9 @@ function Adventure({ from, onClose }: { from: PlayItem; onClose: () => void }) {
         <ol className={s.pickList} aria-label="The way there">
           {plan.path.map((x) => (
             <li key={x.id} className={s.pickRow}>
-              {x.artwork ? <img className={s.pickArt} src={x.artwork} alt="" loading="lazy" /> : null}
+              {x.artwork ? (
+                <img className={s.pickArt} src={x.artwork} alt="" loading="lazy" />
+              ) : null}
               <span className={s.pickText}>
                 <span className={s.pickName}>{x.title}</span>
                 <span className={s.pickSub}>{x.subtitle}</span>

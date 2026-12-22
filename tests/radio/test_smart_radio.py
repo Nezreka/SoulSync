@@ -198,6 +198,37 @@ def test_the_song_it_started_from_keeps_pulling(lib):
     assert share(anchor=100) > share()
 
 
+def test_a_set_of_songs_counts_them_all_and_not_their_average(lib):
+    """a playlist of two styles gets both, and nothing from halfway between"""
+    for a in range(1, 9):
+        lib.artist(a, songs=12)
+    _index(lib, {1: [1, 0, 0], 2: [0, 1, 0], 3: [1, 0.05, 0], 4: [0.05, 1, 0],
+                 5: [1, 1, 0], 6: [0, 0, 1], 7: [0, 0, 1], 8: [0, 0, 1]})
+    seeds = [100, 101, 102, 103, 200, 201, 202]
+
+    def got(**kw):
+        return [a for n in range(20) for a in _artists(_pick(lib, seeds, n, limit=6, **kw))]
+    both = got(even=True)
+    assert both.count(3) > both.count(5) and both.count(4) > both.count(5)
+    # the second style is nearly half of it, not a footnote to the last played
+    assert both.count(4) > 2 * got().count(4)
+
+
+def test_one_christmas_song_in_a_playlist_isnt_a_christmas_playlist(lib, monkeypatch):
+    from datetime import date
+
+    import core.holiday_music as H
+    lib.artist(1, titles=["Jingle Bell Rock", "Winter", "Spring", "Summer", "Autumn", "Rain"])
+    lib.artist(2, titles=["Jingle Bells", "Silent Night", "a", "b", "c", "d"])
+    lib.similar(1, 2)
+    monkeypatch.setattr(H, "policy", lambda *a, **k: H.Policy(mode="season", today=date(2026, 6, 10)))
+
+    def titles(seeds):
+        return {r["title"] for n in range(12) for r in _pick(lib, seeds, n, limit=10, even=True)}
+    assert "Jingle Bells" not in titles([100, 101, 102, 103])
+    assert "Jingle Bells" in titles([100])
+
+
 def test_a_start_nobody_knows_is_empty(lib):
     lib.artist(1)
     assert _pick(lib, [999]) == [] and _pick(lib, []) == [] and _pick(lib, ["nope"]) == []

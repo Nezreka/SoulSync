@@ -230,6 +230,7 @@ function MirroredCardMenu({
   anchor,
   onClose,
   onOpen,
+  onRadio,
   primary,
   onSchedule,
   onExport,
@@ -249,6 +250,7 @@ function MirroredCardMenu({
   anchor?: HTMLElement | null;
   onClose: () => void;
   onOpen: () => void;
+  onRadio?: () => void;
   /** the card's own primary action, same label and handler as its button */
   primary?: { label: string; onClick: () => void } | null;
   /** the schedule picker; absent when this source can't be scheduled */
@@ -297,6 +299,7 @@ function MirroredCardMenu({
         role="menu"
       >
         {item('Open', onOpen)}
+        {onRadio && item('Start radio', onRadio)}
         {onCopyShared && item('Copy to My Playlists', onCopyShared)}
         <div className="pl-menu-sep" />
         {onLeave && item('Leave playlist', onLeave, true)}
@@ -312,6 +315,7 @@ function MirroredCardMenu({
       role="menu"
     >
       {item('Open', onOpen)}
+      {onRadio && item('Start radio', onRadio)}
       {primary && item(primary.label, primary.onClick)}
       {onSchedule && item('Schedule…', onSchedule)}
       {onEditRules && item('Edit rules', onEditRules)}
@@ -1907,6 +1911,17 @@ export function MirroredTab({
           anchor={menu.anchor}
           onClose={() => setMenu(null)}
           onOpen={() => onCardClick(menu.row)}
+          onRadio={
+            // a request list is what's asked for, not what's here
+            menu.row.is_request_list || !menu.row.track_count
+              ? undefined
+              : () =>
+                  void window.startSetRadio?.(
+                    'playlist',
+                    menu.row.id,
+                    menu.row.display_name || menu.row.name || 'this playlist',
+                  )
+          }
           primary={
             autoSyncCanSchedulePlaylist(menu.row)
               ? {

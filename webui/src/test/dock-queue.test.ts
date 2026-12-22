@@ -230,6 +230,42 @@ describe('dock radio', () => {
     expect(dock.run('npQueue.length')).toBe(6);
   });
 
+  it('a radio from a playlist opens with the song it answers first and stays near it', async () => {
+    const dock = loadDock((url) => {
+      if (!url.startsWith('/api/library/radio')) return undefined;
+      return {
+        success: true,
+        tracks: url.includes('kind=') ? batch(500).slice(0, 2) : batch(600),
+      };
+    });
+    expect(await dock.run('startSetRadio')('playlist', 7, 'Mix')).toBe(true);
+    await settle();
+    expect(asked(dock)[0]).toEqual({ kind: 'playlist', id: '7', limit: '25' });
+    expect(dock.now()).toBe('r500');
+    expect(dock.run('npPlayContext')).toBe('Mix Radio');
+    // two songs in it: the radio goes on by itself
+    expect(asked(dock)[1]).toMatchObject({ track_id: '500', from: '500' });
+    expect(dock.run('npQueue.length')).toBe(7);
+  });
+
+  it('nothing on disk leaves what plays alone, and so does something started meanwhile', async () => {
+    let tracks: unknown[] = [];
+    const dock = await playing(SONGS.slice(0, 2), (url) =>
+      url.startsWith('/api/library/radio') ? { success: true, tracks } : undefined,
+    );
+    expect(await dock.run('startSetRadio')('album', 4, 'Blue')).toBe(false);
+    expect(dock.now()).toBe('a');
+    expect(dock.toasts.at(-1)).toBe('Nothing from Blue is on disk yet');
+    tracks = batch(500);
+    const started = dock.run('startSetRadio')('album', 4, 'Blue');
+    while (dock.run('npQueue[0]?.title') !== 'r500') await Promise.resolve();
+    await dock.run('playTrackList')([row({ title: 'z', id: 50 })], 'Z');
+    expect(await started).toBe(false);
+    await settle();
+    expect(dock.now()).toBe('z');
+    expect(dock.run('npRadioMode')).toBe(false);
+  });
+
   it('the library radio has no song it stays near', async () => {
     const dock = loadDock((url) =>
       url.startsWith('/api/library/radio')

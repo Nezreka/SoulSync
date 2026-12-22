@@ -404,6 +404,20 @@ def similar_tracks(db: Any, track_id: int, *, limit: int = 20, per_artist: int =
     return out
 
 
+def closeness(sims: np.ndarray, w: np.ndarray, *, blend: bool) -> np.ndarray:
+    """how near each row (songs by seeds) is to the seeds as a set: their
+    weighted mix, or a few of them (``match`` says when which)"""
+    if blend:
+        return sims @ (w / w.sum())
+    pull = sims * (0.75 + 0.25 * w / w.max())
+    near = min(3, pull.shape[1])
+    best = -np.sort(-np.partition(pull, -near, axis=1)[:, -near:], axis=1)
+    # the closest seed counts most: with a plain average, a song halfway
+    # between two styles beat the ones that belong to a style of two songs
+    share = np.array([0.6, 0.25, 0.15], np.float32)[:near]
+    return best @ (share / share.sum())
+
+
 def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int = 2,
           exclude: Iterable[int] = (), allowed_ids: Optional[Set[int]] = None,
           skip_artists: Iterable[int] = (), blend: bool = False,
@@ -428,16 +442,7 @@ def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int 
         return []
     w = np.array(weights, np.float32)
     sims = idx.vecs @ idx.vecs[rows].T                      # (n, seeds)
-    if blend:
-        sc = sims @ (w / w.sum())
-    else:
-        pull = sims * (0.75 + 0.25 * w / w.max())
-        near = min(3, pull.shape[1])
-        best = -np.sort(-np.partition(pull, -near, axis=1)[:, -near:], axis=1)
-        # the closest seed counts most: with a plain average, a song halfway
-        # between two styles beat the ones that belong to a style of two songs
-        share = np.array([0.6, 0.25, 0.15], np.float32)[:near]
-        sc = best @ (share / share.sum())
+    sc = closeness(sims, w, blend=blend)
     skip = {int(a) for a in skip_artists}
     out_ids = {int(t) for t in exclude} | {int(t) for t in seeds}
     seen = {(int(idx.artist[i]), idx.title[i]) for i in rows}

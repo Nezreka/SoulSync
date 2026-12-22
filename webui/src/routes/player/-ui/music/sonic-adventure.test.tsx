@@ -10,6 +10,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setPlace } from '@/platform/place';
+
 import type { PlayItem } from '../../-engine/types';
 
 const api = vi.hoisted(() => ({
@@ -23,6 +25,7 @@ const api = vi.hoisted(() => ({
   replaced: [] as PlayItem[][],
   notes: [] as string[],
   asked: [] as Record<string, unknown>[],
+  radios: [] as string[],
   saved: [] as unknown[],
 }));
 
@@ -35,7 +38,10 @@ vi.mock('@/app/api-client', () => {
         return ok({ id: 3 });
       },
       get: (url: string, opts?: { searchParams?: Record<string, unknown> }) => {
-        if (url.startsWith('player/music/radio/')) return ok(api.radio);
+        if (url.startsWith('player/music/radio/')) {
+          api.radios.push(url);
+          return ok(api.radio);
+        }
         if (url === 'player/music/adventure') {
           api.asked.push(opts?.searchParams ?? {});
           return ok(api.adventure);
@@ -71,6 +77,7 @@ beforeEach(() => {
   api.replaced = [];
   api.notes = [];
   api.asked = [];
+  api.radios = [];
   api.saved = [];
 });
 
@@ -99,6 +106,67 @@ describe('song radio', () => {
     expect(api.played).toEqual([]);
     expect(api.replaced).toEqual([]);
     expect(api.notes).toEqual(['No radio from Teardrop yet']);
+  });
+});
+
+describe('radio from an album, an artist or a playlist', () => {
+  it('opens with the song the server picked, even while one of its songs plays', async () => {
+    api.playing = { type: 'track', id: '5' };
+    api.radio = { kind: 'sonic', seed: row(5), tracks: [row(6), row(7)] };
+    const { startSetRadio } = await import('./sonic-adventure');
+    await startSetRadio({ kind: 'album', id: '9' }, 'Mezzanine');
+    expect(api.radios).toEqual(['player/music/radio/album/9']);
+    expect(api.played[0].map((x) => x.id)).toEqual(['5', '6', '7']);
+    // marked, so it goes on by itself
+    expect(api.played[0].map((x) => x.radio)).toEqual([true, true, true]);
+    expect(api.notes).toEqual(['Radio from Mezzanine']);
+  });
+
+  it('with nothing to go on with, says so and leaves the queue alone', async () => {
+    api.radio = { kind: 'none', seed: null, tracks: [] };
+    const { startSetRadio } = await import('./sonic-adventure');
+    await startSetRadio({ kind: 'playlist', id: '3' }, 'Mix');
+    expect(api.played).toEqual([]);
+    expect(api.notes).toEqual(['No radio from Mix yet']);
+  });
+
+  it('a page’s button waits for the answer', async () => {
+    api.radio = { kind: 'sonic', seed: row(5), tracks: [row(6)] };
+    const { RadioButton } = await import('./sonic-adventure');
+    render(<RadioButton from={{ kind: 'artist', id: '12' }} title="Portishead" />);
+    const button = screen.getByRole('button', { name: 'Start radio' });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(api.radios).toEqual(['player/music/radio/artist/12']);
+    expect(api.notes).toEqual(['Radio from Portishead']);
+  });
+
+  it('is in the menu of an artist’s and an album’s card, and not at a friend’s', async () => {
+    const { ContextMenuHost, closeContextMenu, inferContextTargetFromCard, openContextMenu } =
+      await import('../context-menu');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ContextMenuHost />
+      </QueryClientProvider>,
+    );
+    const start = (title: string, href: string) => {
+      act(() =>
+        openContextMenu(inferContextTargetFromCard({ clientX: 1, clientY: 1 }, { title, href })),
+      );
+      return screen.queryByRole('menuitem', { name: 'Start radio' });
+    };
+    fireEvent.click(start('Portishead', '/player/music/artist/12')!);
+    fireEvent.click(start('Dummy', '/player/music/album/13')!);
+    await waitFor(() => expect(api.radios).toHaveLength(2));
+    expect(api.radios).toEqual(['player/music/radio/artist/12', 'player/music/radio/album/13']);
+    expect(start('Trip hop', '/player/music/genre/trip-hop')).toBeNull();
+    setPlace({ id: 2, name: 'Friend' });
+    expect(start('Dummy', '/player/music/album/13')).toBeNull();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    act(() => closeContextMenu());
+    setPlace(null);
   });
 });
 
@@ -168,13 +236,13 @@ describe('sonic adventure', () => {
     const [url, body] = api.saved[0] as [string, { name: string; tracks: { title: string }[] }];
     expect(url).toBe('user-playlists');
     expect(body.name).toBe('Teardrop to Angel');
-    expect(body.tracks.map((x) => [x.title, (x as { lib2_track_id?: number }).lib2_track_id])).toEqual(
-      [
-        ['Teardrop', 5],
-        ['song 8', 8],
-        ['song 42', 42],
-      ],
-    );
+    expect(
+      body.tracks.map((x) => [x.title, (x as { lib2_track_id?: number }).lib2_track_id]),
+    ).toEqual([
+      ['Teardrop', 5],
+      ['song 8', 8],
+      ['song 42', 42],
+    ]);
     expect(api.played).toEqual([]);
   });
 

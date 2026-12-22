@@ -4149,6 +4149,32 @@ async function startLibraryRadio() {
 }
 window.startLibraryRadio = startLibraryRadio;
 
+// a radio from an album, an artist or a playlist: opens with one of its songs,
+// then what fits it, and goes on like any radio. false when nothing plays
+async function startSetRadio(kind, id, name) {
+    try {
+        const resp = await fetch(`/api/library/radio?${new URLSearchParams({ kind, id, limit: 25 })}`);
+        const data = await resp.json();
+        if (!resp.ok || !data.success) throw new Error(data.error || `HTTP ${resp.status}`);
+        if (!data.tracks.length) {
+            showToast(`Nothing from ${name} is on disk yet`, 'info');
+            return false;
+        }
+        const playing = playTrackList(data.tracks.map(npMapRadioTrack), `${name} Radio`);
+        const queue = npQueue;
+        const result = await playing;
+        // something else was started while it loaded
+        if (npQueue !== queue || result?.status === 'superseded') return false;
+        npSetRadioMode(true, { toast: false, fetchIfNeeded: true });
+        return result?.status !== 'failed';
+    } catch (e) {
+        console.warn('Radio failed:', e);
+        showToast(`Couldn't start a radio from ${name}`, 'error');
+        return false;
+    }
+}
+window.startSetRadio = startSetRadio;
+
 // Play an acquisition-aware track list. Owned rows start immediately; missing
 // rows enter the same queue and are downloaded, verified and imported ahead of
 // playback. Radio mode stays off because a playlist still has a fixed end.
