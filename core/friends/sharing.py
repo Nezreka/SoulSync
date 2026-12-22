@@ -23,6 +23,7 @@ import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional
 
+from core.friends import copies_out as C
 from core.friends import music as M
 from core.friends import store as S
 from core.friends import wire as W
@@ -35,7 +36,8 @@ MAX_STREAMS = 20
 # a play that asked for nothing in this long is over
 STREAM_QUIET = 60.0
 
-NOTHING: Dict[str, Any] = {"libraries": [], "music": False, "max_rating": "any", "max_kbps": DEFAULT_KBPS, "streams": 2}
+NOTHING: Dict[str, Any] = {"libraries": [], "music": False, "max_rating": "any", "max_kbps": DEFAULT_KBPS, "streams": 2,
+                           **C.clean({})}
 
 # every rule a friend's server may ask for. tests/test_friend_sharing.py holds
 # this to routes that exist, read only
@@ -74,6 +76,8 @@ ROUTES = frozenset({
     "/api/video/banner/show/<int:show_id>",
     "/api/video/img",
     "/api/player/shared",
+    "/api/player/copy/shelf/<kind>",
+    "/api/player/copy/file/<copy_id>",
 }) | M.ROUTES
 KINDS = ("movie", "episode", "track")
 PLAY_PREFIXES = ("/api/player/stream/", "/api/player/transcode/", "/api/player/token-")
@@ -107,7 +111,12 @@ def clean(raw: Any, libraries: List[Mapping[str, Any]]) -> Dict[str, Any]:
         raise ShareError("The speed limit is 0.5 to 200 Mbps, or none.")
     if not 1 <= streams <= MAX_STREAMS:
         raise ShareError(f"1 to {MAX_STREAMS} streams at once.")
-    return {"libraries": ids, "music": raw.get("music") is True, "max_rating": raw.get("max_rating", "any"), "max_kbps": kbps, "streams": streams}
+    try:
+        copies = C.clean(raw)
+    except ValueError as exc:
+        raise ShareError(str(exc)) from None
+    return {"libraries": ids, "music": raw.get("music") is True, "max_rating": raw.get("max_rating", "any"),
+            "max_kbps": kbps, "streams": streams, **copies}
 
 
 def share_of(db, lookup_id: str) -> Dict[str, Any]:
@@ -132,6 +141,7 @@ def forget(db, lookup_id: str) -> None:
     with db._get_connection() as conn:
         conn.execute("DELETE FROM friend_shares WHERE lookup_id = ?", (lookup_id,))
         conn.commit()
+    C.forget(db, lookup_id)
 
 
 def perms(share: Mapping[str, Any], libraries: List[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -170,7 +180,6 @@ def enter(request, *, is_connect: bool, rule: Optional[str], player_db, db, iden
     """who is asking and as what. (friend row, share, hidden libraries, perms).
     raises Turned; a stranger, an ended link and a route that isn't shared
     learn nothing from the difference."""
-    from core.player import libraries as libs
     if not is_connect or request.method not in ("GET", "HEAD") or rule not in ROUTES:
         raise Turned(404, "not_found")
     row = S.by_lookup_id(db, str(request.headers.get("X-Server-Id") or ""))
@@ -182,6 +191,13 @@ def enter(request, *, is_connect: bool, rule: Optional[str], player_db, db, iden
     kind = (request.view_args or {}).get("item_type")
     if kind is not None and kind not in KINDS:
         raise Turned(404, "not_found")
+    return rights(row, player_db=player_db, db=db)
+
+
+def rights(row: Mapping[str, Any], *, player_db, db):
+    """(friend row, share, hidden libraries, perms) of a friend who has shown
+    who it is. raises Turned when nothing is shared with it"""
+    from core.player import libraries as libs
     share = share_of(db, row["lookup_id"])
     every = libs.libraries(player_db)
     picked = set(share["libraries"])
@@ -189,6 +205,24 @@ def enter(request, *, is_connect: bool, rule: Optional[str], player_db, db, iden
         raise Turned(403, "nothing_shared")
     hidden = frozenset(int(lib["id"]) for lib in every if lib["id"] not in picked)
     return row, share, hidden, perms(share, every)
+
+
+def become(g, row: Mapping[str, Any], share: Mapping[str, Any], hidden: frozenset, perms: Mapping[str, Any], *,
+           viewer: str = "", limited: bool = False) -> None:
+    """this request is the friend's from here on: a paired device with a
+    profile that exists nowhere else, never an admin"""
+    g.friend_server = {"id": row["id"], "name": row["name"], "lookup_id": row["lookup_id"], "share": share,
+                       "hidden": hidden, "limited": limited, "viewer": viewer[:80]}
+    g.device_auth = True
+    g.device = {"id": None, "name": row["name"], "platform": "", "app": "Friend server", "kind": "player",
+                "profile_id": virtual_id(row["id"]), "scope": "playback"}
+    g.profile_id = virtual_id(row["id"])
+    g.profile_name = row["name"]
+    g.is_admin = False
+    g.can_download = False
+    g.allowed_sides = "both" if perms["music.access"] and perms["video.library"] else (
+        "music" if perms["music.access"] else "video")
+    g.perms, g.perms_source = perms, "friend"
 
 
 def virtual_id(friend_id: int) -> int:
@@ -288,5 +322,5 @@ def title_page(data: Any) -> Any:
 
 
 __all__ = ["TITLES", "title_page", "VIEWER_HEADER", "AGES", "NOTHING", "ROUTES", "KINDS", "PLAY_PREFIXES", "ensure_tables", "ShareError",
-           "clean", "share_of", "save_share", "forget", "perms", "Turned", "asks", "signed_path", "enter",
+           "clean", "share_of", "save_share", "forget", "perms", "rights", "become", "Turned", "asks", "signed_path", "enter",
            "virtual_id", "current", "cap_kbps", "admit_play", "scrub"]

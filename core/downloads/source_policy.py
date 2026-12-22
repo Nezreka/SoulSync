@@ -24,7 +24,7 @@ SEARCH_MODES = frozenset({SEARCH_MODE_PRIORITY, SEARCH_MODE_BEST_QUALITY})
 # was added to one copy and not the others.
 STREAMING_SOURCE_NAMES = frozenset((
     'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud',
-    'amazon', 'torrent', 'usenet',
+    'amazon', 'torrent', 'usenet', 'friend',
 ))
 
 # The subset of STREAMING_SOURCE_NAMES that are release-grabbing sources

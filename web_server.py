@@ -1094,19 +1094,8 @@ def _friend_server_gate():
         perms = limits.narrow(perms, limited)     # the visitor's own limits hold here too
     g.request_start_monotonic = time.perf_counter()
     g.request_start_cpu = time.thread_time()
-    g.friend_server = {"id": row["id"], "name": row["name"], "share": share, "hidden": hidden,
-                       "limited": limited is not None,
-                       "viewer": str(request.headers.get(sharing.VIEWER_HEADER) or "")[:80]}
-    g.device_auth = True
-    g.device = {"id": None, "name": row["name"], "platform": "", "app": "Friend server", "kind": "player",
-                "profile_id": sharing.virtual_id(row["id"]), "scope": "playback"}
-    g.profile_id = sharing.virtual_id(row["id"])
-    g.profile_name = row["name"]
-    g.is_admin = False
-    g.can_download = False
-    g.allowed_sides = 'both' if perms["music.access"] and perms["video.library"] else (
-        'music' if perms["music.access"] else 'video')
-    g.perms, g.perms_source = perms, 'friend'
+    sharing.become(g, row, share, hidden, perms, limited=limited is not None,
+                   viewer=str(request.headers.get(sharing.VIEWER_HEADER) or ""))
     if request.url_rule.rule in friend_music.ROUTES:
         from werkzeug.datastructures import ImmutableMultiDict
         request.args = ImmutableMultiDict(friend_music.options(request.args))
@@ -4720,7 +4709,7 @@ def get_status():
             # don't depend on slskd being reachable — when one of these is the
             # active source, surface "connected" without probing slskd so the
             # dashboard / sidebar indicator stays green.
-            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
             is_serverless = (download_mode in serverless_sources or
                              (download_mode == 'hybrid' and
                               hybrid_order and any(s in serverless_sources for s in hybrid_order)))
@@ -9288,7 +9277,7 @@ def start_download():
                 bind_correlated_grab_transfer(_acq_markers, download_id)
                 # Register download for post-processing (simple transfer to /Transfer)
                 context_key = _make_context_key(username, filename)
-                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
                 # Per-download check overrides (Library v2 interactive search passes
                 # these): skip AcoustID and/or quality-quarantine checks on request.
                 _skip_checks = []
@@ -9946,7 +9935,7 @@ def _sweep_completed_downloads():
         _streaming_listed = True
 
         for download in all_streaming_downloads:
-            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
                 source_label = download.username.title()
                 # Convert DownloadStatus to transfer format that frontend expects
                 streaming_transfer = {
@@ -10109,7 +10098,7 @@ _DOWNLOAD_SWEEP_SECONDS = 5
 # which client listings the last sweep could read: a download is only called
 # vanished when its own client was read and didn't list it
 _last_sweep_listing: dict = {'slskd': False, 'streaming': False}
-_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
 # release-level sources: a grab is a whole release, which only batch-task
 # post-processing (release import) can map to tracks. this single-file sweep
 # can't import one, so their contexts never keep it awake. a torrent or usenet
@@ -18247,7 +18236,7 @@ def _try_source_reuse(task_id, batch_id, track):
     if not source_tracks or not last_source:
         _sr.info("Skipped — no source_tracks or no last_source")
         return False
-    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
         _sr.info(f"Skipped — {last_source.get('username')} source (no folder-based reuse)")
         return False
 
@@ -18349,7 +18338,7 @@ def _store_batch_source(batch_id, username, filename):
     """Browse the successful download's folder and store results on the batch for reuse."""
     _sr = source_reuse_logger
     _sr.info(f"_store_batch_source called: batch={batch_id}, user={username}, file={filename}")
-    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'torrent', 'usenet'):
+    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'torrent', 'usenet'):
         _sr.info(f"Skipped — no batch_id or streaming source ({username})")
         return
 
@@ -27302,6 +27291,10 @@ app.register_blueprint(_bp_friends())
 from api.friend_place import configure as _cfg_place, create_blueprint as _bp_place
 _cfg_place(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_place())
+# copies between two friends' libraries (api/friend_copies.py)
+from api.friend_copies import configure as _cfg_copies, create_blueprint as _bp_copies
+_cfg_copies(get_database=get_database)
+app.register_blueprint(_bp_copies())
 
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
@@ -27589,6 +27582,11 @@ def _library_v2_scoped_direct_search(tracks, profile_id):
     )
     payload, _status = _start_direct_track_download_batch(runtime, tracks)
     return payload
+
+
+# songs copied from a friend's server file through the same two paths
+from core.friends import copies_filing as _copies_filing
+_copies_filing.configure(songs=_library_v2_scoped_direct_search, wishes=_library_v2_scoped_wishlist_search)
 
 
 # core.library2.match_status.SERVICES ids that spell their "configured" flag
@@ -28768,6 +28766,8 @@ def start_runtime_services():
             _connect_rendezvous.start_runtime(app, get_database, config_manager)
             from core.friends.links import start_keeper as _start_friend_keeper
             _start_friend_keeper()
+            from core.friends.copies_in import start_keeper as _start_copy_keeper
+            _start_copy_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 

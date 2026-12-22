@@ -21,8 +21,10 @@ from typing import Any
 
 from core.downloads import remove_completed, seed_rules
 
-SOURCES = ("soulseek", "torrent", "usenet", "extto")
-MODES = SOURCES + ("hybrid",)
+# friend: linked friends' servers (core/friends), searched last unless placed
+SOURCES = ("soulseek", "torrent", "usenet", "extto", "friend")
+# friends are never the only source
+MODES = ("soulseek", "torrent", "usenet", "extto", "hybrid")
 
 
 def normalize_mode(value: Any) -> str:

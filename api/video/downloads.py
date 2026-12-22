@@ -2744,7 +2744,7 @@ def register_routes(bp):
                             "error": "Only an admin can cancel a download someone else started."}), 403
         if dl["status"] in ("completed", "failed", "cancelled"):
             return jsonify({"ok": True, "already": True})
-        if dl.get("source") in ("torrent", "usenet"):
+        if dl.get("source") in ("torrent", "usenet", "friend"):
             # the client kept downloading a cancelled grab to the end, and
             # nothing would ever import it. unfinished, so its files go too
             from core.video.client_grab import remove as remove_client_job
@@ -2835,7 +2835,7 @@ def register_routes(bp):
                     blocked += 1
 
             if delete_files:
-                if dl.get("source") in ("torrent", "usenet") and dl.get("client_ref"):
+                if dl.get("source") in ("torrent", "usenet", "friend") and dl.get("client_ref"):
                     try:
                         from core.video.client_grab import remove as remove_client_job
                         remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,

@@ -145,6 +145,8 @@ def visit_by_token(friend_id, rest):
 
 def _shared(path: str) -> bool:
     from flask import current_app
+    if path.startswith("/api/player/copy/"):
+        return False        # between the two servers, never a visitor's
     try:
         rule, _args = current_app.url_map.bind("localhost").match(path, method="GET", return_rule=True)
     except Exception:  # noqa: BLE001 - no such route here either

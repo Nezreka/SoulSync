@@ -271,7 +271,7 @@ def _heard(row: Dict[str, Any], data: Dict[str, Any], *, now: float, incoming: b
 
 def hello_from(headers, body: bytes, data: Dict[str, Any]) -> Dict[str, Any]:
     """a friend's hello came in. the answer is ours."""
-    row = _signed_friend(headers, W.CONTACT_PATH, body)
+    row = signed_friend(headers, W.CONTACT_PATH, body)
     with _lock:
         row = S.get(_db(), row["id"])
         if row is None or row["state"] != S.LINKED:
@@ -281,11 +281,11 @@ def hello_from(headers, body: bytes, data: Dict[str, Any]) -> Dict[str, Any]:
 
 def unlinked_by(headers, body: bytes) -> None:
     """a friend ended the link."""
-    row = _signed_friend(headers, W.UNLINK_PATH, body)
+    row = signed_friend(headers, W.UNLINK_PATH, body)
     _end(row)
 
 
-def _signed_friend(headers, path: str, body: bytes) -> Dict[str, Any]:
+def signed_friend(headers, path: str, body: bytes) -> Dict[str, Any]:
     """the linked friend who signed this. a stranger and a removed friend
     get the same answer."""
     row = S.by_lookup_id(_db(), str(headers.get("X-Server-Id") or ""))
@@ -379,6 +379,8 @@ def _end(row: Dict[str, Any]) -> None:
                  **dict.fromkeys(S.SECRET_FIELDS))
         from core.friends.sharing import forget
         forget(_db(), row["lookup_id"])
+        from core.friends.copies_in import forget as no_copies
+        no_copies(_db(), row["id"])
     logger.info("friend server %s ended the link", row["lookup_id"][:12])
 
 
@@ -405,6 +407,8 @@ def unlink(friend_id: int) -> bool:
         from core.friends.sharing import forget
         forget(db, row["lookup_id"])
         no_visitors(db, friend_id)
+        from core.friends.copies_in import forget as no_copies
+        no_copies(db, friend_id)
     if row["state"] == S.LINKED:
         threading.Thread(target=_tell_unlinked, args=(row,), daemon=True, name="FriendUnlink").start()
     return True
@@ -518,5 +522,5 @@ def _reset_for_tests() -> None:
     _found.clear()
 
 
-__all__ = ["PURPOSE", "LinkError", "look_for", "link", "accept", "hello_from", "unlinked_by", "contact",
+__all__ = ["PURPOSE", "LinkError", "look_for", "link", "accept", "hello_from", "unlinked_by", "signed_friend", "contact",
            "find_again", "unlink", "live_hashes", "is_ours", "registered", "step", "start_keeper", "view"]

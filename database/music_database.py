@@ -6479,6 +6479,12 @@ class MusicDatabase:
             friend_sharing.ensure_tables(cursor)
             from core.friends import place as friend_place
             friend_place.ensure_tables(cursor)
+            from core.friends import copies_out as friend_copies_out
+            friend_copies_out.ensure_tables(cursor)
+            from core.friends import copies_in as friend_copies_in
+            friend_copies_in.ensure_tables(cursor)
+            from core.friends import shelf as friend_shelf
+            friend_shelf.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
             subsonic_store.ensure_tables(cursor)
         except Exception as e:

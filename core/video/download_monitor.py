@@ -1744,6 +1744,9 @@ def _hold_for_soulseek_login(db, dl, transfers) -> bool:
     return True
 
 
+# a client that is asked about its job by client_ref: everything but slskd's
+# transfers (friend: a copy from a linked friend's server, core/friends)
+CLIENT_SOURCES = ("torrent", "usenet", "friend")
 _GIVE_UP_AFTER = 8       # consecutive 'transfer gone, no file' polls before failing it
 
 # #2500: when slskd can't be read (it answers slowly with lots of transfers),
@@ -2814,7 +2817,7 @@ def _park_for_import(db, dl, why) -> bool:
     still there) before anything is grabbed again. it used to fail, go back
     on the wishlist and be grabbed again every hour until the disk filled.
     False when it can't be parked (the old failure path runs)"""
-    if str(dl.get("source") or "") not in ("torrent", "usenet"):
+    if str(dl.get("source") or "") not in CLIENT_SOURCES:
         return False
     try:
         from core.video import acq_guard
@@ -2903,7 +2906,7 @@ def _tick(db) -> bool:
     # so a restart/crash mid-requery would otherwise strand it forever — _tick skips
     # 'searching'). _spawn_requery is a no-op if a thread is already running.
     for d in all_active:
-        if d.get("status") == "searching" and d.get("source") in ("torrent", "usenet"):
+        if d.get("status") == "searching" and d.get("source") in CLIENT_SOURCES:
             # Repair rows stranded by the old cross-transport retry path. Keep the
             # original client reference and resume polling that exact transfer.
             db.update_video_download(d["id"], status="downloading", error=None)
@@ -2928,7 +2931,7 @@ def _tick(db) -> bool:
     from core.settings import config_manager
     download_dir = str(config_manager.get("soulseek.download_path", "") or "")
     global _slskd_blind_since
-    slsk_rows = [d for d in active if d.get("source") not in ("torrent", "usenet")]
+    slsk_rows = [d for d in active if d.get("source") not in CLIENT_SOURCES]
     transfers = list_downloads() if slsk_rows else []
     blind = False
     if transfers is None:
@@ -2951,11 +2954,11 @@ def _tick(db) -> bool:
     from core.video.client_download import process_active_client_download
     for dl in active:
         live_ids.add(dl["id"])
-        if blind and dl.get("source") not in ("torrent", "usenet"):
+        if blind and dl.get("source") not in CLIENT_SOURCES:
             continue          # slskd unreadable this tick: its state is unknown, not gone
-        if dl.get("source") not in ("torrent", "usenet") and _hold_for_soulseek_login(db, dl, transfers):
+        if dl.get("source") not in CLIENT_SOURCES and _hold_for_soulseek_login(db, dl, transfers):
             continue
-        if dl.get("source") in ("torrent", "usenet"):
+        if dl.get("source") in CLIENT_SOURCES:
             # torrent/usenet grabs are tracked via the shared client (by client_ref), not slskd.
             upd = process_active_client_download(dl, organizer=organizer,
                                                  import_pack=pack_importer)
@@ -2975,7 +2978,7 @@ def _tick(db) -> bool:
                 _misses.pop(dl["id"], None)
                 _fail_or_retry(db, dl,
                                "Download client could not report this transfer; check the client connection and job"
-                               if dl.get("source") in ("torrent", "usenet")
+                               if dl.get("source") in CLIENT_SOURCES
                                else "Soulseek transfer disappeared")
             continue
         _misses.pop(dl["id"], None)
@@ -2990,7 +2993,7 @@ def _tick(db) -> bool:
             if upd.get("_bad_release") and dl.get("username") and dl.get("filename"):
                 _blocklist_release(db, dl, upd.get("error") or "Bad release")
             _fail_or_retry(db, dl, upd.get("error"),      # auto-retry before truly failing
-                           client_failure=dl.get("source") in ("torrent", "usenet"))
+                           client_failure=dl.get("source") in CLIENT_SOURCES)
             continue
         # Stall/queue timeout — a transfer sitting with no % movement for too long
         # (queued behind a dead peer, frozen mid-download, or finished with its file
@@ -3007,7 +3010,7 @@ def _tick(db) -> bool:
         # set): a torrent / usenet job that keeps crawling goes to the next
         # release, the way a stalled one does
         # on the ignore list (#2502): never given up on as slow or stalled
-        ignored = bool(ignore) and dl.get("source") in ("torrent", "usenet") and bool(
+        ignored = bool(ignore) and dl.get("source") in CLIENT_SOURCES and bool(
             download_ignore.matches_download(ignore, dl, upd))
         evaluating = not ignored and bool(slow_rule) and _st == "downloading" \
             and dl.get("source") in ("torrent", "usenet") \
@@ -3064,7 +3067,7 @@ def _tick(db) -> bool:
                     continue
                 _fail_or_retry(db, dl, _why,
                                allow_retry=not _at_completion or bool(_junk),
-                               client_failure=dl.get("source") in ("torrent", "usenet"))
+                               client_failure=dl.get("source") in CLIENT_SOURCES)
                 continue
             if _verdict in (stall.MOVED, stall.SEEDED):
                 upd["progress_at"] = _now()      # restart (or start) the clock

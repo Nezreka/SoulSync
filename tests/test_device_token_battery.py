@@ -25,6 +25,9 @@ OPTED_IN = {
     # a friend's place, visited from the app (api/friend_place.py): the list
     # of places this profile may visit, and the visit itself, which only reaches
     # what the friend shares and this profile was let in to
+    # between two servers: 404 to everyone but a linked friend's (api/friend_copies.py)
+    "friend_copies.copy_shelf": A.PLAYBACK,
+    "friend_copies.copy_file": A.PLAYBACK,
     "friend_place.my_friends": A.PLAYBACK,
     "friend_place.visit": A.PLAYBACK,
     "friend_place.shared_here": A.PLAYBACK,
