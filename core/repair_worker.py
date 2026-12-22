@@ -8146,11 +8146,25 @@ class RepairWorker:
                     ext = {}
                 extra = sum(1 for v in ext.values() if v) if isinstance(ext, dict) else 0
                 return bool(row['spotify_id']) + bool(row['musicbrainz_id']) + extra
-            survivor, duplicate = sorted(rows, key=lambda row: (-count(row), -known(row), row['id']))
+            survivor, duplicate = sorted(rows, key=lambda row: (
+                f"keep:{row['id']}" != keep, -count(row), -known(row), row['id']))
+            moved.extend(r[0] for r in conn.execute(
+                "SELECT t.id FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
+                "WHERE al.primary_artist_id=?", (duplicate['id'],)))
             dedup_repair._merge_artist(conn.cursor(), survivor, duplicate, 'by hand')
             return {'success': True, 'action': 'artists_merged',
                     'message': f"{duplicate['name']} merged into {survivor['name']}"}
-        return self._artist_merge_change(change)
+        # the name to keep, picked in the dialog ("keep:<artist id>")
+        keep, moved = str((details or {}).get('_fix_action') or ''), []
+        out = self._artist_merge_change(change)
+        if out.get('success') and moved:
+            # the files still say the old name in their tags and folder, and a
+            # media server reading them kept showing two artists (#2923)
+            asked = self.request_projection(moved, reason='artists merged').get('queued') or []
+            names = [{'retag': 'Library Re-tag', 'reorganize': 'Library Reorganize'}[k] for k in asked]
+            if names:
+                out['message'] += f"; {' and '.join(names)} will look at the moved albums"
+        return out
 
     def _fix_artist_merged_by_mistake(self, entity_type, entity_id, file_path, details):
         """Give the albums of a wrongly merged artist back to an artist of
