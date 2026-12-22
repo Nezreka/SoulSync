@@ -12,8 +12,9 @@ line protocol on its stdin and stdout:
 - a crash or a hang fails only the song in flight; the next song starts a
   fresh child
 - while it works on a song it's registered with the governor, which pauses
-  it like any ffmpeg (paused time doesn't count toward the timeout); an
-  on-demand analysis (an admin's "analyse now") isn't
+  it like any ffmpeg (paused time doesn't count toward the timeout); one
+  somebody waits for (an admin's "analyse now", endless) isn't, and doesn't
+  queue behind the background's either
 - its memory is watched: past the cap (``background_work.analysis_memory_mb``,
   2048 by default) it's stopped and restarted, and that song fails with why
 - idle for ``IDLE_EXIT_S`` it exits and hands its memory back; the next song
@@ -33,7 +34,8 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any, Dict, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, Optional, Set
 
 from utils.logging_config import get_logger
 
@@ -48,6 +50,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 _LOCK = threading.Lock()
 _CHILD: Optional["_Child"] = None
+_APART: Set["_Child"] = set()
 _LAST_USED = 0.0
 _REAPER: Optional[threading.Timer] = None
 
@@ -166,11 +169,34 @@ def _reap_if_idle() -> None:
             _arm_reaper_locked(IDLE_EXIT_S - idle)
 
 
-def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
-            governor: Any = None) -> Dict[str, Any]:
-    """``features.analyze`` on ``path`` in the child. raises AnalysisFailed
-    (with why) when it can't; the server itself never goes down with it"""
+@contextmanager
+def _child(waited_for: bool) -> Iterator[_Child]:
+    """the shared child, in turn. somebody who waits for their song gets one of
+    their own instead of a turn: the governor can hold the background's song
+    for as long as anybody plays something"""
     global _LAST_USED
+    if _LOCK.acquire(blocking=not waited_for):
+        try:
+            yield _child_locked()
+        finally:
+            _LAST_USED = time.monotonic()
+            _arm_reaper_locked(IDLE_EXIT_S)
+            _LOCK.release()
+        return
+    own = _Child()
+    _APART.add(own)
+    try:
+        yield own
+    finally:
+        _APART.discard(own)
+        own.kill()
+
+
+def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
+            governor: Any = None, what: str = "features") -> Dict[str, Any]:
+    """``features.analyze`` on ``path`` in the child, or with ``what`` "endless"
+    ``endless.analyze``. raises AnalysisFailed (with why) when it can't; the
+    server itself never goes down with it"""
     gov = None
     if governed:
         from core.background_work.governor import get_governor
@@ -179,13 +205,12 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
             from core.background_work.proc import Stopped
             raise Stopped("the server is stopping")
     cap = _memory_cap_mb()
-    with _LOCK:
-        child = _child_locked()
+    with _child(waited_for=not governed) as child:
         try:
-            child.proc.stdin.write(json.dumps({"path": path}) + "\n")
+            child.proc.stdin.write(json.dumps({"path": path, "what": what}) + "\n")
             child.proc.stdin.flush()
         except OSError:
-            _drop_locked(kill=True)
+            child.kill()        # a dead one is replaced for the next song
             raise AnalysisFailed("the analysis process couldn't be reached") from None
         if gov is not None:
             gov.register(JOB, child.pid, "heavy")
@@ -197,7 +222,7 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
                 except queue.Empty:
                     line = ""
                 if line is None:
-                    _drop_locked(kill=True)
+                    child.kill()
                     if gov is not None and getattr(gov, "stopped", False):
                         from core.background_work.proc import Stopped
                         raise Stopped("the server is stopping")
@@ -209,16 +234,14 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
                     active += now - last
                 last = now
                 if cap and child.rss_mb() > cap:
-                    _drop_locked(kill=True)
+                    child.kill()
                     raise AnalysisFailed(f"analysing this song took more than {cap} MB of memory")
                 if active > timeout:
-                    _drop_locked(kill=True)
+                    child.kill()
                     raise AnalysisFailed(f"analysing this song took longer than {int(timeout)} s")
         finally:
             if gov is not None:
                 gov.unregister(JOB, child.pid)
-            _LAST_USED = time.monotonic()
-            _arm_reaper_locked(IDLE_EXIT_S)
     reply = json.loads(line)
     if "error" in reply:
         raise AnalysisFailed(reply["error"])
@@ -235,6 +258,8 @@ def status() -> Dict[str, Any]:
 
 def shutdown() -> None:
     """the server is going down: no child left behind"""
+    for own in list(_APART):
+        own.kill()
     with _LOCK:
         _drop_locked(kill=True)
 
@@ -251,13 +276,14 @@ def _json_default(o: Any) -> Any:
 def _serve() -> None:
     # only replies use the real stdout; anything else printed goes to stderr
     out, sys.stdout = sys.stdout, sys.stderr
-    from core.analysis import features
+    from core.analysis import endless, features
     for line in sys.stdin:
         try:
             req = json.loads(line)
             # ffmpeg runs plainly in here: the parent registers this whole
             # process with the governor, which pauses it (and its decode) as one
-            reply = {"result": features.analyze(req["path"], runner=features._plain)}
+            how = endless.analyze if req.get("what") == "endless" else features.analyze
+            reply = {"result": how(req["path"], runner=features._plain)}
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             reply = {"error": str(exc) or type(exc).__name__}
         out.write(json.dumps(reply, default=_json_default) + "\n")

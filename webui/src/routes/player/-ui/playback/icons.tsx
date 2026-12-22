@@ -21,6 +21,12 @@ export const RepeatOneIcon = () => (
   </Icon>
 );
 
+export const EndlessIcon = () => (
+  <Icon>
+    <path d="M12 12c-1.9-2.6-3.7-4-5.8-4a4 4 0 0 0 0 8c2.1 0 3.9-1.4 5.8-4 1.9-2.6 3.7-4 5.8-4a4 4 0 0 1 0 8c-2.1 0-3.9-1.4-5.8-4z" />
+  </Icon>
+);
+
 export const VolumeIcon = ({ level }: { level: 0 | 1 | 2 }) => (
   <Icon>
     <path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z" fill="currentColor" />

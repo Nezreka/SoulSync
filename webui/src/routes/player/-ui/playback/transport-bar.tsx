@@ -22,18 +22,11 @@ import { ReportIssueButton } from '../report-issue';
 import { RetryImg } from '../retry-img';
 import { useMomentsFor } from '../social/moments';
 import { ChapterMenu, SleepMenu, SpeedMenu, VolumeControl } from './controls';
-import {
-  BackSecondsIcon,
-  CloseIcon,
-  ExpandIcon,
-  ForwardSecondsIcon,
-  QueueIcon,
-  RepeatIcon,
-  RepeatOneIcon,
-} from './icons';
+import { BackSecondsIcon, CloseIcon, ExpandIcon, ForwardSecondsIcon, QueueIcon } from './icons';
 import { useMarks } from './marks';
 import s from './playback.module.css';
 import { QueuePanel } from './queue-panel';
+import { RepeatButton } from './repeat-button';
 import { ResumeChip, StartOverButton } from './resume';
 import { SeekBar } from './seek-bar';
 import { ChannelButtons } from './tuner';
@@ -168,17 +161,7 @@ export function TransportBar() {
               <ForwardSecondsIcon n={30} />
             </button>
           ) : (
-            <button
-              type="button"
-              className={s.ctl}
-              aria-label={`Repeat ${state.queue.repeat}`}
-              aria-pressed={state.queue.repeat !== 'off'}
-              disabled={state.room}
-              onClick={() => engine.cycleRepeat()}
-              data-nav
-            >
-              {state.queue.repeat === 'one' ? <RepeatOneIcon /> : <RepeatIcon />}
-            </button>
+            <RepeatButton state={state} className={s.ctl} />
           )}
         </div>
         <SeekBar

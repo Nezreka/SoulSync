@@ -50,8 +50,6 @@ import {
   ForwardSecondsIcon,
   LyricsIcon,
   QueueIcon,
-  RepeatIcon,
-  RepeatOneIcon,
 } from './icons';
 import { LyricsPanel } from './lyrics-panel';
 import { MarkButton, useMarks } from './marks';
@@ -59,6 +57,7 @@ import s from './music-view.module.css';
 import { OutputMenu } from './output-menu';
 import { PlayOnMenu } from './play-on-menu';
 import { startsSimilar } from './queue-panel';
+import { RepeatButton } from './repeat-button';
 import { SeekBar } from './seek-bar';
 import { StatsOverlay } from './stats';
 import { ChannelButtons } from './tuner';
@@ -502,17 +501,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                 <ForwardSecondsIcon n={30} />
               </button>
             ) : (
-              <button
-                type="button"
-                className={s.side}
-                aria-label={`Repeat ${state.queue.repeat}`}
-                aria-pressed={state.queue.repeat !== 'off'}
-                disabled={state.room}
-                onClick={() => engine.cycleRepeat()}
-                data-nav
-              >
-                {state.queue.repeat === 'one' ? <RepeatOneIcon /> : <RepeatIcon />}
-              </button>
+              <RepeatButton state={state} className={s.side} />
             )}
           </div>
           <div className={s.extras}>

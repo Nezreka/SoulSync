@@ -97,4 +97,5 @@ export interface Chapter {
   thumb?: string | null;
 }
 
-export type RepeatMode = 'off' | 'all' | 'one';
+/** endless: this one, which goes on by jumping between places that sound alike */
+export type RepeatMode = 'off' | 'all' | 'one' | 'endless';

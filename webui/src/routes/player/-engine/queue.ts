@@ -64,7 +64,7 @@ export function play(q: Queue, items: PlayItem[], start = 0): Queue {
  */
 export function nextIndex(q: Queue, auto: boolean): number | null {
   if (!q.items.length) return null;
-  if (auto && q.repeat === 'one') return q.index;
+  if (auto && (q.repeat === 'one' || q.repeat === 'endless')) return q.index;
   if (q.index + 1 < q.items.length) return q.index + 1;
   // past the end: any repeat goes round (repeat one only holds an item that ends by itself)
   return q.repeat === 'off' ? null : 0;
@@ -153,7 +153,12 @@ export function setRepeat(q: Queue, repeat: RepeatMode): Queue {
 }
 
 /** the next repeat mode, the way the button cycles */
-export const REPEAT_CYCLE: Record<RepeatMode, RepeatMode> = { off: 'all', all: 'one', one: 'off' };
+export const REPEAT_CYCLE: Record<RepeatMode, RepeatMode> = {
+  off: 'all',
+  all: 'one',
+  one: 'endless',
+  endless: 'off',
+};
 
 /** a seeded random (mulberry32), so a shuffle can be tested */
 function rng(seed: number) {
