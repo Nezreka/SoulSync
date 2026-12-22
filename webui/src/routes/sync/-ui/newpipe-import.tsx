@@ -8,7 +8,10 @@ import { useEffect, useState } from 'react';
 import type { NewPipePlaylist } from '../-sync.newpipe';
 
 import { postMirrorPlaylist } from '../-sync.api';
+import { importDestination } from '../-sync.destination';
+import { keepAsMine } from '../-sync.importer';
 import { newpipeImportable, newpipeMirrorPayload, parseNewPipeBackup } from '../-sync.newpipe';
+import { useImportLanding } from './use-importer';
 
 type Phase =
   | { kind: 'reading' }
@@ -53,6 +56,8 @@ export function NewPipeImport({
     };
   }, [file]);
 
+  const landing = useImportLanding();
+
   const toggle = (id: string) =>
     setPicked((current) => {
       const next = new Set(current);
@@ -67,9 +72,14 @@ export function NewPipeImport({
     if (chosen.length === 0) return;
     setImporting(true);
     const failed: string[] = [];
+    const mine = importDestination() === 'mine';
     // one at a time: each is a full mirror write, and a failure names its playlist
     for (const playlist of chosen) {
       try {
+        if (mine) {
+          await keepAsMine(newpipeMirrorPayload(playlist));
+          continue;
+        }
         const res = await postMirrorPlaylist(newpipeMirrorPayload(playlist));
         if (res.success === false || res.error) failed.push(playlist.name);
       } catch {
@@ -89,7 +99,8 @@ export function NewPipeImport({
       return;
     }
     onClear();
-    onImported();
+    if (mine && landing.showMine) landing.showMine();
+    else onImported();
   };
 
   const playlists = phase.kind === 'ready' ? phase.playlists : [];

@@ -470,7 +470,7 @@ class WishlistService:
                CASE WHEN ok THEN json_type(d) END AS kind,
                CASE WHEN ok AND json_type(d) = 'object'
                     THEN json_extract(d, '$.album.album_type', '$.album.total_tracks', '$.track_data',
-                                      '$.spotify_data', '$.metadata', '$.track') END AS fields,
+                                      '$.spotify_data', '$.metadata', '$.track') || '' END AS fields,
                info_ok
         FROM (SELECT id, spotify_track_id, {request_col}, spotify_data AS d,
                      json_valid(spotify_data) AS ok,
@@ -486,6 +486,7 @@ class WishlistService:
         import json
 
         from core.wishlist.classification import classify_album_fields, classify_wishlist_track
+        from database.packed_rows import packed_rows
 
         database = self.database
         try:
@@ -498,7 +499,8 @@ class WishlistService:
                     request_col="request_status" if has_status else "NULL AS request_status")
                 rows = []
                 odd_ids = []
-                for row_id, track_id, request_status, kind, fields, info_ok in conn.execute(sql, (profile_id,)):
+                # in one step: row by row next to busy threads this took minutes (#2649)
+                for row_id, track_id, request_status, kind, fields, info_ok in packed_rows(conn, sql, (profile_id,)):
                     # [album_type, total_tracks, then the keys a row nests its data under]
                     values = json.loads(fields) if fields else None
                     plain = kind == "object" and values is not None and not any(values[2:])

@@ -289,6 +289,10 @@ export function SyncPage() {
         page.reloadMirrored();
       },
       openEditor: openServerEditor,
+      showMine: () => {
+        openTab.current?.('my-playlists');
+        page.reloadMirrored();
+      },
       landMine: (playlistId, name) => {
         openTab.current?.('my-playlists');
         page.reloadMirrored();

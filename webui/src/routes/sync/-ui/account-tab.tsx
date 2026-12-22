@@ -145,7 +145,9 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
                     meta={`${count} track${count === 1 ? '' : 's'}${owner ? ` · ${owner}` : ''}`}
                     artUrl={playlistArtUrl(p)}
                     status={importer.statusOf(chrome.base, sourceId)}
-                    onAction={() => void importer.importOrOpen(accountImportSpec(chrome.base, p))}
+                    onAction={(to) =>
+                      void importer.importOrOpen(accountImportSpec(chrome.base, p), to)
+                    }
                     onCopy={importer.copyAsMineFor(accountImportSpec(chrome.base, p))}
                     loadPreview={importer.previewFor(accountImportSpec(chrome.base, p))}
                     copying={importer.copyingOf(chrome.base, sourceId)}

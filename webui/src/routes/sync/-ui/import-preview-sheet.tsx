@@ -45,6 +45,8 @@ export interface ImportPreviewSheetProps {
   load: () => Promise<PreviewTrack[]>;
   onImport: () => void;
   onCopy?: () => void;
+  /** the tab's switch says My Playlists (#2921): that button is the main one */
+  preferCopy?: boolean;
   onClose: () => void;
 }
 
@@ -56,6 +58,7 @@ export function ImportPreviewSheet({
   load,
   onImport,
   onCopy,
+  preferCopy = false,
   onClose,
 }: ImportPreviewSheetProps) {
   const [tracks, setTracks] = useState<PreviewTrack[] | null>(null);
@@ -143,25 +146,26 @@ export function ImportPreviewSheet({
           {onCopy ? (
             <button
               type="button"
-              className={styles.secondary}
-              title="Keep your own copy in My Playlists. It won't refresh from the source, so it's yours to edit."
+              className={preferCopy ? styles.primary : styles.secondary}
+              title="Your own copy in My Playlists. It won't refresh from the source, so it's yours to edit."
               onClick={() => {
                 onCopy();
                 onClose();
               }}
             >
-              Keep my own copy
+              Add to My Playlists
             </button>
           ) : null}
           <button
             type="button"
-            className={styles.primary}
+            className={onCopy && preferCopy ? styles.secondary : styles.primary}
+            title="Under Mirrored. It follows its source."
             onClick={() => {
               onImport();
               onClose();
             }}
           >
-            Import
+            {onCopy ? 'Import as a mirror' : 'Import'}
           </button>
         </footer>
       </div>

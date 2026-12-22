@@ -349,6 +349,53 @@
   line-height: 1.45;
 }
 
+.to {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-pill);
+}
+
+.toLabel {
+  padding: 0 4px 0 10px;
+  color: var(--fg-a55);
+  font-size: 12.5px;
+}
+
+.toChoice {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-a55);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toChoice:hover {
+  color: var(--text-1);
+}
+
+.toChoice[aria-pressed='true'] {
+  background: rgba(var(--accent-rgb), 0.24);
+  color: var(--text-1);
+}
+
+.toChoice:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.8);
+  outline-offset: 1px;
+}
+
+.linkTo {
+  display: flex;
+  margin: 10px 6px 12px;
+}
+
 .importAll {
   padding: 8px 16px;
   border: 1px solid rgba(var(--accent-rgb), 0.45);

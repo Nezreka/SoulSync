@@ -1,5 +1,7 @@
 """Keep unresolved combined credits out of every enrichment worker queue."""
 
+from core.text.release_folder import names_a_release_sql
+
 CATALOG_PROVIDERS = ('spotify', 'musicbrainz', 'deezer', 'itunes', 'tidal',
                      'qobuz', 'amazon', 'jiosaavn', 'bandcamp')
 
@@ -34,11 +36,14 @@ def placeholder_artist_sql(alias):
     "[Unknown Artist]", "Unknown"). A worker searching it matches a
     stranger's song by title alone: "Unknown Artist Sweet Angel" took a
     South African artist's ISRC for a Jimi Hendrix file (Nov 29). Those rows
-    wait for the Unknown Artist review instead (repair_jobs/unknown_artist_recovery)."""
+    wait for the Unknown Artist review instead (repair_jobs/unknown_artist_recovery).
+    So does an album folder's name ("[1984] Forever Young"), which was given a
+    stranger's biography (#2930)."""
     if not alias.isidentifier():
         raise ValueError('Invalid artist alias')
     folded = f"lower(trim(trim(trim({alias}.name), '[](){{}}<>')))"
-    return f"({folded} IN ('unknown artist', 'unknown artists', 'unknown'))"
+    return (f"({folded} IN ('unknown artist', 'unknown artists', 'unknown')"
+            f" OR {names_a_release_sql(f'{alias}.name')})")
 
 
 def held_from_workers_sql(alias):

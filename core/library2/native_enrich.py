@@ -1627,6 +1627,21 @@ def _clear_borrowed_identity(conn, artist_id: int, namespace: str,
     )
 
 
+def _artist_identity_rows(conn, page: int = 5000):
+    """every artist's provider ids, a page at a time: as one statement it took
+    45 s on a big library behind a slow disk, every artist's picture and
+    genres read along (#2649)"""
+    after = 0
+    while True:
+        rows = conn.execute(
+            "SELECT id, spotify_id, musicbrainz_id, external_ids FROM lib2_artists "
+            "WHERE id > ? ORDER BY id LIMIT ?", (after, page)).fetchall()
+        if not rows:
+            return
+        yield from rows
+        after = int(rows[-1]["id"])
+
+
 def release_borrowed_artist_identities(conn) -> Dict[str, Any]:
     """Take back provider identities that ended up on more than one artist.
 
@@ -1644,12 +1659,7 @@ def release_borrowed_artist_identities(conn) -> Dict[str, Any]:
     from core.library2.artist_aliases import resolve_alias_group
 
     holders: Dict[tuple, List[int]] = {}
-    rows = conn.execute(
-        "SELECT id, spotify_id, musicbrainz_id, external_ids, image_url, genres "
-        "FROM lib2_artists"
-    ).fetchall()
-    by_id = {int(row["id"]): row for row in rows}
-    for row in rows:
+    for row in _artist_identity_rows(conn):
         identity: Dict[str, str] = {}
         if row["spotify_id"]:
             identity["spotify"] = str(row["spotify_id"]).strip()
@@ -1690,7 +1700,8 @@ def release_borrowed_artist_identities(conn) -> Dict[str, Any]:
                 namespace, value, artist_ids,
             )
             continue
-        owner_row = by_id[owners[0]]
+        owner_row = conn.execute(
+            "SELECT id, image_url, genres FROM lib2_artists WHERE id=?", (owners[0],)).fetchone()
         for aid in artist_ids:
             if aid == owners[0]:
                 continue

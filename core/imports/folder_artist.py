@@ -15,6 +15,8 @@ This module isolates that decision as a pure function so it can be:
 import os
 import re
 
+from core.text.release_folder import is_release_folder
+
 # Top-level folder names that denote a *category*, not an artist.
 DEFAULT_CATEGORY_NAMES = frozenset({
     'albums', 'singles', 'eps', 'compilations', 'mixtapes',
@@ -38,6 +40,8 @@ DEFAULT_CATEGORY_NAMES = frozenset({
 # "Nirvana (UK)", "$uicideboy$ (American hip-hop duo)", "Air [FR]"
 _NOTE_SUFFIX = re.compile(r'^(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}))+$')
 _UNSAFE = re.compile(r'[<>:"/\\|?*]')
+# what an album's name carries after its title: "(Deluxe Edition)", "[FLAC]"
+_RELEASE_NOTES = re.compile(r'(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}))+$')
 
 
 def _fold(name):
@@ -58,11 +62,21 @@ def is_same_artist_folder(folder, artist, same_as=()):
 
 
 _AUDIO_EXT = re.compile(r'\.(flac|mp3|m4a|aac|ogg|opus|wav|aiff?|ape|wma|alac|wv)$', re.I)
-_DISC_FOLDER = re.compile(r'^(cd|disc|disk)\s*\d+', re.I)
+# "Disc 1", "CD-2", "CD02 - Live", "Disc One", "Digital Media 01", "Bonus Disc".
+# one it doesn't know was taken for the album, and the album's own folder
+# above it for the artist (#2930)
+_DISC_FOLDER = re.compile(
+    r'^(?:bonus\s+)?(?:(?:cd|dvd|disc|disk|vinyl|digital\s+media)[\s._#-]*'
+    r'(?:\d+|one|two|three|four|five|six|i{1,3}|iv|v|[a-f])(?![a-z])|(?:cd|dvd|disc|disk)$)', re.I)
+
+
+def is_disc_folder(name) -> bool:
+    """a folder that holds one disc of an album"""
+    return bool(_DISC_FOLDER.match(str(name or '').strip()))
 
 
 def resolve_folder_artist(rel_path, identified_artist, enabled,
-                          category_names=DEFAULT_CATEGORY_NAMES, same_as=()):
+                          category_names=DEFAULT_CATEGORY_NAMES, same_as=(), album=''):
     """Return the folder-derived artist to use, or ``None`` to keep the
     already-identified artist.
 
@@ -84,6 +98,12 @@ def resolve_folder_artist(rel_path, identified_artist, enabled,
     artist is: "$albumartist ($albumartistdisambiguation)" put "(American
     hip-hop duo)" in the Album Artist tag of anything that came back through
     staging (#2045).
+
+    a folder that names a release ("[1984] Forever Young"), or the very
+    ``album`` that was identified, says nothing about the artist either: a
+    folder inside an album's folder made artists of 40 albums, in the library
+    and in every file's Album Artist tag (#2930). the artist is looked for
+    above it.
     """
     if not enabled:
         return None
@@ -91,13 +111,16 @@ def resolve_folder_artist(rel_path, identified_artist, enabled,
     parts = [p for p in rel_path.replace('\\', '/').split('/') if p and p != '.']
     if parts and _AUDIO_EXT.search(parts[-1]):
         parts = parts[:-1]                      # a file, not the album folder
-    while parts and _DISC_FOLDER.match(parts[-1]):
+    while parts and is_disc_folder(parts[-1]):
         parts = parts[:-1]                      # CD1/ belongs to its album
 
     folder_artist = None
+    title = _fold(_RELEASE_NOTES.sub('', str(album or '')))
     # parts[-1] is the album folder; walk up from its parent
     for name in reversed(parts[:-1]):
-        if name.lower() in category_names:
+        if name.lower() in category_names or is_release_folder(name):
+            continue
+        if title and _fold(_RELEASE_NOTES.sub('', name)) == title:
             continue
         folder_artist = name
         break

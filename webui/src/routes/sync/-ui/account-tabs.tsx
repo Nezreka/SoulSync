@@ -159,7 +159,7 @@ function AccountRowsTab({
                     meta={`${count} track${count === 1 ? '' : 's'}${row.owner ? ` · ${row.owner}` : ''}`}
                     artUrl={row.image_url}
                     status={importer.statusOf(source, id)}
-                    onAction={() => void importer.importOrOpen(spec(row))}
+                    onAction={(to) => void importer.importOrOpen(spec(row), to)}
                     onCopy={importer.copyAsMineFor(spec(row))}
                     loadPreview={importer.previewFor(spec(row))}
                     copying={importer.copyingOf(source, id)}
