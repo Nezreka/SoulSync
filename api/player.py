@@ -875,8 +875,8 @@ def guide_seasons():
         return jsonify({"success": True, "mode": mode, "channels": []})
 
 
+# the web player's settings page only: a paired device never gets a setting
 @bp.route("/api/player/guide/seasons/config", methods=["GET"])
-@device_playback
 @self_only
 def get_guide_seasons_config():
     """when the holiday channels are on the guide, for everyone: {mode, on:
@@ -896,7 +896,6 @@ def _season_config():
 
 
 @bp.route("/api/player/guide/seasons/config", methods=["PUT"])
-@device_playback
 @self_only
 def put_guide_seasons_config():
     """{mode: season | always | off}: an admin's, for everyone's guide"""
