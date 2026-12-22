@@ -49,14 +49,15 @@ class ArtistMergeReviewJob(RepairJob):
         'merged and put right anything it got wrong.\n\n'
         '- Merged automatically: each merge it made, with the reason and how many albums '
         'moved. Approve to undo it; dismiss if the merge was right.\n'
-        '- Same artist?: two artists that share one catalogue id and nothing else. '
-        'SoulSync will not merge those by itself. Approve to merge them; dismiss to keep '
-        'them as two.\n'
+        '- Same artist?: two artists that share one catalogue id and nothing else, or one '
+        'that Deezer finds under the other\'s name. SoulSync will not merge those by itself. '
+        'Approve to merge them and pick which name stays; dismiss to keep them as two.\n'
         '- Merged by mistake: an artist whose albums sit, and are tagged, under two '
         'different names. Approve to move those albums to an artist of that name. This '
         'is how a wrong merge from before this job existed is repaired.\n\n'
         'An undone merge or a split is remembered: the two artists are never merged again. '
-        'Nothing on disk is touched and no tag is written.'
+        'This job never touches a file. After a merge, Library Re-tag and Library Reorganize '
+        'look at the moved albums the way you have them set.'
     )
     icon = 'repair-icon-consistency'
     default_enabled = True
@@ -84,6 +85,16 @@ class ArtistMergeReviewJob(RepairJob):
                 result.findings_created += 1
             else:
                 result.findings_skipped_dedup += 1
+
+        # one deezer search per artist without a deezer id, each asked once: the
+        # pairs it finds are among the doubts read below (#2923)
+        try:
+            from core.subsonic.catalogue import only_artist_for
+            artist_merges.note_deezer_name_doubts(context.db, only_artist_for, should_stop=context.check_stop)
+        except Exception as exc:  # noqa: BLE001 - the rest of the review doesn't need deezer
+            logger.debug("Artist Merge Review: names not looked up on Deezer: %s", exc)
+        if context.check_stop():
+            return result
 
         try:
             with closing(context.db._get_connection()) as conn:
@@ -125,6 +136,8 @@ class ArtistMergeReviewJob(RepairJob):
             low, high = doubt['low_id'], doubt['high_id']
             why = ("Both lead to the same Deezer artist (one by its own id, one as the music "
                    "apps matched it)" if doubt['source'] == artist_merges.DEEZER_LINK
+                   else "Deezer's only artist for one name is the other artist"
+                   if doubt['source'] == artist_merges.DEEZER_NAME
                    else f"Both carry the same {doubt['source']} id")
             file(finding_type='artist_merge_doubt', entity_type='artist', entity_id=f"lib2:{high}",
                  title=f"Same artist? {doubt['low_name']} and {doubt['high_name']}",

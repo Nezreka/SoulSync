@@ -11,6 +11,7 @@
  */
 
 import { showCleanProfileRefusal } from '@/features/playback/play-track';
+import { t as i18nT } from '@/i18n';
 
 import type { SearchAlbum, SearchTrack } from './-search.types';
 
@@ -211,15 +212,22 @@ export async function openSearchAlbum(album: SearchAlbum, activeSource: string):
   // Checked BEFORE the fetch, so a re-click still works when the source is down.
   if (window.reopenActiveDownloadModal?.(albumVirtualId(album), { runningOnly: true })) return;
 
-  window.showLoadingOverlay?.('Loading album...');
+  window.showLoadingOverlay?.(
+    i18nT('search.actions.loadingAlbum', { defaultValue: 'Loading album...' }),
+  );
   try {
     const params = albumDetailParams(album, activeSource);
     const response = await fetch(`/api/spotify/album/${album.id}?${params}`);
     if (!response.ok) {
       throw new Error(
         response.status === 401
-          ? 'Spotify not authenticated. Please check your API settings.'
-          : `Failed to load album: ${response.status}`,
+          ? i18nT('search.actions.spotifyNotAuthenticated', {
+              defaultValue: 'Spotify not authenticated. Please check your API settings.',
+            })
+          : i18nT('search.actions.loadAlbumFailed', {
+              defaultValue: 'Failed to load album: {{status}}',
+              status: response.status,
+            }),
       );
     }
     const detail = (await response.json()) as AlbumDetail;
@@ -228,7 +236,11 @@ export async function openSearchAlbum(album: SearchAlbum, activeSource: string):
       // Named rather than generic: a delisted or region-locked release is the
       // usual cause, and "no tracks" alone reads like a bug in SoulSync.
       window.showToast?.(
-        `No tracks available for "${album.name}". This release may have been delisted or is not available in your region.`,
+        i18nT('search.actions.noTracksAvailable', {
+          defaultValue:
+            'No tracks available for "{{album}}". This release may have been delisted or is not available in your region.',
+          album: String(album.name),
+        }),
         'warning',
       );
       return;
@@ -237,7 +249,11 @@ export async function openSearchAlbum(album: SearchAlbum, activeSource: string):
     const virtualId = albumVirtualId(album);
     await window.openDownloadMissingModalForArtistAlbum?.(
       virtualId,
-      `[${album.artist}] ${detail.name}`,
+      i18nT('search.actions.albumModalTitle', {
+        defaultValue: '[{{artist}}] {{name}}',
+        artist: String(album.artist),
+        name: String(detail.name),
+      }),
       enrichAlbumTracks(detail, album),
       buildAlbumObject(detail, album),
       buildArtistObject(detail, album, activeSource),
@@ -257,7 +273,13 @@ export async function openSearchAlbum(album: SearchAlbum, activeSource: string):
       album.artist,
     );
   } catch (error) {
-    window.showToast?.(`Error opening album: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('search.actions.errorOpeningAlbum', {
+        defaultValue: 'Error opening album: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   } finally {
     window.hideLoadingOverlay?.();
   }
@@ -268,11 +290,17 @@ export async function openSearchTrack(track: SearchTrack): Promise<void> {
   const virtualId = trackVirtualId(track);
   if (window.reopenActiveDownloadModal?.(virtualId, { runningOnly: true })) return;
 
-  window.showLoadingOverlay?.('Loading track...');
+  window.showLoadingOverlay?.(
+    i18nT('search.actions.loadingTrack', { defaultValue: 'Loading track...' }),
+  );
   try {
     await window.openDownloadMissingModalForArtistAlbum?.(
       virtualId,
-      `${track.artist} - ${track.name}`,
+      i18nT('search.actions.trackModalTitle', {
+        defaultValue: '{{artist}} - {{name}}',
+        artist: String(track.artist),
+        name: String(track.name),
+      }),
       [enrichSingleTrack(track)],
       buildSingleTrackAlbum(track),
       { id: null, name: track.artist },
@@ -292,7 +320,13 @@ export async function openSearchTrack(track: SearchTrack): Promise<void> {
       track.artist,
     );
   } catch (error) {
-    window.showToast?.(`Error opening track: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('search.actions.errorOpeningTrack', {
+        defaultValue: 'Error opening track: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   } finally {
     window.hideLoadingOverlay?.();
   }
@@ -300,7 +334,12 @@ export async function openSearchTrack(track: SearchTrack): Promise<void> {
 
 /** Find this track on Soulseek and play it, without downloading it first. */
 export async function streamSearchTrack(track: SearchTrack): Promise<void> {
-  window.showLoadingOverlay?.(`Searching for ${track.name}...`);
+  window.showLoadingOverlay?.(
+    i18nT('search.actions.searchingForTrack', {
+      defaultValue: 'Searching for {{name}}...',
+      name: String(track.name),
+    }),
+  );
   try {
     const response = await fetch('/api/enhanced-search/stream-track', {
       method: 'POST',
@@ -317,16 +356,29 @@ export async function streamSearchTrack(track: SearchTrack): Promise<void> {
       const failure = (await response.json().catch(() => ({}))) as { error?: string };
       // #2752: a clean profile gets a clean clip or this, never a peer's file
       if (showCleanProfileRefusal(failure)) return;
-      throw new Error(failure.error || 'Failed to search for track');
+      throw new Error(
+        failure.error ||
+          i18nT('search.actions.failedToSearchTrack', {
+            defaultValue: 'Failed to search for track',
+          }),
+      );
     }
 
     const data = (await response.json()) as { success?: boolean; result?: StreamResult };
-    if (!data.success || !data.result) throw new Error('No suitable track found');
+    if (!data.success || !data.result) {
+      throw new Error(
+        i18nT('search.actions.noSuitableTrack', { defaultValue: 'No suitable track found' }),
+      );
+    }
 
     const format = unsupportedStreamFormat(data.result);
     if (format) {
       window.showToast?.(
-        `Sorry, ${format} format is not supported in your browser. Try downloading instead.`,
+        i18nT('search.actions.formatNotSupported', {
+          defaultValue:
+            'Sorry, {{format}} format is not supported in your browser. Try downloading instead.',
+          format,
+        }),
         'error',
       );
       return;
@@ -337,7 +389,13 @@ export async function streamSearchTrack(track: SearchTrack): Promise<void> {
     window.hideLoadingOverlay?.();
     await window.SoulSyncWebShellBridge?.startStream(data.result as Record<string, unknown>);
   } catch (error) {
-    window.showToast?.(`Failed to stream track: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('search.actions.failedToStreamTrack', {
+        defaultValue: 'Failed to stream track: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   } finally {
     window.hideLoadingOverlay?.();
   }

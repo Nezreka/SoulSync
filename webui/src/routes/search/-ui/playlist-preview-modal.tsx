@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 
 import { useAccessibleModal } from '@/components/dialog';
 import { openAddToPlaylist } from '@/features/playlists/add-to-playlist';
+import { t as i18nT, useTranslation } from '@/i18n';
 import {
   compactRows,
   mixCoverArt,
@@ -66,6 +67,7 @@ export function PlaylistPreviewModal({
   onClose,
   onPlayTrack,
 }: PlaylistPreviewModalProps) {
+  const { t } = useTranslation();
   const [tracks, setTracks] = useState<unknown[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +91,7 @@ export function PlaylistPreviewModal({
     const playlistId = String(playlist.id ?? '');
     if (!playlistId) {
       setLoading(false);
-      setError('Playlist ID missing');
+      setError(i18nT('search.playlistModal.idMissing', { defaultValue: 'Playlist ID missing' }));
       return;
     }
 
@@ -102,7 +104,12 @@ export function PlaylistPreviewModal({
           : null;
     if (!load) {
       setLoading(false);
-      setError(`Playlist preview is not supported for ${source}`);
+      setError(
+        i18nT('search.playlistModal.unsupportedSource', {
+          defaultValue: 'Playlist preview is not supported for {{source}}',
+          source,
+        }),
+      );
       return;
     }
 
@@ -111,7 +118,11 @@ export function PlaylistPreviewModal({
         if (cancelled) return;
         if (data.error)
           throw new Error(
-            typeof data.error === 'string' ? data.error : 'Could not load playlist tracks',
+            typeof data.error === 'string'
+              ? data.error
+              : i18nT('search.playlistModal.loadFailed', {
+                  defaultValue: 'Could not load playlist tracks',
+                }),
           );
         const list = (data.tracks as unknown[]) || [];
         setTracks(list);
@@ -119,7 +130,13 @@ export function PlaylistPreviewModal({
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Could not load playlist tracks');
+        setError(
+          err instanceof Error
+            ? err.message
+            : i18nT('search.playlistModal.loadFailed', {
+                defaultValue: 'Could not load playlist tracks',
+              }),
+        );
         setLoading(false);
       });
 
@@ -135,7 +152,8 @@ export function PlaylistPreviewModal({
       const payload = buildMirrorPayload(
         playlist.source || 'deezer',
         playlist.id ?? '',
-        playlist.name ?? 'Untitled Playlist',
+        playlist.name ??
+          i18nT('search.playlistModal.untitled', { defaultValue: 'Untitled Playlist' }),
         tracks as never,
         {
           owner: playlist.creator,
@@ -145,13 +163,32 @@ export function PlaylistPreviewModal({
       );
       const res = await postMirrorPlaylist(payload);
       if (res.success === false) {
-        window.showToast?.(res.error || 'Failed to mirror playlist', 'error');
+        window.showToast?.(
+          res.error ||
+            i18nT('search.playlistModal.mirrorFailed', {
+              defaultValue: 'Failed to mirror playlist',
+            }),
+          'error',
+        );
       } else {
         setMirrored(true);
-        window.showToast?.(`Added "${playlist.name}" to Playlists!`, 'success');
+        window.showToast?.(
+          i18nT('search.playlistModal.mirroredToast', {
+            defaultValue: 'Added "{{name}}" to Playlists!',
+            name: playlist.name,
+          }),
+          'success',
+        );
       }
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'Failed to mirror playlist', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : i18nT('search.playlistModal.mirrorFailed', {
+              defaultValue: 'Failed to mirror playlist',
+            }),
+        'error',
+      );
     } finally {
       setMirroring(false);
     }
@@ -186,7 +223,12 @@ export function PlaylistPreviewModal({
             duration_ms: Number(t.duration_ms || 0),
           });
         } else {
-          window.showToast?.('Track title or artist is missing', 'error');
+          window.showToast?.(
+            i18nT('search.playlistModal.trackMissing', {
+              defaultValue: 'Track title or artist is missing',
+            }),
+            'error',
+          );
         }
       }
       setTimeout(() => setPlayingIndex(null), 1500);
@@ -203,11 +245,19 @@ export function PlaylistPreviewModal({
         .map(previewTrackForDownload);
       if (!picked.length) return;
       const all = picked.length === tracks.length;
-      const name = playlist.name || 'Playlist';
+      const name =
+        playlist.name ||
+        i18nT('search.playlistModal.playlistFallback', { defaultValue: 'Playlist' });
       onClose();
       void window.openDownloadMissingModalForYouTube?.(
         `preview_${playlist.source || 'deezer'}_${playlist.id ?? ''}_${Date.now()}`,
-        all ? name : `${name} (${picked.length} selected)`,
+        all
+          ? name
+          : i18nT('search.playlistModal.selectedName', {
+              defaultValue: '{{name}} ({{count}} selected)',
+              name,
+              count: picked.length,
+            }),
         picked,
       );
     },
@@ -224,7 +274,10 @@ export function PlaylistPreviewModal({
   const trackCountLabel = tracks
     ? mixMetaLine(rows)
     : playlist.track_count
-      ? `${playlist.track_count} tracks`
+      ? i18nT('search.playlistModal.trackCount', {
+          defaultValue: '{{count}} tracks',
+          count: playlist.track_count,
+        })
       : '';
   const source = playlist.source ? playlist.source.toUpperCase() : 'DEEZER';
 
@@ -239,11 +292,19 @@ export function PlaylistPreviewModal({
       >
         <MixModalHeader
           titleId={titleId}
-          eyebrow={`Playlist · ${source}`}
+          eyebrow={t('search.playlistModal.eyebrow', {
+            defaultValue: 'Playlist · {{source}}',
+            source,
+          })}
           title={playlist.name}
           meta={
             <>
-              {playlist.creator ? `by ${playlist.creator} · ` : ''}
+              {playlist.creator
+                ? `${t('search.playlistModal.byCreator', {
+                    defaultValue: 'by {{creator}}',
+                    creator: playlist.creator,
+                  })} · `
+                : ''}
               {trackCountLabel}
             </>
           }
@@ -256,18 +317,30 @@ export function PlaylistPreviewModal({
                 className="btn btn--sm btn--primary"
                 disabled={mirroring || mirrored || loading || !tracks || tracks.length === 0}
                 onClick={() => void handleMirror()}
-                title="Add as a mirrored playlist in Playlists"
+                title={t('search.playlistModal.mirrorTitle', {
+                  defaultValue: 'Add as a mirrored playlist in Playlists',
+                })}
               >
-                {mirroring ? 'Mirroring…' : mirrored ? 'Added ✓' : '+ Add to Playlists'}
+                {mirroring
+                  ? t('search.playlistModal.mirroring', { defaultValue: 'Mirroring…' })
+                  : mirrored
+                    ? t('search.playlistModal.mirrored', { defaultValue: 'Added ✓' })
+                    : t('search.playlistModal.mirrorAction', {
+                        defaultValue: '+ Add to Playlists',
+                      })}
               </button>
               <button
                 type="button"
                 className="btn btn--sm btn--secondary"
                 disabled={loading || !tracks || tracks.length === 0}
                 onClick={() => openDownload(rows.map((row) => row.index))}
-                title="Download these songs or add them to your Wishlist"
+                title={t('search.playlistModal.downloadTitle', {
+                  defaultValue: 'Download these songs or add them to your Wishlist',
+                })}
               >
-                Download or wishlist
+                {t('search.playlistModal.downloadOrWishlist', {
+                  defaultValue: 'Download or wishlist',
+                })}
               </button>
             </>
           }
@@ -286,7 +359,7 @@ export function PlaylistPreviewModal({
         <div className="mix-modal-body" id="mix-modal-tracks">
           {loading ? (
             <div className="discover-empty">
-              <p>Loading tracks…</p>
+              <p>{t('search.playlistModal.loading', { defaultValue: 'Loading tracks…' })}</p>
             </div>
           ) : error ? (
             <div className="discover-empty">

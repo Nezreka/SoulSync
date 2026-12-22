@@ -11,6 +11,7 @@
 import { HTTPError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { BasicTrack } from './-basic.types';
 import type { SearchAlbum, SearchTrack } from './-search.types';
@@ -48,7 +49,12 @@ export async function searchProvider(
   const data = await fetchEnhancedSearch(query, source, signal);
   const served = String(data.primary_source || data.metadata_source || source).toLowerCase();
   if (data.source_available === false || served !== source.toLowerCase()) {
-    throw new ProviderUnavailable(`${source} isn't available right now`);
+    throw new ProviderUnavailable(
+      i18nT('search.basicEnriched.sourceUnavailable', {
+        defaultValue: "{{source}} isn't available right now",
+        source,
+      }),
+    );
   }
   return { albums: data.spotify_albums ?? [], tracks: data.spotify_tracks ?? [] };
 }

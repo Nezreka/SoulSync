@@ -14,6 +14,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { SearchVideo } from './-search.types';
 import type { VideoProgress } from './-ui/video-grid';
 
@@ -131,7 +133,8 @@ export function useVideoDownloads(): {
       // request limit used up: core.js says so instead of a file the server drops
       if (window.checkMusicRequestQuota && !(await window.checkMusicRequestQuota())) return;
 
-      const title = video.title || 'that video';
+      const title =
+        video.title || i18nT('search.videoDownloads.thatVideo', { defaultValue: 'that video' });
       let payload: FileVideoRequestResponse | null = null;
       try {
         const response = await fetch('/api/requests/music/videos', {
@@ -147,7 +150,13 @@ export function useVideoDownloads(): {
         });
         payload = (await response.json()) as FileVideoRequestResponse;
       } catch {
-        window.showToast?.(`Couldn't request "${title}". Try again?`, 'error');
+        window.showToast?.(
+          i18nT('search.videoDownloads.couldNotRequestRetry', {
+            defaultValue: 'Couldn\'t request "{{title}}". Try again?',
+            title,
+          }),
+          'error',
+        );
         return;
       }
 
@@ -155,16 +164,35 @@ export function useVideoDownloads(): {
         markRequested(id);
         // a profile that asks first hears who it went to instead
         if (!window.announceWishlistRequest?.()) {
-          window.showToast?.(`Requested "${title}"`, 'success');
+          window.showToast?.(
+            i18nT('search.videoDownloads.requested', {
+              defaultValue: 'Requested "{{title}}"',
+              title,
+            }),
+            'success',
+          );
         }
         return;
       }
       if (payload?.in_library) {
         setProgress((prev) => ({ ...prev, [id]: { state: 'completed', percent: 100 } }));
-        window.showToast?.(`"${title}" is already in your library`, 'info');
+        window.showToast?.(
+          i18nT('search.videoDownloads.alreadyInLibrary', {
+            defaultValue: '"{{title}}" is already in your library',
+            title,
+          }),
+          'info',
+        );
         return;
       }
-      window.showToast?.(payload?.error || `Couldn't request "${title}"`, 'error');
+      window.showToast?.(
+        payload?.error ||
+          i18nT('search.videoDownloads.couldNotRequest', {
+            defaultValue: 'Couldn\'t request "{{title}}"',
+            title,
+          }),
+        'error',
+      );
     },
     [markRequested],
   );

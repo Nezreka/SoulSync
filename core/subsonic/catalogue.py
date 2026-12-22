@@ -623,6 +623,21 @@ def find_artist_unique(db, name: str, budget: Optional[Budget] = None) -> Option
     return _remember(db, "artist", exact[0]["provider_id"], **exact[0])
 
 
+def only_artist_for(name: str) -> Optional[str]:
+    """the id of the one artist deezer's search has for a name, however deezer
+    spells it: '' for none or several, None when deezer didn't answer. a loose
+    match, only good for asking a person (Artist Merge Review, #2923)"""
+    n = _norm(name)
+    if not n:
+        return ""
+    budget = Budget(TIMEOUT_S)
+    hits = _cached(("artist-by-name", n, 1), lambda: _client().search_artists(name, limit=5), [], budget)
+    if budget.failed:
+        return None
+    ids = {str(f["provider_id"]) for f in (_artist_facts(a) for a in hits or []) if f}
+    return ids.pop() if len(ids) == 1 else ""
+
+
 def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """the deezer album an artist's release name is, or None: a searched song
     by an artist the library doesn't have links to it (#2574). the title and

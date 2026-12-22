@@ -160,6 +160,7 @@ _cache_lock = threading.Lock()
 
 
 _backfill_done = False
+_GENRE_BACKFILL_DELAY_SECONDS = 900.0
 
 def get_metadata_cache():
     """Get or create the singleton MetadataCache instance."""
@@ -173,7 +174,11 @@ def get_metadata_cache():
         _backfill_done = True
         try:
             import threading
-            threading.Thread(target=_cache_instance.backfill_deezer_album_genres, daemon=True).start()
+            # not at once: it reads every cached deezer album, and the first
+            # minutes after a start everything else waits for the disk
+            later = threading.Timer(_GENRE_BACKFILL_DELAY_SECONDS, _cache_instance.backfill_deezer_album_genres)
+            later.daemon = True
+            later.start()
         except Exception as e:
             logger.debug("start deezer genres backfill failed: %s", e)
     return _cache_instance

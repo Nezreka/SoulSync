@@ -150,7 +150,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   album_tag_inconsistency: 'Tracks in one album carrying conflicting album tags.',
   file_tags_differ: "Takes your files' tags into SoulSync, album by album.",
   artist_merge_made: 'Artist merges SoulSync made by itself. Approve to undo one.',
-  artist_merge_doubt: 'Two artists sharing one catalogue id, left for you to decide.',
+  artist_merge_doubt: 'Two artists that look like one, left for you to decide.',
   artist_merged_by_mistake: 'One artist whose albums are filed under two names.',
   provider_id_mismatch: "Artists holding a provider id that belongs to someone else's name.",
   compilation_track_origin: 'Greatest hits songs that can go back to their original albums.',

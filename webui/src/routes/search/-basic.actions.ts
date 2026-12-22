@@ -7,6 +7,8 @@
  * (-ui/enriched-modal.tsx). stream is gone from the page on purpose.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { DownloadResponse } from './-basic.api';
 import type { BasicAlbum, BasicResult, BasicTrack, DownloadTarget } from './-basic.types';
 
@@ -22,15 +24,25 @@ async function postWithBlocklistCheck(
 ): Promise<DownloadResponse | null> {
   const data = await postDownload(payload);
   if (!data.blocked) return data;
-  const name = data.blocked_name || 'this artist';
+  const name =
+    data.blocked_name || i18nT('search.basicActions.thisArtist', { defaultValue: 'this artist' });
   const ok = await window.showConfirmDialog?.({
-    title: 'On your blocklist',
-    message: `${name} is on your blocklist. Download this anyway?`,
-    confirmText: 'Download anyway',
-    cancelText: 'Skip',
+    title: i18nT('search.basicActions.blocklistTitle', { defaultValue: 'On your blocklist' }),
+    message: i18nT('search.basicActions.blocklistMessage', {
+      defaultValue: '{{name}} is on your blocklist. Download this anyway?',
+      name,
+    }),
+    confirmText: i18nT('search.basicActions.downloadAnyway', { defaultValue: 'Download anyway' }),
+    cancelText: i18nT('search.basicActions.skip', { defaultValue: 'Skip' }),
   });
   if (!ok) {
-    window.showToast?.(`Skipped, ${name} is blocklisted`, 'info');
+    window.showToast?.(
+      i18nT('search.basicActions.skippedBlocklisted', {
+        defaultValue: 'Skipped, {{name}} is blocklisted',
+        name,
+      }),
+      'info',
+    );
     return null;
   }
   return postDownload({ ...payload, ignore_blocklist: true });
@@ -46,11 +58,30 @@ export async function downloadTrack(track: BasicTrack): Promise<void> {
   try {
     const data = await postWithBlocklistCheck(track);
     if (!data) return;
-    if (data.success) startedToast(data, `Download started: ${track.title ?? ''}`);
-    else window.showToast?.(`Download failed: ${data.error}`, 'error');
+    if (data.success)
+      startedToast(
+        data,
+        i18nT('search.basicActions.downloadStarted', {
+          defaultValue: 'Download started: {{title}}',
+          title: track.title ?? '',
+        }),
+      );
+    else
+      window.showToast?.(
+        i18nT('search.basicActions.downloadFailed', {
+          defaultValue: 'Download failed: {{error}}',
+          error: data.error,
+        }),
+        'error',
+      );
   } catch (error) {
     console.error('Download error:', error);
-    window.showToast?.('Failed to start download', 'error');
+    window.showToast?.(
+      i18nT('search.basicActions.failedStartDownload', {
+        defaultValue: 'Failed to start download',
+      }),
+      'error',
+    );
   }
 }
 
@@ -60,10 +91,22 @@ export async function downloadAlbum(album: BasicAlbum): Promise<void> {
     // The album route answers with a per-album summary ("Started 12 of 14…"),
     // so its message is shown rather than a generic line.
     if (data.success) startedToast(data, data.message ?? '');
-    else window.showToast?.(`Album download failed: ${data.error}`, 'error');
+    else
+      window.showToast?.(
+        i18nT('search.basicActions.albumDownloadFailed', {
+          defaultValue: 'Album download failed: {{error}}',
+          error: data.error,
+        }),
+        'error',
+      );
   } catch (error) {
     console.error('Album download error:', error);
-    window.showToast?.('Failed to start album download', 'error');
+    window.showToast?.(
+      i18nT('search.basicActions.failedStartAlbumDownload', {
+        defaultValue: 'Failed to start album download',
+      }),
+      'error',
+    );
   }
 }
 
@@ -80,11 +123,30 @@ export async function downloadAlbumTrack(album: BasicAlbum, trackIndex: number):
   try {
     const data = await postWithBlocklistCheck({ ...track, result_type: 'track' });
     if (!data) return;
-    if (data.success) startedToast(data, `Download started: ${track.title ?? ''}`);
-    else window.showToast?.(`Track download failed: ${data.error}`, 'error');
+    if (data.success)
+      startedToast(
+        data,
+        i18nT('search.basicActions.downloadStarted', {
+          defaultValue: 'Download started: {{title}}',
+          title: track.title ?? '',
+        }),
+      );
+    else
+      window.showToast?.(
+        i18nT('search.basicActions.trackDownloadFailed', {
+          defaultValue: 'Track download failed: {{error}}',
+          error: data.error,
+        }),
+        'error',
+      );
   } catch (error) {
     console.error('Track download error:', error);
-    window.showToast?.('Failed to start track download', 'error');
+    window.showToast?.(
+      i18nT('search.basicActions.failedStartTrackDownload', {
+        defaultValue: 'Failed to start track download',
+      }),
+      'error',
+    );
   }
 }
 

@@ -1687,6 +1687,27 @@ class RepairWorker:
         except Exception as e:
             logger.debug("Retired-findings prune skipped: %s", e)
 
+    @staticmethod
+    def _has_legacy_subject(conn, where: str, types: tuple) -> bool:
+        """whether any pending finding names a legacy row, asked of the index
+        on the subject. by type and status it read every pending finding, a
+        million of them, and the whole startup stood behind it for minutes"""
+        kinds = [None]
+        while True:
+            row = conn.execute("SELECT MIN(entity_type) FROM repair_findings WHERE entity_type > ?",
+                               (kinds[-1] or '',)).fetchone()
+            if row[0] is None:
+                break
+            kinds.append(row[0])
+        kinds.append('')
+        # 'lib2;' is the first text after everything that starts with 'lib2:'
+        return any(
+            conn.execute(
+                f"SELECT 1 FROM repair_findings INDEXED BY idx_rf_entity "
+                f"WHERE entity_type IS ? AND {span} AND {where} LIMIT 1", (kind, *types)).fetchone()
+            for kind in kinds
+            for span in ("entity_id > '' AND entity_id < 'lib2:'", "entity_id >= 'lib2;'"))
+
     def _prune_stale_legacy_findings(self):
         """Drop pending findings that name a legacy row instead of a lib2 one.
 
@@ -1715,9 +1736,11 @@ class RepairWorker:
                 # before it searches, and on a large findings table that search
                 # ran at every startup with the lock held (79 s once, behind the
                 # startup writers) to delete nothing
-                for where, params in ((legacy_subject, types), (file_subject, ())):
-                    if conn.execute(f"SELECT 1 FROM repair_findings WHERE {where} LIMIT 1",
-                                    params).fetchone() is None:
+                for where, params, held in (
+                        (legacy_subject, types, self._has_legacy_subject(conn, legacy_subject, types)),
+                        (file_subject, (), conn.execute(
+                            f"SELECT 1 FROM repair_findings WHERE {file_subject} LIMIT 1").fetchone())):
+                    if not held:
                         continue
                     pruned += conn.execute(f"DELETE FROM repair_findings WHERE {where}",
                                            params).rowcount
@@ -2150,6 +2173,11 @@ class RepairWorker:
         except Exception as exc:  # noqa: BLE001 - a whole pass, as before
             logger.warning("change check for %s skipped: %s", job_id, exc)
             context.album_changes = None
+        # a job that finds its own work again on every run (it only picks
+        # what is still missing) can take turns without an album memory
+        if (context.slice_ends is None and getattr(job, 'resumes_by_itself', False)
+                and not any(k != 'library' for k in (run_scope or {}))):
+            context.slice_ends = time.monotonic() + self.SLICE_SECONDS
         if context.album_changes is not None:
             _report_progress(phase=('Whole library' if context.album_changes.full else
                                     f'Changed albums only: {context.album_changes.album_count}'
@@ -8118,11 +8146,25 @@ class RepairWorker:
                     ext = {}
                 extra = sum(1 for v in ext.values() if v) if isinstance(ext, dict) else 0
                 return bool(row['spotify_id']) + bool(row['musicbrainz_id']) + extra
-            survivor, duplicate = sorted(rows, key=lambda row: (-count(row), -known(row), row['id']))
+            survivor, duplicate = sorted(rows, key=lambda row: (
+                f"keep:{row['id']}" != keep, -count(row), -known(row), row['id']))
+            moved.extend(r[0] for r in conn.execute(
+                "SELECT t.id FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
+                "WHERE al.primary_artist_id=?", (duplicate['id'],)))
             dedup_repair._merge_artist(conn.cursor(), survivor, duplicate, 'by hand')
             return {'success': True, 'action': 'artists_merged',
                     'message': f"{duplicate['name']} merged into {survivor['name']}"}
-        return self._artist_merge_change(change)
+        # the name to keep, picked in the dialog ("keep:<artist id>")
+        keep, moved = str((details or {}).get('_fix_action') or ''), []
+        out = self._artist_merge_change(change)
+        if out.get('success') and moved:
+            # the files still say the old name in their tags and folder, and a
+            # media server reading them kept showing two artists (#2923)
+            asked = self.request_projection(moved, reason='artists merged').get('queued') or []
+            names = [{'retag': 'Library Re-tag', 'reorganize': 'Library Reorganize'}[k] for k in asked]
+            if names:
+                out['message'] += f"; {' and '.join(names)} will look at the moved albums"
+        return out
 
     def _fix_artist_merged_by_mistake(self, entity_type, entity_id, file_path, details):
         """Give the albums of a wrongly merged artist back to an artist of

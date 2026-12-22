@@ -144,7 +144,9 @@ class AlbumCompletenessJob(RepairJob):
         # that fills an album's other blanks (about 10 s each) is the
         # catalogue backfill's
         sweep = changes is not None and not target and max_albums is None
-        if sweep:
+        # once a pass: the next turn goes on with the same pass, already
+        # narrowed (a read of every file, 12 min on a loaded disk per turn)
+        if sweep and not getattr(changes, 'narrowed', False):
             changes.only(self._worth_loading(context, settings))
         done_albums = []
         protected = set()

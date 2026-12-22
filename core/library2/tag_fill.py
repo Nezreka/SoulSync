@@ -71,6 +71,13 @@ RECENT_CHANGE_SECONDS = 10 * 60
 QUEUE_BATCH = 100
 QUEUE_INTERVAL_SECONDS = 10 * 60
 QUEUE_PAUSE_SECONDS = 0.05
+#: files one pass may look at, filled or not. skipped files did not count
+#: toward the limit, so on a library with ~1M open findings and few blanks
+#: to fill a pass walked them all (14 min to fill one tag) and the repair
+#: worker's idle time went to it instead of the long passes. the next pass
+#: goes on after the last finding this one looked at
+QUEUE_LOOK_LIMIT = 2000
+_queue_resume: Dict[Any, int] = {}
 
 #: folders SoulSync downloads into or works in before a file reaches the
 #: library. a library file inside one is in someone's hands (a torrent that
@@ -391,7 +398,8 @@ def _finding_files(details: Dict[str, Any]) -> List[int]:
 
 
 def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optional[Callable[[], bool]] = None,
-          pause: float = QUEUE_PAUSE_SECONDS, batch_id: Optional[str] = None) -> Dict[str, Any]:
+          pause: float = QUEUE_PAUSE_SECONDS, batch_id: Optional[str] = None,
+          look_limit: int = QUEUE_LOOK_LIMIT) -> Dict[str, Any]:
     """One pass of the queue: the open Library Re-tag findings, oldest first,
     up to ``limit`` files. The finding is only the pointer: each file is
     planned from its current tags, so a finding that is out of date writes
@@ -403,8 +411,10 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
     if mode == 'off':
         return stats
     batch_id = batch_id or now_batch('queue')
-    seen, last, done = set(), 0, 0
-    while done < limit and not (should_stop and should_stop()):
+    resume_key = getattr(database, 'database_path', None) or id(database)
+    start = _queue_resume.pop(resume_key, 0)
+    seen, last, done, looked = set(), start, 0, 0
+    while done < limit and looked < look_limit and not (should_stop and should_stop()):
         with closing(database._get_connection()) as conn:
             try:
                 rows = conn.execute(
@@ -413,8 +423,11 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
             except Exception:  # noqa: BLE001 - no findings table yet
                 return stats
         if not rows:
+            last = 0          # the end: the next pass starts over
             break
         for finding_id, details_json in rows:
+            if done >= limit or looked >= look_limit or (should_stop and should_stop()):
+                break
             last = int(finding_id)
             try:
                 details = json.loads(details_json or '{}')
@@ -424,6 +437,7 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
                 if file_id in seen or done >= limit or (should_stop and should_stop()):
                     continue
                 seen.add(file_id)
+                looked += 1
                 result = fill_file(database, file_id, mode=mode, config=config,
                                    batch_id=batch_id, source='queue')
                 if result.get('skip'):
@@ -438,6 +452,8 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
                     stats['covers'] += 1 if result.get('cover') else 0
                 if pause:
                     time.sleep(pause)
+    if last:
+        _queue_resume[resume_key] = last
     if stats['files']:
         logger.info("Fill empty tags: %s tag(s) in %s file(s)%s", stats['fields'], stats['files'],
                     f", {stats['covers']} cover(s)" if stats['covers'] else '')

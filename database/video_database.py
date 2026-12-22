@@ -13881,6 +13881,33 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def take_back_wishes(self, kind: str, tmdb_id: int, profile_id: int, *, since: str,
+                         seasons=None) -> int:
+        """Remove what one request put on ``profile_id``'s wishlist: rows added
+        since it came in, still only wanted. A row that was there before, one
+        being downloaded and every other profile's stay. For a show the follow
+        the request made goes too, deleted rather than muted: a mute would keep
+        a show the library has from being watched by default. Returns rows
+        removed (#2922)."""
+        conn = self._get_connection()
+        try:
+            sql = ("DELETE FROM video_wishlist WHERE kind=? AND tmdb_id=? AND profile_id=? "
+                   "AND status IN ('wanted', 'monitored', 'failed') AND datetime(date_added) >= datetime(?)")
+            args = ["movie" if kind == "movie" else "episode", int(tmdb_id), int(profile_id), since]
+            if kind != "movie" and seasons:
+                sql += " AND season_number IN (%s)" % ",".join("?" for _ in seasons)
+                args += [int(s) for s in seasons]
+            gone = conn.execute(sql, args).rowcount
+            if kind != "movie":
+                gone += conn.execute(
+                    "DELETE FROM video_watchlist WHERE kind='show' AND tmdb_id=? AND profile_id=? "
+                    "AND state='follow' AND datetime(date_added) >= datetime(?)",
+                    (int(tmdb_id), int(profile_id), since)).rowcount
+            conn.commit()
+            return gone
+        finally:
+            conn.close()
+
     def wishlist_has(self, kind, *, tmdb_id, season_number=None, episode_number=None) -> bool:
         """Is this still on ANY profile's wishlist? ``kind`` is 'movie' or
         'episode'; for an episode, leaving ``episode_number`` None asks about the

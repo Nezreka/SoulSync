@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { DownloadTarget } from '../-basic.types';
 import type { BasicSearchController } from '../-basic.use-controller';
 
@@ -39,6 +41,7 @@ export function BasicSearch({
   onDownload: (target: DownloadTarget) => void;
   active: boolean;
 }) {
+  const { t } = useTranslation();
   const { state, visible, search, cancel, setFilters, toggleSortOrder, selectSource } = controller;
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<DownloadTarget | null>(null);
@@ -109,10 +112,15 @@ export function BasicSearch({
           // nothing found, failed, cancelled)
           placeholder={
             state.results.length
-              ? FILTERED_OUT_PLACEHOLDER
+              ? t('search.basic.filteredOutPlaceholder', {
+                  defaultValue: 'Nothing matches these filters.',
+                })
               : state.query || state.searching
                 ? state.status
-                : EMPTY_PLACEHOLDER
+                : t('search.basic.emptyPlaceholder', {
+                    defaultValue:
+                      'Search a download source directly, or paste a YouTube link, then pick how each file comes in.',
+                  })
           }
           onDownload={setTarget}
         />

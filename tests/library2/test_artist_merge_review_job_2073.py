@@ -21,6 +21,9 @@ def _files(conn, artist_id, title, folder, year=2010):
 
 
 def _scan(legacy_db, monkeypatch, tags=None):
+    from core.subsonic import catalogue
+    if catalogue._client_factory is None:
+        _names(monkeypatch, {})          # never the real deezer
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda p, **_k: p)
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda path: {
         'album_artist': (tags or {}).get(path.split('/')[2])})
@@ -278,3 +281,84 @@ def test_a_pair_kept_apart_is_not_asked_about_again_2868(repair_db, monkeypatch)
                  tuple(sorted((a, b))))
     conn.commit()
     assert artist_merges.note_deezer_link_doubts(conn) == 0
+
+
+def _names(monkeypatch, answers):
+    """deezer's search, as the job asks it: a dict of name -> the id it finds"""
+    from core.subsonic import catalogue as C
+    asked = []
+
+    class Client:
+        def search_artists(self, name, limit=5):
+            asked.append(name)
+            return [{"id": i, "name": n} for i, n in answers.get(name, [])]
+    monkeypatch.setattr(C, "_client_factory", Client)
+    C._search_cache.clear()
+    return asked
+
+
+def test_deezers_only_artist_for_a_name_is_offered_as_one_with_it_2923(repair_db, monkeypatch):  # noqa: F811
+    """#2923: nothing links 彩糸乃七 to deezer (no id, no alias, no album id), but
+    deezer's search for the name finds one artist, the id Saishinonana carries."""
+    legacy_db, conn = repair_db
+    romanised = _artist(conn, "Saishinonana", external_ids=json.dumps({"deezer": "145997502"}))
+    real = _artist(conn, "彩糸乃七", spotify_id="2jWxZmAE2QttAUg6QPPbUe")
+    several = _artist(conn, "Nirvana")
+    nobody = _artist(conn, "Garage Band Nobody Knows")
+    album = _files(conn, romanised, "Drunker Tranquilizer", "Saishinonana")
+    second = _files(conn, romanised, "Another Heart", "Saishinonana")
+    for artist, title in ((real, "A"), (several, "B"), (nobody, "C")):
+        _files(conn, artist, title, title)
+    conn.commit()
+    asked = _names(monkeypatch, {"彩糸乃七": [(145997502, "Saishinonana")],
+                                 "Nirvana": [(1, "Nirvana"), (145997502, "Nirvana (UK)")]})
+
+    _, findings = _scan(legacy_db, monkeypatch)
+    doubt = _of(findings, 'artist_merge_doubt')
+    assert [sorted(d['details']['artist_ids']) for d in doubt] == [sorted([romanised, real])]
+    assert "Deezer's only artist for one name is the other" in doubt[0]['description']
+    # Drake is the fixture's own
+    assert sorted(asked) == sorted(["彩糸乃七", "Drake", "Nirvana", "Garage Band Nobody Knows"])
+
+    # each name is asked once, and the pair stays on offer without asking again
+    asked.clear()
+    assert len(_of(_scan(legacy_db, monkeypatch)[1], 'artist_merge_doubt')) == 1
+    assert asked == []
+
+    # the name picked stays, though the other has more albums, and the files of
+    # the moved albums are handed to re-tag and reorganize
+    worker, sent = _worker(legacy_db), []
+    monkeypatch.setattr(worker, 'request_projection',
+                        lambda ids, **k: sent.append(sorted(ids)) or {'queued': ['retag']}, raising=False)
+    out = worker._fix_artist_merge_doubt('artist', doubt[0]['entity_id'], None,
+                                         {**doubt[0]['details'], '_fix_action': f'keep:{real}'})
+    assert out['success'], out
+    assert _alive(conn, real) == 1 and _alive(conn, romanised) == 0
+    assert 'Library Re-tag will look at the moved albums' in out['message']
+    tracks = [r[0] for r in conn.execute("SELECT id FROM lib2_tracks WHERE album_id IN (?,?) ORDER BY id",
+                                         (album, second))]
+    assert sent == [tracks]
+
+
+def test_a_search_deezer_did_not_answer_is_not_remembered_2923(repair_db, monkeypatch):  # noqa: F811
+    legacy_db, conn = repair_db
+    _artist(conn, "Has An Id", external_ids=json.dumps({"deezer": "42"}))
+    for n in range(12):
+        _files(conn, _artist(conn, f"Name {n}"), f"T{n}", f"Name {n}")
+    conn.commit()
+    asked = []
+    assert artist_merges.note_deezer_name_doubts(legacy_db, lambda name: asked.append(name)) == 0
+    assert len(asked) == artist_merges.NAME_FAILURES      # gives up, deezer is down
+    assert conn.execute("SELECT COUNT(*) FROM lib2_artist_deezer_names").fetchone()[0] == 0
+    # the next run asks them all, and a run is bounded
+    asked.clear()
+    artist_merges.note_deezer_name_doubts(legacy_db, lambda name: asked.append(name) or "", limit=7)
+    artist_merges.note_deezer_name_doubts(legacy_db, lambda name: asked.append(name) or "", limit=7)
+    assert len(asked) == len(set(asked)) == 13          # and the fixture's Drake
+
+
+def test_no_artist_with_a_deezer_id_means_no_searches_2923(repair_db, monkeypatch):  # noqa: F811
+    legacy_db, conn = repair_db
+    _files(conn, _artist(conn, "Alone"), "T", "Alone")
+    conn.commit()
+    assert artist_merges.note_deezer_name_doubts(legacy_db, lambda name: 1 / 0) == 0
