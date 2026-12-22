@@ -127,6 +127,10 @@ export interface MirroredPlaylistRow {
   owner_profile?: ProfileFace | null;
   /** shared with you: your own profile id (leaving takes it off) */
   my_profile_id?: number | null;
+  /** you pinned it: it leads your list */
+  pinned?: boolean;
+  /** its place among the pinned ones, or in the order you dragged; null: none yet */
+  position?: number | null;
 }
 
 /** Per-source card icon (571-572); anything unlisted gets the clipboard. */

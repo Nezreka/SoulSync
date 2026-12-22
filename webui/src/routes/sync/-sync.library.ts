@@ -15,6 +15,8 @@
 
 import type { MirroredPlaylistRow } from './-sync.mirrored';
 
+import { inOwnOrder } from '../../features/playlists/own-order';
+
 export type LibraryFilter =
   | 'all'
   | 'attention'
@@ -362,13 +364,14 @@ const STATE_RANK: Readonly<Record<LibraryCardState, number>> = {
   ok: 3,
 };
 
-export type LibrarySort = 'state' | 'name' | 'tracks' | 'recent';
+export type LibrarySort = 'own' | 'state' | 'name' | 'tracks' | 'recent';
 
 export const LIBRARY_SORTS: readonly { id: LibrarySort; label: string }[] = [
   { id: 'state', label: 'Needs attention' },
   { id: 'name', label: 'Name' },
   { id: 'tracks', label: 'Track count' },
   { id: 'recent', label: 'Recently synced' },
+  { id: 'own', label: 'Your order' },
 ];
 
 /** The name a user sees, which is what sorting by "name" has to mean. */
@@ -390,12 +393,13 @@ function syncedAt(row: MirroredPlaylistRow): number {
  *
  * Every order falls back to STATE_RANK on a tie rather than to the incoming
  * order, so two playlists with the same track count still surface the broken
- * one first.
+ * one first. `own` is the order the person dragged them into.
  */
 export function librarySortedRows(
   rows: readonly MirroredPlaylistRow[],
   sort: LibrarySort = 'state',
 ): MirroredPlaylistRow[] {
+  if (sort === 'own') return inOwnOrder(rows);
   const byState = (a: MirroredPlaylistRow, b: MirroredPlaylistRow) =>
     STATE_RANK[libraryCardState(a)] - STATE_RANK[libraryCardState(b)];
 

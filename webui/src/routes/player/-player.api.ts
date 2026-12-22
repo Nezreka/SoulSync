@@ -327,6 +327,10 @@ export interface PlaylistSummary {
   shared_by?: string | null;
   /** why its service won't hand it over any more */
   source_problem?: SourceProblem | null;
+  /** you pinned it: it leads your lists */
+  pinned?: boolean;
+  /** its place among the pinned ones, or in the order you dragged; null: none yet */
+  position?: number | null;
 }
 
 export interface PlaylistSong {

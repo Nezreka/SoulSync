@@ -13,6 +13,8 @@ import { useState, useSyncExternalStore } from 'react';
 
 import type { SendTo } from '@/features/playlists/add-to-playlist';
 
+import { asArranged } from '@/features/playlists/own-order';
+
 import type { SongRef } from '../../-player.api';
 
 import { songCount } from '../../-lib/playlists';
@@ -92,7 +94,7 @@ function AddToPlaylist({
   const [making, setMaking] = useState(false);
   const [name, setName] = useState('');
 
-  const yours = (lists.data?.yours ?? []).filter(
+  const yours = asArranged(lists.data?.yours ?? []).filter(
     (p) =>
       p.name.toLowerCase().includes(filter.trim().toLowerCase()) &&
       (!send || (p.id !== send.not && p.role !== 'viewer')),

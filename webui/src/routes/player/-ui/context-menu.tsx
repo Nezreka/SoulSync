@@ -84,6 +84,8 @@ export interface ContextMenuTarget {
     | 'podcast'
     | 'youtube'
     | 'other';
+  /** what an 'other' is, in its header */
+  kindLabel?: string;
   id?: string | null;
   title: string;
   subtitle?: string | null;
@@ -1021,7 +1023,7 @@ export function ContextMenuHost() {
             <div className={m.headText}>
               <div className={m.headTitle}>{target.title}</div>
               <div className={m.headSub}>
-                {KIND_LABELS[target.kind]}
+                {target.kindLabel ?? KIND_LABELS[target.kind]}
                 {target.subtitle ? ` · ${target.subtitle}` : ''}
               </div>
             </div>

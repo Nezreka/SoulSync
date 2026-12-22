@@ -27,6 +27,7 @@ import {
   libraryTotal,
 } from '../-sync.library';
 import { needsMatchLabel } from '../-sync.mirrored';
+import { PinMark, type ShelfDragProps } from '../../../features/playlists/shelf-drag';
 import { isLikedPlaylist } from '../../../features/playlists/user-playlists';
 import { LikedArt, PlaylistArt, PlaylistCollage, playlistCoverTiles } from './playlist-art';
 import styles from './playlists.module.css';
@@ -129,6 +130,8 @@ export interface PlaylistCardProps {
   live?: boolean;
   /** this copy sits in the Needs attention shelf, repeating a grid card */
   inShelf?: boolean;
+  /** in your order: the card is dragged to its place */
+  drag?: ShelfDragProps;
 }
 
 /**
@@ -247,6 +250,7 @@ export function PlaylistCard({
   sourceLabel,
   live,
   inShelf,
+  drag,
 }: PlaylistCardProps) {
   const [starting, setStarting] = useState(false);
   const state = libraryCardState(row);
@@ -314,7 +318,8 @@ export function PlaylistCard({
 
   return (
     <div
-      className={`plc ${styles.card}${selected ? ` plc--selected ${styles.cardSelected}` : ''}`}
+      {...drag}
+      className={`plc ${styles.card}${selected ? ` plc--selected ${styles.cardSelected}` : ''}${drag?.className ? ` ${drag.className}` : ''}`}
       // the shelf repeats a card the grid also shows; only the grid one owns the id
       id={inShelf ? undefined : `mirrored-card-${row.id}`}
       data-shelf={inShelf ? 'true' : undefined}
@@ -427,6 +432,7 @@ export function PlaylistCard({
       </div>
 
       <div className={`plc-name ${styles.name}`} title={nameTitle ?? name}>
+        {row.pinned ? <PinMark /> : null}
         {name}
       </div>
       {metaParts.length ? (

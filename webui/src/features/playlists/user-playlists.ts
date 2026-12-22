@@ -167,13 +167,6 @@ export function isLikedPlaylist(
   return row?.source === USER_PLAYLIST_SOURCE && row?.source_playlist_id === LIKED_SOURCE_ID;
 }
 
-/** Liked Songs first, everything else in the order it was in. */
-export function pinLikedFirst<
-  T extends { source?: string | null; source_playlist_id?: string | null },
->(rows: readonly T[]): T[] {
-  return [...rows.filter((r) => isLikedPlaylist(r)), ...rows.filter((r) => !isLikedPlaylist(r))];
-}
-
 export function isUserPlaylist(row: { source?: string | null } | null | undefined): boolean {
   return row?.source === USER_PLAYLIST_SOURCE;
 }

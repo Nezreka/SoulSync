@@ -14,6 +14,7 @@ import { AnotherCopy } from '@/features/playlists/another-copy';
 import { editSongs, type BatchAction } from '@/features/playlists/batch-edit';
 import { FilesToo, filesText, useFilesPreview } from '@/features/playlists/files-too';
 import { SelectionBar } from '@/features/playlists/selection-bar';
+import { PinIcon } from '@/features/playlists/shelf-drag';
 import { SourceProblemNote } from '@/features/playlists/source-problem';
 import { songIds, useSongSelection } from '@/features/playlists/use-song-selection';
 import { addedLabel } from '@/features/playlists/user-playlists';
@@ -40,6 +41,7 @@ import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
+import { usePlaylistOrder } from '../-ui/music/playlist-order';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { notify } from '../-ui/notice';
@@ -181,6 +183,7 @@ function DeletePlaylist({
 }
 
 function PlaylistPage() {
+  const shelf = usePlaylistOrder();
   const sections = useSections();
   const id = Number(Route.useParams().playlistId);
   const queryClient = useQueryClient();
@@ -473,6 +476,18 @@ function PlaylistPage() {
               >
                 <PlusIcon />
                 Add to playlist
+              </button>
+            ) : null}
+            {!p.liked && !visiting ? (
+              <button
+                type="button"
+                className={m.plIconBtn}
+                aria-label={p.pinned ? 'Unpin' : 'Pin to the top'}
+                title={p.pinned ? 'Unpin' : 'Pin to the top of your playlists'}
+                onClick={() => void shelf.pin(p)}
+                data-nav
+              >
+                <PinIcon on={Boolean(p.pinned)} />
               </button>
             ) : null}
             {yours ? (

@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { apiClient } from '@/app/api-client';
+import { asArranged, pinsFirst } from '@/features/playlists/own-order';
 
 import type { RailCard } from '../-lib/rails';
 import type { LibAlbum, LibArtist, LibSong, Pagination } from '../-player.types';
@@ -228,7 +229,11 @@ function MusicBrowse() {
   };
 
   const discoverList = (discover.data ?? []).flatMap((sec) => sec.playlists);
-  const allPlaylists = [...(playlists.data?.yours ?? []), ...(playlists.data?.mirrored ?? [])];
+  // each list in your order, the pinned ones of both in front
+  const allPlaylists = pinsFirst([
+    ...asArranged(playlists.data?.yours ?? []),
+    ...asArranged(playlists.data?.mirrored ?? []),
+  ]);
 
   // every row of For you, by its layout id (core/player/page_layout.py)
   const albumCard = (
