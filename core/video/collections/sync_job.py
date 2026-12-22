@@ -78,7 +78,11 @@ def _execute(db, *, force: bool, on_progress: Optional[Callable]) -> dict:
         _JOB.update(phase="error", error=str(e))
         return {"ok": False, "error": str(e)}
     finally:
+        finished = _JOB.get("phase") == "done"
         _channel.release()
+        if finished:        # new ones have a place on the server now
+            from core.video.collections.shelves import refresh_order_quietly
+            refresh_order_quietly(db)
 
 
 def start_sync_all(db, *, force: bool = False) -> dict:

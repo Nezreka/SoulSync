@@ -1283,6 +1283,8 @@ class PlexVideoSource:
                         "count": int(getattr(c, "childCount", 0) or 0),
                         "media_type": kind,
                         "section": getattr(sec, "title", None),
+                        # what the server puts them in order by (#2942)
+                        "sort_title": getattr(c, "titleSort", None) or None,
                         # Provenance fingerprints: Kometa labels everything it
                         # manages ('Kometa'/'PMM'); smart = filter-based, which
                         # SoulSync never creates.
@@ -2021,7 +2023,7 @@ class JellyfinVideoSource:
         [{server_id, name, count, media_type, section}]."""
         resp = self._req(f"/Users/{self.uid}/Items", params={
             "IncludeItemTypes": "BoxSet", "Recursive": "true",
-            "Fields": "ChildCount"}) or {}
+            "Fields": "ChildCount,SortName"}) or {}
         out = []
         for it in resp.get("Items", []):
             if not it.get("Id"):
@@ -2032,6 +2034,7 @@ class JellyfinVideoSource:
                 "count": int(it.get("ChildCount") or 0),
                 "media_type": None,
                 "section": None,
+                "sort_title": it.get("SortName") or None,
             })
         return out
 

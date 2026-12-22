@@ -18,6 +18,10 @@ SoulSync-managed movie/show collections. Admin-only (gated in __init__.py).
     GET    /api/video/collections/server/delete/status -> job state         (polling fallback)
     POST   /api/video/collections/server/adopt    -> {ok,total}             (manage existing collections, in the background)
     GET    /api/video/collections/server/adopt/status -> the adopt job's state
+    POST   /api/video/collections/bulk            -> {ok,updated}           (many into a group, or on/off)
+    GET    /api/video/collections/order           -> {server,collections}   (the server's own order + headings)
+    POST   /api/video/collections/order/refresh   -> {ok,count}
+    PUT    /api/video/collections/headings        -> {ok}                   (say what is a heading)
     POST   /api/video/collections/kometa/folder   -> {ok,files}             (YAML of a Kometa folder, for the review)
     GET    /api/video/collections/artwork/default -> {default}              (adopted collections' art source)
     PUT    /api/video/collections/artwork/default -> {ok,default}
@@ -41,7 +45,7 @@ logger = get_logger("video_api.collections")
 _UPDATABLE = ("name", "kind", "media_type", "definition", "poster_url", "summary",
               "sort_order", "sync_mode", "pinned", "wishlist_missing", "enabled",
               "window_start", "window_end", "collection_mode", "art_source",
-              "custom_poster_url")
+              "custom_poster_url", "shelf")
 
 # where a collection's art comes from (core/video/collections/server_art.py);
 # "default" clears the override
@@ -104,6 +108,8 @@ def register_routes(bp):
             except Exception:   # noqa: BLE001 - a heal-nicety must never block the list
                 logger.debug("franchise backfill kick failed", exc_info=True)
             rows = db.list_collection_definitions(with_definition=True)
+            from core.video.collections.shelves import SHELVES, put_on_shelves
+            put_on_shelves(rows, db.collection_name_hints())
             from core.video.collections.server_art import enrich, get_default
             art_default = get_default(db)
             for r in rows:
@@ -112,7 +118,8 @@ def register_routes(bp):
                 r["in_season"] = in_season(r) if (r.get("window_start") and r.get("window_end")) else None
                 _with_placement(r)
                 r.pop("definition", None)   # the gallery is light rows, the editor GETs the full one
-            return jsonify({"collections": rows})
+            return jsonify({"collections": rows,
+                            "shelves": [{"id": i, "title": t} for i, t in SHELVES]})
         except Exception:
             logger.exception("list collections failed")
             return jsonify({"collections": [], "error": "Failed to load collections"}), 500
@@ -135,7 +142,7 @@ def register_routes(bp):
                 collection_mode=(d.get("collection_mode") if d.get("collection_mode") in _MODES else None),
                 show_on_home=_placement_in(d, "show_on_home"),
                 show_in_guide=_placement_in(d, "show_in_guide"),
-                custom_poster_url=d.get("custom_poster_url") or None)
+                custom_poster_url=d.get("custom_poster_url") or None, shelf=d.get("shelf"))
             if cid is None:
                 return jsonify({"ok": False, "error": "Could not create collection"}), 500
             if d.get("art_source") in _ART_SOURCES and d.get("art_source") != "default":
@@ -166,6 +173,8 @@ def register_routes(bp):
         from . import get_video_db
         d = request.get_json(silent=True) or {}
         fields = {k: d[k] for k in _UPDATABLE if k in d}
+        if "shelf" in fields and fields["shelf"] is None:
+            fields["shelf"] = ""        # back to the group it's worked out to be in
         for w in ("window_start", "window_end"):
             if w in fields:
                 fields[w] = _clean_md(fields[w])
@@ -203,6 +212,67 @@ def register_routes(bp):
                 logger.debug("removing the generated poster of %s failed", cid, exc_info=True)
             server_art.forget(cid)
         return jsonify({"ok": ok})
+
+    @bp.route("/collections/bulk", methods=["POST"])
+    def collections_bulk():
+        """One change to many: {ids, shelf} puts them in a group ("" or null
+        takes them out again), {ids, enabled} turns them on or off."""
+        from . import get_video_db
+        d = request.get_json(silent=True) or {}
+        try:
+            ids = [int(i) for i in d.get("ids") or []]
+        except (TypeError, ValueError):
+            ids = []
+        fields = {}
+        if "shelf" in d:
+            fields["shelf"] = d["shelf"] or ""
+        if isinstance(d.get("enabled"), bool):
+            fields["enabled"] = d["enabled"]
+        if not ids or not fields:
+            return jsonify({"ok": False, "error": "ids and a change are required"}), 400
+        try:
+            return jsonify({"ok": True, "updated": get_video_db().update_collection_definitions(ids, **fields)})
+        except Exception:
+            logger.exception("changing %s collections failed", len(ids))
+            return jsonify({"ok": False, "error": "Could not change them"}), 500
+
+    # ── the server's own order and headings (#2942) ───────────────────────────
+    @bp.route("/collections/order", methods=["GET"])
+    def collections_order():
+        """The server's collections in its order, as last listed, with the ones
+        read as headings."""
+        from . import get_video_db
+        from core.video.collections.sync import get_collection_source
+        src = get_collection_source()
+        rows = get_video_db().list_server_collection_order(src.server_name) if src else []
+        return jsonify({"server": src.server_name if src else None, "collections": rows})
+
+    @bp.route("/collections/order/refresh", methods=["POST"])
+    def collections_order_refresh():
+        from . import get_video_db
+        from core.video.collections.shelves import refresh_order
+        from core.video.collections.sync import get_collection_source
+        src = get_collection_source()
+        if src is None or not hasattr(src, "list_collections"):
+            return jsonify({"ok": False, "error": "No video server configured (or it can't do collections)"}), 400
+        try:
+            return jsonify({"ok": True, "count": refresh_order(get_video_db(), src)})
+        except Exception:
+            logger.exception("reading the server's collection order failed")
+            return jsonify({"ok": False, "error": "Could not read collections from the server"}), 502
+
+    @bp.route("/collections/headings", methods=["PUT"])
+    def collections_heading():
+        """{server_id, heading: true | false | null}: say whether one of the
+        server's collections is a heading. null goes by how it looks again."""
+        from . import get_video_db
+        from core.video.collections.sync import get_collection_source
+        d = request.get_json(silent=True) or {}
+        src = get_collection_source()
+        if src is None or not d.get("server_id") or not isinstance(d.get("heading"), (bool, type(None))):
+            return jsonify({"ok": False, "error": "server_id and heading are required"}), 400
+        return jsonify({"ok": get_video_db().mark_collection_heading(
+            src.server_name, str(d["server_id"]), d.get("heading"))})
 
     @bp.route("/collections/<int:cid>/duplicate", methods=["POST"])
     def collections_duplicate(cid):
@@ -520,7 +590,7 @@ def register_routes(bp):
     # ── portability: export / import definitions (community sharing) ──────────
     _PORTABLE = ("name", "kind", "media_type", "definition", "summary", "sort_order",
                  "sync_mode", "pinned", "wishlist_missing", "window_start", "window_end",
-                 "collection_mode", "show_on_home", "show_in_guide")
+                 "collection_mode", "show_on_home", "show_in_guide", "shelf")
 
     @bp.route("/collections/export", methods=["GET"])
     def collections_export():
@@ -574,7 +644,8 @@ def register_routes(bp):
                 collection_mode=(row.get("collection_mode")
                                  if row.get("collection_mode") in _MODES else None),
                 show_on_home=_placement_in(row, "show_on_home"),
-                show_in_guide=_placement_in(row, "show_in_guide"))
+                show_in_guide=_placement_in(row, "show_in_guide"),
+                shelf=row.get("shelf"))
             if cid is not None:
                 existing.add((mt, name.casefold()))
                 imported.append({"id": cid, "name": name})
@@ -597,6 +668,8 @@ def register_routes(bp):
         except Exception:
             logger.exception("list server collections failed")
             return jsonify({"ok": False, "error": "Could not read collections from the server"}), 502
+        # it's listed anyway: the page's order and headings come from this
+        get_video_db().remember_server_collections(src.server_name, cols)
         managed = {}
         for s in get_video_db().list_collection_syncs():
             if s.get("server_source") == src.server_name and s.get("server_id"):

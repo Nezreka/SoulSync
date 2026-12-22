@@ -1571,6 +1571,12 @@ The manager shows you what's *missing* from a collection — and lets you **wish
 
 ## Collections already on your server
 
+**Collections** lists everything SoulSync manages, as posters (the slider sets their size) or as a list. With more than a handful they start out in groups: **Type** sorts them into seasonal, charts, franchises, studios, networks, directors and so on, **Library** by the library they're in, and **Server headings** the way your server shows them. The names under the toolbar jump to a group, and a click on a group's title folds it away. Sort, grouping, view and folded groups are remembered.
+
+Tick a poster to select it, **Shift**-click another to take everything between. Then **Move to a group**: pick one or type a new name, and your own groups come first on the page. **Sort automatically** puts them back. You can also turn the daily sync on or pause it for all of them, or delete them from SoulSync.
+
+If your server's list is split up by empty collections, the way Kometa's separators do, those are read as headings and each collection is shown under the one it follows. **Choose headings** corrects what was read, or makes any other collection a heading. **As on the server** in the sort menu keeps the server's own order.
+
 **On server** lists every collection your server has, SoulSync's, Kometa's or yours. Narrow it by library, smart or regular, who manages it, how many items it holds and title; filters add up, and clicking a badge on a row filters by it. Sort by title, item count, type or who manages it.
 
 Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are. **Delete** names what goes first, and never touches the movies and shows inside.
@@ -2014,6 +2020,9 @@ Base path: \`/api/video\`. **Admin-only** for every method.
 | POST | \`/overlays/apply\`, \`/overlays/cleanup\`, \`/overlays/filter/preview\` | Render & write overlays to the server; remove them |
 | GET/POST | \`/overlays/logopack\`, \`/overlays/upload\`, \`/overlays/preview\` | Logo packs, uploads, preview filmstrip |
 | GET/POST/PUT/DELETE | \`/collections...\` | Collection CRUD, presets, preview, members, missing |
+| POST | \`/collections/bulk\` | Put many in a group, or turn them on or off: \`{ids, shelf?, enabled?}\` |
+| GET/POST | \`/collections/order\`, \`/collections/order/refresh\` | The server's collections in its own order; read them again |
+| PUT | \`/collections/headings\` | Say whether a server collection is a heading: \`{server_id, heading}\` |
 | POST | \`/collections/{id}/sync\`, \`/collections/sync\`, \`/collections/server/adopt\` | Sync collections to Plex/Jellyfin; adopt existing |
 | POST | \`/collections/{id}/wishlist_missing\`, \`/collections/posters/regenerate\` | Wishlist gaps; regenerate posters |
 | GET/PUT | \`/collections/artwork/default\` | The artwork source adopted collections default to |

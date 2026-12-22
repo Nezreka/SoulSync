@@ -172,7 +172,9 @@ def _run_adopt(db, items, source) -> None:
     # background. busy: the next sync's art pass picks them up
     if adopted:
         from core.video.collections.server_art import start_refresh
+        from core.video.collections.shelves import refresh_order_quietly
         start_refresh(db, ids=adopted)
+        refresh_order_quietly(db, source)
 
 
 def adopt_collections(db, items, *, source=None, on_item=None) -> dict:
