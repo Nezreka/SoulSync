@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { continueQuery, homeLayoutQuery, videoCatalogQuery } from '@/routes/player/-player.api';
+
 /**
  * static/early-data.js: the page's first GETs start from <head>, and the
  * first caller of each url gets that answer. these pin who gets what, that
@@ -133,7 +135,10 @@ function href(input: RequestInfo | URL): string {
   return input instanceof URL ? input.href : input;
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('what a load starts', () => {
   it('signed out: only the boot calls the server answers without a profile', () => {
@@ -298,6 +303,25 @@ describe('what a load starts', () => {
       if (path === '/status' || path === 'settings') continue;
       expect([url, haystack.includes(path)]).toEqual([url, true]);
     }
+  });
+
+  it('the player asks for its early urls word for word, options included', async () => {
+    // friends=1 joined the page's continue call and not this file's: the early
+    // answer sat unused and home waited for a second one
+    const device = 'd-0123456789abcdef';
+    const { early } = load({ path: '/player', profile: ADMIN });
+    const asked: (string | null)[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input, ORIGIN);
+      asked.push(early.keyOf(ORIGIN + url.pathname + url.search));
+      return Response.json({});
+    });
+    for (const query of [continueQuery(), videoCatalogQuery(), homeLayoutQuery(device)])
+      await (query.queryFn as unknown as () => Promise<unknown>)().catch(() => null);
+    const { each } = planFor('/player', ADMIN, '', { 'ss-player-device': device });
+    const paths = each.filter((url) => url.startsWith('/api/player/'));
+    expect(paths).toHaveLength(3);
+    for (const url of paths) expect(asked).toContain(early.keyOf(ORIGIN + url));
   });
 
   it('can be inlined by jinja: no template syntax in the file', () => {

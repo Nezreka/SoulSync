@@ -82,7 +82,7 @@
             return urls;
         },
         player: function () {
-            var urls = ['/api/player/video-catalog', '/api/player/continue?limit=30'];
+            var urls = ['/api/player/video-catalog', '/api/player/continue?limit=30&friends=1'];
             var device = savedPlayerDevice();
             if (device) urls.push('/api/player/home-layout?device=' + encodeURIComponent(device));
             return urls;

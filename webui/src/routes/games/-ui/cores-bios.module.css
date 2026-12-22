@@ -397,7 +397,6 @@
 }
 
 @media (max-width: 700px) {
-
   .biosGrid,
   .coreGrid {
     grid-template-columns: 1fr;

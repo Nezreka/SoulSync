@@ -32,20 +32,21 @@ function viteAssets(placement: 'head' | 'body') {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const entry = manifest['src/app/main.tsx'];
   if (placement === 'head') {
-    // core/webui/assets.py: modulepreload the entry and its static imports
+    // core/webui/assets.py: modulepreload the entry and its static imports, and
+    // link their stylesheets too, a shared chunk's before the entry's own
     const files: string[] = [];
+    const styles: string[] = [];
     const walk = (key: string) => {
       const meta = manifest[key];
       if (!meta || files.includes(meta.file)) return;
       files.push(meta.file);
       for (const child of meta.imports ?? []) walk(child);
+      for (const css of meta.css ?? []) if (!styles.includes(css)) styles.push(css);
     };
     walk('src/app/main.tsx');
     return [
       ...files.map((file) => `<link rel="modulepreload" href="/static/dist/${file}">`),
-      ...(entry.css ?? []).map(
-        (css: string) => `<link rel="stylesheet" href="/static/dist/${css}">`,
-      ),
+      ...styles.map((css) => `<link rel="stylesheet" href="/static/dist/${css}">`),
     ].join('\n');
   }
   return `<script type="module" src="/static/dist/${entry.file}"></script>`;
@@ -62,7 +63,10 @@ export function renderIndex() {
   );
   const ctx: Record<string, string> = {
     shell_lang: 'en',
-    'i18n_bundle_json|safe': JSON.stringify({ language: 'en', resources }).replaceAll('<', '\\u003c'),
+    'i18n_bundle_json|safe': JSON.stringify({ language: 'en', resources }).replaceAll(
+      '<',
+      '\\u003c',
+    ),
     '(sides_off or []) | tojson': '[]',
     'request.script_root': '',
     initial_accent_color: '#1db954',
@@ -102,12 +106,17 @@ export function renderIndex() {
     if (key) {
       let value: unknown = resources;
       for (const part of key.split('.')) {
-        if (!value || typeof value !== 'object') throw new Error(`visual harness: invalid translation: ${key}`);
+        if (!value || typeof value !== 'object')
+          throw new Error(`visual harness: invalid translation: ${key}`);
         value = (value as Record<string, unknown>)[part];
       }
       if (typeof value !== 'string') throw new Error(`visual harness: missing translation: ${key}`);
-      return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+      return value
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
     }
     if (!(expr in ctx)) throw new Error(`visual harness: unknown template expression: ${expr}`);
     return ctx[expr];
