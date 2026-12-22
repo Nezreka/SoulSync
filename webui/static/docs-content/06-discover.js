@@ -92,6 +92,24 @@ The top of Discover greets you and puts what you go back to in one grid: **Flow*
 - **On Repeat** is what you've played most in the last 30 days. **Repeat Rewind** is what you had on repeat 2 to 12 months ago and then stopped playing.
 - **Blend** mixes two people's listening into one playlist, leading with what you both play. It needs both of you to have your own listening history and **Share my listening** on (My Account → Your listening; Discover asks once). You get up to three, with the people whose taste is closest to yours.
 
+## Mixes for right now
+
+Under Made for you, mixes read straight off what you play. Every song is one you own.
+
+- **The time of the week** ("Tuesday morning", "Saturday night"): what you play at this hour of this day, and as many again that go with it. When the habit is a weekday or a weekend one rather than a single day, it says so instead. It shows once you've played enough at that time on a few different days.
+- **Eras** ("90s trip hop"): a style and a decade you've been in lately, with the songs of it you haven't got to. The decade is when the album first came out, not the reissue.
+- **Best of** an artist you're on right now: their biggest songs, your own favourites moved up.
+- **Rediscover**: songs you loved and haven't played in a year.
+- **Never played**: songs you own by the artists you love and have never heard.
+
+The time of the week changes through the day, the others hold for the week.
+
+## Sounds of your library
+
+Your own songs sorted into scenes by how they sound and what style they are: a mix per scene, up to 18 on the shelf. The ones nearest what you play come first and say why, the rest take turns, and every Monday there's a fresh draw. Two songs per artist at most, in an order that flows from one to the next.
+
+It needs [Song analysis](#docs/player-song-analysis) to have got through enough of the library; until then the shelf stays away. Synced as a playlist, one keeps renewing after the shelf has moved on.
+
 ## Moods
 
 Chill, Focus, Energy, Feel Good and Late Night mixes, built from **your own albums**: an album whose Last.fm tags (or AudioDB mood) say chill puts its tracks in the chill pool. Every track is one you own, so a mood plays straight away. Picks lean on what you play, spread across artists, and change once a day. Moods fill out as more of your albums get Last.fm tags.
@@ -123,6 +141,12 @@ Every artist page has an **In the news** list with that artist's newest stories 
 Each story shows its picture, the site, when, the headline, a line of summary and which of your artists it's about. The headline opens the story on the site; SoulSync never copies the article. The bookmark saves it to your inbox. Stories about artists you watch or play a lot land in your inbox on their own, with the site's name. Stories are kept 30 days. Blocked artists never show.
 
 Admins get **Feeds**: music news on or off for the server, each group and feed with how it's doing (answered, or didn't answer and why), **Check now**, and **Add a feed** (any rss or atom address). A feed that stops answering is asked less often, up to once a day, and its stories stay meanwhile; the page says which feeds are showing cached stories. A built-in feed can be turned off, one you added can be removed.
+
+## Keep out of my recommendations
+
+Some of what you play isn't your taste: the kids' songs, a sleep playlist, one bad week. **Keep out of my recommendations** on a song, an artist, a playlist or a mix stops its plays from shaping your mixes, radio and recommendations. Those plays still count in your history, stats and scrobbles. Old plays go too, and **Use in my recommendations again** brings them all back.
+
+It's in every song's menu, on the artist page, in a playlist's **Settings** and in a mix's **⋯** menu. The Blocked Artists window lists everything you've kept out. It's yours alone; nobody else's recommendations change. For an artist you never want to see at all, block them instead.
 
 ## Blocked genres
 
@@ -179,13 +203,17 @@ If ListenBrainz is configured, the Discover page also shows personalized playlis
             body: `
 **Build a mix** on Discover opens the recipe editor. A recipe says what the mix is made of; SoulSync builds it, and builds it again when it's due. One song per artist, a source that comes up short hands its share to the others, and spare tracks stand in for any that won't download.
 
+The songs show as you change the recipe, and each says why it's there. What you see is what gets saved.
+
 ![The Build a mix modal with seed artists, genres, tags and mix sliders](disc-build-playlist.jpg)
 
 **Start from** cards at the top fill the form in from your own listening: Discover weekly, Release radar, Deep cuts, Recent favourites, Library blend and Top in your country. Change anything before you build it.
 
 What a recipe can hold:
 
-- **Seed artists, genres, tags, related artists**: what it draws on. Tags only let in tracks tagged that way.
+- **Seed artists, genres, tags, related artists**: what it draws on. Artists, songs and genres are found as you type. The seeds' own songs and the artists nearest them lead. Start from anybody: an artist you don't have yet is looked up. Tags only let in tracks tagged that way.
+- **Sounds like**: up to five songs from your library. The library part of the mix is then the songs that sound closest to them.
+- **Tempo**: from and to, in beats a minute. Only songs the analysis has listened to have one, so a tempo keeps the mix to your library.
 - **Never these**: genres the mix never has. A genre takes its sub-genres too (metal takes black metal, not metalcore). This is never loosened to fill a short mix.
 - **Years**: narrows every source. A mix that can't fill widens the years first, then tags, then genres, and says so on the card.
 - **Deep cuts**: the songs an artist isn't known for. From your library it skips the song of theirs you play most; from discovery it prefers the less popular.
@@ -196,11 +224,16 @@ What a recipe can hold:
   - *New releases*: out in the last 60 days.
   - *Recent listening*: artists you've played in the last 30 days, a song of theirs you haven't played lately.
   - *Charts*: your country's most played today (the chart country is set on the Charts page).
-- **Length and Renews**: every day, every week, or only when you ask. A daily mix can renew at a set hour; a weekly one on a set day (at 06:00 unless you pick an hour). Times are the server's clock.
+- **Length and Renews**: every day, every week, or only when you ask. A daily mix can renew at a set hour; a weekly one on the days you pick (at 06:00 unless you pick an hour). Times are the server's clock.
 
 A recipe built from recent listening or the charts alone needs no seeds.
 
-On a mix card: **New tracks** builds it again now, **Keep this one** saves it as a normal playlist, **Edit mix** reopens the recipe.
+Every renewal is a new mix. Songs from the last four rest, and the artists of the last one wait until the others have had a turn. An artist you haven't played comes in with one of their best known songs, and a live take or a remix only when there's nothing else.
+
+On a mix card: **New tracks** builds it again now, **Edit mix** reopens the recipe, and there are two ways to keep it:
+
+- **Keep as a playlist**: one playlist that always has the mix's current songs, so it syncs to your server, downloads what's missing and plays in every app. **Stop renewing the playlist** leaves it with the songs it has.
+- **Save just these songs**: a copy of today's songs that never changes.
 
 > [!TIP]
 > To renew mixes on something other than a clock, use the **Renew Mix Recipes** automation action: after a library scan, after a playlist sync, or any trigger you like.

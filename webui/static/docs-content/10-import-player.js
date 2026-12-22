@@ -168,12 +168,14 @@ An \`[offset:]\` line in LRC lyrics is honoured, so lyrics that run early or lat
             body: `
 Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, or clear all.
 
-**Smart Radio** mode (toggle in the queue header) automatically adds similar tracks when the queue runs out, based on genre, mood, style, and artist similarity. Playback continues seamlessly.
+**Smart Radio** mode (toggle in the queue header) adds songs when the queue runs out: ones that sound like what just played, by artists like it, weighed by what you play. It follows where you've gone, so skipping about changes where it heads.
 
-In the player (\`/player\`), every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways to keep going:
+It's the same radio everywhere: the sidebar player, \`/player\`, stations and music apps. The songs come in an order that flows, one artist never twice in a row, nobody you blocked, and no Christmas songs in July.
 
-- **Start radio** plays the songs that sound like this one, picked from the sonic index the background song analysis builds. A song the analysis hasn't reached yet gets its artist's songs instead, and the note says so. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
-- **Sonic adventure** asks for a song to end on, then plays the journey: the songs between sound like the way from one to the other. If one of the two songs hasn't been analysed yet, or isn't yours to play, it says so instead.
+In the player (\`/player\`), the music keeps going: when your queue is about to run out, songs like the last few you heard are added. Turn that off with **Keep the music going** in the player's settings. Every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways:
+
+- **Start radio** plays the songs that sound like this one, by artists like its own, and never ends. A song the analysis hasn't reached is analysed on the spot. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
+- **Sonic adventure** asks for a song to end on and shows the way there first: the songs between sound like the way from one to the other. Pick how long it is, ask for **Another way**, then play it or keep it as a playlist. If one of the two songs can't be analysed, or isn't yours to play, it says so instead.
 
 **Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** randomizes the next track from the remaining queue.
 
@@ -267,7 +269,9 @@ A video that already has thumbnails (Jellyfin's, at any size) is counted done an
             title: 'Song Analysis',
             lede: 'Tempo, key, waveform and where each song really starts and ends, for the whole library.',
             body: `
-Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. New songs go first and a song you play jumps the queue.
+Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. It also learns what each song sounds like, which radio, sound mixes, suggestions and smart playlists go by.
+
+What matters first: new songs, then the songs people here play, the latest first, then the ones in playlists, then the rest. A song you play jumps the queue, and a song whose file was swapped for another is analysed again.
 
 A tempo or key already tagged in the file wins: on a test of 400 songs the tags agreed with the music services 98% of the time, the analysis 67% (87% allowing half and double tempo). The services' tempo comes next, and the analysis fills the rest. Both answers are kept with where each came from.
 

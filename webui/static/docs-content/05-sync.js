@@ -258,7 +258,23 @@ A switch in any playlist's **Settings** (yours or mirrored). Songs you play from
 
 ## Suggested songs
 
-Open **Add songs** on one of your playlists and, before you search, **Suggested for this playlist** lists songs by its artists and the artists like them (hover the heading to see which ones it went by). Songs you own say **In your library**; the rest are ones SoulSync already found for Discover, so nothing is fetched while you look. A song the playlist already has never shows. Add one with one tap, like any other
+Open **Add songs** on one of your playlists and, before you search, **Suggested for this playlist** lists songs that sound like the ones on it, and songs by its artists and the artists like them. Each says why: **Sounds like Teardrop**, **Similar to Massive Attack**. Songs you own say **In your library**; the rest are ones SoulSync already found for Discover, so nothing is fetched while you look. A song the playlist already has never shows, nor anyone you blocked. Add one with one tap, and ask for more as often as you like
+
+## An order that flows
+
+Sort a playlist **By sound** and its songs come in the order they follow each other best in: sound, key and tempo, with the first one staying first. Nothing is saved until you press **Save as playlist order**. A song the analysis hasn't reached stays behind the one it's behind now
+
+## Smart playlists
+
+A smart playlist is rules over your library, and it keeps itself filled. **New smart playlist** on the Playlists page:
+
+- **Match all or any** of the rules, with one level of groups, so "90s, and (rock or metal), not played this year" can be said
+- **Rules**: genre, artist, album, title, label, year, added, last played, times played, times the artist was played, your rating, in Liked Songs, in or not in a playlist, length, BPM, key, file type, lossless, bitrate, explicit
+- **Sounds like**: up to five songs. Only songs that sound like them get in, the closest first
+- **How many**, and what picks them when more fit: shuffled, most played, date added, your rating and the rest. The most from one artist can be capped
+- The songs show as you write the rules, with how many fit in all
+
+A song that stops fitting leaves, one that fits comes in, and the rest stay where they are. It checks itself every hour and whenever you open your playlists; the **Renew Smart Playlists** automation action does it after anything else, like a library scan. Turn **Keep it up to date** off and it holds still. It syncs, plays, shares its cover and gets deleted like any other playlist. Plays, ratings and likes are your own, and it only ever finds songs your profile may play
 
 ## Keep changes made in your music apps
 
