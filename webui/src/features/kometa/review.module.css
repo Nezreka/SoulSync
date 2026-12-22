@@ -166,7 +166,7 @@
   height: 7px;
   margin-left: 7px;
   background: var(--warning);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
 }
 .panel:not([hidden]) {
   display: grid;

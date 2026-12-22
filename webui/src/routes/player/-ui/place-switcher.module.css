@@ -32,7 +32,7 @@
 .visiting {
   flex: none;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(var(--accent-rgb), 0.18);
   color: var(--accent);
   font-size: 11px;
@@ -47,7 +47,7 @@
 
 .menu {
   position: absolute;
-  z-index: 30;
+  z-index: var(--z-dropdown);
   top: calc(100% + 6px);
   left: 0;
   display: grid;
@@ -92,7 +92,7 @@
 .dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--text-secondary);
 }
 

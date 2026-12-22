@@ -263,7 +263,7 @@
   height: 36px;
   overflow: hidden;
   background: var(--avatar, var(--elev-a12));
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   font-weight: 800;
 }
 .avatar img {
@@ -299,7 +299,7 @@
   margin: 0;
   appearance: none;
   background: var(--elev-a12);
-  border-radius: 12px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition: background 140ms ease;
 }
@@ -310,7 +310,7 @@
   width: 18px;
   height: 18px;
   background: var(--text-bright);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   content: '';
   transition: transform 140ms ease;
 }

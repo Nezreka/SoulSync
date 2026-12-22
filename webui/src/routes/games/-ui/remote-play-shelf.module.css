@@ -164,7 +164,7 @@
   width: 8px;
   height: 8px;
   background: var(--fg-a35);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   content: '';
 }
 
@@ -201,7 +201,7 @@
   margin-left: auto;
   padding: 0;
   border: 1px solid var(--line-a18);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: transparent;
   color: var(--text-bright);
   cursor: pointer;
