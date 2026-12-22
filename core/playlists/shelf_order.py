@@ -143,11 +143,16 @@ def save_order(db: Any, profile_id: int, ids: Iterable[int]) -> int:
     return len(wanted)
 
 
-def clear_order(db: Any, profile_id: int) -> None:
-    """back to the lists' usual order. what's pinned stays pinned."""
+def clear_order(db: Any, profile_id: int, ids: Optional[Iterable[int]] = None) -> None:
+    """back to the usual order: these playlists (one list of them), or all of
+    them. what's pinned stays pinned."""
     with db._get_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute("UPDATE playlist_order SET place = NULL WHERE profile_id = ?", (int(profile_id),))
+        if ids is None:
+            conn.execute("UPDATE playlist_order SET place = NULL WHERE profile_id = ?", (int(profile_id),))
+        else:
+            conn.executemany("UPDATE playlist_order SET place = NULL WHERE profile_id = ? AND playlist_id = ?",
+                             [(int(profile_id), int(i)) for i in ids])
         _sweep(conn, profile_id)
         conn.commit()
 

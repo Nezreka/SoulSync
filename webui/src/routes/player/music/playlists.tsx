@@ -368,7 +368,9 @@ function PlaylistsPage() {
               {arranged ? (
                 <button
                   type="button"
-                  onClick={() => void order.reset().then(() => setSort(null))}
+                  onClick={() =>
+                    void order.reset(ordering.map((p) => p.id)).then(() => setSort(null))
+                  }
                   data-nav
                 >
                   Reset

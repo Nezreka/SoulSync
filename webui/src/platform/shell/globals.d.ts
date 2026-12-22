@@ -234,6 +234,8 @@ declare global {
     /** media-player.js — play a resolved library track list (radio-row shape)
      *  as the queue, labeled with a "Playing from" context. */
     cancelPendingPlayback?: () => void;
+    /** media-player.js — pause what's loaded, or go on with it. */
+    togglePlayback?: () => void;
     /** media-player.js — the queue's auto-download switch for missing rows. */
     isQueueAutoDownloadEnabled?: () => boolean;
     playTrackList?: (

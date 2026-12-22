@@ -1972,19 +1972,24 @@ def player_pin_playlist(playlist_id):
 def player_order_playlists():
     """this profile's own order of its playlists. PUT ``{"ids": [...]}``, in the
     order they show (all of them or one kind; pinned ones are ordered among the
-    pinned). DELETE goes back to the usual order and keeps the pins"""
+    pinned). DELETE goes back to the usual order, for the ``ids`` it's sent or
+    for all of them, and keeps the pins"""
     pid = _profile()
     if pid is None:
         return _signed_out()
     from core.playlists import shelf_order
     try:
-        if request.method == "DELETE":
+        clearing = request.method == "DELETE"
+        ids = (request.get_json(silent=True) or {}).get("ids")
+        if clearing and ids is None:
             shelf_order.clear_order(get_database(), pid)
             return jsonify({"success": True})
-        ids = (request.get_json(silent=True) or {}).get("ids")
         if not isinstance(ids, list) or not ids or len(ids) > shelf_order.MAX_IDS \
                 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
             return _bad("Send the playlists' ids in their new order.")
+        if clearing:
+            shelf_order.clear_order(get_database(), pid, ids)
+            return jsonify({"success": True})
         placed = shelf_order.save_order(get_database(), pid, ids)
     except Exception:  # noqa: BLE001
         return _failed("playlist order", "Couldn't save that order.")

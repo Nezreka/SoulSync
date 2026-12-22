@@ -35,10 +35,10 @@ export function usePlaylistOrder() {
         void queryClient.invalidateQueries({ queryKey });
       }
     },
-    reset: async () => {
+    reset: async (ids: number[]) => {
       try {
-        await shelfOrder.clear();
-        redraw(withoutOrder);
+        await shelfOrder.clear(ids);
+        redraw((list) => withoutOrder(list, ids));
       } catch {
         notify("Couldn't reset your order. Try again.", 'error');
       }

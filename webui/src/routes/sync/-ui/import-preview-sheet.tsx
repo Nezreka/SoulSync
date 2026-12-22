@@ -1,7 +1,8 @@
 /**
  * What's in a playlist before you bring it in (#1934). The source card opens
  * this instead of importing on any click: the songs, then Import or keep your
- * own copy. Nothing is saved until one of those is pressed.
+ * own copy. Any song can be heard first. Nothing is saved until one of those
+ * is pressed.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,6 +12,7 @@ import { useAccessibleModal } from '@/components/dialog';
 import { formatDuration } from '../-sync.core';
 import styles from './import-preview-sheet.module.css';
 import { PlaylistArt } from './playlist-art';
+import { useSongPreview } from './use-song-preview';
 
 export interface PreviewTrack {
   name: string;
@@ -18,6 +20,8 @@ export interface PreviewTrack {
   album: string;
   durationMs: number | null;
 }
+
+const UNTITLED = 'Untitled';
 
 /** one row from whatever shape a source's tracks come in */
 export function previewTrack(raw: unknown): PreviewTrack {
@@ -30,7 +34,7 @@ export function previewTrack(raw: unknown): PreviewTrack {
     : text(t.artists);
   const duration = Number(t.duration_ms);
   return {
-    name: text(t.track_name) || text(t.name) || text(t.title) || 'Untitled',
+    name: text(t.track_name) || text(t.name) || text(t.title) || UNTITLED,
     artist: text(t.artist_name) || artists || text(t.artist),
     album: text(t.album_name) || named(t.album),
     durationMs: Number.isFinite(duration) && duration > 0 ? duration : null,
@@ -50,6 +54,50 @@ export interface ImportPreviewSheetProps {
   onClose: () => void;
 }
 
+/** its number, and a play button in its place when you point at the row */
+function PlayCell({
+  index,
+  track,
+  heard,
+}: {
+  index: number;
+  track: PreviewTrack;
+  heard: ReturnType<typeof useSongPreview>;
+}) {
+  // nothing to look it up by
+  if (!track.artist || track.name === UNTITLED)
+    return <span className={styles.num}>{index + 1}</span>;
+  const finding = heard.finding === index;
+  const sounding = heard.on === index && heard.playing;
+  const label = `${sounding ? 'Pause' : 'Play'} ${track.name}`;
+  return (
+    <span className={styles.num}>
+      <span className={styles.numText} aria-hidden="true">
+        {index + 1}
+      </span>
+      <button
+        type="button"
+        className={styles.play}
+        data-own-size
+        data-busy={finding || undefined}
+        disabled={heard.finding !== null}
+        aria-busy={finding || undefined}
+        aria-label={label}
+        title={finding ? 'Looking for it…' : label}
+        onClick={() => void heard.press(index, track)}
+      >
+        {finding ? (
+          <span className={styles.spinner} aria-hidden="true" />
+        ) : (
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <path d={sounding ? 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z' : 'M8 5v14l11-7z'} />
+          </svg>
+        )}
+      </button>
+    </span>
+  );
+}
+
 export function ImportPreviewSheet({
   name,
   meta,
@@ -65,6 +113,7 @@ export function ImportPreviewSheet({
   const [error, setError] = useState<string | null>(null);
   const close = useCallback(() => onClose(), [onClose]);
   const { ref, onBackdropClick } = useAccessibleModal<HTMLDivElement>(close);
+  const heard = useSongPreview();
 
   // once per opening: the card hands a fresh loader on every render
   const loadRef = useRef(load);
@@ -125,8 +174,8 @@ export function ImportPreviewSheet({
           ) : (
             <ol className={styles.list}>
               {tracks.map((t, i) => (
-                <li key={i} className={styles.row}>
-                  <span className={styles.num}>{i + 1}</span>
+                <li key={i} className={styles.row} data-on={heard.on === i || undefined}>
+                  <PlayCell index={i} track={t} heard={heard} />
                   <span className={styles.track}>
                     <span className={styles.trackName}>{t.name}</span>
                     <span className={styles.trackSub}>

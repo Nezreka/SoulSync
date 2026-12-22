@@ -538,11 +538,11 @@ describe('row actions', () => {
       fireEvent.click(menuItem('.enhanced-delete-btn'));
       screen.getByText('Delete File Too').click();
       await waitFor(() => expect(onTrackDeleted).toHaveBeenCalledWith(1));
-      // the dialog asks which playlists have it first
-      const deletes = fetchSpy.mock.calls.filter(([, init]) => init?.method === 'DELETE');
-      expect(deletes).toHaveLength(1);
-      expect(String(deletes[0][0])).toContain('/api/library/track/1');
-      expect(String(deletes[0][0])).toContain('delete_file=true');
+      // the dialog first asks which playlists have it
+      const asked = fetchSpy.mock.calls.map(([url]) => String(url));
+      expect(asked[0]).toBe('/api/library/v2/playlists-holding');
+      expect(asked[1]).toContain('/api/library/track/1');
+      expect(asked[1]).toContain('delete_file=true');
       expect(window.showToast).toHaveBeenCalledWith(
         'Track deleted from library and disk',
         'success',
