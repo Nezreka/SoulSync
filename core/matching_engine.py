@@ -17,6 +17,7 @@ from core.download_plugins.types import TrackResult, AlbumResult
 # Pure text helpers, no cycle back here (core.text imports only core.text).
 from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
+from core.matching.artist_aliases import symbol_name_in, symbol_names_match
 from core.text.title_match import is_trailing_version_qualifier, numbers_conflict, strip_with_credits
 from core.text.track_prefix import strip_track_prefix
 
@@ -640,10 +641,10 @@ class MusicMatchingEngine:
         candidate_duration_ms = candidate_duration_ms or 0
 
         # --- Artist Scoring ---
-        source_artists_cleaned = [self.clean_artist(a) for a in source_artists if a]
+        source_artists_cleaned = [(a, self.clean_artist(a)) for a in source_artists if a]
 
         best_artist_score = 0.0
-        for src_artist in source_artists_cleaned:
+        for raw_src_artist, src_artist in source_artists_cleaned:
             for raw_cand_artist in candidate_artists:
                 if not raw_cand_artist:
                     continue
@@ -660,6 +661,11 @@ class MusicMatchingEngine:
 
                 # Exact match against whole candidate artist string
                 if src_artist and (src_artist == cand_artist_cleaned or src_artist == cand_artist_normalized):
+                    best_artist_score = 1.0
+                    break
+
+                # "!!!" cleans to nothing: compare it as it is written
+                if symbol_names_match(raw_src_artist, raw_cand_artist):
                     best_artist_score = 1.0
                     break
 
@@ -1358,7 +1364,6 @@ class MusicMatchingEngine:
         # 2. Artist Score: Word-boundary matching for artists to prevent false positives
         # like "muse" matching "museum" or "art" matching "heart".
         # Falls back to similarity matching for misspellings/variations.
-        artist_score = 0.0
         best_artist_similarity = 0.0
 
         # Split original filename into segments for per-segment matching.
@@ -1379,6 +1384,11 @@ class MusicMatchingEngine:
         spotify_artists_norm = spotify_artists_norm + [
             r for r in (_romanize_kana_only(a) for a in spotify_track.artists) if r
         ]
+
+        # an artist that is only symbols ("!!!") normalises to nothing, so it is
+        # looked for in the segments as they are written
+        artist_score = 1.0 if any(symbol_name_in(a, seg) for a in spotify_track.artists
+                                  for seg in _artist_segments) else 0.0
 
         for artist in spotify_artists_norm:
             if not artist:

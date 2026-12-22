@@ -670,7 +670,7 @@ def _release_artist_matches(expected_artists, candidate_artist):
     bracket ("(hed) p.e.") still matches as itself; then the groups come off
     one at a time, so "(Nu Metal) (hed) p.e." is still tried as "(hed) p.e."."""
     from difflib import SequenceMatcher
-    from core.matching.artist_aliases import artist_names_match
+    from core.matching.artist_aliases import artist_names_match, symbol_names_match
 
     def similarity(expected, actual):
         wanted = matching_engine.normalize_string(expected).removeprefix('the ')
@@ -678,8 +678,8 @@ def _release_artist_matches(expected_artists, candidate_artist):
         return SequenceMatcher(None, wanted, found).ratio() if wanted and found else 0.0
 
     def matches(name):
-        return any(artist_names_match(artist, name, threshold=0.80,
-                                      similarity=similarity)[0] for artist in expected_artists if artist)
+        return any(artist_names_match(artist, name, threshold=0.80, similarity=similarity)[0]
+                   or symbol_names_match(artist, name) for artist in expected_artists if artist)
 
     if matches(candidate_artist):
         return True
@@ -888,10 +888,15 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         if not has_only_fallback_artist:
             from difflib import SequenceMatcher
             import re as _re
+            from core.matching.artist_aliases import symbol_names_match
             _cand_artist_raw = r.artist or ''
             _cand_artist = matching_engine.normalize_string(_cand_artist_raw)
             _best_artist = 0.0
             for _ea in expected_artists:
+                # "!!!" normalises to nothing: compare it as it is written
+                if symbol_names_match(_ea, _cand_artist_raw):
+                    _best_artist = 1.0
+                    break
                 _ea_norm = matching_engine.normalize_string(_ea)
                 if not _ea_norm:
                     continue

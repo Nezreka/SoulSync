@@ -32,6 +32,7 @@ direct similarity comparison — identical to the pre-fix behaviour.
 from __future__ import annotations
 
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from typing import Any, Callable, Iterable, List, Optional, Tuple
 
@@ -127,6 +128,47 @@ def _coerce_aliases(aliases: Optional[Iterable[str]]) -> Tuple[str, ...]:
         if text:
             cleaned.append(text)
     return tuple(cleaned)
+
+
+# characters a folder name can't hold: "+/-" is filed as "+-", "+_-" or "+ -"
+_PATH_ILLEGAL = frozenset('/\\:*?"<>|')
+# "...", "-" and "&" are also plain punctuation, and one lone symbol says as little
+_COMMON_PUNCTUATION = re.compile(r'[-_.,&\s]*|.')
+
+
+def symbol_name_in(name: str, text: str) -> bool:
+    """Whether ``text`` (an artist field, one folder or a file name) names an
+    artist whose name is only symbols: "!!!", "†††", "+/-".
+
+    Such a name normalises to nothing, so no other comparison can see it. The
+    symbols have to stand as a name does, at the start or after a separator or
+    a track number: the "!!!" that ends "Stop !!!" is punctuation."""
+    wanted = unicodedata.normalize('NFKC', str(name or '')).strip().casefold()
+    found = unicodedata.normalize('NFKC', str(text or '')).strip().casefold()
+    if not wanted or not found or re.search(r'[^\W_]', wanted):
+        return False
+    if wanted == found:
+        return True
+    if all(char in _PATH_ILLEGAL for char in wanted):
+        spelled = ''.join(f'[{re.escape(char)}_-]' for char in wanted)
+    else:
+        spelled = ''.join(f'[{re.escape(char)}_ -]?' if char in _PATH_ILLEGAL else re.escape(char)
+                          for char in wanted)
+    if _COMMON_PUNCTUATION.fullmatch(wanted):
+        return bool(re.fullmatch(spelled, found))
+    for match in re.finditer(spelled, found):
+        before, after = found[:match.start()], found[match.end():]
+        if before and not re.search(r'(?:[^\w\s]\s+|\d[\s._-]+|[(\[_,&-])$', before):
+            continue
+        if not after or re.match(r'[\s)\]_.,&-]', after):
+            return True
+    return False
+
+
+def symbol_names_match(expected: str, actual: str) -> bool:
+    """:func:`symbol_name_in` either way round: "!!!" is also credited as
+    "!!! (Chk Chk Chk)"."""
+    return symbol_name_in(expected, actual) or symbol_name_in(actual, expected)
 
 
 def artist_names_match(
