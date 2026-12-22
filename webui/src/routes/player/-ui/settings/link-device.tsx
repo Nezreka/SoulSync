@@ -11,6 +11,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { confirmIdentity } from '@/platform/step-up';
+
 import {
   approveDeviceLink,
   claimDeviceCode,
@@ -123,8 +125,10 @@ function LinkFlow({ status }: { status: DeviceLinkStatus }) {
     onError: (e: Error) => setError(e.message || "That code didn't work."),
   });
   const approve = useMutation({
-    mutationFn: approveDeviceLink,
+    // asked before the call, not inside it (platform/step-up.ts). cancelled: the card stays
+    mutationFn: async (id: string) => ((await confirmIdentity()) ? approveDeviceLink(id) : null),
     onSuccess: (res) => {
+      if (!res) return;
       setCode('');
       setStep({ at: 'done', name: res.device_name, joined: res.binds_profile });
     },

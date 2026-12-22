@@ -4,6 +4,8 @@
  * hands the caller the 403. reauth_unavailable never opens a modal.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ask, installStepUp, promptFor, reauthBody } from './step-up';
@@ -128,5 +130,15 @@ describe('the fetch wrapper', () => {
     const b = ask(['password'], window.fetch);
     expect(a).toBe(b);
     expect(document.querySelectorAll('#step-up-overlay')).toHaveLength(1);
+  });
+});
+
+describe('over the player', () => {
+  it('is one of the layers the player page leaves showing', () => {
+    // index.html fades out everything in <body> but the player and a list of
+    // layers. the prompt wasn't on it: it opened, took the focus, and nobody saw it
+    const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+    const rule = /html\.ss-player-boot body > \*([^{]*)\{\s*opacity: 0;/.exec(html)?.[1];
+    expect(rule).toContain(':not(#step-up-overlay)');
   });
 });
