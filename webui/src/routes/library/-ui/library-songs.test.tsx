@@ -294,6 +294,12 @@ describe('the Songs view', () => {
         body: { ids: [1, 2], delete_files: files, blacklist: false, cleanup_empty: true },
       }),
     );
+    // asked before anything went: which playlists have them
+    expect(requested).toContainEqual({
+      url: '/api/library/v2/playlists-holding',
+      method: 'POST',
+      body: { track_ids: [1, 2] },
+    });
   });
 
   it('a song with two copies deletes only the file its row shows', async () => {
@@ -312,6 +318,8 @@ describe('the Songs view', () => {
       }),
     );
     expect(requested.some((r) => r.url.includes('file_ids=10'))).toBe(false);
+    // it still plays from the other file, so there's nothing to warn about
+    expect(requested.some((r) => r.url.includes('playlists-holding'))).toBe(false);
     songs = PROOF;
   });
 

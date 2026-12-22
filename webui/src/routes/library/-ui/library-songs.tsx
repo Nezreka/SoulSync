@@ -763,6 +763,12 @@ export function LibrarySongList({
                     'Delete their audio files, clean up leftover artwork/lyrics, empty folders, and empty albums or artists.',
                 }
           }
+          what={
+            // one row with several files loses only the file it shows
+            (deleting.single?.file_ids?.length ?? 0) > 1
+              ? undefined
+              : { track_ids: deleting.ids.map(Number).filter(Number.isInteger) }
+          }
           onChoose={(choice) => void remove(choice)}
           onClose={() => setDeleting(null)}
         />

@@ -2060,6 +2060,9 @@ class MusicDatabase:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_playlists_profile ON mirrored_playlists (profile_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_playlists_source ON mirrored_playlists (source, source_playlist_id)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_tracks_playlist ON mirrored_playlist_tracks (playlist_id)")
+            # which playlists hold a song (core/playlists/holding): by title, and by a match made by hand
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_tracks_name ON mirrored_playlist_tracks (LOWER(track_name))")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_mirrored_tracks_source_track ON mirrored_playlist_tracks (source_track_id)")
 
             # Automations table — trigger → action scheduled tasks
             cursor.execute("""
