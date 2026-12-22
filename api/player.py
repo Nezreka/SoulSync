@@ -313,7 +313,9 @@ def continue_rail():
         from core.player import card_art
         items = card_art.attach(items, get_video_db())
         items = _link_youtube(items)
-        if not types or any(t in ("movie", "episode") for t in types):
+        # asked for by a player that can open them there: to any other they are
+        # cards of a kind it doesn't know
+        if request.args.get("friends") == "1" and (not types or any(t in ("movie", "episode") for t in types)):
             # what you're part way through at a friend's (core/friends/place.py)
             try:
                 from core.friends.place import home_rows

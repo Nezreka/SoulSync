@@ -157,7 +157,7 @@ def test_where_you_are_is_kept_here_and_apart(friend):
     assert [(i["item_type"], i["item_id"]) for i in rail] == [("movie", "42")]
     # this server's own movie 42 and its own rail know nothing of it
     assert c.get("/api/player/progress?item_type=movie&item_id=42").get_json()["progress"] is None
-    own = c.get("/api/player/continue").get_json()["items"]
+    own = c.get("/api/player/continue?friends=1").get_json()["items"]
     assert all(i.get("item_id") != "42" or i.get("item_type") != "movie" for i in own)
     # it is on this server's rail only as the friend's, never as one of ours
     assert all(i.get("friend") for i in own if str(i.get("item_type", "")).startswith("f"))
@@ -221,7 +221,7 @@ def test_your_home_rail_has_their_titles_marked_and_linked(friend):
     c.put(f"/api/friends/{fid}/api/player/progress", json={
         "item_type": "movie", "item_id": "42", "position_seconds": 600, "duration_seconds": 6000,
         "meta": {"title": "Their movie", "artwork": "/api/video/poster/movie/42", "href": "/player/movies/42"}})
-    rail = c.get("/api/player/continue").get_json()["items"]
+    rail = c.get("/api/player/continue?friends=1").get_json()["items"]
     theirs = [i for i in rail if i.get("friend")]
     assert len(theirs) == 1
     one = theirs[0]
@@ -230,7 +230,9 @@ def test_your_home_rail_has_their_titles_marked_and_linked(friend):
     assert one["meta"]["href"] == f"/player?visit={fid}&to=%2Fplayer%2Fmovies%2F42"
     assert "at Alex's place" in one["meta"]["subtitle"]
     # this server's own music rail doesn't get them
-    assert not [i for i in c.get("/api/player/continue?item_type=track").get_json()["items"] if i.get("friend")]
+    # a player that can't open them there isn't sent any
+    assert not [i for i in c.get("/api/player/continue").get_json()["items"] if i.get("friend")]
+    assert not [i for i in c.get("/api/player/continue?friends=1&item_type=track").get_json()["items"] if i.get("friend")]
 
 
 def _part_way(c, fid, iid="42"):
@@ -240,7 +242,7 @@ def _part_way(c, fid, iid="42"):
 
 
 def _theirs_on_rail(c):
-    return [i for i in c.get("/api/player/continue").get_json()["items"] if i.get("friend")]
+    return [i for i in c.get("/api/player/continue?friends=1").get_json()["items"] if i.get("friend")]
 
 
 def test_an_offline_friend_keeps_its_cards_marked(friend, monkeypatch):

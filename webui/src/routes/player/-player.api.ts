@@ -61,9 +61,10 @@ export const continueQuery = (itemTypes: string[] = []) =>
     queryFn: async () => {
       const body = await readJson<{ items?: ProgressRow[] }>(
         apiClient.get('player/continue', {
+          // with what you're part way through at a friend's: a card opens it there
           searchParams: itemTypes.length
-            ? { item_type: itemTypes.join(','), limit: 30 }
-            : { limit: 30 },
+            ? { item_type: itemTypes.join(','), limit: 30, friends: 1 }
+            : { limit: 30, friends: 1 },
         }),
       );
       return body.items ?? [];
