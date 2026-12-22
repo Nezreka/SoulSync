@@ -389,11 +389,12 @@ def test_it_holds_only_what_its_owner_may_see(mdb):
     for perms, want in (({}, 1), ({"music.hide_explicit": True}, 0), ({"music.access": False}, 0)):
         store.context_for = lambda db, pid, perms=perms: ctx(db, pid, **perms)
         try:
-            out = S.fill(mdb, rock, kid)
+            out, named = S.fill(mdb, rock, kid), S.songs_named(mdb, [5, 999], kid)
         finally:
             store.context_for = real
         # the count tells no more than the songs do
         assert (len(out["tracks"]), out["total"]) == (want, want), perms
+        assert [x["id"] for x in named] == [5] * want, perms      # nor does asking for one by its id
 
 
 # ── the facts under it ──
@@ -528,6 +529,13 @@ def test_the_routes(mdb, monkeypatch):
     assert client.put(f"/api/smart-playlists/{pid}", json={"live": False}).get_json()["success"]
     assert client.get(f"/api/smart-playlists/{pid}").get_json()["live"] is False
     assert client.post(f"/api/smart-playlists/{pid}/refresh").get_json()["changed"] is False
+    # what the editor names: playlists a rule can use (not the smart ones), and the songs it sounds like
+    assert client.get("/api/smart-playlists/options").get_json()["playlists"] == [{"id": party, "name": "Party"}]
+    spec = {"rules": [rule("year", "is", 1998)], "sounds_like": [5]}
+    monkeypatch.setattr(S, "_by_sound", lambda *a, **k: [])
+    assert client.put(f"/api/smart-playlists/{pid}", json={"rules": spec}).get_json()["success"]
+    one = client.get(f"/api/smart-playlists/{pid}").get_json()
+    assert one["rules"]["sounds_like"] == [5] and [(x["id"], x["title"]) for x in one["sounds_like"]] == [(5, "Loser")]
     # someone else's, or a playlist that isn't one, reads as missing
     for who, which in ((1, party), (2, pid)):
         client = _client(mdb, monkeypatch, profile_id=who)

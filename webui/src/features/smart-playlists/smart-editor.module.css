@@ -1,0 +1,595 @@
+/* the smart playlist editor: rules on the left, what they find on the right */
+.back {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--shadow-a70);
+}
+.dialog {
+  width: min(1120px, 100%);
+  height: min(780px, 100%);
+  display: flex;
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  background: var(--bg-raised);
+  color: var(--text-1);
+  box-shadow:
+    0 32px 96px var(--shadow-a70),
+    0 0 0 1px var(--line-a06);
+  outline: none;
+}
+.form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- top and bottom ---------- */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 24px 14px 28px;
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  outline: none;
+  text-overflow: ellipsis;
+}
+.name::placeholder {
+  color: var(--fg-a35);
+}
+.close,
+.drop,
+.token button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.close {
+  width: 36px;
+  height: 36px;
+}
+.drop {
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+}
+.close:hover,
+.drop:hover {
+  background: var(--elev-a10);
+  color: var(--text-1);
+}
+.close svg,
+.drop svg,
+.token button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 24px 18px 28px;
+  border-top: 1px solid var(--line-a06);
+}
+.problem {
+  flex: 1;
+  min-width: 0;
+  color: var(--danger-light);
+  font-size: 13.5px;
+}
+.cancel,
+.save,
+.play {
+  height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cancel {
+  background: none;
+  color: var(--text-2);
+}
+.cancel:hover {
+  color: var(--text-1);
+}
+.save {
+  background: var(--accent-light);
+  color: var(--bg-primary);
+}
+.save:disabled,
+.play:disabled {
+  background: var(--elev-a15);
+  color: var(--fg-a40);
+  cursor: not-allowed;
+}
+
+/* ---------- the two sides ---------- */
+.sides {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+.left,
+.right {
+  min-height: 0;
+  overflow-y: auto;
+}
+.left {
+  padding: 4px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.left h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.right {
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 20px;
+  background: var(--well-a20);
+  border-left: 1px solid var(--line-a06);
+}
+.quiet {
+  color: var(--text-3);
+  font-size: 13px;
+}
+p.quiet {
+  margin: 12px 0 0;
+}
+
+/* ---------- ideas ---------- */
+.starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.starters button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--elev-a05);
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.starters button:hover {
+  background: var(--elev-a10);
+}
+.starters b {
+  font-size: 14px;
+}
+.starters span {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+/* ---------- rules ---------- */
+.match {
+  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.rules {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-lg);
+  background: var(--elev-a05);
+}
+.group {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px var(--line-a10);
+}
+.groupHead {
+  display: flex;
+  align-items: flex-start;
+}
+.select,
+.number,
+.date {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised-2);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.select:focus-visible,
+.number:focus-visible,
+.date:focus-visible {
+  border-color: var(--line-a35);
+}
+.select:disabled {
+  color: var(--text-3);
+}
+.number {
+  width: 76px;
+}
+.wide {
+  width: 88px;
+}
+.decades {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.decades button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a08);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.decades button:hover {
+  color: var(--text-1);
+}
+.decades button[aria-pressed='true'] {
+  background: var(--text-1);
+  color: var(--bg-primary);
+}
+.adders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.add {
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.add:hover,
+.add[aria-pressed='true'] {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+/* ---------- picking by typing ---------- */
+.tokens {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised-2);
+  cursor: text;
+}
+.tokens:focus-within {
+  border-color: var(--line-a35);
+}
+.token {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 28px;
+  padding-left: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--elev-a12);
+  font-size: 13.5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.token button {
+  width: 26px;
+  height: 28px;
+}
+.token button:hover {
+  color: var(--text-1);
+}
+.token button svg {
+  width: 14px;
+  height: 14px;
+}
+.tokenInput {
+  flex: 1 1 90px;
+  min-width: 60px;
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.tokenInput::placeholder {
+  color: var(--fg-a35);
+}
+.choices {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 260px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised-2);
+  box-shadow:
+    0 12px 32px var(--shadow-a50),
+    0 0 0 1px var(--line-a10);
+}
+.choice {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  cursor: pointer;
+}
+.choice em {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.lit {
+  background: var(--elev-a12);
+}
+
+/* ---------- how many, in what order ---------- */
+.shape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.toggle input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--accent-light);
+}
+.toggle span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.toggle b {
+  font-size: 14px;
+}
+.toggle i {
+  color: var(--text-3);
+  font-size: 13px;
+  font-style: normal;
+}
+
+/* ---------- the songs ---------- */
+.previewHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -14px;
+  padding: 10px 14px 12px 24px;
+  background: var(--bg-raised);
+}
+.previewHead div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.previewHead strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.previewHead div span {
+  min-height: 1.2em;
+  color: var(--text-3);
+  font-size: 13px;
+}
+.play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px 0 12px;
+  background: var(--text-1);
+  color: var(--bg-primary);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.play svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+.songs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  transition: opacity 0.15s;
+}
+.old {
+  opacity: 0.5;
+}
+.songs li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+}
+.songs img,
+.noArt {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-xs);
+  object-fit: cover;
+  background: var(--elev-a08);
+}
+.noArt {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.songText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.songText b,
+.songText i {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.songText b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.songText i {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-style: normal;
+}
+.nothing {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 32px;
+  color: var(--text-3);
+  font-size: 13.5px;
+  text-align: center;
+}
+.nothing strong {
+  color: var(--text-1);
+  font-size: 15px;
+}
+.nothing progress {
+  width: min(220px, 100%);
+  accent-color: var(--accent-light);
+}
+
+@media (max-width: 768px) {
+  .back {
+    padding: 0;
+  }
+  .dialog {
+    height: 100%;
+    border-radius: 0;
+  }
+  .sides {
+    display: block;
+    overflow-y: auto;
+  }
+  .left,
+  .right {
+    overflow: visible;
+  }
+  .left {
+    padding: 4px 16px 24px;
+  }
+  .right {
+    border-left: 0;
+    border-top: 1px solid var(--line-a06);
+  }
+  .head,
+  .foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .name {
+    font-size: 21px;
+  }
+  .starters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .select,
+  .number,
+  .date,
+  .tokenInput {
+    font-size: 16px;
+  }
+}

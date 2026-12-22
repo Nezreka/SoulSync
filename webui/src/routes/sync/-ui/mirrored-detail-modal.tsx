@@ -55,6 +55,8 @@ import {
   undoOrder,
   uploadPlaylistCover,
 } from '../../../features/playlists/user-playlists';
+import { SmartLine } from '../../../features/smart-playlists/smart-line';
+import { isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
 import { CoverArtSheet } from './cover-art-sheet';
 import { LikedArt } from './playlist-art';
 import { ShareSheet } from './share-sheet';
@@ -72,6 +74,8 @@ export interface MirroredDetailModalProps {
   onDelete: () => void;
   /** 1150 — Edit Source. */
   onEditSource: () => void;
+  /** a smart playlist's rules */
+  onEditRules?: () => void;
   onExport?: () => void;
   /** 1151 — Auto-Sync (runMirroredPlaylistPipeline). */
   onRunPipeline: () => void;
@@ -622,6 +626,7 @@ export function MirroredDetailModal({
   onClose,
   onDelete,
   onEditSource,
+  onEditRules,
   onExport,
   onRunPipeline,
   onSyncOnly,
@@ -641,6 +646,8 @@ export function MirroredDetailModal({
 }: MirroredDetailModalProps) {
   const tracks = (data.tracks ?? []) as MirroredTrack[];
   const own = isUserPlaylist(data);
+  // filled by its rules (core/playlists/smart.py), so nothing upstream to point at
+  const smart = isSmartPlaylist(data);
   const liked = isLikedPlaylist(data);
   // shared playlists (core/playlists/collab.py): the owner runs everything,
   // an editor changes the songs, a viewer plays it
@@ -1058,14 +1065,19 @@ export function MirroredDetailModal({
             </div>
             <div className="mm-hero-info">
               <span className="mm-eyebrow">
-                {own ? null : <span className={`mm-source-pill ${source}`}>{srcLabel}</span>}
+                {own || smart ? null : (
+                  <span className={`mm-source-pill ${source}`}>{srcLabel}</span>
+                )}
                 {own
                   ? manage
                     ? 'Your Playlist'
                     : `Shared by ${sharing?.owner.name ?? 'someone'}`
-                  : 'Mirrored Playlist'}
+                  : smart
+                    ? 'Smart Playlist'
+                    : 'Mirrored Playlist'}
               </span>
               <h2 className="mm-title">{data.name}</h2>
+              {smart ? <SmartLine playlistId={playlistId} onEdit={onEditRules} /> : null}
               {own && manage ? (
                 descEditing ? (
                   <div className="mm-desc-edit">
@@ -1144,7 +1156,8 @@ export function MirroredDetailModal({
                 ) : null}
                 <span className="mm-dot">&middot;</span>
                 <span className="mm-meta-item">
-                  {own ? 'Edited' : 'Mirrored'} {timeAgo(data.updated_at || data.mirrored_at, now)}
+                  {own ? 'Edited' : smart ? 'Changed' : 'Mirrored'}{' '}
+                  {timeAgo(data.updated_at || data.mirrored_at, now)}
                 </span>
                 {sourceLink ? (
                   <>
@@ -1437,13 +1450,19 @@ export function MirroredDetailModal({
                       ...(!own && onRefreshFromSource
                         ? [
                             {
-                              label: `Refresh from ${srcLabel === 'unknown' ? 'source' : srcLabel}`,
-                              hint: 'pull the latest tracks, nothing pushed or downloaded',
+                              label: smart
+                                ? 'Check your library again'
+                                : `Refresh from ${srcLabel === 'unknown' ? 'source' : srcLabel}`,
+                              hint: smart
+                                ? 'songs that stopped fitting leave, new ones come in'
+                                : 'pull the latest tracks, nothing pushed or downloaded',
                               onSelect: onRefreshFromSource,
                             },
                           ]
                         : []),
-                      ...(!own ? [{ label: 'Edit source link', onSelect: onEditSource }] : []),
+                      ...(!own && !smart
+                        ? [{ label: 'Edit source link', onSelect: onEditSource }]
+                        : []),
                       ...(manage && onExport
                         ? [{ label: 'Export playlist', onSelect: onExport }]
                         : []),
@@ -1490,7 +1509,7 @@ export function MirroredDetailModal({
                         : []),
                       manage
                         ? {
-                            label: own ? 'Delete playlist' : 'Delete mirror',
+                            label: own || smart ? 'Delete playlist' : 'Delete mirror',
                             danger: true,
                             separated: true,
                             // 1148 closes first, then asks, so the confirm is not

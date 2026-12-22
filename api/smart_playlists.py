@@ -63,7 +63,9 @@ def _shown(track):
 def smart_playlist_options():
     """the rules there are, and what this library has to pick from"""
     try:
-        return jsonify({"success": True, **smart.about(), **smart.offers(get_database(), get_current_profile_id())})
+        database, pid = get_database(), get_current_profile_id()
+        return jsonify({"success": True, **smart.about(), "playlists": smart.playlists_to_pick(database, pid),
+                        **smart.offers(database, pid)})
     except Exception as e:  # noqa: BLE001
         return _failed("reading the options of", e)
 
@@ -108,8 +110,11 @@ def get_smart_playlist(playlist_id):
         if not playlist:
             return jsonify({"success": False, "error": "Playlist not found"}), 404
         smart.refresh_soon(database, get_current_profile_id())
+        kept = smart.get(database, playlist_id) or {}
         return jsonify({"success": True, "id": playlist_id, "name": playlist["name"],
-                        "track_count": playlist.get("track_count") or 0, **(smart.get(database, playlist_id) or {})})
+                        "track_count": playlist.get("track_count") or 0, **kept,
+                        "sounds_like": smart.songs_named(database, (kept.get("rules") or {}).get("sounds_like") or [],
+                                                         get_current_profile_id())})
     except Exception as e:  # noqa: BLE001
         return _failed("reading", e)
 

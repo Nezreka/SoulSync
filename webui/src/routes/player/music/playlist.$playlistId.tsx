@@ -238,8 +238,10 @@ function PlaylistPage() {
               ? 'Your playlist'
               : yours
                 ? `Shared by ${p.shared_by ?? 'someone'}`
-                : from
-                  ? `Mirrored from ${from}`
+                : p.smart
+                  ? 'Smart playlist'
+                  : from
+                    ? `Mirrored from ${from}`
                   : 'Mirrored playlist'}
           </span>
           <h1 className={m.plTitle}>{p.name}</h1>

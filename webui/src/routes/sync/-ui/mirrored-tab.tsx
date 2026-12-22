@@ -115,6 +115,8 @@ import {
   setPrivatePlays,
   uploadPlaylistCover,
 } from '../../../features/playlists/user-playlists';
+import { SmartEditor } from '../../../features/smart-playlists/smart-editor';
+import { isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
 import { AutoSyncWeeklyEditor } from './autosync-weekly';
 import { CoverArtSheet } from './cover-art-sheet';
 import { ExportModal, ExportStatusSpan } from './export-modal';
@@ -183,6 +185,8 @@ export interface MirroredTabProps {
    * new value opens this tab's create row.
    */
   createSignal?: number;
+  /** the same for "New smart playlist" */
+  smartSignal?: number;
 }
 
 /** What the page header says about the library. */
@@ -205,7 +209,10 @@ function rowsForScope<T extends { source?: string | null; is_request_list?: bool
   if (scope === 'requests') {
     return rows.filter((r) => Boolean(r.is_request_list));
   }
-  return rows.filter((r) => !r.is_request_list && isUserPlaylist(r) === (scope === 'user'));
+  // a smart playlist is yours too: the rules are, and the songs are your own
+  return rows.filter(
+    (r) => !r.is_request_list && (isUserPlaylist(r) || isSmartPlaylist(r)) === (scope === 'user'),
+  );
 }
 
 /**
@@ -229,6 +236,7 @@ function MirroredCardMenu({
   onClear,
   onDelete,
   onSettings,
+  onEditRules,
   onCopyToMine,
   onCopyToRequests,
   onCopyShared,
@@ -249,6 +257,8 @@ function MirroredCardMenu({
   onClear: () => void;
   onDelete: () => void;
   onSettings: () => void;
+  /** a smart playlist only: what fills it */
+  onEditRules?: () => void;
   /** a mirror only: an editable copy in My Playlists */
   onCopyToMine?: () => void;
   /** copy as a new Request List */
@@ -304,6 +314,7 @@ function MirroredCardMenu({
       {item('Open', onOpen)}
       {primary && item(primary.label, primary.onClick)}
       {onSchedule && item('Schedule…', onSchedule)}
+      {onEditRules && item('Edit rules', onEditRules)}
       <div className="pl-menu-sep" />
       {!isUserPlaylist(row) && onCopyToMine && item('Copy to My Playlists', onCopyToMine)}
       {!row.is_request_list && onCopyToRequests && item('Copy to Request Lists', onCopyToRequests)}
@@ -319,7 +330,8 @@ function MirroredCardMenu({
 
 /** the card's meta tail: when it changed, and who it's shared with or by */
 export function cardWhen(row: MirroredPlaylistRow, userScope: boolean, now = Date.now()): string {
-  const ago = `${userScope ? 'Edited' : 'Mirrored'} ${timeAgo(row.updated_at || row.mirrored_at, now)}`;
+  const did = isSmartPlaylist(row) ? 'Changed' : userScope ? 'Edited' : 'Mirrored';
+  const ago = `${did} ${timeAgo(row.updated_at || row.mirrored_at, now)}`;
   if (isSharedWithMe(row)) {
     const by = row.owner_profile?.name ? `Shared by ${row.owner_profile.name}` : 'Shared with you';
     return `${by} · ${playlistRole(row) === 'editor' ? 'you can edit' : 'you can play'}`;
@@ -348,6 +360,7 @@ export function MirroredTab({
   scope = 'all',
   onSummary,
   createSignal,
+  smartSignal,
 }: MirroredTabProps) {
   const config = SYNC_SOURCES.mirrored;
   const userScope = scope === 'user';
@@ -600,9 +613,10 @@ export function MirroredTab({
       const ok = await window.showConfirmDialog?.({
         title: 'Delete Playlist',
         // a mirror can be mirrored again; a user playlist is gone for good
-        message: isUserPlaylist(row)
-          ? `Delete "${name}"? This can't be undone.`
-          : `Delete mirrored playlist "${name}"?`,
+        message:
+          isUserPlaylist(row) || isSmartPlaylist(row)
+            ? `Delete "${name}"? This can't be undone.`
+            : `Delete mirrored playlist "${name}"?`,
         confirmText: 'Delete',
         destructive: true,
       });
@@ -614,7 +628,9 @@ export function MirroredTab({
           return;
         }
         window.showToast?.(
-          isUserPlaylist(row) ? `Deleted ${name}` : `Deleted mirror: ${name}`,
+          isUserPlaylist(row) || isSmartPlaylist(row)
+            ? `Deleted ${name}`
+            : `Deleted mirror: ${name}`,
           'success',
         );
         await load();
@@ -1283,6 +1299,15 @@ export function MirroredTab({
     setNewName('');
   }, [createSignal]);
 
+  // a smart playlist being made (no id) or changed
+  const [smartOpen, setSmartOpen] = useState<{ id?: number } | null>(null);
+  const lastSmartSignal = useRef(0);
+  useEffect(() => {
+    if (!smartSignal || smartSignal === lastSmartSignal.current) return;
+    lastSmartSignal.current = smartSignal;
+    setSmartOpen({});
+  }, [smartSignal]);
+
   /** One card, the same wherever it shows (the shelf and the grid). */
   const renderCard = (row: MirroredPlaylistRow, keyPrefix = '') => {
     const displayName = row.display_name || row.name || '';
@@ -1654,6 +1679,15 @@ export function MirroredTab({
               {requestsScope ? '+ New request list' : '+ New playlist'}
             </button>
           )}
+          {userScope && (
+            <button
+              type="button"
+              className={`pl-new-btn ${styles.ghost}`}
+              onClick={() => setSmartOpen({})}
+            >
+              + New smart playlist
+            </button>
+          )}
         </div>
 
         <div id="mirrored-playlist-container">
@@ -1893,6 +1927,9 @@ export function MirroredTab({
           onClear={() => void onClear(menu.row)}
           onDelete={() => void onDelete(menu.row)}
           onSettings={() => setSettingsFor(menu.row.id)}
+          onEditRules={
+            isSmartPlaylist(menu.row) ? () => setSmartOpen({ id: menu.row.id }) : undefined
+          }
           onCopyToMine={() => void copyToMine(menu.row.id)}
           onCopyToRequests={() => void copyToRequests(menu.row.id)}
           onCopyShared={() => void copyShared(menu.row)}
@@ -2099,13 +2136,12 @@ export function MirroredTab({
           onReorder={
             isUserPlaylist(detail.data) || detail.data.curated
               ? (order) =>
-                  editTracks(detail.playlistId, () =>
-                    reorderUserPlaylist(detail.playlistId, order),
-                  )
+                  editTracks(detail.playlistId, () => reorderUserPlaylist(detail.playlistId, order))
               : undefined
           }
           onRefresh={() => void editTracks(detail.playlistId, async () => {})}
           onMakeMine={isUserPlaylist(detail.data) ? undefined : () => copyToMine(detail.playlistId)}
+          onEditRules={() => setSmartOpen({ id: detail.playlistId })}
           onOpenEditor={
             onOpenServerEditor && !isUserPlaylist(detail.data)
               ? async () => {
@@ -2136,6 +2172,20 @@ export function MirroredTab({
                 }
               : undefined
           }
+        />
+      )}
+      {smartOpen && (
+        <SmartEditor
+          editing={smartOpen.id}
+          onClose={() => setSmartOpen(null)}
+          onSaved={(message, id) => {
+            const made = smartOpen.id === undefined;
+            setSmartOpen(null);
+            window.showToast?.(message, 'success');
+            void load();
+            // a new one opens; one changed from its own page shows its new songs
+            if (made || detail?.playlistId === id) void openDetail(id);
+          }}
         />
       )}
       {editingRef && (

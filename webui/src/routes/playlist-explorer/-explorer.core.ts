@@ -36,6 +36,7 @@ const SOURCE_NAMES: Record<string, string> = {
   metasync: 'MetaSync',
   soulsync: 'SoulSync',
   soulsync_discovery: 'SoulSync Discovery',
+  soulsync_smart: 'Smart playlists',
 };
 
 export function explorerSourceKey(playlist: MirroredPlaylist): string {

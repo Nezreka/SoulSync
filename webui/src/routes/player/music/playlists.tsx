@@ -197,8 +197,23 @@ function PlaylistsPage() {
   const hit = (name: string, also = '') =>
     !needle || name.toLowerCase().includes(needle) || also.toLowerCase().includes(needle);
 
-  const yours = useMemo(() => sorted(lists.data?.yours ?? [], sort), [lists.data, sort]);
-  const mirrored = useMemo(() => sorted(lists.data?.mirrored ?? [], sort), [lists.data, sort]);
+  // a smart one is yours too: you wrote its rules
+  const yours = useMemo(
+    () =>
+      sorted(
+        [...(lists.data?.yours ?? []), ...(lists.data?.mirrored ?? []).filter((p) => p.smart)],
+        sort,
+      ),
+    [lists.data, sort],
+  );
+  const mirrored = useMemo(
+    () =>
+      sorted(
+        (lists.data?.mirrored ?? []).filter((p) => !p.smart),
+        sort,
+      ),
+    [lists.data, sort],
+  );
   const groups = discover.data ?? [];
   const flow = groups.flatMap((g) => g.playlists).find((c) => c.key === 'flow');
   // the ones you go back to: liked songs, then the last ones touched

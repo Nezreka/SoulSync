@@ -327,6 +327,28 @@ def offers(db: Any, profile_id: int) -> Dict[str, Any]:
     return {"ready": True, "progress": 1.0, **out}
 
 
+def playlists_to_pick(db: Any, profile_id: int) -> List[Dict[str, Any]]:
+    """the profile's playlists a rule may name: not the ones that fill themselves"""
+    from core.playlists.naming import effective_mirrored_name
+    rows = db.get_mirrored_playlists(profile_id=int(profile_id), is_request_list=False, backfill_covers=False) or []
+    return sorted(({"id": int(p["id"]), "name": effective_mirrored_name(p)} for p in rows if not is_smart(p)),
+                  key=lambda p: str(p["name"]).casefold())
+
+
+def songs_named(db: Any, ids: List[int], profile_id: int) -> List[Dict[str, Any]]:
+    """the songs it should sound like, to show by name: gone ones and ones the
+    profile may not see are left out, or an id would tell a hidden title"""
+    from core.radio.smart import rows_for
+    ids = [int(t) for t in ids]
+    with db._get_connection() as conn:
+        allow = _checker(conn, profile_id, db)
+        if allow is not None:
+            seen = allow(ids)
+            ids = [t for t in ids if t in seen]
+        rows = rows_for(conn, ids)
+    return [{"id": t, "title": rows[t]["title"], "artist": rows[t]["artist"]} for t in ids if t in rows]
+
+
 def about() -> Dict[str, Any]:
     """the fields, how each may be asked and what may pick the songs, so the
     editor and the checks here can't disagree"""
@@ -533,5 +555,6 @@ def refresh_soon(db: Any, profile_id: int) -> None:
     threading.Thread(target=run, name="smart-playlists", daemon=True).start()
 
 
-__all__ = ["SOURCE", "NotReady", "RuleError", "is_smart", "fill", "offers", "about", "get", "create", "update", "refresh",
+__all__ = ["SOURCE", "NotReady", "RuleError", "is_smart", "fill", "offers", "about", "playlists_to_pick",
+           "songs_named", "get", "create", "update", "refresh",
            "refresh_all", "refresh_soon"]

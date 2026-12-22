@@ -300,6 +300,8 @@ export interface PlaylistSummary {
   description: string | null;
   /** yours: you made it (editable); mirrored: from spotify, deezer and the rest */
   kind: 'yours' | 'mirrored';
+  /** fills itself from your library by rules: yours, but the rules pick the songs */
+  smart?: boolean;
   liked: boolean;
   source: string | null;
   owner: string | null;
