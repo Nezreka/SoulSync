@@ -48,6 +48,18 @@ def test_the_music_player_gets_alac_as_flac(alac):
         db.delete_profile(pid)
 
 
+def test_safari_gets_its_flac_in_an_mp4_here_too(alac, tmp_path):
+    path = str(tmp_path / "Song.flac")
+    subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", alac, path], check=True, timeout=60)
+    with web_server.app.test_request_context("/stream/library-audio", headers={"Cookie": "ss_flac=mp4"}):
+        r = web_server._serve_audio_file_with_range(path, for_browser=True)
+        assert r.mimetype == "audio/mp4"
+        # a music app's address never looks at the cookie
+        assert web_server._serve_audio_file_with_range(path).mimetype == "audio/flac"
+    with web_server.app.test_request_context("/stream/library-audio"):
+        assert web_server._serve_audio_file_with_range(path, for_browser=True).mimetype == "audio/flac"
+
+
 def test_music_apps_still_get_the_file(alac):
     with web_server.app.test_request_context("/rest/stream"):
         r = web_server._serve_audio_file_with_range(alac)

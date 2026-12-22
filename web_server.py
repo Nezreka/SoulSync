@@ -14144,7 +14144,7 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
         # music apps (subsonic) never ask for this: they get the file
         from core.player import song_convert as _song_convert
         try:
-            file_path, converted_mime = _song_convert.for_browser(file_path)
+            file_path, converted_mime = _song_convert.for_browser(file_path, mp4=_song_convert.wants_mp4(request))
         except _song_convert.Failed as e:
             return jsonify({"error": str(e)}), 503
         if converted_mime:

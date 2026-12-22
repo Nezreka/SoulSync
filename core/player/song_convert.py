@@ -10,6 +10,10 @@ what is converted is decided by the real codec, not the name: an .m4a is
 alac or aac, so it's read once with ffprobe and remembered. mp3, aac,
 opus, vorbis, flac and wav are never touched.
 
+one exception: apple's browsers guess where a seek lands in a plain flac and
+get it wrong. one that says so (``wants_mp4``) gets the same flac copied into
+an mp4, which has an index. nothing is encoded, so it takes a moment.
+
   lossless (alac, aiff, ape, wavpack, tta, dsd...)  -> flac, same sample
                                                        rate and bit depth
   lossy a browser plays, in the wrong box (aac in
@@ -41,7 +45,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -85,6 +89,7 @@ COPY_TO = {"aac": "m4a", "mp3": "mp3", "opus": "ogg", "vorbis": "ogg"}
 TARGETS = {
     # ext: (ffmpeg muxer, mime, name people see)
     "flac": ("flac", "audio/flac", "FLAC"),
+    "fmp4": ("mp4", "audio/mp4", "FLAC"),
     "m4a": ("ipod", "audio/mp4", "AAC"),
     "mp3": ("mp3", "audio/mpeg", "MP3"),
     "ogg": ("ogg", "audio/ogg", "Opus"),
@@ -118,6 +123,7 @@ class Plan:
     copy: bool = False      # the audio copied out, not encoded
     bits: int = 0
     rate: int = 0
+    optional: bool = False  # the file plays as it is too, it only seeks badly
 
     @property
     def needed(self) -> bool:
@@ -187,6 +193,22 @@ def plan_from(ext: str, facts: Optional[Facts]) -> Plan:
     return Plan("m4a", name)
 
 
+def seekable(plan: Plan, ext: str) -> Plan:
+    """``plan`` for a browser that can't seek in a plain flac: what would be
+    one goes in an mp4 instead"""
+    if plan.target == "flac":
+        return replace(plan, target="fmp4")
+    if not plan.needed and (ext or "").lower() == ".flac":
+        return Plan("fmp4", "FLAC", copy=True, optional=True)
+    return plan
+
+
+def wants_mp4(request: Any) -> bool:
+    """does whoever asks want flac in an mp4: a browser by its cookie
+    (webui/src/shell/flac-seek.ts), an app by ``?flac=mp4``"""
+    return "mp4" in (request.args.get("flac"), request.cookies.get("ss_flac"))
+
+
 def command(ffmpeg: str, source: str, out: str, plan: Plan) -> list:
     """ffmpeg's arguments: the first audio stream, no pictures or tags, into
     ``out`` (a real file, so the header carries the length and seeking works)"""
@@ -195,7 +217,7 @@ def command(ffmpeg: str, source: str, out: str, plan: Plan) -> list:
            "-i", source, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1"]
     if plan.copy:
         cmd += ["-c:a", "copy"]
-    elif plan.target == "flac":
+    elif plan.target in ("flac", "fmp4"):
         cmd += ["-c:a", "flac", "-compression_level", "5"]
         if plan.bits == 16:
             cmd += ["-sample_fmt", "s16"]
@@ -205,7 +227,10 @@ def command(ffmpeg: str, source: str, out: str, plan: Plan) -> list:
             cmd += ["-ar", str(plan.rate)]
     else:
         cmd += ["-c:a", "aac", "-b:a", f"{LOSSY_KBPS}k"]
-    if plan.target == "m4a":
+    if plan.target == "fmp4":
+        # older ffmpegs only put flac in an mp4 when told they may
+        cmd += ["-strict", "experimental"]
+    if plan.target in ("m4a", "fmp4"):
         # the index up front: a browser can start and seek before the end arrives
         cmd += ["-movflags", "+faststart"]
     return cmd + ["-f", muxer, out]
@@ -391,12 +416,12 @@ class Song:
         return bool(self.out) and self.out.is_file()
 
 
-def look(path: str) -> Song:
+def look(path: str, mp4: bool = False) -> Song:
     """what a browser needs for this file. probes it once (only the kinds
     whose name doesn't say); the answer is remembered by path, size and
-    modified time"""
+    modified time. ``mp4``: it can't seek in a plain flac (``wants_mp4``)"""
     ext = os.path.splitext(path)[1].lower()
-    if ext in PLAIN_EXT:
+    if ext in PLAIN_EXT and not (mp4 and ext == ".flac"):
         return Song(path, NATIVE)
     try:
         st = os.stat(path)
@@ -404,8 +429,10 @@ def look(path: str) -> Song:
         return Song(path, NATIVE)
     size, mtime_ns = st.st_size, st.st_mtime_ns
     key = _key(path, size, mtime_ns)
-    facts = _facts(path, size, mtime_ns, key)
+    facts = None if ext in PLAIN_EXT else _facts(path, size, mtime_ns, key)
     plan = plan_from(ext, facts if facts and facts.codec else None)
+    if mp4:
+        plan = seekable(plan, ext)
     if not plan.needed:
         return Song(path, plan)
     return Song(path, plan, key, _out_path(key, plan.target))
@@ -607,13 +634,18 @@ def kick(song: Song) -> bool:
     return song.ready
 
 
-def for_browser(path: str, wait: float = WAIT_SECONDS) -> tuple:
+def for_browser(path: str, wait: float = WAIT_SECONDS, mp4: bool = False) -> tuple:
     """(the path a browser should get, its mime or None). the file itself
     when a browser plays it, else its converted copy. raises Failed"""
-    song = look(path)
+    song = look(path, mp4)
     if not song.plan.needed:
         return path, None
-    return str(ready_path(song, wait)), song.plan.mime
+    try:
+        return str(ready_path(song, wait)), song.plan.mime
+    except Failed:
+        if song.plan.optional:
+            return path, None
+        raise
 
 
 # ── keeping it under its size ─────────────────────────────────────────────
@@ -696,5 +728,5 @@ def clear() -> int:
 
 
 __all__ = ["Facts", "Plan", "Song", "Failed", "plan_from", "command", "probe", "look", "start",
-           "ready_path", "kick", "available", "for_browser", "usage", "evict", "clear", "touch", "cap_gb",
+           "ready_path", "kick", "seekable", "wants_mp4", "available", "for_browser", "usage", "evict", "clear", "touch", "cap_gb",
            "save_cap_gb", "root", "set_root"]

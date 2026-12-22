@@ -1097,6 +1097,7 @@ The copies live in `player-cache/songs` beside the music database (`SOULSYNC_SON
 
 - `playable` for such a track says `converted: {from, to, ready}` (`ALAC`, `FLAC`), with `url` ending `?convert=1` and `mime` the copy's. `ready` is false while it's converting (it starts the moment `playable` is asked). Without ffmpeg there's no `converted`: `verdict` is `no` and `transcode_unavailable` says why.
 - `GET /api/player/stream/track/<id>?convert=1`: the bytes a browser plays. A song that needs it comes from its converted copy, made first if it isn't yet (the request waits); anything else is the file. A `HEAD` gets a song ready without sending it. `503 convert_failed` when ffmpeg couldn't.
+- Apple's browsers guess where a seek lands in a plain FLAC and get it wrong. A browser with the cookie `ss_flac=mp4` (the web app sets it there), or an app that adds `flac=mp4` to `playable` or to `?convert=1`, gets FLAC in an MP4 instead: the same audio copied out, not encoded, with its index in front. `url` then ends `?convert=1&flac=mp4`, `mime` is `audio/mp4`, and there's no `converted` for a file that was FLAC already. If it can't be made, the FLAC itself comes.
 - `POST /api/player/cast-token` for such a track gives `content_type` of the copy, and `cast-stream` sends it.
 - The converting settings below carry `song_cache: {bytes, songs, gb, gb_range}`; `PUT` takes `song_cache_gb` (1-500). `POST /api/player/converting/song-cache/clear` (admin) empties it and answers like the GET, plus `cleared`.
 
