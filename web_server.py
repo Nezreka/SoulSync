@@ -12658,6 +12658,31 @@ def _get_file_not_found_error(file_path):
 from api.content_guard import VOUCHED_KEY as _CONTENT_GUARD_VOUCHED  # noqa: E402
 
 
+def _library_play_path(file_path, lib2_track_id):
+    """the file a queued library song plays from, given the path the player
+    kept and the song's id: (path, better copy or None)"""
+    if not lib2_track_id:
+        return file_path, None
+    # the same recording on another release in better quality (#2679)
+    try:
+        from core.player.sources.music import better_copy_file
+        better_copy = better_copy_file(lib2_track_id)
+    except Exception as e:  # noqa: BLE001 - the song asked for still plays
+        logger.debug("better copy lookup failed: %s", e)
+        better_copy = None
+    if better_copy:
+        return better_copy.pop('path'), better_copy
+    if not os.path.exists(file_path):
+        # a queue saved before the files moved still holds the old path: play
+        # the song's file where it is now
+        try:
+            from core.player.sources.music import moved_file
+            return moved_file(lib2_track_id, file_path) or file_path, None
+        except Exception as e:  # noqa: BLE001 - the path sent is still tried
+            logger.debug("current file lookup failed: %s", e)
+    return file_path, None
+
+
 @app.route('/api/library/play', methods=['POST'])
 @requires("music.access")
 def library_play_track():
@@ -12667,25 +12692,7 @@ def library_play_track():
         if not data or not data.get('file_path'):
             return jsonify({"success": False, "error": "file_path is required"}), 400
 
-        file_path = data['file_path']
-        better_copy = None
-        if data.get('lib2_track_id'):
-            # the same recording on another release in better quality (#2679)
-            try:
-                from core.player.sources.music import better_copy_file
-                better_copy = better_copy_file(data.get('lib2_track_id'))
-            except Exception as e:  # noqa: BLE001 - the song asked for still plays
-                logger.debug("better copy lookup failed: %s", e)
-            if better_copy:
-                file_path = better_copy.pop('path')
-            elif not os.path.exists(file_path):
-                # a queue saved before the files moved still holds the old
-                # path: play the song's file where it is now
-                try:
-                    from core.player.sources.music import moved_file
-                    file_path = moved_file(data.get('lib2_track_id'), file_path) or file_path
-                except Exception as e:  # noqa: BLE001 - the path sent is still tried
-                    logger.debug("current file lookup failed: %s", e)
+        file_path, better_copy = _library_play_path(data['file_path'], data.get('lib2_track_id'))
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -14234,6 +14241,8 @@ def stream_library_audio():
         raw_path = request.args.get('path', '')
         if not raw_path:
             return jsonify({"error": "path is required"}), 400
+        # the file /api/library/play will play next, not where it used to be
+        raw_path, _ = _library_play_path(raw_path, request.args.get('lib2_track_id'))
         resolved = _resolve_library_file_path(raw_path)
         if not resolved or not os.path.exists(resolved):
             # Not on disk — same Navidrome stream fallback as /api/library/play

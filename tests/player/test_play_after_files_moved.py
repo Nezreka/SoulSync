@@ -48,12 +48,20 @@ def _play(track, sent):
     return r.status_code, c.get("/stream/audio").get_data(as_text=True) if r.status_code == 200 else None
 
 
+def _fade(track, sent):
+    """(status, the file crossfade gets for the next song)"""
+    r = web_server.app.test_client().get(
+        "/stream/library-audio", query_string={"path": sent, "lib2_track_id": track})
+    return r.status_code, r.get_data(as_text=True) if r.status_code == 200 else None
+
+
 def test_a_row_with_the_old_path_plays_the_file_where_it_is_now(lib, on_disk):
     now = on_disk("01 - Song.flac")
     track = lib2_seed.track(lib, "Artist", "Album", "Song", path=now)
     lib.commit()
 
     assert _play(track, OLD) == (200, now)
+    assert _fade(track, OLD) == (200, now)
 
 
 def test_a_file_picked_out_of_two_is_the_one_that_plays(lib, on_disk):
@@ -87,6 +95,7 @@ def test_a_song_of_another_library_is_not_played_by_its_id(lib, on_disk, monkeyp
     monkeypatch.setattr(music, "_scope", lambda: 7)
 
     assert _play(track, OLD) == (404, None)
+    assert _fade(track, OLD) == (404, None)
 
 
 def test_an_explicit_song_is_not_played_by_its_id(lib, on_disk, monkeypatch):
@@ -95,6 +104,17 @@ def test_an_explicit_song_is_not_played_by_its_id(lib, on_disk, monkeypatch):
     monkeypatch.setattr(music, "hides_explicit", lambda: True)
 
     assert _play(track, OLD) == (404, None)
+    assert _fade(track, OLD) == (404, None)
+
+
+def test_crossfade_uses_the_better_copy_play_uses(lib, on_disk, monkeypatch):
+    better = on_disk("Better.flac")
+    track = lib2_seed.track(lib, "Artist", "Album", "Song", path=on_disk("Song.mp3"))
+    lib.commit()
+    monkeypatch.setattr(music, "better_copy_file", lambda tid: {"path": better, "track_id": 9, "album": "B"})
+
+    assert _play(track, OLD) == (200, better)
+    assert _fade(track, OLD) == (200, better)
 
 
 def test_an_id_that_is_nothing_changes_nothing(lib):

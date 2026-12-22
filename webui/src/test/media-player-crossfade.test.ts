@@ -57,11 +57,11 @@ function harness(options: { serverFails?: boolean } = {}) {
     let npQueue = [{ file_path: '/m/a.flac', is_library: true }, { file_path: '/m/b.flac', is_library: true }];
     let npQueueIndex = 0, npRepeatMode = 'off', npRadioMode = false, npShuffleOn = false;
     let npXfadeAudio = xa, npXfadeActive = true, npXfadeTimer = null, npXfadeMainVol = 0.8, npXfadeHandoff = null;
-    const npNotePlayed = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {};
+    const npNotePlayed = () => {}, npTopUpQueue = () => {}, playNextInQueue = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {};
     const stopStream = async () => {};
     ${functions}
     return {
-      finish: (restoreVol) => npFinishCrossfade(1, restoreVol),
+      finish: (restoreVol) => npFinishCrossfade(npQueue[1], restoreVol),
       cancel: () => npCancelCrossfade(),
       state: () => ({ npXfadeHandoff, npXfadeActive, npQueueIndex }),
     };

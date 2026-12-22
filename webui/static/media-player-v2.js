@@ -3142,7 +3142,10 @@ function npv2QueuePlayNext(idx) {
         // Final home is cur+1; account for the removal shift when idx < cur+1.
         let to = idx <= cur ? cur : cur + 1;
         if (to >= npQueue.length) to = npQueue.length - 1;
+        if (typeof npAskNext === 'function') npAskNext(npQueue[idx]);
         npReorderQueue(idx, to);
+        // already in that place: nothing was drawn again, but shuffle's next changed
+        if (idx === to && typeof npUpdateUpNext === 'function') npUpdateUpNext();
         npv2Toast('Queued to play next', 'success');
     } catch (e) {}
 }
@@ -3151,10 +3154,16 @@ function npv2ClearPlayed() {
     try {
         if (typeof npQueue === 'undefined' || typeof npQueueIndex === 'undefined') return;
         if (typeof renderNpQueue !== 'function') return;
-        if (npQueueIndex > 0) {
-            const n = npQueueIndex;
-            npQueue.splice(0, n);
-            npQueueIndex = 0;
+        // what really played: under shuffle, or after a jump down the list, the
+        // rows above this one may not have
+        const now = npQueue[npQueueIndex];
+        const played = new Set(npPlayed.map((p) => p.track));
+        played.delete(now);
+        const left = npQueue.filter((track) => !played.has(track));
+        const n = npQueue.length - left.length;
+        if (n > 0) {
+            npQueue.splice(0, npQueue.length, ...left);
+            npQueueIndex = npQueue.indexOf(now);
             renderNpQueue();
             if (typeof updateNpPrevNextButtons === 'function') updateNpPrevNextButtons();
             npv2Toast('Cleared ' + n + ' played track' + (n === 1 ? '' : 's'), 'success');

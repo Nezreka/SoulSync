@@ -15,6 +15,8 @@ const functions = [
   'npPlayedStep',
   'npShuffleNext',
   'npNotePlayed',
+  'npSongsLeft',
+  'npTopUpQueue',
   'npRadioTrackId',
   'npEnsureCurrentTrackInQueue',
   'handleNpShuffle',
@@ -64,7 +66,8 @@ function dock(titles: string[]): Dock {
     `
     const row = (title) => ({ title, lib2_track_id: 1, file_path: '/m/' + title, is_library: true });
     let npQueue = start.map(row), npQueueIndex = -1, npRepeatMode = 'off', npShuffleOn = false, npRadioMode = false;
-    let npPlayed = [], npPlayedAt = -1, npShuffleRound = 0;
+    let npPlayed = [], npPlayedAt = -1, npShuffleRound = 0, npShuffleAsked = [], npShufflePick = null;
+    const NP_KEEP_AHEAD = 3;
     let npPlaybackGeneration = 0, npPlaybackAbort = new AbortController(), npPlaybackSetup = Promise.resolve();
     let npLoadingQueueItem = false, npXfadeHandoff = null, npXfadeActive = false, npSleepEndOfTrack = false;
     let currentTrack = null, npAutoDownloadQueue = false;
@@ -73,7 +76,7 @@ function dock(titles: string[]): Dock {
     const nothing = () => {};
     const console = { log: nothing, warn: nothing, error: nothing };
     const npCancelCrossfade = nothing, showLoadingAnimation = nothing, hideLoadingAnimation = nothing, renderNpQueue = nothing,
-      setPlayingState = nothing, syncShuffleRepeatUI = nothing, showToast = nothing, npScheduleQueuePrefetch = nothing,
+      setPlayingState = nothing, syncShuffleRepeatUI = nothing, showToast = nothing, npUpdateUpNext = nothing, npScheduleQueuePrefetch = nothing,
       npStopQueuePrefetchPolling = nothing, npMaybeMarkScrobbleEligible = nothing;
     const stopStream = async () => {};
     const startAudioPlayback = async () => ({ status: 'played' });
@@ -131,10 +134,11 @@ describe('dock shuffle', () => {
   it('hands over to radio once every song has played', async () => {
     const d = await shuffled(['a', 'b']);
     d.radio(true);
+    // asked for while b plays, so it's there when b ends
     await step(d.ended);
-    expect(fetchRadio).not.toHaveBeenCalled();
+    expect(fetchRadio.mock.calls).toEqual([[{ quiet: true }]]);
     await step(d.ended);
-    expect(fetchRadio).toHaveBeenCalledOnce();
+    expect(fetchRadio.mock.calls).toEqual([[{ quiet: true }], [{ advance: true }]]);
     // what radio adds is what shuffle still has to play
     d.add('r');
     await step(d.ended);

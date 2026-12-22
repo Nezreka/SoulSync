@@ -1323,7 +1323,7 @@ function onAudioEnded() {
 
     // Radio mode: auto-fetch similar tracks when queue is exhausted
     if (npRadioMode && npRadioTrackId(currentTrack) && !npLoadingQueueItem) {
-        npFetchRadioTracks();
+        npFetchRadioTracks({ advance: true });
     }
 }
 
@@ -1503,6 +1503,10 @@ let npQueueIndex = -1;
 let npPlayed = [];
 let npPlayedAt = -1;
 let npShuffleRound = 0;
+// what shuffle plays next, settled before it's needed so "next" can say it:
+// the songs asked for with "play next" first, then the one it drew itself
+let npShuffleAsked = [];
+let npShufflePick = null;
 let npMuted = false;
 let npPreMuteVolume = 70;
 let npMediaSessionThrottle = 0;
@@ -1518,6 +1522,9 @@ window.cancelPendingPlayback = function () {
     npLoadingQueueItem = false;
 };
 let npRadioMode = false;
+let npRadioFrom = null;       // the song this radio started from, '' for none
+let npRadioFetching = null;   // the queue a radio batch is on its way for
+let npRadioAdvance = null;    // the song that ended (or was skipped) while it was
 let npRecentlyPlayedIds = [];
 let npAudioContext = null;
 let npAnalyser = null;
@@ -1815,21 +1822,32 @@ function npPlayedStep(step) {
     return -1;
 }
 
-// where shuffle goes next: back to the song Previous came from, else a random
-// one that hasn't played yet. null when they all have, unless repeat all
-// starts another round
+// where shuffle goes next: a song asked for with "play next", back to the song
+// Previous came from, else a random one that hasn't played yet. null when they
+// all have, unless repeat all starts another round. the same answer until
+// something plays or the queue changes
 function npShuffleNext(repeat = npRepeatMode === 'all') {
+    npShuffleAsked = npShuffleAsked.filter(track => npQueue.includes(track));
+    if (npShuffleAsked.length) return { index: npQueue.indexOf(npShuffleAsked[0]) };
     const ahead = npPlayedStep(1);
     if (ahead >= 0) return { index: npQueue.indexOf(npPlayed[ahead].track), playedAt: ahead };
     let left = npShuffleLeft();
     if (!left.length && repeat) left = npQueue.filter(track => track !== npPlayed[npPlayedAt]?.track);
     if (!left.length) return null;
-    return { index: npQueue.indexOf(left[Math.floor(Math.random() * left.length)]) };
+    if (!left.includes(npShufflePick)) npShufflePick = left[Math.floor(Math.random() * left.length)];
+    return { index: npQueue.indexOf(npShufflePick) };
+}
+
+// "play next" means it, shuffle or not
+function npAskNext(track) {
+    npShuffleAsked = [track, ...npShuffleAsked.filter(t => t !== track)];
 }
 
 // remember that a song started. at is set when Previous or Next walked to it
 // along what already played
 function npNotePlayed(track, at = -1) {
+    npShuffleAsked = npShuffleAsked.filter(t => t !== track);
+    if (npShufflePick === track) npShufflePick = null;
     if (at >= 0) { npPlayedAt = at; return; }
     // every song has played and another one starts: that's a new round
     if (npShuffleOn && !npShuffleLeft().length) npShuffleRound++;
@@ -1844,6 +1862,19 @@ function npNotePlayed(track, at = -1) {
 // Radio endpoints read the native catalogue; player `id` can be a server id.
 function npRadioTrackId(track) {
     return track && (track.lib2_track_id || track.id) || null;
+}
+
+// the songs still to come
+function npSongsLeft() {
+    return npShuffleOn ? npShuffleLeft().length : npQueue.length - 1 - npQueueIndex;
+}
+
+// radio goes on adding while a few songs are left: no silence between batches,
+// and "next" and crossfade have a song to work with
+const NP_KEEP_AHEAD = 3;
+function npTopUpQueue() {
+    if (npRepeatMode !== 'off' || npSongsLeft() >= NP_KEEP_AHEAD) return;
+    if (npRadioMode && npRadioTrackId(currentTrack)) npFetchRadioTracks({ quiet: true });
 }
 
 function npEnsureCurrentTrackInQueue() {
@@ -1876,6 +1907,7 @@ function npEnsureCurrentTrackInQueue() {
 function npSetRadioMode(enabled, options = {}) {
     const { toast = true, fetchIfNeeded = false } = options;
     npRadioMode = Boolean(enabled);
+    npRadioFrom = npRadioMode ? npRadioTrackId(currentTrack) : null;
     const radioBtn = document.getElementById('np-radio-btn');
     if (radioBtn) {
         radioBtn.classList.toggle('active', npRadioMode);
@@ -1902,9 +1934,10 @@ function npSetRadioMode(enabled, options = {}) {
     } else if (/radio/i.test(npPlayContext)) {
         npSetPlayContext('');
     }
-    if (npRadioMode && fetchIfNeeded && npRadioTrackId(currentTrack) && !npLoadingQueueItem && !npQueueHasNext()) {
+    if (npRadioMode && fetchIfNeeded && npRadioTrackId(currentTrack) && !npLoadingQueueItem) {
         npEnsureCurrentTrackInQueue();
-        npFetchRadioTracks();
+        if (!npQueueHasNext()) npFetchRadioTracks();
+        else npTopUpQueue();
     }
 }
 
@@ -2272,12 +2305,7 @@ function updateNpTrackInfo() {
             }
         }
 
-        // Track recently played for radio mode
-        const radioTrackId = npRadioTrackId(currentTrack);
-        if (radioTrackId && !npRecentlyPlayedIds.includes(radioTrackId)) {
-            npRecentlyPlayedIds.push(radioTrackId);
-            if (npRecentlyPlayedIds.length > 50) npRecentlyPlayedIds.shift();
-        }
+        npNoteRecentlyPlayed(npRadioTrackId(currentTrack));
     } else {
         titleEl.textContent = 'No track';
         artistEl.textContent = 'Unknown Artist';
@@ -2465,25 +2493,20 @@ function npCrossfadeTick() {
     // "Sleep at end of track" means stop at the end of THIS track — don't
     // start fading the next one in underneath the sleep.
     if (typeof npSleepEndOfTrack !== 'undefined' && npSleepEndOfTrack) return;
-    // Shuffle picks its next track at 'ended' time; a crossfade preloads the
-    // SEQUENTIAL next and its finish handler advances to that index — with
-    // shuffle on that silently overrode every shuffled pick. Hard cut instead.
-    if (npShuffleOn) return;
     if (!audioPlayer || !audioPlayer.duration || !isFinite(audioPlayer.duration)) return;
     const remaining = audioPlayer.duration - audioPlayer.currentTime;
     const xfSecs = npCrossfadeSeconds();
     if (xfSecs <= 0 || remaining > xfSecs || remaining <= 0.2) return;
 
-    // Determine the sequential next track (crossfade never shuffles — see bail
-    // above; repeat-all's wrap is also a hard cut, next is undefined at tail).
-    const nextIdx = npQueueIndex + 1;
-    const next = npQueue[nextIdx];
+    // whatever really plays next, shuffled or not. one song going round is cut
+    const to = npNextUp();
+    const next = to && to.index !== npQueueIndex ? npQueue[to.index] : null;
     if (!next || !next.is_library || !next.file_path) return; // only library→library
 
-    npStartCrossfade(nextIdx, next);
+    npStartCrossfade(next, to.playedAt);
 }
 
-function npStartCrossfade(nextIdx, next) {
+function npStartCrossfade(next, playedAt) {
     npXfadeActive = true;
     const xa = document.getElementById('audio-player-xfade');
     if (!xa) { npXfadeActive = false; return; }
@@ -2492,8 +2515,10 @@ function npStartCrossfade(nextIdx, next) {
     const targetVol = audioPlayer.volume; // fade the new track up to current level
     npXfadeMainVol = targetVol;            // remember to restore on abort
     // Pass the server song id so a streamed (un-mounted) Navidrome track can
-    // crossfade-preload via the server stream API too (#809).
-    const _xfTid = next.id ? `&track_id=${encodeURIComponent(next.id)}` : '';
+    // crossfade-preload via the server stream API too (#809), and the catalogue
+    // id so a queue saved before the files moved fades into the right file.
+    const _xfTid = (next.id ? `&track_id=${encodeURIComponent(next.id)}` : '') +
+        (next.lib2_track_id ? `&lib2_track_id=${encodeURIComponent(next.lib2_track_id)}` : '');
     xa.src = `/stream/library-audio?path=${encodeURIComponent(next.file_path)}${_xfTid}&t=${Date.now()}`;
     xa.volume = 0;
     xa.play().then(() => {
@@ -2512,7 +2537,7 @@ function npStartCrossfade(nextIdx, next) {
             if (t >= 1) {
                 clearInterval(npXfadeTimer);
                 npXfadeTimer = null;
-                npFinishCrossfade(nextIdx, targetVol);
+                npFinishCrossfade(next, targetVol, playedAt);
             }
         }, step);
     }).catch(() => {
@@ -2524,7 +2549,7 @@ function npStartCrossfade(nextIdx, next) {
     });
 }
 
-function npFinishCrossfade(nextIdx, restoreVol) {
+function npFinishCrossfade(next, restoreVol, playedAt) {
     // The crossfade audio has fully faded in; promote the queue index and let
     // the normal play path take over so all the usual state (track info, art,
     // visualizer, server stream_state) is set for the now-current track.
@@ -2534,12 +2559,19 @@ function npFinishCrossfade(nextIdx, restoreVol) {
     npXfadeMainVol = null;
     if (npXfadeTimer) { clearInterval(npXfadeTimer); npXfadeTimer = null; }
     if (audioPlayer) audioPlayer.volume = restoreVol;
+    // the queue may have been moved about during the fade: where it is now
+    const nextIdx = npQueue.indexOf(next);
+    if (nextIdx < 0) {
+        npStopHandoff(xa);
+        playNextInQueue();
+        return;
+    }
     // The second audio keeps playing and rides along into playQueueItem: the
     // main player seeks to wherever it has got to before it starts, then it
     // stops. Stopping it here and loading from zero played the six seconds
     // you had just heard a second time, which is what "the song resets"
     // meant. Any way the load can fail, the second audio goes quiet with it.
-    playQueueItem(nextIdx, { handoff: xa }).then((result) => {
+    playQueueItem(nextIdx, { handoff: xa, playedAt }).then((result) => {
         if (!result || result.status !== 'played') npStopHandoff(xa);
     }).catch(() => npStopHandoff(xa));
 }
@@ -2708,6 +2740,7 @@ function handleNpShuffle() {
     }
     syncShuffleRepeatUI();
     updateNpPrevNextButtons();
+    npUpdateUpNext();
 }
 
 function handleNpRepeat() {
@@ -2723,6 +2756,7 @@ function handleNpRepeat() {
     }
     syncShuffleRepeatUI();
     updateNpPrevNextButtons();
+    npUpdateUpNext();
 }
 
 // ===============================
@@ -2763,7 +2797,9 @@ function playNext(track) {
         addToQueue(track);
         return;
     }
-    npQueue.splice(npQueueIndex + 1, 0, npPrepareQueueTrack(track));
+    const row = npPrepareQueueTrack(track);
+    npQueue.splice(npQueueIndex + 1, 0, row);
+    npAskNext(row);
     showToast('Playing next', 'success');
     renderNpQueue();
     updateNpPrevNextButtons();
@@ -2828,7 +2864,7 @@ function playNextInQueue() {
         // re-seed from the current track, not go dead.
         if (npRadioMode && npRadioTrackId(currentTrack) && !npLoadingQueueItem) {
             npEnsureCurrentTrackInQueue();
-            npFetchRadioTracks(true);
+            npFetchRadioTracks({ advance: true });
         }
         return;
     }
@@ -2841,7 +2877,7 @@ function playNextInQueue() {
     // nothing (more tracks only arrived when the song ENDED naturally)
     // — fetch the next batch now and advance as soon as it lands.
     if (npRadioMode && npRadioTrackId(currentTrack) && !npLoadingQueueItem) {
-        npFetchRadioTracks(true);
+        npFetchRadioTracks({ advance: true });
     }
 }
 
@@ -3086,6 +3122,7 @@ async function playQueueItem(index, options = {}) {
 
     renderNpQueue();
     updateNpPrevNextButtons();
+    npTopUpQueue();
     if (autoplayBlocked) return { status: 'blocked' };
     return { status: (track.is_library || preview) ? 'played' : 'unsupported' };
 }
@@ -3126,6 +3163,8 @@ function renderNpQueue() {
     if (npQueue.length === 0) {
         listEl.innerHTML = '';
         if (emptyEl) emptyEl.classList.remove('hidden');
+        npUpdateUpNext();
+        npPersistQueue();   // or a cleared queue is back after a reload
         return;
     }
 
@@ -3334,11 +3373,13 @@ function npReorderQueue(from, to) {
     npScheduleQueuePrefetch();
 }
 
-// Up-next peek: show the track that plays after the current one.
+// Up-next peek: show the track that plays after the current one, whatever
+// shuffle and repeat make that.
 function npUpdateUpNext() {
     const box = document.getElementById('np-upnext');
     if (!box) return;
-    const next = npQueue[npQueueIndex + 1];
+    const to = npNextUp();
+    const next = to && to.index !== npQueueIndex ? npQueue[to.index] : null;
     if (!next) { box.classList.add('hidden'); return; }
     box.classList.remove('hidden');
     const art = document.getElementById('np-upnext-art');
@@ -4081,6 +4122,7 @@ async function startLibraryRadio() {
         // "<X> Radio" label when one is already set.
         npSetPlayContext('Library Radio');
         npSetRadioMode(true, { toast: false });
+        npRadioFrom = '';   // the whole library, no song to stay near
         await playQueueItem(0);
         showToast('Library Radio on - shuffling your whole library', 'success');
     } catch (e) {
@@ -4121,42 +4163,57 @@ async function playTrackList(tracks, contextName, options = {}) {
 window.playTrackList = playTrackList;
 window.isQueueAutoDownloadEnabled = () => npAutoDownloadQueue;
 
-async function npFetchRadioTracks(forceAdvance = false) {
-    // forceAdvance: a manual skip at the tail of the fetched batch (next
-    // button / 'n' key) — the user asked for the next track, so advance as
-    // soon as the new batch lands even though something is still playing.
+// what played, the newest last, for the radio
+function npNoteRecentlyPlayed(id) {
+    if (!id) return;
+    npRecentlyPlayedIds = [...npRecentlyPlayedIds.filter(x => String(x) !== String(id)), id].slice(-50);
+}
+
+// the next radio songs onto the end of the queue. advance: the song ended or
+// was skipped at the end of the queue, so go on as soon as they're here.
+// quiet: a refill nobody asked for just now says nothing
+async function npFetchRadioTracks({ advance = false, quiet = false } = {}) {
     const trackId = npRadioTrackId(currentTrack);
     if (!trackId) return;
+    if (advance) npRadioAdvance = currentTrack;
+    if (npRadioFetching === npQueue) return;
+    const queue = npRadioFetching = npQueue;
     try {
-        npLoadingQueueItem = true;
-        const excludeIds = npRecentlyPlayedIds.join(',');
-        const resp = await fetch(`/api/library/radio?track_id=${encodeURIComponent(trackId)}&limit=50&exclude=${encodeURIComponent(excludeIds)}`);
+        const key = (id) => String(id);
+        const queued = queue.map(npRadioTrackId).filter(Boolean).map(key);
+        // a song picked by hand since is what the radio goes on from
+        if (npRadioFrom === null || (npRadioFrom !== '' && !queued.includes(key(trackId)))) npRadioFrom = trackId;
+        const params = new URLSearchParams({ track_id: trackId, limit: 20 });
+        const recent = npRecentlyPlayedIds.filter(id => key(id) !== key(trackId)).slice(-5).reverse();
+        if (recent.length) params.set('recent', recent.join(','));
+        if (npRadioFrom !== '') params.set('from', npRadioFrom);
+        params.set('exclude', [...new Set([...queued, ...npRecentlyPlayedIds.map(key)])].slice(-250).join(','));
+        const resp = await fetch(`/api/library/radio?${params}`);
         if (!resp.ok) {
             console.warn('Radio endpoint returned', resp.status);
-            npLoadingQueueItem = false;
             return;
         }
         const data = await resp.json();
-        // Bail if radio was toggled off during the fetch
-        if (!npRadioMode) { npLoadingQueueItem = false; return; }
-        if (data.tracks && data.tracks.length > 0) {
-            data.tracks.forEach(t => { npQueue.push(npMapRadioTrack(t)); });
-            showToast(`Radio: Added ${data.tracks.length} similar tracks`, 'success');
-            renderNpQueue();
-            updateNpPrevNextButtons();
-            npLoadingQueueItem = false;
-            // Advance when idle (triggered by onAudioEnded) or when the user
-            // explicitly skipped at the batch tail (forceAdvance).
-            if (!isPlaying || forceAdvance) {
-                playNextInQueue();
-            }
-        } else {
-            showToast('Radio: No similar tracks found', 'info');
-            npLoadingQueueItem = false;
+        // radio was turned off, or another queue took over meanwhile
+        if (!npRadioMode || npQueue !== queue) return;
+        const there = new Set(queue.map(npRadioTrackId).filter(Boolean).map(key));
+        const fresh = (data.tracks || []).map(npMapRadioTrack).filter(t => !there.has(key(npRadioTrackId(t))));
+        if (!fresh.length) {
+            if (!quiet) showToast('Radio: No similar tracks found', 'info');
+            return;
         }
+        queue.push(...fresh);
+        if (!quiet) showToast(`Radio: Added ${fresh.length} similar tracks`, 'success');
+        renderNpQueue();
+        updateNpPrevNextButtons();
+        // only while it's still the song that was waiting
+        const waiting = npRadioAdvance !== null && npRadioAdvance === currentTrack;
+        npRadioAdvance = null;
+        if (waiting) playNextInQueue();
     } catch (e) {
         console.warn('Radio fetch error:', e);
-        npLoadingQueueItem = false;
+    } finally {
+        if (npRadioFetching === queue) npRadioFetching = null;
     }
 }
 
