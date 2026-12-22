@@ -626,6 +626,64 @@ async function openDownloadMissingModalForYouTube(virtualPlaylistId, playlistNam
     hideLoadingOverlay();
 }
 
+// ── play it when it's ready ──────────────────────────────────────────────────
+// a song or an album on its way can go into the player as it comes in
+// (playWhenReady in media-player.js): a button in the window while it runs,
+// and the same on a note when the window is closed
+
+function showWhenReadyButton(playlistId, tracks) {
+    const process = activeDownloadProcesses[playlistId];
+    const cancelBtn = document.getElementById(`cancel-all-btn-${playlistId}`);
+    if (!process || !cancelBtn || !tracks.length) return;
+    process.whenReady = {
+        tracks,
+        name: tracks.length === 1 ? tracks[0].name : (process.album?.name || process.playlist.name),
+    };
+    let btn = document.getElementById(`when-ready-btn-${playlistId}`);
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'download-control-btn secondary';
+        btn.id = `when-ready-btn-${playlistId}`;
+        btn.onclick = () => toggleWhenReady(playlistId);
+        cancelBtn.before(btn);
+    }
+    refreshWhenReadyButton(playlistId);
+}
+
+// the wording follows the player, and it goes when the download is over
+function refreshWhenReadyButton(playlistId) {
+    const btn = document.getElementById(`when-ready-btn-${playlistId}`);
+    if (!btn) return;
+    const process = activeDownloadProcesses[playlistId];
+    btn.style.display = process?.status === 'running' ? 'inline-block' : 'none';
+    btn.textContent = whenReadyLabel(process?.batchId);
+    btn.setAttribute('aria-pressed', String(isWaitingToPlay(process?.batchId)));
+}
+
+function toggleWhenReady(playlistId) {
+    const process = activeDownloadProcesses[playlistId];
+    if (!process?.batchId || !process.whenReady) return;
+    if (isWaitingToPlay(process.batchId)) cancelPlayWhenReady(process.batchId);
+    else playWhenReady(process.batchId, process.whenReady.tracks, process.whenReady.name);
+    refreshWhenReadyButton(playlistId);
+}
+
+// once: closing the window again doesn't ask again
+function offerWhenReady(playlistId) {
+    const process = activeDownloadProcesses[playlistId];
+    if (!process.whenReady || process.whenReady.offered || isWaitingToPlay(process.batchId)) return;
+    process.whenReady.offered = true;
+    const { tracks, name } = process.whenReady;
+    showToast(`Downloading ${name}`, 'info', null, {
+        journal: false,
+        action: {
+            label: whenReadyLabel(process.batchId),
+            run: () => playWhenReady(process.batchId, tracks, name),
+        },
+    });
+}
+
 async function closeDownloadMissingModal(playlistId) {
     const process = activeDownloadProcesses[playlistId];
     if (!process) {
@@ -640,6 +698,7 @@ async function closeDownloadMissingModal(playlistId) {
     // If the process is running, just hide the modal.
     // If it's idle, complete, or cancelled, perform a full cleanup.
     if (process.status === 'running') {
+        offerWhenReady(playlistId);
         console.log(`Hiding active download modal for playlist ${playlistId}.`);
         process.modalElement.style.display = 'none';
 
@@ -2048,6 +2107,7 @@ async function startMissingTracksProcess(playlistId) {
         }
 
         startModalDownloadPolling(playlistId);
+        if (_isAlbumContext || _isSearchTrack) showWhenReadyButton(playlistId, selectedTracks);
     } catch (error) {
         showToast(`Failed to start process: ${error.message}`, 'error');
         process.status = 'cancelled';
@@ -3062,6 +3122,8 @@ function processModalStatusUpdate(playlistId, data) {
     // This function contains ALL the existing polling logic from startModalDownloadPolling
     // Extracted so it can be called from both individual and batched polling
     const process = activeDownloadProcesses[playlistId];
+    // once this update is through, whatever way it ends
+    queueMicrotask(() => refreshWhenReadyButton(playlistId));
     if (!process) {
         console.debug(`⚠️ [Status Update] No process found for ${playlistId}, skipping update`);
         return;

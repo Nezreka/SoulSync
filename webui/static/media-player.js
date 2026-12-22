@@ -1797,6 +1797,172 @@ async function npEnsureQueueTrackReady(track, isCurrent = () => true) {
     return track;
 }
 
+// ===============================
+// PLAY IT WHEN IT'S READY
+// ===============================
+
+const NP_WAIT_POLL = 3000;
+const NP_WAIT_LIMIT = 45 * 60 * 1000;   // nothing came in for this long: it won't
+const npWaits = new Map();              // download batch id -> what's waited for
+let npWaitPoller = null;
+let npWaitPolling = false;
+
+// what the button says. a song never cuts off the one that plays
+function whenReadyLabel(batchId) {
+    const wait = npWaits.get(String(batchId));
+    if (wait) return wait.queue ? "Goes in the queue when it's ready" : "Plays when it's ready";
+    return currentTrack && isPlaying ? "Add to queue when it's ready" : "Play when it's ready";
+}
+
+function isWaitingToPlay(batchId) {
+    return npWaits.has(String(batchId));
+}
+
+// the songs of a download into the player as they come in, in the list's
+// order: play it if nothing plays by then, else at the end of the queue.
+// tracks: the rows the download was started with
+function playWhenReady(batchId, tracks, name) {
+    npWaits.set(String(batchId), {
+        name,
+        queue: Boolean(currentTrack && isPlaying),
+        rows: tracks.map((track, i) => ({ track, at: track._original_index ?? i, state: 'waiting', path: '', link: null })),
+        given: 0,       // how many of them were dealt with
+        last: null,     // the last one that went into the queue
+        lost: 0,
+        moved: Date.now(),
+    });
+    if (!npWaitPoller) npWaitPoller = setInterval(npPollWaits, NP_WAIT_POLL);
+    npPollWaits();
+}
+
+function cancelPlayWhenReady(batchId) {
+    npWaits.delete(String(batchId));
+}
+
+async function npPollWaits() {
+    if (!npWaits.size) {
+        clearInterval(npWaitPoller);
+        npWaitPoller = null;
+        return;
+    }
+    if (npWaitPolling) return;
+    npWaitPolling = true;
+    const asked = [...npWaits];
+    let batches = null;
+    try {
+        const params = new URLSearchParams();
+        // watching: the server keeps the batch until its last song was seen here
+        asked.forEach(([id]) => { params.append('batch_ids', id); params.append('watching', id); });
+        const response = await fetch(`/api/download_status/batch?${params}`, { cache: 'no-store' });
+        if (response.ok) batches = (await response.json()).batches || {};
+    } catch (error) {
+        console.warn('Waiting for a download:', error.message);
+    }
+    try {
+        for (const [id, wait] of asked) await npReadWait(id, wait, batches);
+    } finally {
+        npWaitPolling = false;
+    }
+}
+
+async function npReadWait(id, wait, batches) {
+    // stopped, cleared or something else put on since: the rest isn't wanted
+    if (wait.last && !npQueue.includes(wait.last)) { npWaits.delete(id); return; }
+    const batch = batches?.[id];
+    const settle = (at, state, path, link) => {
+        const row = wait.rows.find(r => r.at === at && r.state === 'waiting');
+        if (row) { Object.assign(row, { state, path: path || '', link: link || null }); wait.moved = Date.now(); }
+    };
+    const tasks = Array.isArray(batch?.tasks) ? batch.tasks : [];
+    // the ones that were there already
+    (batch?.analysis_results || []).forEach(r => { if (r.found) settle(r.track_index, 'ready', r.matched_file_path, r.matched_track_id); });
+    let busy = false;
+    tasks.forEach(task => {
+        const state = task.quarantine_entry_id ? 'quarantined' : String(task.status || '');
+        if (state === 'completed') settle(task.track_index, 'ready', task.final_file_path);
+        else if (NP_QUEUE_PREFETCH_TERMINAL.has(state)) settle(task.track_index, 'gone');
+        else busy = true;
+    });
+    // a server that doesn't answer says nothing about the download
+    if (batches) wait.lost = batch ? 0 : wait.lost + 1;
+    const waiting = wait.rows.filter(row => row.state === 'waiting');
+    // the server forgot the download, so it's over: the library says what came of it
+    if (wait.lost > 3) waiting.forEach(row => { row.state = 'ready'; });
+    else if (Date.now() - wait.moved > NP_WAIT_LIMIT ||
+        (['complete', 'error', 'cancelled'].includes(batch?.phase) && !busy)) waiting.forEach(row => { row.state = 'gone'; });
+
+    // a song waits for the ones before it
+    const ready = [];
+    let given = wait.given;
+    for (; given < wait.rows.length && wait.rows[given].state !== 'waiting'; given++) {
+        if (wait.rows[given].state === 'ready') ready.push(wait.rows[given]);
+    }
+    const songs = ready.length ? await npWaitSongs(ready) : [];
+    if (npWaits.get(id) !== wait) return;   // taken back meanwhile
+    wait.given = given;
+    if (songs.length) npGiveWaited(wait, songs);
+    if (given < wait.rows.length) return;
+    npWaits.delete(id);
+    if (!wait.last && batch?.phase !== 'cancelled') showToast(`Couldn't get ${wait.name}, so there's nothing to play`, 'warning');
+}
+
+// player rows for songs that came in: the library's own where it knows the
+// file already, else the file itself
+async function npWaitSongs(ready) {
+    const facts = ready.map(({ track, path, link }) => {
+        const artists = (Array.isArray(track.artists) ? track.artists : [])
+            .map(a => (typeof a === 'object' ? a?.name : a)).filter(Boolean);
+        const album = typeof track.album === 'object' ? track.album : null;
+        return {
+            title: track.title || track.name || '',
+            artist: track.artist || track.artist_name || artists[0] || '',
+            album: album ? album.name || album.title || '' : track.album || '',
+            image_url: track.image_url || album?.images?.[0]?.url || album?.image_url || null,
+            path,
+            ...(link ? { library_track_id: link } : {}),
+        };
+    });
+    const known = facts.filter(f => f.title && f.artist);
+    let rows = [];
+    try {
+        const response = await fetch('/api/discover/resolve-playable', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tracks: known.map(({ path, ...song }) => song) }),
+        });
+        rows = (await response.json()).queue_tracks || [];
+    } catch (error) {
+        console.warn('Looking up downloaded songs failed:', error.message);
+    }
+    const file = p => String(p || '').split(/[\\/]/).pop();
+    return facts.map(fact => {
+        const row = rows[known.indexOf(fact)];
+        const { path, library_track_id, ...song } = fact;
+        // a song of the same name in the library isn't this one
+        if (row?.file_path && (library_track_id || !path || file(row.file_path) === file(path))) return row;
+        return path ? { ...song, file_path: path, is_library: true } : null;
+    }).filter(Boolean);
+}
+
+function npGiveWaited(wait, songs) {
+    const rows = npPrepareQueueTracks(songs);
+    const at = npQueue.length;
+    const first = !wait.last;
+    // paused stays paused, unless it was asked to play. a queue that ran out goes on
+    const start = !isPlaying && !npLoadingQueueItem &&
+        (!currentTrack || audioPlayer?.ended || (first && !wait.queue));
+    wait.last = rows[rows.length - 1];
+    npQueue.push(...rows);
+    renderNpQueue();
+    updateNpPrevNextButtons();
+    if (start) {
+        if (!at) npSetPlayContext(wait.name);
+        playQueueItem(at);
+    } else if (first) {
+        showToast(`${wait.name} is ready and in the queue`, 'success');
+    }
+}
+
 // where the queue goes next: options for playQueueItem, or null at its end
 function npNextUp() {
     if (npShuffleOn) return npShuffleNext();
@@ -3453,6 +3619,7 @@ function npFireSleepTimer() {
     npCancelCrossfade();
     if (audioPlayer && !audioPlayer.paused) audioPlayer.pause();
     setPlayingState(false);
+    npWaits.clear();   // a download that comes in doesn't wake anyone
     npClearSleepTimer();
 }
 
