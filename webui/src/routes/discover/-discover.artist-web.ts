@@ -18,6 +18,8 @@
  * add a variable to a port whose whole point is that nothing moves.
  */
 
+import { t as i18nT } from '@/i18n';
+
 // ── The graph shapes we depend on ────────────────────────────────────────────
 // Structural types rather than an import: graphology is a UMD global here, and
 // these are exactly the members the port touches.
@@ -405,7 +407,12 @@ export function artWebBuildGenre(data: WebPayload, Graph: WebGraphCtor): WebBuil
   });
   const c = data.counts || {};
   const simCount = edges.filter((e) => e.kind === 'similarity').length;
-  const stats = `${c.artists ?? nodes.length} artists · ${c.genres ?? '?'} genres · ${simCount} similarity links`;
+  const stats = i18nT('discover.artistWeb.genreStats', {
+    defaultValue: '{{artists}} artists · {{genres}} genres · {{links}} similarity links',
+    artists: c.artists ?? nodes.length,
+    genres: c.genres ?? '?',
+    links: simCount,
+  });
   return { graph, colorOf, counts, stats };
 }
 
@@ -496,7 +503,12 @@ export function artWebBuildCommunity(
         best = k;
       }
     });
-    let rep = best ? (graph.getNodeAttribute(best, 'label') as string) : 'Group ' + cid;
+    let rep = best
+      ? (graph.getNodeAttribute(best, 'label') as string)
+      : i18nT('discover.artistWeb.groupFallback', {
+          defaultValue: 'Group {{id}}',
+          id: cid,
+        });
     if (countsByRep[rep] != null) rep = rep + ' · ' + cid; // guard a rare rep-name collision
     repOf[cid] = rep;
     colorByRep[rep] = WEB_PALETTE[i % WEB_PALETTE.length];
@@ -530,7 +542,12 @@ export function artWebBuildCommunity(
     });
   });
 
-  const stats = `${graph.order} connected artists · ${commIds.length} communities · ${graph.size} links`;
+  const stats = i18nT('discover.artistWeb.communityStats', {
+    defaultValue: '{{artists}} connected artists · {{communities}} communities · {{links}} links',
+    artists: graph.order,
+    communities: commIds.length,
+    links: graph.size,
+  });
   return {
     graph,
     colorOf: (rep: string) => colorByRep[rep] || WEB_GENRE_FALLBACK,
@@ -581,7 +598,7 @@ export function artWebBuildDiscovery(data: WebPayload, Graph: WebGraphCtor): Web
         baseColor: WEB_OWNED_COLOR,
         forceLabel: starAnchors.has(n.key),
         kind: 'owned',
-        genre: 'Your library',
+        genre: i18nT('discover.artistWeb.genreYourLibrary', { defaultValue: 'Your library' }),
         artistId: n.id != null ? n.id : null,
         thumb: n.thumb || null,
       });
@@ -594,7 +611,7 @@ export function artWebBuildDiscovery(data: WebPayload, Graph: WebGraphCtor): Web
         color: WEB_DISCOVERY_COLOR,
         baseColor: WEB_DISCOVERY_COLOR,
         kind: 'discovery',
-        genre: 'Discovery',
+        genre: i18nT('discover.artistWeb.genreDiscovery', { defaultValue: 'Discovery' }),
         image_url: n.image_url || null,
         genresList: n.genres || null,
         ids: n.ids || [],
@@ -627,7 +644,11 @@ export function artWebBuildDiscovery(data: WebPayload, Graph: WebGraphCtor): Web
     graph.setNodeAttribute(k, 'size', 2.5 + Math.sqrt(w / maxW) * 5);
   });
   const c = data.counts || {};
-  const stats = `${c.owned ?? 0} of your artists · ${c.discovery ?? 0} to discover`;
+  const stats = i18nT('discover.artistWeb.discoveryStats', {
+    defaultValue: '{{owned}} of your artists · {{discovery}} to discover',
+    owned: c.owned ?? 0,
+    discovery: c.discovery ?? 0,
+  });
   return { graph, colorOf: () => WEB_DISCOVERY_COLOR, counts: {}, stats };
 }
 
@@ -767,8 +788,12 @@ export function artWebPathSummary(path: string[]): { hops: number; between: numb
     between,
     via:
       between === 0
-        ? 'directly similar'
-        : `via ${between} artist${between === 1 ? '' : 's'} in between`,
+        ? i18nT('discover.artistWeb.pathDirectlySimilar', { defaultValue: 'directly similar' })
+        : i18nT('discover.artistWeb.pathVia', {
+            count: between,
+            defaultValue: 'via {{count}} artists in between',
+            defaultValue_one: 'via {{count}} artist in between',
+          }),
   };
 }
 

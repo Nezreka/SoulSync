@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { LastfmTrackResult } from '../-discover.lastfm-radio';
 import type { LbTabId } from '../-discover.listenbrainz';
 import type { DiscoverMix } from '../-discover.mixes';
 
 import { resultSubtitle } from '../-discover.lastfm-radio';
-import { lbSubtitle, LB_LOAD_FAILED, LB_TABS } from '../-discover.listenbrainz';
+import { lbSubtitle, LB_TABS } from '../-discover.listenbrainz';
 import { DiscoverSection } from './discover-section';
 import { DiscoverMixCard } from './mix-shelf';
 
@@ -60,6 +62,7 @@ export function LastfmRadioSection({
   onPlayMix,
   playingKey,
 }: LastfmRadioSectionProps) {
+  const { t } = useTranslation();
   // the vanilla closed the dropdown on any outside click (3387-3394); the
   // port only had Escape, leaving an open panel floating over the page
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -79,8 +82,10 @@ export function LastfmRadioSection({
       // The layout KEY is `lastfm-radio`; the vanilla's element is
       // `#lastfm-radio-section`, and style.css targets that.
       domId="lastfm-radio-section"
-      title="📻 Last.fm Radio"
-      subtitle="Search a track to generate a similar-tracks playlist"
+      title={t('discover.radioSections.lastfmTitle', { defaultValue: '📻 Last.fm Radio' })}
+      subtitle={t('discover.radioSections.lastfmSubtitle', {
+        defaultValue: 'Search a track to generate a similar-tracks playlist',
+      })}
       // This section is its own search UI, so it stays even with no radios yet.
       count={1}
       loaded={loaded}
@@ -91,7 +96,9 @@ export function LastfmRadioSection({
             <input
               type="text"
               id="lastfm-radio-input"
-              placeholder="Search a track to generate a radio..."
+              placeholder={t('discover.radioSections.lastfmPlaceholder', {
+                defaultValue: 'Search a track to generate a radio...',
+              })}
               autoComplete="off"
               disabled={generating}
               value={query}
@@ -132,7 +139,9 @@ export function LastfmRadioSection({
         // ten seconds of last.fm round trip
         <div className="lastfm-radio-generating">
           <div className="server-search-spinner" style={{ width: 16, height: 16 }} />
-          <span>Building your radio…</span>
+          <span>
+            {t('discover.radioSections.buildingRadio', { defaultValue: 'Building your radio…' })}
+          </span>
         </div>
       ) : null}
       <div id="lastfm-radio-playlists" className="discover-mixes-grid">
@@ -233,13 +242,14 @@ export function ListenBrainzSection({
   onPlayMix,
   playingKey,
 }: ListenBrainzSectionProps) {
+  const { t } = useTranslation();
   const liveTabs = LB_TABS.filter((tab) => hasData[tab.id]);
   const anyData = liveTabs.length > 0;
 
   return (
     <DiscoverSection
       id="listenbrainz"
-      title="🧠 ListenBrainz Playlists"
+      title={t('discover.radioSections.lbTitle', { defaultValue: '🧠 ListenBrainz Playlists' })}
       subtitle={lbSubtitle(username)}
       count={1}
       loaded={loaded}
@@ -249,12 +259,16 @@ export function ListenBrainzSection({
             type="button"
             className="action-button primary"
             id="listenbrainz-refresh-btn"
-            title="Refresh playlists from ListenBrainz"
+            title={t('discover.radioSections.lbRefreshTitle', {
+              defaultValue: 'Refresh playlists from ListenBrainz',
+            })}
             onClick={onRefresh}
             disabled={refreshing || loading}
           >
             <span className="button-icon">🔄</span>
-            <span className="button-text">Refresh</span>
+            <span className="button-text">
+              {t('discover.radioSections.lbRefresh', { defaultValue: 'Refresh' })}
+            </span>
           </button>
         )
       }
@@ -263,11 +277,16 @@ export function ListenBrainzSection({
         <div className="listenbrainz-recovery" role="status">
           <p>
             {anyData
-              ? 'Some playlists could not be loaded. Saved playlists remain available.'
-              : LB_LOAD_FAILED}
+              ? t('discover.radioSections.someFailed', {
+                  defaultValue:
+                    'Some playlists could not be loaded. Saved playlists remain available.',
+                })
+              : t('discover.radioSections.loadFailed', {
+                  defaultValue: 'Failed to load playlists',
+                })}
           </p>
           <button type="button" className="action-button" onClick={onRetry} disabled={loading}>
-            Retry loading playlists
+            {t('discover.radioSections.retryLoading', { defaultValue: 'Retry loading playlists' })}
           </button>
         </div>
       )}
@@ -278,21 +297,34 @@ export function ListenBrainzSection({
       )}
       {loading && anyData && (
         <p className="listenbrainz-notice" role="status">
-          Reloading playlists. Saved playlists remain available.
+          {t('discover.radioSections.reloading', {
+            defaultValue: 'Reloading playlists. Saved playlists remain available.',
+          })}
         </p>
       )}
       <div className="listenbrainz-tabs" id="listenbrainz-tabs">
         {loading && !anyData ? (
           <div className="discover-loading">
             <div className="loading-spinner" />
-            <p>Loading playlists...</p>
+            <p>
+              {t('discover.radioSections.loadingPlaylists', {
+                defaultValue: 'Loading playlists...',
+              })}
+            </p>
           </div>
         ) : !anyData && error ? null : !anyData && !showsConnect ? (
           <div className="discover-empty">
             <p>
               {username
-                ? `No ListenBrainz playlists yet. They show up here once ListenBrainz has made some for ${username}.`
-                : 'No ListenBrainz playlists yet. Refresh to check for new playlists.'}
+                ? t('discover.radioSections.noPlaylistsFor', {
+                    defaultValue:
+                      'No ListenBrainz playlists yet. They show up here once ListenBrainz has made some for {{username}}.',
+                    username,
+                  })
+                : t('discover.radioSections.noPlaylists', {
+                    defaultValue:
+                      'No ListenBrainz playlists yet. Refresh to check for new playlists.',
+                  })}
             </p>
           </div>
         ) : !anyData ? (
@@ -303,20 +335,24 @@ export function ListenBrainzSection({
           */
           <div className="lb-empty-state">
             <div className="lb-empty-icon">🧠</div>
-            <h3>Connect ListenBrainz</h3>
+            <h3>
+              {t('discover.radioSections.connectTitle', { defaultValue: 'Connect ListenBrainz' })}
+            </h3>
             <p>
-              Link your ListenBrainz account to see personalized playlists, recommendations, and
-              collaborative playlists.
+              {t('discover.radioSections.connectBody', {
+                defaultValue:
+                  'Link your ListenBrainz account to see personalized playlists, recommendations, and collaborative playlists.',
+              })}
             </p>
             <button
               type="button"
               className="action-button primary lb-connect-btn"
               onClick={onConnect}
             >
-              Connect ListenBrainz
+              {t('discover.radioSections.connectTitle', { defaultValue: 'Connect ListenBrainz' })}
             </button>
             <p className="lb-empty-help">
-              Get your token from{' '}
+              {t('discover.radioSections.tokenHelp', { defaultValue: 'Get your token from' })}{' '}
               <a href="https://listenbrainz.org/profile/" target="_blank" rel="noreferrer">
                 listenbrainz.org/profile
               </a>

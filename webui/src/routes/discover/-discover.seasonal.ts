@@ -1,3 +1,4 @@
+import { t as i18nT } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 /**
@@ -73,8 +74,15 @@ export function seasonalHeader(data: SeasonData): { title: string; subtitle: str
 export function seasonalMixTitles(data: SeasonData): { title: string; subtitle: string } {
   const name = data.name ?? '';
   return {
-    title: `${data.icon ?? ''} ${name} Mix`,
-    subtitle: `Curated playlist for ${name.toLowerCase()}`,
+    title: i18nT('discover.seasonal.mixTitle', {
+      defaultValue: '{{icon}} {{name}} Mix',
+      icon: data.icon ?? '',
+      name,
+    }),
+    subtitle: i18nT('discover.seasonal.mixSubtitle', {
+      defaultValue: 'Curated playlist for {{name}}',
+      name: name.toLowerCase(),
+    }),
   };
 }
 

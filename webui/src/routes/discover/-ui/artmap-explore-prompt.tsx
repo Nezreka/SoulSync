@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 /**
  * The Artist Explorer's search prompt — pick a REAL artist before exploring.
  *
@@ -25,15 +27,16 @@ export function ArtMapExplorePrompt({
   onPick: (name: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [state, setState] = useState<PromptState>({ kind: 'idle' });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const token = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => inputRef.current?.focus(), 50);
+    const focusTimer = setTimeout(() => inputRef.current?.focus(), 50);
     return () => {
-      clearTimeout(t);
+      clearTimeout(focusTimer);
       if (timer.current) clearTimeout(timer.current);
     };
   }, []);
@@ -94,8 +97,12 @@ export function ArtMapExplorePrompt({
             <line x1="8" y1="11" x2="14" y2="11" />
           </svg>
           <div>
-            <h3>Artist Explorer</h3>
-            <p>Search and pick an artist to explore</p>
+            <h3>{t('discover.artmapExplore.title', { defaultValue: 'Artist Explorer' })}</h3>
+            <p>
+              {t('discover.artmapExplore.subtitle', {
+                defaultValue: 'Search and pick an artist to explore',
+              })}
+            </p>
           </div>
         </div>
         <div className="artmap-explore-search-wrap">
@@ -104,7 +111,9 @@ export function ArtMapExplorePrompt({
             type="text"
             id="artmap-explore-input"
             className="artmap-explore-input"
-            placeholder="Search artists…"
+            placeholder={t('discover.artmapExplore.searchPlaceholder', {
+              defaultValue: 'Search artists…',
+            })}
             autoComplete="off"
             onChange={(e) => search(e.target.value)}
             onKeyDown={(e) => {
@@ -124,9 +133,15 @@ export function ArtMapExplorePrompt({
         </div>
         <div className="artmap-explore-results" id="artmap-explore-results">
           {state.kind === 'failed' ? (
-            <div className="artmap-explore-empty">Search failed — try again</div>
+            <div className="artmap-explore-empty">
+              {t('discover.artmapExplore.searchFailed', {
+                defaultValue: 'Search failed — try again',
+              })}
+            </div>
           ) : state.kind === 'results' && artists.length === 0 ? (
-            <div className="artmap-explore-empty">No artists found</div>
+            <div className="artmap-explore-empty">
+              {t('discover.artmapExplore.searchEmpty', { defaultValue: 'No artists found' })}
+            </div>
           ) : (
             artists.map((a) => (
               <button
@@ -144,7 +159,9 @@ export function ArtMapExplorePrompt({
                   }}
                 />
                 <span className="artmap-explore-result-name">{a.name}</span>
-                <span className="artmap-explore-result-go">Explore →</span>
+                <span className="artmap-explore-result-go">
+                  {t('discover.artmapExplore.resultGo', { defaultValue: 'Explore →' })}
+                </span>
               </button>
             ))
           )}
@@ -155,7 +172,7 @@ export function ArtMapExplorePrompt({
             className="btn btn--sm btn--secondary ya-header-btn"
             onClick={onClose}
           >
-            Cancel
+            {t('discover.artmapExplore.cancel', { defaultValue: 'Cancel' })}
           </button>
         </div>
       </div>

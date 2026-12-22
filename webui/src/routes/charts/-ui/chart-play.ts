@@ -9,6 +9,7 @@
  */
 
 import { playTrackByMetadata } from '@/features/playback/play-track';
+import { t as i18nT } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
 
 import type { ChartRow } from '../-charts.api';
@@ -82,12 +83,29 @@ export async function wishlistChartRow(row: ChartRow): Promise<boolean> {
     const data = (await response.json()) as { success?: boolean; error?: string; message?: string };
     if (data?.success) {
       if (!window.announceWishlistRequest?.())
-        window.showToast?.(data.message || `Added "${row.title}" to wishlist`, 'success');
+        window.showToast?.(
+          data.message ||
+            i18nT('charts.play.addedWishlist', {
+              title: row.title,
+              defaultValue: 'Added "{{title}}" to wishlist',
+            }),
+          'success',
+        );
       return true;
     }
-    window.showToast?.(`Failed to wishlist "${row.title}": ${data?.error || 'unknown'}`, 'error');
+    window.showToast?.(
+      i18nT('charts.play.wishlistFailed', {
+        title: row.title,
+        error: data?.error || i18nT('charts.play.unknown', { defaultValue: 'unknown' }),
+        defaultValue: 'Failed to wishlist "{{title}}": {{error}}',
+      }),
+      'error',
+    );
   } catch {
-    window.showToast?.('Failed to add track to wishlist', 'error');
+    window.showToast?.(
+      i18nT('charts.play.addFailed', { defaultValue: 'Failed to add track to wishlist' }),
+      'error',
+    );
   }
   return false;
 }

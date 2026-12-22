@@ -16,6 +16,8 @@
  * `Object.values(registry)` would leak three other sections onto the shelf.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { normalizeTrack } from './-discover.helpers';
 
 /** `while (covers.length < 4)` — the mosaic is always a full 2x2 (4850). */
@@ -246,13 +248,25 @@ export function mixActions(mix: DiscoverMix): MixAction[] {
   // Every mix can PLAY what the user already owns (resolve-playable +
   // window.playTrackList) - the one thing no download-only discovery tool
   // has. Prepended so listening is always the first offer.
-  const play: MixAction = { label: MIX_ACTION_PLAY, onclick: 'play' };
+  const play: MixAction = {
+    label: i18nT('discover.mixes.actionPlay', { defaultValue: '▶ Play' }),
+    onclick: 'play',
+  };
   if (mix.actions) return [play, ...mix.actions];
   if (!mix.syncKey) return [play];
   return [
     play,
-    { label: MIX_ACTION_DOWNLOAD, closeFirst: true, onclick: 'download' },
-    { label: MIX_ACTION_SYNC, primary: true, isSync: true, onclick: 'sync' },
+    {
+      label: i18nT('discover.mixes.actionDownload', { defaultValue: 'Download' }),
+      closeFirst: true,
+      onclick: 'download',
+    },
+    {
+      label: i18nT('discover.mixes.actionSync', { defaultValue: 'Sync' }),
+      primary: true,
+      isSync: true,
+      onclick: 'sync',
+    },
   ];
 }
 
@@ -286,38 +300,82 @@ export interface MixFeederDef {
 export const MIX_FEEDERS: MixFeederDef[] = [
   {
     key: 'release_radar',
-    title: 'Fresh Tape',
-    subtitle: 'New releases from artists you follow',
+    get title() {
+      return i18nT('discover.mixes.freshTape', { defaultValue: 'Fresh Tape' });
+    },
+    get subtitle() {
+      return i18nT('discover.mixes.newReleasesFromArtists', {
+        defaultValue: 'New releases from artists you follow',
+      });
+    },
     syncKey: 'release_radar',
     fetchUrl: '/api/discover/release-radar',
     contentEl: '#release-radar-playlist',
-    loadingMessage: 'Loading release radar...',
-    emptyMessage: 'No new releases available',
-    errorMessage: 'Failed to load release radar',
+    get loadingMessage() {
+      return i18nT('discover.mixes.loadingReleaseRadar', {
+        defaultValue: 'Loading release radar...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.mixes.noNewReleases', { defaultValue: 'No new releases available' });
+    },
+    get errorMessage() {
+      return i18nT('discover.mixes.failedReleaseRadar', {
+        defaultValue: 'Failed to load release radar',
+      });
+    },
   },
   {
     key: 'discovery_weekly',
-    title: 'The Archives',
-    subtitle: 'A weekly dig through artists across your library',
+    get title() {
+      return i18nT('discover.mixes.theArchives', { defaultValue: 'The Archives' });
+    },
+    get subtitle() {
+      return i18nT('discover.mixes.weeklyDig', {
+        defaultValue: 'A weekly dig through artists across your library',
+      });
+    },
     syncKey: 'discovery_weekly',
     fetchUrl: '/api/discover/weekly',
     contentEl: '#discovery-weekly-playlist',
-    loadingMessage: 'Curating your discovery playlist...',
-    emptyMessage: 'No tracks available yet',
-    errorMessage: 'Failed to load discovery weekly',
+    get loadingMessage() {
+      return i18nT('discover.mixes.curatingWeekly', {
+        defaultValue: 'Curating your discovery playlist...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.mixes.noTracksYet', { defaultValue: 'No tracks available yet' });
+    },
+    get errorMessage() {
+      return i18nT('discover.mixes.failedDiscoveryWeekly', {
+        defaultValue: 'Failed to load discovery weekly',
+      });
+    },
   },
   {
     key: 'popular_picks',
-    title: 'Popular Picks',
-    subtitle: 'Popular tracks from artists you love',
+    get title() {
+      return i18nT('discover.mixes.popularPicks', { defaultValue: 'Popular Picks' });
+    },
+    get subtitle() {
+      return i18nT('discover.mixes.popularTracks', {
+        defaultValue: 'Popular tracks from artists you love',
+      });
+    },
     syncKey: 'popular_picks',
     fetchUrl: '/api/discover/personalized/popular-picks',
     contentEl: '#personalized-popular-picks',
   },
   {
     key: 'hidden_gems',
-    title: 'Hidden Gems',
-    subtitle: 'Deeper cuts you might have missed',
+    get title() {
+      return i18nT('discover.mixes.hiddenGems', { defaultValue: 'Hidden Gems' });
+    },
+    get subtitle() {
+      return i18nT('discover.mixes.deeperCuts', {
+        defaultValue: 'Deeper cuts you might have missed',
+      });
+    },
     syncKey: 'hidden_gems',
     fetchUrl: '/api/discover/personalized/hidden-gems',
     contentEl: '#personalized-hidden-gems',
@@ -389,7 +447,11 @@ export function compactRows(tracks: unknown[], selectable = false): CompactRow[]
 
 /** "50 tracks · 3 hr 4 min". the length is left off when no row has one. */
 export function mixMetaLine(rows: CompactRow[]): string {
-  const count = `${rows.length} track${rows.length === 1 ? '' : 's'}`;
+  const count = i18nT('discover.mixes.metaTrackCount', {
+    count: rows.length,
+    defaultValue: '{{count}} tracks',
+    defaultValue_one: '{{count}} track',
+  });
   const total = Math.round(rows.reduce((sum, r) => sum + r.durationMs, 0) / 60000);
   if (total <= 0) return count;
   const hours = Math.floor(total / 60);
@@ -435,8 +497,17 @@ export interface MixSelectionBar {
 export function mixSelectionBar(count: number, total: number): MixSelectionBar {
   return {
     count,
-    countLabel: `${count} selected`,
-    downloadLabel: count > 0 ? `Download selected (${count})` : MIX_SEL_IDLE_LABEL,
+    countLabel: i18nT('discover.mixes.selectedCount', {
+      count,
+      defaultValue: '{{count}} selected',
+    }),
+    downloadLabel:
+      count > 0
+        ? i18nT('discover.mixes.downloadSelectedCount', {
+            count,
+            defaultValue: 'Download selected ({{count}})',
+          })
+        : i18nT('discover.mixes.downloadSelected', { defaultValue: 'Download selected' }),
     downloadDisabled: count === 0,
     selectAllChecked: total > 0 && count === total,
   };

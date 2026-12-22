@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { ArtMapNode } from '../-discover.artist-map';
@@ -98,6 +99,7 @@ export function ArtMapPanel({
   onOpenDetails,
   buildArtistDetailPath,
 }: ArtMapPanelProps) {
+  const { t } = useTranslation();
   const [from, to] = artMapCoverageGradient(model.hue);
   // no watchlist part, no watch button on the card (#2209)
   const mayWatch = usePermNotOff('music.watchlist');
@@ -115,7 +117,7 @@ export function ArtMapPanel({
           type="button"
           id="artmap-panel-grip"
           className="artmap-panel-grip"
-          aria-label="Close panel"
+          aria-label={t('discover.artistMap.panelCloseAria', { defaultValue: 'Close panel' })}
           onClick={onCloseSheet}
         >
           <span />
@@ -128,7 +130,9 @@ export function ArtMapPanel({
           className="artmap-panel-heading"
           style={model.island ? { color: `hsl(${model.hue},82%,80%)` } : undefined}
         >
-          {model.island ? model.island.name : 'Overview'}
+          {model.island
+            ? model.island.name
+            : t('discover.artistMap.panelOverview', { defaultValue: 'Overview' })}
         </div>
         <div className="artmap-panel-stats">
           {model.stats.map((stat) => (
@@ -137,7 +141,9 @@ export function ArtMapPanel({
         </div>
         <div className="artmap-panel-coverage">
           <div className="artmap-panel-coverage-row">
-            <span>On your watchlist</span>
+            <span>
+              {t('discover.artistMap.panelOnWatchlist', { defaultValue: 'On your watchlist' })}
+            </span>
             <span>
               {model.scopeWatch}/{model.scopeTotal}
             </span>
@@ -158,7 +164,7 @@ export function ArtMapPanel({
         {card ? (
           <>
             <button type="button" className="artmap-card-back" onClick={onBackToList}>
-              ← Top artists
+              {t('discover.artistMap.panelBackToTop', { defaultValue: '← Top artists' })}
             </button>
             <div className="artmap-card-head">
               <div
@@ -197,12 +203,18 @@ export function ArtMapPanel({
             <div className="artmap-panel-stats">
               <Stat
                 stat={{
-                  label: 'Popularity',
+                  label: t('discover.artistMap.statPopularity', { defaultValue: 'Popularity' }),
                   value: card.popularity,
                   color: `hsl(${card.hue},80%,80%)`,
                 }}
               />
-              <Stat stat={{ label: 'Connections', value: card.connections, color: '#fff' }} />
+              <Stat
+                stat={{
+                  label: t('discover.artistMap.statConnections', { defaultValue: 'Connections' }),
+                  value: card.connections,
+                  color: '#fff',
+                }}
+              />
             </div>
             <div className="artmap-panel-coverage-track artmap-card-pop">
               <div
@@ -223,7 +235,7 @@ export function ArtMapPanel({
                 }}
                 onClick={() => onExplore(card.name)}
               >
-                Explore from here →
+                {t('discover.artistMap.exploreFromHere', { defaultValue: 'Explore from here →' })}
               </button>
               <div className="artmap-card-action-row">
                 <button
@@ -231,7 +243,7 @@ export function ArtMapPanel({
                   className="artmap-card-details"
                   onClick={() => onOpenDetails(card.id)}
                 >
-                  Details
+                  {t('discover.artistMap.details', { defaultValue: 'Details' })}
                 </button>
                 {mayWatch ? (
                   <button
@@ -253,16 +265,20 @@ export function ArtMapPanel({
                   className="artmap-card-open"
                   href={buildArtistDetailPath(card.best.id, card.best.source)}
                 >
-                  Open artist page
+                  {t('discover.artistMap.openArtistPage', { defaultValue: 'Open artist page' })}
                 </a>
               )}
             </div>
           </>
         ) : (
           <>
-            <div className="artmap-panel-eyebrow artmap-panel-list-title">Top artists</div>
+            <div className="artmap-panel-eyebrow artmap-panel-list-title">
+              {t('discover.artistMap.topArtistsHeading', { defaultValue: 'Top artists' })}
+            </div>
             {model.topArtists.length === 0 ? (
-              <div className="artmap-panel-empty">No artists</div>
+              <div className="artmap-panel-empty">
+                {t('discover.artistMap.noArtists', { defaultValue: 'No artists' })}
+              </div>
             ) : (
               model.topArtists.map((n, i) => (
                 <button

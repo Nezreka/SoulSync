@@ -29,6 +29,8 @@
  * port keeps the same shape for the same reason.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** `setInterval(..., 2000)` (11705). */
 export const MONITOR_INTERVAL_MS = 2000;
 /** 5 checks × 2s = 10 seconds for a sync to appear before giving up (11612). */
@@ -189,7 +191,10 @@ export function downloadBarView(state: DownloadState): DownloadBarView {
         completed,
         icon: completed ? BUBBLE_ICON_COMPLETED : BUBBLE_ICON_ACTIVE,
         background: bubbleBackground(d.imageUrl),
-        title: `${d.name} - Click to view`,
+        title: i18nT('discover.downloadBar.bubbleTitle', {
+          defaultValue: '{{name}} - Click to view',
+          name: d.name,
+        }),
       };
     }),
   };
@@ -389,7 +394,14 @@ export function planAfterRehydrate(
 ): OpenModalPlan {
   if (rehydrated && process?.modalElement) return { via: 'element' };
   if (download) {
-    return { via: 'toast', message: `Download: ${download.name} - ${download.status}` };
+    return {
+      via: 'toast',
+      message: i18nT('discover.downloadBar.toastDownload', {
+        defaultValue: 'Download: {{name}} - {{status}}',
+        name: download.name,
+        status: download.status,
+      }),
+    };
   }
   return { via: 'nothing' };
 }

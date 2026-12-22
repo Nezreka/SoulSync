@@ -6,6 +6,9 @@
     "automations": {
       "title": "Automations"
     },
+    "charts": {
+      "title": "Charts"
+    },
     "chat": {
       "title": "Chat"
     },
@@ -16,6 +19,7 @@
       "title": "Dashboard"
     },
     "discover": {
+      "pages": "Discover pages",
       "title": "Discover"
     },
     "downloads": {
@@ -73,6 +77,9 @@
     },
     "library": {
       "title": "Library"
+    },
+    "news": {
+      "title": "News"
     },
     "player": {
       "open": "Open Player",

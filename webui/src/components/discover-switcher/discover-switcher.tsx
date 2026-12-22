@@ -11,6 +11,7 @@
 
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useHiddenPages } from '@/platform/features';
 import { appURL } from '@/platform/url-base';
 
@@ -23,9 +24,27 @@ export const DISCOVER_SWITCHER_PAGES: ReadonlyArray<{
   path: string;
   label: string;
 }> = [
-  { id: 'discover', path: '/discover', label: 'Discover' },
-  { id: 'charts', path: '/charts', label: 'Charts' },
-  { id: 'news', path: '/news', label: 'News' },
+  {
+    id: 'discover',
+    path: '/discover',
+    get label() {
+      return i18nT('nav.discover.title', { defaultValue: 'Discover' });
+    },
+  },
+  {
+    id: 'charts',
+    path: '/charts',
+    get label() {
+      return i18nT('nav.charts.title', { defaultValue: 'Charts' });
+    },
+  },
+  {
+    id: 'news',
+    path: '/news',
+    get label() {
+      return i18nT('nav.news.title', { defaultValue: 'News' });
+    },
+  },
 ];
 
 type Thumb = { left: number; width: number };
@@ -41,6 +60,7 @@ export function forgetLastThumb(): void {
 type ShellGlobals = { isPageAllowed?: (page: string) => boolean };
 
 export function DiscoverSwitcher({ current }: { current: DiscoverSwitcherPage }) {
+  const { t } = useTranslation();
   const hidden = useHiddenPages();
   const allowed = (window as ShellGlobals).isPageAllowed;
   const pages = DISCOVER_SWITCHER_PAGES.filter(
@@ -93,7 +113,11 @@ export function DiscoverSwitcher({ current }: { current: DiscoverSwitcherPage })
   };
 
   return (
-    <nav className={s.bar} aria-label="Discover pages" data-discover-switcher="">
+    <nav
+      className={s.bar}
+      aria-label={t('nav.discover.pages', { defaultValue: 'Discover pages' })}
+      data-discover-switcher=""
+    >
       <div className={s.track} ref={track} onKeyDown={onKeyDown}>
         {thumb && (
           <span

@@ -7,6 +7,7 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 export type NewsMode = 'for-you' | 'top';
 export type NewsReason = 'watchlist' | 'played' | 'library';
@@ -142,21 +143,33 @@ export function refreshNews() {
 /** "12 min ago", "3 h ago", "2 days ago" */
 export function ago(iso: string | null | undefined, now: number = Date.now()): string {
   if (!iso) return '';
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return '';
-  const mins = Math.round((now - t) / 60_000);
-  if (mins < 2) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return '';
+  const mins = Math.round((now - at) / 60_000);
+  if (mins < 2) return i18nT('news.time.justNow', { defaultValue: 'just now' });
+  if (mins < 60) {
+    return i18nT('news.time.minutesAgo', { count: mins, defaultValue: '{{count}} min ago' });
+  }
   const h = Math.round(mins / 60);
-  if (h < 24) return `${h} h ago`;
+  if (h < 24) {
+    return i18nT('news.time.hoursAgo', { count: h, defaultValue: '{{count}} h ago' });
+  }
   const d = Math.round(h / 24);
-  return d === 1 ? 'yesterday' : `${d} days ago`;
+  return d === 1
+    ? i18nT('news.time.yesterday', { defaultValue: 'yesterday' })
+    : i18nT('news.time.daysAgo', { count: d, defaultValue: '{{count}} days ago' });
 }
 
 const REASON: Record<string, string> = {
-  watchlist: 'On your Watchlist',
-  played: 'You play them a lot',
-  library: 'In your library',
+  get watchlist() {
+    return i18nT('news.reason.watchlist', { defaultValue: 'On your Watchlist' });
+  },
+  get played() {
+    return i18nT('news.reason.played', { defaultValue: 'You play them a lot' });
+  },
+  get library() {
+    return i18nT('news.reason.library', { defaultValue: 'In your library' });
+  },
 };
 
 export function reasonLabel(reason: string): string {
@@ -166,13 +179,29 @@ export function reasonLabel(reason: string): string {
 /** "Showing cached stories from Pitchfork and NME" - a failing feed never blanks the page */
 export function failingLine(names: string[]): string {
   if (!names.length) return '';
-  const who =
-    names.length === 1
-      ? names[0]
-      : names.length <= 3
-        ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-        : `${names.length} feeds`;
-  return `${who} didn't answer last time. Showing cached stories.`;
+  if (names.length === 1) {
+    return i18nT('news.feeds.failingSingle', {
+      name: names[0],
+      defaultValue: "{{name}} didn't answer last time. Showing cached stories.",
+    });
+  }
+  if (names.length <= 3) {
+    const left = names.slice(0, -1).join(', ');
+    const right = names.at(-1) ?? '';
+    const list = i18nT('news.feeds.joinAnd', {
+      left,
+      right,
+      defaultValue: '{{left}} and {{right}}',
+    });
+    return i18nT('news.feeds.failingList', {
+      names: list,
+      defaultValue: "{{names}} didn't answer last time. Showing cached stories.",
+    });
+  }
+  return i18nT('news.feeds.failingCount', {
+    count: names.length,
+    defaultValue: "{{count}} feeds didn't answer last time. Showing cached stories.",
+  });
 }
 
 /** tell this profile when an artist on its watchlist is in the news */

@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { WebBuilt, WebGraph, WebGraphCtor, WebLens, WebSizeBy } from './-discover.artist-web';
 import type { WebSigmaHandlers } from './-discover.artist-web.lifecycle';
 import type {
@@ -141,7 +143,11 @@ export function useArtistWeb(ui?: Partial<WebSigmaHandlers>): ArtistWebControlle
 
       const Graph = webResolveGraph() as WebGraphCtor | null;
       if (!Graph) {
-        stateCard("graphology / sigma didn't load — check the CDN script tags.");
+        stateCard(
+          i18nT('discover.artistWeb.stateNoLibs', {
+            defaultValue: "graphology / sigma didn't load — check the CDN script tags.",
+          }),
+        );
         return;
       }
       const data = artistWeb.data ?? { nodes: [], edges: [] };
@@ -169,7 +175,10 @@ export function useArtistWeb(ui?: Partial<WebSigmaHandlers>): ArtistWebControlle
       if (next === 'discovery' && built.graph.order === 0) {
         setLegend([]);
         stateCard(
-          'No discovery candidates yet — add artists to your Watchlist so SoulSync can fetch similar artists to explore.',
+          i18nT('discover.artistWeb.stateNoCandidates', {
+            defaultValue:
+              'No discovery candidates yet — add artists to your Watchlist so SoulSync can fetch similar artists to explore.',
+          }),
         );
         return;
       }
@@ -204,7 +213,13 @@ export function useArtistWeb(ui?: Partial<WebSigmaHandlers>): ArtistWebControlle
         artistWeb.discoveryData = payload as typeof artistWeb.discoveryData;
         renderLens(host, 'discovery');
       } catch {
-        if (artistWeb.gen === gen) stateCard('Failed to load the artist web.');
+        if (artistWeb.gen === gen) {
+          stateCard(
+            i18nT('discover.artistWeb.stateLoadFailed', {
+              defaultValue: 'Failed to load the artist web.',
+            }),
+          );
+        }
       }
     },
     [renderLens, stateCard],
@@ -217,7 +232,11 @@ export function useArtistWeb(ui?: Partial<WebSigmaHandlers>): ArtistWebControlle
       setPhase('loading');
       setErrorMessage(null);
       if (!webLibsReady()) {
-        stateCard("graphology / sigma didn't load — check the CDN script tags.");
+        stateCard(
+          i18nT('discover.artistWeb.stateNoLibs', {
+            defaultValue: "graphology / sigma didn't load — check the CDN script tags.",
+          }),
+        );
         return;
       }
       try {
@@ -234,7 +253,13 @@ export function useArtistWeb(ui?: Partial<WebSigmaHandlers>): ArtistWebControlle
         if (next === 'discovery') await fetchDiscovery(host, gen);
         else renderLens(host, next);
       } catch {
-        if (artistWeb.gen === gen) stateCard('Failed to load the artist web.');
+        if (artistWeb.gen === gen) {
+          stateCard(
+            i18nT('discover.artistWeb.stateLoadFailed', {
+              defaultValue: 'Failed to load the artist web.',
+            }),
+          );
+        }
       }
     },
     [renderLens, fetchDiscovery, stateCard],

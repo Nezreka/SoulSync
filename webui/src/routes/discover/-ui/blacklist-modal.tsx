@@ -1,18 +1,12 @@
 import { QueryClientContext } from '@tanstack/react-query';
 import { useContext, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { BlacklistEntry, BlacklistSearchArtist } from '../-discover.blacklist';
 
 import { resetDiscoverTaste } from '../-discover.api';
-import {
-  BLACKLIST_EMPTY,
-  BLACKLIST_LOAD_FAILED,
-  BLACKLIST_NO_RESULTS,
-  BLACKLIST_SEARCH_PLACEHOLDER,
-  BLACKLIST_SUBTITLE,
-  BLACKLIST_TITLE,
-  blacklistEntryDate,
-} from '../-discover.blacklist';
+import { blacklistEntryDate } from '../-discover.blacklist';
 import { BlockedGenres } from './blocked-genres';
 
 /**
@@ -50,6 +44,7 @@ export function BlacklistModal({
   onUnblock,
   onClose,
 }: BlacklistModalProps) {
+  const { t } = useTranslation();
   return (
     <div
       id="discovery-blacklist-modal-overlay"
@@ -60,8 +55,13 @@ export function BlacklistModal({
     >
       <div className="discover-blacklist-modal">
         <div className="discover-blacklist-modal-header">
-          <h2>{BLACKLIST_TITLE}</h2>
-          <p>{BLACKLIST_SUBTITLE}</p>
+          <h2>{t('discover.blacklist.title', { defaultValue: 'Blocked Artists' })}</h2>
+          <p>
+            {t('discover.blacklist.subtitle', {
+              defaultValue:
+                "These artists won't appear in any discovery playlist across all sources",
+            })}
+          </p>
           <button type="button" className="watch-all-close" onClick={onClose}>
             &times;
           </button>
@@ -70,7 +70,9 @@ export function BlacklistModal({
           <input
             type="text"
             id="dbl-search-input"
-            placeholder={BLACKLIST_SEARCH_PLACEHOLDER}
+            placeholder={t('discover.blacklist.searchPlaceholder', {
+              defaultValue: 'Search for an artist to block...',
+            })}
             autoComplete="off"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
@@ -78,7 +80,9 @@ export function BlacklistModal({
           {results !== null && (
             <div id="dbl-search-results" className="dbl-search-results">
               {results.length === 0 ? (
-                <div className="dbl-search-empty">{BLACKLIST_NO_RESULTS}</div>
+                <div className="dbl-search-empty">
+                  {t('discover.blacklist.noResults', { defaultValue: 'No artists found' })}
+                </div>
               ) : (
                 results.map((a, i) => (
                   <div
@@ -92,7 +96,9 @@ export function BlacklistModal({
                       <div className="dbl-search-img-placeholder">🎤</div>
                     )}
                     <span className="dbl-search-name">{a.name ?? ''}</span>
-                    <span className="dbl-search-action">Block</span>
+                    <span className="dbl-search-action">
+                      {t('discover.blacklist.block', { defaultValue: 'Block' })}
+                    </span>
                   </div>
                 ))
               )}
@@ -101,11 +107,19 @@ export function BlacklistModal({
         </div>
         <div className="discover-blacklist-modal-list" id="dbl-list">
           {listPhase === 'loading' ? (
-            <div className="discover-blacklist-empty">Loading...</div>
+            <div className="discover-blacklist-empty">
+              {t('discover.blacklist.loading', { defaultValue: 'Loading...' })}
+            </div>
           ) : listPhase === 'error' ? (
-            <div className="discover-blacklist-empty">{BLACKLIST_LOAD_FAILED}</div>
+            <div className="discover-blacklist-empty">
+              {t('discover.blacklist.loadFailed', { defaultValue: 'Failed to load' })}
+            </div>
           ) : entries.length === 0 ? (
-            <div className="discover-blacklist-empty">{BLACKLIST_EMPTY}</div>
+            <div className="discover-blacklist-empty">
+              {t('discover.blacklist.empty', {
+                defaultValue: 'No blocked artists yet — search above to block one',
+              })}
+            </div>
           ) : (
             entries.map((e) => (
               <div key={String(e.id ?? e.artist_name)} className="discover-blacklist-item">
@@ -114,7 +128,7 @@ export function BlacklistModal({
                 <button
                   type="button"
                   className="discover-blacklist-remove"
-                  title="Unblock"
+                  title={t('discover.blacklist.unblock', { defaultValue: 'Unblock' })}
                   onClick={() => onUnblock(e)}
                 >
                   ✕
@@ -127,7 +141,7 @@ export function BlacklistModal({
         <div className="discover-blacklist-modal-footer">
           <ResetTaste />
           <button type="button" className="watch-all-btn watch-all-btn-cancel" onClick={onClose}>
-            Close
+            {t('discover.blacklist.close', { defaultValue: 'Close' })}
           </button>
         </div>
       </div>
@@ -149,6 +163,7 @@ export const RESET_TASTE_HINT =
  * it says so, because it deliberately leaves them alone.
  */
 export function ResetTaste() {
+  const { t } = useTranslation();
   const queryClient = useContext(QueryClientContext);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -159,13 +174,24 @@ export function ResetTaste() {
       .then((res) => {
         if (res.success === false) throw new Error(res.error || 'not reset');
         const n = res.cleared ?? 0;
-        window.showToast?.(
-          n ? `Reset ${n} answer${n === 1 ? '' : 's'}. Blocks kept.` : 'Nothing to reset',
-          'success',
-        );
+        const message = n
+          ? t('discover.blacklist.resetToast', {
+              count: n,
+              defaultValue: 'Reset {{count}} answers. Blocks kept.',
+              defaultValue_one: 'Reset {{count}} answer. Blocks kept.',
+            })
+          : t('discover.blacklist.nothingToReset', { defaultValue: 'Nothing to reset' });
+        window.showToast?.(message, 'success');
         void queryClient?.invalidateQueries({ queryKey: ['discover'] });
       })
-      .catch(() => window.showToast?.("Couldn't reset. Try again in a moment.", 'error'))
+      .catch(() =>
+        window.showToast?.(
+          t('discover.blacklist.resetFailed', {
+            defaultValue: "Couldn't reset. Try again in a moment.",
+          }),
+          'error',
+        ),
+      )
       .finally(() => {
         setBusy(false);
         setArmed(false);
@@ -176,12 +202,18 @@ export function ResetTaste() {
     <button
       type="button"
       className={`watch-all-btn discover-reset-taste-btn${armed ? ' armed' : ''}`}
-      title={RESET_TASTE_HINT}
+      title={t('discover.blacklist.resetTasteHint', {
+        defaultValue: 'Forget every more, less and not now you told discovery. Blocks stay.',
+      })}
       disabled={busy}
       onClick={() => (armed ? reset() : setArmed(true))}
       onBlur={() => setArmed(false)}
     >
-      {busy ? 'Resetting…' : armed ? 'Reset taste? Blocks stay' : 'Reset taste'}
+      {busy
+        ? t('discover.blacklist.resetting', { defaultValue: 'Resetting…' })
+        : armed
+          ? t('discover.blacklist.resetArmed', { defaultValue: 'Reset taste? Blocks stay' })
+          : t('discover.blacklist.resetTaste', { defaultValue: 'Reset taste' })}
     </button>
   );
 }

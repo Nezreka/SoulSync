@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { ArtistPool, RelatedArtist } from '../-discover.your-artists-actions';
@@ -7,9 +8,6 @@ import type { SourceLogos } from './your-artists-shelf';
 
 import {
   cleanBio,
-  INFO_EMPTY,
-  INFO_ERROR,
-  INFO_LOADING,
   infoMatchBadges,
   infoOriginText,
   infoStats,
@@ -74,6 +72,7 @@ export function ArtistInfoModal({
   onOpenRelated,
   onViewDiscography,
 }: ArtistInfoModalProps) {
+  const { t } = useTranslation();
   const name = pool.artist_name ?? '';
   const imageUrl = pool.image_url ?? '';
   const badges = infoMatchBadges(pool);
@@ -114,7 +113,14 @@ export function ArtistInfoModal({
                   <InfoBadge key={badge.key} badge={badge} logos={logos} />
                 ))}
               </div>
-              {originText && <div className="ya-info-origin">Followed on {originText}</div>}
+              {originText && (
+                <div className="ya-info-origin">
+                  {t('discover.artistInfo.followedOn', {
+                    defaultValue: 'Followed on {{origin}}',
+                    origin: originText,
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -122,10 +128,14 @@ export function ArtistInfoModal({
           {phase === 'loading' ? (
             <div className="cache-health-loading">
               <div className="watch-all-loading-spinner" />
-              <div>{INFO_LOADING}</div>
+              <div>
+                {t('discover.artistInfo.loading', { defaultValue: 'Loading artist info...' })}
+              </div>
             </div>
           ) : phase === 'error' ? (
-            <div className="ya-info-empty">{INFO_ERROR}</div>
+            <div className="ya-info-empty">
+              {t('discover.artistInfo.error', { defaultValue: 'Could not load artist info' })}
+            </div>
           ) : (
             <InfoBody
               info={info ?? {}}
@@ -157,7 +167,7 @@ export function ArtistInfoModal({
                   <circle cx="11" cy="11" r="8" />
                   <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <span>Explore</span>
+                <span>{t('discover.artistInfo.explore', { defaultValue: 'Explore' })}</span>
               </button>
               <a
                 className="btn btn--sm btn--secondary ya-header-btn ya-viewall-btn"
@@ -171,7 +181,9 @@ export function ArtistInfoModal({
                 style={{ textDecoration: 'none', color: 'inherit' }}
                 onClick={onViewDiscography}
               >
-                <span>View Discography</span>
+                <span>
+                  {t('discover.artistInfo.viewDiscography', { defaultValue: 'View Discography' })}
+                </span>
                 <svg
                   width="12"
                   height="12"
@@ -207,11 +219,18 @@ function InfoBody({
   related: RelatedArtist[];
   onOpenRelated: (artist: RelatedArtist) => void;
 }) {
+  const { t } = useTranslation();
   const stats = infoStats(info);
   const genres = info.genres ?? [];
   const bio = truncateBio(cleanBio(info.summary ?? ''));
   const hasAny = stats.visible || genres.length > 0 || bio !== '' || related.length > 0;
-  if (!hasAny) return <div className="ya-info-empty">{INFO_EMPTY}</div>;
+  if (!hasAny) {
+    return (
+      <div className="ya-info-empty">
+        {t('discover.artistInfo.empty', { defaultValue: 'No additional info available' })}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -220,19 +239,25 @@ function InfoBody({
           {stats.listeners > 0 && (
             <div className="ya-info-stat">
               <span className="ya-info-stat-value">{formatStatValue(stats.listeners)}</span>
-              <span className="ya-info-stat-label">listeners</span>
+              <span className="ya-info-stat-label">
+                {t('discover.artistInfo.listeners', { defaultValue: 'listeners' })}
+              </span>
             </div>
           )}
           {stats.playcount > 0 && (
             <div className="ya-info-stat">
               <span className="ya-info-stat-value">{formatStatValue(stats.playcount)}</span>
-              <span className="ya-info-stat-label">plays</span>
+              <span className="ya-info-stat-label">
+                {t('discover.artistInfo.plays', { defaultValue: 'plays' })}
+              </span>
             </div>
           )}
           {stats.popularity > 0 && (
             <div className="ya-info-stat">
               <span className="ya-info-stat-value">{stats.popularity}</span>
-              <span className="ya-info-stat-label">popularity</span>
+              <span className="ya-info-stat-label">
+                {t('discover.artistInfo.popularity', { defaultValue: 'popularity' })}
+              </span>
             </div>
           )}
         </div>
@@ -250,7 +275,9 @@ function InfoBody({
       )}
       {bio !== '' && (
         <div className="ya-info-section">
-          <div className="ya-info-section-title">About</div>
+          <div className="ya-info-section-title">
+            {t('discover.artistInfo.about', { defaultValue: 'About' })}
+          </div>
           <div className="ya-info-bio">{bio}</div>
         </div>
       )}
@@ -270,13 +297,20 @@ function InfoBody({
                 <div className="ya-info-related-text">
                   <div className="ya-info-related-name">{r.name}</div>
                   {relatedIsWatchlist(r) && (
-                    <div className="ya-info-related-badge">★ Watchlist</div>
+                    <div className="ya-info-related-badge">
+                      {t('discover.artistInfo.watchlistBadge', { defaultValue: '★ Watchlist' })}
+                    </div>
                   )}
                 </div>
               </div>
             ))}
             {relatedOverflow(related) > 0 && (
-              <div className="ya-info-related-more">+{relatedOverflow(related)} more</div>
+              <div className="ya-info-related-more">
+                {t('discover.artistInfo.moreRelated', {
+                  count: relatedOverflow(related),
+                  defaultValue: '+{{count}} more',
+                })}
+              </div>
             )}
           </div>
         </div>

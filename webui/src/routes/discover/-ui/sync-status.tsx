@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import {
   syncButtonState,
   syncCompletedId,
@@ -32,6 +34,7 @@ export interface SyncStatusProps {
 }
 
 export function SyncStatus({ statusBase, progress, visible }: SyncStatusProps) {
+  const { t } = useTranslation();
   if (!visible) return null;
   const p = syncProgress(progress);
   return (
@@ -39,7 +42,9 @@ export function SyncStatus({ statusBase, progress, visible }: SyncStatusProps) {
       <div className="sync-status-content">
         <div className="sync-status-label">
           <span className="sync-icon">⟳</span>
-          <span>Syncing to media server...</span>
+          <span>
+            {t('discover.syncStatus.syncing', { defaultValue: 'Syncing to media server...' })}
+          </span>
         </div>
         <div className="sync-status-stats">
           <span className="sync-stat">
@@ -79,7 +84,8 @@ export interface SyncButtonProps {
  * here: a disabled button that still looks and behaves clickable is worse than
  * one that plainly cannot be pressed.
  */
-export function SyncButton({ id, running, label = 'Sync', onClick }: SyncButtonProps) {
+export function SyncButton({ id, running, label, onClick }: SyncButtonProps) {
+  const { t } = useTranslation();
   const state = syncButtonState(running);
   return (
     <button
@@ -90,7 +96,7 @@ export function SyncButton({ id, running, label = 'Sync', onClick }: SyncButtonP
       style={{ opacity: state.opacity, cursor: state.cursor }}
       onClick={onClick}
     >
-      {label}
+      {label ?? t('discover.syncStatus.syncButton', { defaultValue: 'Sync' })}
     </button>
   );
 }

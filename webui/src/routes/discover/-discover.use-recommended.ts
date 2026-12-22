@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { RecommendedArtist } from './-discover.recommended';
 
 import { ADV_ENDPOINT } from './-discover.adventurousness';
@@ -59,7 +61,12 @@ export function useRecommended(onToast: (toast: RecToast) => void): RecommendedC
         const toast = watchlistToast(watching, artistName);
         toastRef.current({ message: toast.message, level: toast.level });
       } catch {
-        toastRef.current({ message: 'Failed to update watchlist', level: 'error' });
+        toastRef.current({
+          message: i18nT('discover.recommended.watchlistUpdateFailed', {
+            defaultValue: 'Failed to update watchlist',
+          }),
+          level: 'error',
+        });
       }
     },
     [watchingIds],
@@ -186,7 +193,9 @@ export function useAdventurousness(initial: number): AdventurousnessController {
           if (mine !== revision.current) return;
           setValue(savedValue.current);
           window.showToast?.(
-            'Could not save adventurousness. Your previous setting was restored.',
+            i18nT('discover.adventurousnessData.saveFailed', {
+              defaultValue: 'Could not save adventurousness. Your previous setting was restored.',
+            }),
             'error',
           );
         }

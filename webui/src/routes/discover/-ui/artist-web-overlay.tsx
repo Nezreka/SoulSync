@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { WebLens, WebSizeBy } from '../-discover.artist-web';
 import type { WebKeyHost } from '../-discover.artist-web.lifecycle';
 import type { WebLegendItem } from '../-discover.artist-web.panel';
@@ -66,15 +68,50 @@ export interface ArtWebOverlayProps {
 }
 
 const LENSES: { id: WebLens; label: string; title?: string }[] = [
-  { id: 'genre', label: 'Genre' },
-  { id: 'community', label: 'Communities' },
-  { id: 'discovery', label: 'Discovery' },
+  {
+    id: 'genre',
+    get label() {
+      return i18nT('discover.artistWeb.lensGenre', { defaultValue: 'Genre' });
+    },
+  },
+  {
+    id: 'community',
+    get label() {
+      return i18nT('discover.artistWeb.lensCommunities', { defaultValue: 'Communities' });
+    },
+  },
+  {
+    id: 'discovery',
+    get label() {
+      return i18nT('discover.artistWeb.lensDiscovery', { defaultValue: 'Discovery' });
+    },
+  },
 ];
 
 const SIZES: { id: WebSizeBy; label: string; title?: string }[] = [
-  { id: 'popularity', label: 'Popular' },
-  { id: 'connections', label: 'Links' },
-  { id: 'influence', label: 'Influence', title: 'Betweenness — who bridges the network' },
+  {
+    id: 'popularity',
+    get label() {
+      return i18nT('discover.artistWeb.sizePopular', { defaultValue: 'Popular' });
+    },
+  },
+  {
+    id: 'connections',
+    get label() {
+      return i18nT('discover.artistWeb.sizeLinks', { defaultValue: 'Links' });
+    },
+  },
+  {
+    id: 'influence',
+    get label() {
+      return i18nT('discover.artistWeb.sizeInfluence', { defaultValue: 'Influence' });
+    },
+    get title() {
+      return i18nT('discover.artistWeb.sizeInfluenceTitle', {
+        defaultValue: 'Betweenness — who bridges the network',
+      });
+    },
+  },
 ];
 
 export function ArtWebOverlay({
@@ -102,6 +139,7 @@ export function ArtWebOverlay({
   onClearGenreFilter,
   children,
 }: ArtWebOverlayProps) {
+  const { t } = useTranslation();
   const [genreQuery, setGenreQuery] = useState('');
 
   // Bind the shortcuts on mount; on unmount, unbind AND release the graph.
@@ -129,8 +167,8 @@ export function ArtWebOverlay({
           <button
             type="button"
             className="artmap-back"
-            title="Back to Discover (Esc)"
-            aria-label="Back to Discover"
+            title={t('discover.artistWeb.backTitle', { defaultValue: 'Back to Discover (Esc)' })}
+            aria-label={t('discover.artistWeb.backAria', { defaultValue: 'Back to Discover' })}
             onClick={onClose}
           >
             <svg
@@ -165,7 +203,9 @@ export function ArtWebOverlay({
               <line x1="12" y1="12" x2="5" y2="19" />
               <line x1="12" y1="12" x2="19" y2="19" />
             </svg>
-            <span className="artmap-brand-text">Artist Web</span>
+            <span className="artmap-brand-text">
+              {t('discover.artistWeb.title', { defaultValue: 'Artist Web' })}
+            </span>
           </div>
           <div className="artmap-stats" id="artist-web-stats">
             {stats}
@@ -189,7 +229,9 @@ export function ArtWebOverlay({
             <input
               type="text"
               id="artist-web-search"
-              placeholder="Search artists... (S)"
+              placeholder={t('discover.artistWeb.searchPlaceholder', {
+                defaultValue: 'Search artists... (S)',
+              })}
               onChange={(e) => onSearch(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') onSearchEnter();
@@ -199,7 +241,12 @@ export function ArtWebOverlay({
         </div>
 
         <div className="artmap-nav-right">
-          <div className="artweb-lens-toggle" title="How to organize the graph">
+          <div
+            className="artweb-lens-toggle"
+            title={t('discover.artistWeb.lensToggleTitle', {
+              defaultValue: 'How to organize the graph',
+            })}
+          >
             {LENSES.map((l) => (
               <button
                 type="button"
@@ -212,7 +259,10 @@ export function ArtWebOverlay({
               </button>
             ))}
           </div>
-          <div className="artweb-lens-toggle" title="Size nodes by">
+          <div
+            className="artweb-lens-toggle"
+            title={t('discover.artistWeb.sizeToggleTitle', { defaultValue: 'Size nodes by' })}
+          >
             {SIZES.map((s) => (
               <button
                 type="button"
@@ -235,7 +285,9 @@ export function ArtWebOverlay({
             type="button"
             className={pathMode ? 'artmap-tool-btn active' : 'artmap-tool-btn'}
             id="artweb-path-btn"
-            title="Trace how two artists connect"
+            title={t('discover.artistWeb.pathBtnTitle', {
+              defaultValue: 'Trace how two artists connect',
+            })}
             onClick={onTogglePath}
           >
             <svg
@@ -250,14 +302,16 @@ export function ArtWebOverlay({
               <circle cx="19" cy="18" r="2.2" />
               <path d="M7 6h6a4 4 0 0 1 4 4v4" strokeDasharray="1 3" />
             </svg>
-            <span>Path</span>
+            <span>{t('discover.artistWeb.pathBtnLabel', { defaultValue: 'Path' })}</span>
           </button>
 
           <button
             type="button"
             className={edgeDeclutter ? 'artmap-tool-btn active' : 'artmap-tool-btn'}
             id="artweb-edges-btn"
-            title="Show only the stronger connections"
+            title={t('discover.artistWeb.edgesBtnTitle', {
+              defaultValue: 'Show only the stronger connections',
+            })}
             onClick={onToggleEdges}
           >
             <svg
@@ -279,7 +333,7 @@ export function ArtWebOverlay({
             type="button"
             className={sidebar.open ? 'artmap-tool-btn active' : 'artmap-tool-btn'}
             id="artweb-filter-btn"
-            title="Filter by genre"
+            title={t('discover.artistWeb.filterBtnTitle', { defaultValue: 'Filter by genre' })}
             onClick={onToggleFilter}
           >
             <svg
@@ -292,7 +346,7 @@ export function ArtWebOverlay({
             >
               <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
             </svg>
-            <span>Filter</span>
+            <span>{t('discover.artistWeb.filterBtnLabel', { defaultValue: 'Filter' })}</span>
           </button>
 
           <div className="artmap-zoom-group">
@@ -300,8 +354,8 @@ export function ArtWebOverlay({
             <button
               type="button"
               className="artmap-tool-btn artmap-zoom"
-              title="Zoom in (+)"
-              aria-label="Zoom in"
+              title={t('discover.artistWeb.zoomInTitle', { defaultValue: 'Zoom in (+)' })}
+              aria-label={t('discover.artistWeb.zoomInAria', { defaultValue: 'Zoom in' })}
               onClick={() => onZoom(0.7)}
             >
               <svg
@@ -319,8 +373,8 @@ export function ArtWebOverlay({
             <button
               type="button"
               className="artmap-tool-btn artmap-zoom"
-              title="Zoom out (-)"
-              aria-label="Zoom out"
+              title={t('discover.artistWeb.zoomOutTitle', { defaultValue: 'Zoom out (-)' })}
+              aria-label={t('discover.artistWeb.zoomOutAria', { defaultValue: 'Zoom out' })}
               onClick={() => onZoom(1.4)}
             >
               <svg
@@ -337,8 +391,8 @@ export function ArtWebOverlay({
             <button
               type="button"
               className="artmap-tool-btn artmap-zoom"
-              title="Fit to view (F)"
-              aria-label="Fit to view"
+              title={t('discover.artistWeb.fitTitle', { defaultValue: 'Fit to view (F)' })}
+              aria-label={t('discover.artistWeb.fitAria', { defaultValue: 'Fit to view' })}
               onClick={onFitToView}
             >
               <svg
@@ -360,8 +414,8 @@ export function ArtWebOverlay({
           <button
             type="button"
             className="artmap-tool-btn"
-            title="Guide & shortcuts"
-            aria-label="Guide and shortcuts"
+            title={t('discover.artistWeb.guideTitle', { defaultValue: 'Guide & shortcuts' })}
+            aria-label={t('discover.artistWeb.guideAria', { defaultValue: 'Guide and shortcuts' })}
             style={{ fontWeight: 700 }}
             onClick={onShowHelp}
           >
@@ -382,7 +436,9 @@ export function ArtWebOverlay({
               <input
                 type="text"
                 className="artmap-genre-sidebar-search"
-                placeholder="Filter..."
+                placeholder={t('discover.artistWeb.genreFilterPlaceholder', {
+                  defaultValue: 'Filter...',
+                })}
                 value={genreQuery}
                 onChange={(e) => setGenreQuery(e.target.value)}
               />
@@ -390,11 +446,16 @@ export function ArtWebOverlay({
             <div className="artmap-genre-sidebar-list" id="artweb-genre-sidebar-list">
               {activeCount > 0 && (
                 <button type="button" className="artweb-genre-clear" onClick={onClearGenreFilter}>
-                  ✕ Clear filter ({activeCount})
+                  {t('discover.artistWeb.clearFilter', {
+                    defaultValue: '✕ Clear filter ({{n}})',
+                    n: activeCount,
+                  })}
                 </button>
               )}
               {rows.length === 0 ? (
-                <div className="artweb-genre-empty">No genres</div>
+                <div className="artweb-genre-empty">
+                  {t('discover.artistWeb.noGenres', { defaultValue: 'No genres' })}
+                </div>
               ) : (
                 rows.map((row) => (
                   <button

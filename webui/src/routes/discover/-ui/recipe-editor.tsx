@@ -1,5 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { RecipeForm, RecipeMixCard, RecipeStarter } from '../-discover.recipes';
 
 import {
@@ -11,6 +13,7 @@ import {
   recipeFormProblem,
   recipeFromForm,
   saveRecipe,
+  weekdayLabel,
   WEEKDAYS,
 } from '../-discover.recipes';
 
@@ -30,6 +33,7 @@ export function RecipeEditor({
   /** Saved or deleted: the caller refreshes the mixes. */
   onSaved: (message: string) => void;
 }) {
+  const { t } = useTranslation();
   const titleId = useId();
   const [form, setForm] = useState<RecipeForm>(() =>
     editing ? formFromRecipe(editing.recipe) : RECIPE_FORM_DEFAULTS,
@@ -75,10 +79,30 @@ export function RecipeEditor({
     setError('');
     saveRecipe(recipeFromForm(form), editing?.recipe_id)
       .then((res) => {
-        if (res.success === false) throw new Error(res.error || "Couldn't save the mix.");
-        onSaved(editing ? `Updated ${form.name.trim()}` : `Built ${form.name.trim()}`);
+        if (res.success === false)
+          throw new Error(
+            res.error ||
+              t('discover.recipes.saveFailed', { defaultValue: "Couldn't save the mix." }),
+          );
+        onSaved(
+          editing
+            ? t('discover.recipes.updated', {
+                name: form.name.trim(),
+                defaultValue: 'Updated {{name}}',
+              })
+            : t('discover.recipes.built', {
+                name: form.name.trim(),
+                defaultValue: 'Built {{name}}',
+              }),
+        );
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't save the mix."))
+      .catch((e: unknown) =>
+        setError(
+          e instanceof Error
+            ? e.message
+            : t('discover.recipes.saveFailed', { defaultValue: "Couldn't save the mix." }),
+        ),
+      )
       .finally(() => setBusy(false));
   };
 
@@ -91,10 +115,25 @@ export function RecipeEditor({
     setBusy(true);
     deleteRecipe(editing.recipe_id)
       .then((res) => {
-        if (res.success === false) throw new Error(res.error || "Couldn't delete the mix.");
-        onSaved(`Deleted ${editing.name}`);
+        if (res.success === false)
+          throw new Error(
+            res.error ||
+              t('discover.recipes.deleteFailed', { defaultValue: "Couldn't delete the mix." }),
+          );
+        onSaved(
+          t('discover.recipes.deleted', {
+            name: editing.name,
+            defaultValue: 'Deleted {{name}}',
+          }),
+        );
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't delete the mix."))
+      .catch((e: unknown) =>
+        setError(
+          e instanceof Error
+            ? e.message
+            : t('discover.recipes.deleteFailed', { defaultValue: "Couldn't delete the mix." }),
+        ),
+      )
       .finally(() => setBusy(false));
   };
 
@@ -113,7 +152,10 @@ export function RecipeEditor({
         max={100}
         step={5}
         value={form[key]}
-        aria-label={`${label} share`}
+        aria-label={t('discover.recipes.shareAria', {
+          label,
+          defaultValue: '{{label}} share',
+        })}
         onChange={(e) => set(key, Number(e.target.value))}
       />
       <span className="recipe-hint">{hint}</span>
@@ -129,17 +171,33 @@ export function RecipeEditor({
     >
       <div className="recipe-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="recipe-modal-header">
-          <h2 id={titleId}>{editing ? 'Edit mix' : 'Build a mix'}</h2>
+          <h2 id={titleId}>
+            {editing
+              ? t('discover.recipes.editTitle', { defaultValue: 'Edit mix' })
+              : t('discover.recipes.buildTitle', { defaultValue: 'Build a mix' })}
+          </h2>
           <p>
-            It renews on its own, one song per artist, and keeps spares for downloads that fail.
+            {t('discover.recipes.modalSubtitle', {
+              defaultValue:
+                'It renews on its own, one song per artist, and keeps spares for downloads that fail.',
+            })}
           </p>
-          <button type="button" className="watch-all-close" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className="watch-all-close"
+            aria-label={t('discover.recipes.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             &times;
           </button>
         </div>
         <div className="recipe-modal-body">
           {starters.length ? (
-            <div className="recipe-starters" role="group" aria-label="Start from">
+            <div
+              className="recipe-starters"
+              role="group"
+              aria-label={t('discover.recipes.startFrom', { defaultValue: 'Start from' })}
+            >
               {starters.map((st) => (
                 <button
                   key={st.key}
@@ -154,59 +212,75 @@ export function RecipeEditor({
             </div>
           ) : null}
           <label className="recipe-field">
-            <span>Name</span>
+            <span>{t('discover.recipes.nameLabel', { defaultValue: 'Name' })}</span>
             <input
               type="text"
               value={form.name}
               maxLength={80}
-              placeholder="Late night prog"
+              placeholder={t('discover.recipes.namePlaceholder', {
+                defaultValue: 'Late night prog',
+              })}
               onChange={(e) => set('name', e.target.value)}
             />
           </label>
           <label className="recipe-field">
-            <span>Seed artists</span>
+            <span>{t('discover.recipes.seedArtistsLabel', { defaultValue: 'Seed artists' })}</span>
             <input
               type="text"
               value={form.seeds}
-              placeholder="Tool, Deftones"
+              placeholder={t('discover.recipes.seedArtistsPlaceholder', {
+                defaultValue: 'Tool, Deftones',
+              })}
               onChange={(e) => set('seeds', e.target.value)}
             />
             <span className="recipe-hint">
-              Comma-separated. The mix draws on them and artists like them.
+              {t('discover.recipes.seedArtistsHint', {
+                defaultValue: 'Comma-separated. The mix draws on them and artists like them.',
+              })}
             </span>
           </label>
           <label className="recipe-field">
-            <span>Genres</span>
+            <span>{t('discover.recipes.genresLabel', { defaultValue: 'Genres' })}</span>
             <input
               type="text"
               value={form.genres}
-              placeholder="progressive metal, shoegaze"
+              placeholder={t('discover.recipes.genresPlaceholder', {
+                defaultValue: 'progressive metal, shoegaze',
+              })}
               onChange={(e) => set('genres', e.target.value)}
             />
           </label>
           <label className="recipe-field">
-            <span>Tags</span>
+            <span>{t('discover.recipes.tagsLabel', { defaultValue: 'Tags' })}</span>
             <input
               type="text"
               value={form.tags}
-              placeholder="progressive metal"
+              placeholder={t('discover.recipes.tagsPlaceholder', {
+                defaultValue: 'progressive metal',
+              })}
               onChange={(e) => set('tags', e.target.value)}
             />
             <span className="recipe-hint">
-              Comma-separated. Only tracks tagged this way make the mix.
+              {t('discover.recipes.tagsHint', {
+                defaultValue: 'Comma-separated. Only tracks tagged this way make the mix.',
+              })}
             </span>
           </label>
           <label className="recipe-field">
-            <span>Never these</span>
+            <span>{t('discover.recipes.excludeLabel', { defaultValue: 'Never these' })}</span>
             <input
               type="text"
               value={form.excludeTags}
-              placeholder="christmas, metalcore"
+              placeholder={t('discover.recipes.excludePlaceholder', {
+                defaultValue: 'christmas, metalcore',
+              })}
               onChange={(e) => set('excludeTags', e.target.value)}
             />
             <span className="recipe-hint">
-              Comma-separated genres the mix never has. A genre takes its sub-genres too (metal
-              takes black metal).
+              {t('discover.recipes.excludeHint', {
+                defaultValue:
+                  'Comma-separated genres the mix never has. A genre takes its sub-genres too (metal takes black metal).',
+              })}
             </span>
           </label>
           <label className="recipe-check">
@@ -216,62 +290,110 @@ export function RecipeEditor({
               onChange={(e) => set('deepCuts', e.target.checked)}
             />
             <span>
-              Deep cuts <span className="recipe-hint">the songs an artist isn’t known for</span>
+              {t('discover.recipes.deepCutsLabel', { defaultValue: 'Deep cuts' })}{' '}
+              <span className="recipe-hint">
+                {t('discover.recipes.deepCutsHint', {
+                  defaultValue: 'the songs an artist isn’t known for',
+                })}
+              </span>
             </span>
           </label>
           <label className="recipe-field">
-            <span>Related artists</span>
+            <span>
+              {t('discover.recipes.relatedArtistsLabel', { defaultValue: 'Related artists' })}
+            </span>
             <input
               type="text"
               value={form.relatedArtists}
-              placeholder="Soen, Karnivool"
+              placeholder={t('discover.recipes.relatedArtistsPlaceholder', {
+                defaultValue: 'Soen, Karnivool',
+              })}
               onChange={(e) => set('relatedArtists', e.target.value)}
             />
             <span className="recipe-hint">
-              Comma-separated names or artist IDs — an ID you have resolves to its artist.
+              {t('discover.recipes.relatedArtistsHint', {
+                defaultValue:
+                  'Comma-separated names or artist IDs — an ID you have resolves to its artist.',
+              })}
             </span>
           </label>
           <div className="recipe-row">
             <label className="recipe-field">
-              <span>From year</span>
+              <span>{t('discover.recipes.fromYearLabel', { defaultValue: 'From year' })}</span>
               <input
                 type="number"
                 inputMode="numeric"
                 value={form.yearFrom}
-                placeholder="Any"
+                placeholder={t('discover.recipes.anyPlaceholder', { defaultValue: 'Any' })}
                 onChange={(e) => set('yearFrom', e.target.value)}
               />
             </label>
             <label className="recipe-field">
-              <span>To year</span>
+              <span>{t('discover.recipes.toYearLabel', { defaultValue: 'To year' })}</span>
               <input
                 type="number"
                 inputMode="numeric"
                 value={form.yearTo}
-                placeholder="Any"
+                placeholder={t('discover.recipes.anyPlaceholder', { defaultValue: 'Any' })}
                 onChange={(e) => set('yearTo', e.target.value)}
               />
             </label>
           </div>
           <fieldset className="recipe-shares">
-            <legend>What it's made of</legend>
-            {share('library', 'Your library', 'Tracks you already have.')}
-            {share('discovery', 'Discovery', 'New tracks by artists like your seeds.')}
-            {share('trending', 'Trending', 'The most popular new tracks in the mix.')}
-            {share('newReleases', 'New releases', 'Out in the last 60 days.')}
+            <legend>
+              {t('discover.recipes.sharesLegend', { defaultValue: "What it's made of" })}
+            </legend>
+            {share(
+              'library',
+              t('discover.recipes.shareLibrary', { defaultValue: 'Your library' }),
+              t('discover.recipes.shareLibraryHint', {
+                defaultValue: 'Tracks you already have.',
+              }),
+            )}
+            {share(
+              'discovery',
+              t('discover.recipes.shareDiscovery', { defaultValue: 'Discovery' }),
+              t('discover.recipes.shareDiscoveryHint', {
+                defaultValue: 'New tracks by artists like your seeds.',
+              }),
+            )}
+            {share(
+              'trending',
+              t('discover.recipes.shareTrending', { defaultValue: 'Trending' }),
+              t('discover.recipes.shareTrendingHint', {
+                defaultValue: 'The most popular new tracks in the mix.',
+              }),
+            )}
+            {share(
+              'newReleases',
+              t('discover.recipes.shareNewReleases', { defaultValue: 'New releases' }),
+              t('discover.recipes.shareNewReleasesHint', {
+                defaultValue: 'Out in the last 60 days.',
+              }),
+            )}
             {share(
               'recent',
-              'Recent listening',
-              'Artists you’ve played lately, songs you haven’t.',
+              t('discover.recipes.shareRecentListening', { defaultValue: 'Recent listening' }),
+              t('discover.recipes.shareRecentListeningHint', {
+                defaultValue: 'Artists you’ve played lately, songs you haven’t.',
+              }),
             )}
-            {share('charts', 'Charts', 'Your country’s most played today.')}
+            {share(
+              'charts',
+              t('discover.recipes.shareCharts', { defaultValue: 'Charts' }),
+              t('discover.recipes.shareChartsHint', {
+                defaultValue: 'Your country’s most played today.',
+              }),
+            )}
             <span className="recipe-hint">
-              A source that comes up short hands its share to the others.
+              {t('discover.recipes.shareShortHint', {
+                defaultValue: 'A source that comes up short hands its share to the others.',
+              })}
             </span>
           </fieldset>
           <div className="recipe-row">
             <label className="recipe-field">
-              <span>Length</span>
+              <span>{t('discover.recipes.lengthLabel', { defaultValue: 'Length' })}</span>
               <input
                 type="number"
                 min={10}
@@ -281,7 +403,7 @@ export function RecipeEditor({
               />
             </label>
             <label className="recipe-field">
-              <span>Renews</span>
+              <span>{t('discover.recipes.renewsLabel', { defaultValue: 'Renews' })}</span>
               <select
                 value={form.schedule}
                 onChange={(e) => set('schedule', e.target.value as RecipeForm['schedule'])}
@@ -298,12 +420,16 @@ export function RecipeEditor({
             <div className="recipe-row">
               {form.schedule === 'weekly' ? (
                 <label className="recipe-field">
-                  <span>On</span>
+                  <span>{t('discover.recipes.onLabel', { defaultValue: 'On' })}</span>
                   <select value={form.weekday} onChange={(e) => set('weekday', e.target.value)}>
-                    <option value="">A week after the last</option>
+                    <option value="">
+                      {t('discover.recipes.weekAfterLast', {
+                        defaultValue: 'A week after the last',
+                      })}
+                    </option>
                     {WEEKDAYS.map((d, i) => (
                       <option key={d} value={String(i)}>
-                        {d}
+                        {weekdayLabel(i)}
                       </option>
                     ))}
                   </select>
@@ -311,10 +437,12 @@ export function RecipeEditor({
               ) : null}
               {form.schedule === 'daily' || form.weekday !== '' ? (
                 <label className="recipe-field">
-                  <span>At</span>
+                  <span>{t('discover.recipes.atLabel', { defaultValue: 'At' })}</span>
                   <select value={form.hour} onChange={(e) => set('hour', e.target.value)}>
                     <option value="">
-                      {form.schedule === 'daily' ? 'When the day turns' : 'Morning (06:00)'}
+                      {form.schedule === 'daily'
+                        ? t('discover.recipes.whenDayTurns', { defaultValue: 'When the day turns' })
+                        : t('discover.recipes.morningOption', { defaultValue: 'Morning (06:00)' })}
                     </option>
                     {Array.from({ length: 24 }, (_, h) => (
                       <option key={h} value={String(h)}>
@@ -322,7 +450,11 @@ export function RecipeEditor({
                       </option>
                     ))}
                   </select>
-                  <span className="recipe-hint">By the server’s clock.</span>
+                  <span className="recipe-hint">
+                    {t('discover.recipes.serverClockHint', {
+                      defaultValue: 'By the server’s clock.',
+                    })}
+                  </span>
                 </label>
               ) : null}
             </div>
@@ -342,11 +474,13 @@ export function RecipeEditor({
               onClick={remove}
               onBlur={() => setConfirmDelete(false)}
             >
-              {confirmDelete ? 'Delete this mix?' : 'Delete'}
+              {confirmDelete
+                ? t('discover.recipes.deleteConfirm', { defaultValue: 'Delete this mix?' })
+                : t('discover.recipes.delete', { defaultValue: 'Delete' })}
             </button>
           ) : null}
           <button type="button" className="watch-all-btn watch-all-btn-cancel" onClick={onClose}>
-            Cancel
+            {t('discover.recipes.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -354,7 +488,11 @@ export function RecipeEditor({
             disabled={busy}
             onClick={save}
           >
-            {busy ? 'Saving…' : editing ? 'Save' : 'Build it'}
+            {busy
+              ? t('discover.recipes.saving', { defaultValue: 'Saving…' })
+              : editing
+                ? t('discover.recipes.save', { defaultValue: 'Save' })
+                : t('discover.recipes.buildIt', { defaultValue: 'Build it' })}
           </button>
         </div>
       </div>

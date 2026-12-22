@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
 
@@ -51,13 +52,24 @@ export function DiscoverAlbumCard({
   titleAttr,
   onOpen,
 }: DiscoverAlbumCardProps) {
+  const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
+  const ariaLabel = artistName
+    ? t('discover.yourAlbums.cardAriaByArtist', {
+        defaultValue: '{{album}} by {{artist}}',
+        album: albumName,
+        artist: artistName,
+      })
+    : t('discover.yourAlbums.cardAria', {
+        defaultValue: '{{album}}',
+        album: albumName,
+      });
   return (
     <button
       type="button"
       className="ya-card discover-album-card"
       title={titleAttr}
-      aria-label={`${albumName}${artistName ? ` by ${artistName}` : ''}`}
+      aria-label={ariaLabel}
       onClick={onOpen}
     >
       <div className="ya-card-img">
@@ -92,11 +104,14 @@ export interface RecentReleasesShelfProps {
 }
 
 export function RecentReleasesShelf({ albums, loaded, onOpenAlbum }: RecentReleasesShelfProps) {
+  const { t } = useTranslation();
   return (
     <DiscoverSection
       id="recent-releases"
-      title="New Releases For You"
-      subtitle="Fresh drops from artists you follow"
+      title={t('discover.yourAlbums.recentReleasesTitle', { defaultValue: 'New Releases For You' })}
+      subtitle={t('discover.yourAlbums.recentReleasesSubtitle', {
+        defaultValue: 'Fresh drops from artists you follow',
+      })}
       count={albums.length}
       loaded={loaded}
       actions={
@@ -104,7 +119,7 @@ export function RecentReleasesShelf({ albums, loaded, onOpenAlbum }: RecentRelea
         // (it goes with the library, so only for a profile that has it)
         getShellBridge()?.isPageAllowed('releases') ? (
           <a className="discover-build-mix-btn" href="/releases" data-release-calendar="">
-            Release calendar
+            {t('discover.yourAlbums.releaseCalendar', { defaultValue: 'Release calendar' })}
           </a>
         ) : undefined
       }

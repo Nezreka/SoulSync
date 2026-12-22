@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { YourAlbumsResponse } from './-discover.types';
 import type { BatchProgressState, BatchRow, YourAlbum } from './-discover.your-albums-actions';
 
@@ -16,7 +18,6 @@ import {
 } from './-discover.your-albums';
 import {
   BATCH_ENDPOINT,
-  BATCH_NO_SOURCES,
   batchRequestBody,
   batchSummary,
   initialBatchProgress,
@@ -24,9 +25,6 @@ import {
   prepareBatchRows,
   reduceBatchEvent,
   selectedBatchRows,
-  SOURCES_NONE_SELECTED,
-  SOURCES_SAVE_FAILED,
-  SOURCES_SAVED,
   splitNdjson,
   toggleSource,
   YOUR_ALBUMS_DEFAULT_SOURCES,
@@ -235,11 +233,21 @@ export function useYourAlbums(onToast: (toast: AlbumsToast) => void): YourAlbums
     try {
       await refreshYourAlbums();
     } catch {
-      toastRef.current({ message: 'Failed to start refresh', level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.failedStartRefresh', {
+          defaultValue: 'Failed to start refresh',
+        }),
+        level: 'error',
+      });
       setRefreshing(false);
       return;
     }
-    toastRef.current({ message: 'Refresh started — checking for new albums...', level: 'info' });
+    toastRef.current({
+      message: i18nT('discover.yourAlbums.refreshStarted', {
+        defaultValue: 'Refresh started — checking for new albums...',
+      }),
+      level: 'info',
+    });
     if (refreshPoll.current) clearInterval(refreshPoll.current);
     refreshPoll.current = setInterval(() => {
       void (async () => {
@@ -302,16 +310,31 @@ export function useYourAlbums(onToast: (toast: AlbumsToast) => void): YourAlbums
   const saveSources = useCallback(async () => {
     const enabled = enabledSources(sourcesState);
     if (enabled.length === 0) {
-      toastRef.current({ message: SOURCES_NONE_SELECTED, level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.sourcesNoneSelected', {
+          defaultValue: 'Select at least one source',
+        }),
+        level: 'error',
+      });
       return;
     }
     try {
       await saveDiscoverSettings(sourcesSavePayload(enabled));
       setSourcesOpen(false);
       setSavedEnabled(enabled);
-      toastRef.current({ message: SOURCES_SAVED, level: 'success' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.sourcesSaved', {
+          defaultValue: 'Sources saved — refresh to apply',
+        }),
+        level: 'success',
+      });
     } catch {
-      toastRef.current({ message: SOURCES_SAVE_FAILED, level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.sourcesSaveFailed', {
+          defaultValue: 'Failed to save sources',
+        }),
+        level: 'error',
+      });
     }
   }, [sourcesState]);
 
@@ -333,12 +356,23 @@ export function useYourAlbums(onToast: (toast: AlbumsToast) => void): YourAlbums
       }
       missing = outcome.missing;
     } catch (e) {
-      toastRef.current({ message: `Error: ${(e as Error).message}`, level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.errorWithMessage', {
+          defaultValue: 'Error: {{error}}',
+          error: (e as Error).message,
+        }),
+        level: 'error',
+      });
       return;
     }
     const prepared = prepareBatchRows(missing);
     if (prepared.length === 0) {
-      toastRef.current({ message: BATCH_NO_SOURCES, level: 'warning' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.batchNoSources', {
+          defaultValue: 'No missing albums have a usable source ID to resolve',
+        }),
+        level: 'warning',
+      });
       return;
     }
     setRows(prepared);
@@ -383,7 +417,13 @@ export function useYourAlbums(onToast: (toast: AlbumsToast) => void): YourAlbums
       toastRef.current({ message: summary.toast, level: summary.toastLevel });
       setBatchPhase('done');
     } catch (e) {
-      toastRef.current({ message: `Error: ${(e as Error).message}`, level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.errorWithMessage', {
+          defaultValue: 'Error: {{error}}',
+          error: (e as Error).message,
+        }),
+        level: 'error',
+      });
       setBatchPhase('done');
     }
   }, [rows, selected]);

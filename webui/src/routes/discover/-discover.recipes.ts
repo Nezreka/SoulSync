@@ -8,6 +8,7 @@
  */
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { Explanation } from './-discover.explanation';
 import type { DiscoverMix, MixAction } from './-discover.mixes';
@@ -108,12 +109,29 @@ export function recipeVerb(onclick: string): [string, number] | null {
 export function recipeMix(card: RecipeMixCard): DiscoverMix {
   const id = card.recipe_id;
   const actions: MixAction[] = [
-    { label: 'Download', closeFirst: true, onclick: 'download' },
-    { label: 'New tracks', onclick: `recipe-refresh:${id}` },
-    { label: 'Keep this one', primary: true, onclick: `recipe-keep:${id}` },
-    { label: 'Edit mix', closeFirst: true, onclick: `recipe-edit:${id}` },
+    {
+      label: i18nT('discover.recipes.actionDownload', { defaultValue: 'Download' }),
+      closeFirst: true,
+      onclick: 'download',
+    },
+    {
+      label: i18nT('discover.recipes.actionNewTracks', { defaultValue: 'New tracks' }),
+      onclick: `recipe-refresh:${id}`,
+    },
+    {
+      label: i18nT('discover.recipes.actionKeep', { defaultValue: 'Keep this one' }),
+      primary: true,
+      onclick: `recipe-keep:${id}`,
+    },
+    {
+      label: i18nT('discover.recipes.actionEdit', { defaultValue: 'Edit mix' }),
+      closeFirst: true,
+      onclick: `recipe-edit:${id}`,
+    },
   ];
-  const subtitle = explanationLine(card.explanation) || 'Your mix';
+  const subtitle =
+    explanationLine(card.explanation) ||
+    i18nT('discover.recipes.yourMix', { defaultValue: 'Your mix' });
   const mixLine = sourceMixLine(card.explanation);
   return {
     key: card.key,
@@ -126,14 +144,25 @@ export function recipeMix(card: RecipeMixCard): DiscoverMix {
 
 /** `['year_range']` → ' (broadened: years)'; nothing broadened → ''. */
 const BROADENED_LABEL: Record<string, string> = {
-  year_range: 'years',
-  tags: 'tags',
-  genres: 'genres',
+  get year_range() {
+    return i18nT('discover.recipes.broadenedYears', { defaultValue: 'years' });
+  },
+  get tags() {
+    return i18nT('discover.recipes.broadenedTags', { defaultValue: 'tags' });
+  },
+  get genres() {
+    return i18nT('discover.recipes.broadenedGenres', { defaultValue: 'genres' });
+  },
 };
 
 function broadenedNote(card: RecipeMixCard): string {
   const stages = (card.broadened ?? []).map((s) => BROADENED_LABEL[s] ?? s).filter(Boolean);
-  return stages.length ? ` (broadened: ${stages.join(', ')})` : '';
+  return stages.length
+    ? i18nT('discover.recipes.broadenedNote', {
+        stages: stages.join(', '),
+        defaultValue: ' (broadened: {{stages}})',
+      })
+    : '';
 }
 
 // ── the form ────────────────────────────────────────────────────────────────
@@ -193,10 +222,46 @@ export const WEEKDAYS = [
   'Sunday',
 ];
 
+export function weekdayLabel(index: number): string {
+  switch (index) {
+    case 0:
+      return i18nT('discover.recipes.weekdayMonday', { defaultValue: 'Monday' });
+    case 1:
+      return i18nT('discover.recipes.weekdayTuesday', { defaultValue: 'Tuesday' });
+    case 2:
+      return i18nT('discover.recipes.weekdayWednesday', { defaultValue: 'Wednesday' });
+    case 3:
+      return i18nT('discover.recipes.weekdayThursday', { defaultValue: 'Thursday' });
+    case 4:
+      return i18nT('discover.recipes.weekdayFriday', { defaultValue: 'Friday' });
+    case 5:
+      return i18nT('discover.recipes.weekdaySaturday', { defaultValue: 'Saturday' });
+    case 6:
+      return i18nT('discover.recipes.weekdaySunday', { defaultValue: 'Sunday' });
+    default:
+      return WEEKDAYS[index] ?? '';
+  }
+}
+
 export const RECIPE_SCHEDULES: { value: RecipeSchedule; label: string }[] = [
-  { value: 'daily', label: 'Every day' },
-  { value: 'weekly', label: 'Every week' },
-  { value: 'manual', label: 'Only when I ask' },
+  {
+    value: 'daily',
+    get label() {
+      return i18nT('discover.recipes.scheduleDaily', { defaultValue: 'Every day' });
+    },
+  },
+  {
+    value: 'weekly',
+    get label() {
+      return i18nT('discover.recipes.scheduleWeekly', { defaultValue: 'Every week' });
+    },
+  },
+  {
+    value: 'manual',
+    get label() {
+      return i18nT('discover.recipes.scheduleManual', { defaultValue: 'Only when I ask' });
+    },
+  },
 ];
 
 /** "Tool, Deftones ,, Soen" → ['Tool', 'Deftones', 'Soen']. */
@@ -214,7 +279,9 @@ function parseYear(text: string): number | null {
 
 /** What's wrong with the form, or '' when it can be saved. */
 export function recipeFormProblem(form: RecipeForm): string {
-  if (!form.name.trim()) return 'Give the mix a name.';
+  if (!form.name.trim()) {
+    return i18nT('discover.recipes.problemName', { defaultValue: 'Give the mix a name.' });
+  }
   if (
     !parseNames(form.seeds).length &&
     !parseNames(form.genres).length &&
@@ -223,12 +290,17 @@ export function recipeFormProblem(form: RecipeForm): string {
     form.recent <= 0 &&
     form.charts <= 0
   )
-    return 'Add at least one artist, genre, tag or related artist, or use recent listening or the charts.';
+    return i18nT('discover.recipes.problemSeeds', {
+      defaultValue:
+        'Add at least one artist, genre, tag or related artist, or use recent listening or the charts.',
+    });
   if (
     form.library + form.discovery + form.trending + form.newReleases + form.recent + form.charts <=
     0
   )
-    return 'Turn up at least one source.';
+    return i18nT('discover.recipes.problemSource', {
+      defaultValue: 'Turn up at least one source.',
+    });
   return '';
 }
 

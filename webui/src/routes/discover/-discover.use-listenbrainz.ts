@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { LbTabId } from './-discover.listenbrainz';
 import type { DiscoverMix } from './-discover.mixes';
 
@@ -31,7 +33,12 @@ export function lbRefreshMessage(
     const total = (stats.new || 0) + (stats.updated || 0);
     if (total > 0) updates.push(`${total} ${type}`);
   }
-  return updates.length > 0 ? `${LB_REFRESHED} Updated: ${updates.join(', ')}` : LB_UP_TO_DATE;
+  return updates.length > 0
+    ? i18nT('discover.listenbrainz.refreshedSummary', {
+        defaultValue: 'ListenBrainz playlists refreshed! Updated: {{updates}}',
+        updates: updates.join(', '),
+      })
+    : i18nT('discover.listenbrainz.upToDate', { defaultValue: 'All playlists are up to date' });
 }
 
 export interface ListenBrainzController {
@@ -104,13 +111,22 @@ function isPlaylist(value: unknown): value is Playlist {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unknown error';
+  return error instanceof Error
+    ? error.message
+    : i18nT('discover.listenbrainz.unknownError', { defaultValue: 'Unknown error' });
 }
 
 async function readSource(url: string, signal: AbortSignal): Promise<SourceOutcome> {
   try {
     const response = await fetch(url, { signal });
-    if (!response.ok) throw new Error(`Request failed (HTTP ${response.status})`);
+    if (!response.ok) {
+      throw new Error(
+        i18nT('discover.listenbrainz.requestFailed', {
+          defaultValue: 'Request failed (HTTP {{status}})',
+          status: response.status,
+        }),
+      );
+    }
     const body: unknown = await response.json();
     if (
       isRecord(body) &&
@@ -132,13 +148,21 @@ async function readSource(url: string, signal: AbortSignal): Promise<SourceOutco
       !Array.isArray(body.playlists) ||
       (body.username != null && typeof body.username !== 'string')
     ) {
-      throw new Error('Invalid playlist response');
+      throw new Error(
+        i18nT('discover.listenbrainz.invalidPlaylistResponse', {
+          defaultValue: 'Invalid playlist response',
+        }),
+      );
     }
     // a malformed row drops out on its own and the rest still show; only a
     // reply with nothing usable in it fails (keeping the last good cards)
     const playlists = body.playlists.filter(isPlaylist);
     if (body.playlists.length > 0 && playlists.length === 0) {
-      throw new Error('Invalid playlist response');
+      throw new Error(
+        i18nT('discover.listenbrainz.invalidPlaylistResponse', {
+          defaultValue: 'Invalid playlist response',
+        }),
+      );
     }
     return { kind: 'confirmed', data: { playlists, username: body.username ?? undefined } };
   } catch (error) {
@@ -304,7 +328,11 @@ export function useListenBrainz(onToast: (toast: LbToast) => void): ListenBrainz
         if (refreshOwner.current !== owner) return;
         if (data?.success !== true || !isRefreshSummary(data.summary)) {
           throw new Error(
-            typeof data?.error === 'string' ? data.error : 'Invalid refresh response',
+            typeof data?.error === 'string'
+              ? data.error
+              : i18nT('discover.listenbrainz.invalidRefreshResponse', {
+                  defaultValue: 'Invalid refresh response',
+                }),
           );
         }
         const message = lbRefreshMessage(data.summary);
@@ -315,7 +343,10 @@ export function useListenBrainz(onToast: (toast: LbToast) => void): ListenBrainz
         }
       } catch (error) {
         if (refreshOwner.current !== owner) return;
-        const message = `Failed to refresh: ${errorMessage(error)}`;
+        const message = i18nT('discover.listenbrainz.refreshFailed', {
+          defaultValue: 'Failed to refresh: {{error}}',
+          error: errorMessage(error),
+        });
         setRefreshError(message);
         toastRef.current({ message, level: 'error' });
       } finally {

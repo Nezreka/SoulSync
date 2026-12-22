@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
+import { t as i18nT } from '@/i18n';
+
 import type { DiscoverMix } from './-discover.mixes';
 import type { SeasonData } from './-discover.seasonal';
 import type { SectionOutcome } from './-discover.section-state';
@@ -199,8 +201,10 @@ export function useDiscoverMixes(belowFoldReady = true): DiscoverMixesController
   if (radarTracks.length > 0) {
     mixes.push({
       key: 'release_radar',
-      title: 'Fresh Tape',
-      subtitle: 'New releases from artists you follow',
+      title: i18nT('discover.mixes.freshTape', { defaultValue: 'Fresh Tape' }),
+      subtitle: i18nT('discover.mixes.newReleasesFromArtists', {
+        defaultValue: 'New releases from artists you follow',
+      }),
       tracks: radarTracks,
       syncKey: 'release_radar',
     });
@@ -209,8 +213,10 @@ export function useDiscoverMixes(belowFoldReady = true): DiscoverMixesController
   if (weeklyTracks.length > 0) {
     mixes.push({
       key: 'discovery_weekly',
-      title: 'The Archives',
-      subtitle: 'A weekly dig through artists across your library',
+      title: i18nT('discover.mixes.theArchives', { defaultValue: 'The Archives' }),
+      subtitle: i18nT('discover.mixes.weeklyDig', {
+        defaultValue: 'A weekly dig through artists across your library',
+      }),
       tracks: weeklyTracks,
       syncKey: 'discovery_weekly',
     });
@@ -229,26 +235,34 @@ export function useDiscoverMixes(belowFoldReady = true): DiscoverMixesController
   for (const feeder of [
     {
       key: 'popular_picks',
-      title: 'Popular Picks',
-      subtitle: 'Popular tracks from artists you love',
+      title: i18nT('discover.mixes.popularPicks', { defaultValue: 'Popular Picks' }),
+      subtitle: i18nT('discover.mixes.popularTracks', {
+        defaultValue: 'Popular tracks from artists you love',
+      }),
       query: popularPicks,
     },
     {
       key: 'hidden_gems',
-      title: 'Hidden Gems',
-      subtitle: 'Deeper cuts you might have missed',
+      title: i18nT('discover.mixes.hiddenGems', { defaultValue: 'Hidden Gems' }),
+      subtitle: i18nT('discover.mixes.deeperCuts', {
+        defaultValue: 'Deeper cuts you might have missed',
+      }),
       query: hiddenGems,
     },
     {
       key: 'listening_mix',
-      title: 'Your Listening Mix',
-      subtitle: 'From artists matched to your listening',
+      title: i18nT('discover.mixes.yourListeningMix', { defaultValue: 'Your Listening Mix' }),
+      subtitle: i18nT('discover.mixes.fromArtistsMatched', {
+        defaultValue: 'From artists matched to your listening',
+      }),
       query: listeningMix,
     },
     {
       key: 'discovery_shuffle',
-      title: 'Discovery Shuffle',
-      subtitle: 'A shuffle across everything we discovered for you',
+      title: i18nT('discover.mixes.discoveryShuffle', { defaultValue: 'Discovery Shuffle' }),
+      subtitle: i18nT('discover.mixes.shuffleAcross', {
+        defaultValue: 'A shuffle across everything we discovered for you',
+      }),
       query: shuffle,
     },
   ]) {
