@@ -623,6 +623,7 @@ describe('v1 sleep timer', () => {
       'setPlayingState',
       `
       let npSleepMinutes = 0, npSleepTimerId = null, npSleepEndOfTrack = false;
+      const npWaits = new Map();
       let npXfadeTimer = null, npXfadeAudio = null, npXfadeHandoff = null;
       let npXfadeActive = false, npXfadeMainVol = null;
       const npStopHandoff = () => {};

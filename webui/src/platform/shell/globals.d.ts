@@ -244,12 +244,12 @@ declare global {
       | void
       | { status: string; error?: string }
       | Promise<void | { status: string; error?: string }>;
-    /** routes/player/-engine/loudness.ts — the levelling rules, for the dock player. */
+    /** routes/player/-engine/loudness.ts: the levelling rules, for the dock player. */
     SoulSyncLevelling?: Pick<
       typeof import('@/routes/player/-engine/loudness'),
       'dbToLinear' | 'inAlbumContext' | 'levelPrefsFrom' | 'songLevelDb'
     >;
-    /** platform/audio-output.ts — the output picker, for the dock player. */
+    /** platform/audio-output.ts: the output picker, for the dock player. */
     SoulSyncAudioOutput?: Pick<
       typeof import('@/platform/audio-output'),
       | 'canPickOutput'
@@ -260,7 +260,7 @@ declare global {
       | 'speakers'
       | 'subscribeOutput'
     >;
-    /** media-player.js — shuffle everything a library view shows (the songs
+    /** media-player.js: shuffle everything a library view shows (the songs
      *  list's filters), however much that is: the queue fills up as it runs
      *  low. rejects when the songs can't be loaded. */
     shuffleLibraryView?: (
