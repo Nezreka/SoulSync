@@ -17,6 +17,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 import type { ProgressRow } from '../../-player.types';
 
@@ -42,7 +44,10 @@ export const UP_NEXT_S = 25;
 
 /** what else you were in the middle of: not this, not this show */
 function useOthers(state: PlayerState, enabled: boolean): ProgressRow[] {
-  const rows = useQuery({ ...continueQuery(['movie', 'episode']), enabled });
+  const rows = useQuery({
+    ...continueQuery(['movie', 'episode']),
+    enabled: enabled && !visiting(),
+  });
   const item = state.item;
   return (rows.data ?? [])
     .filter(
@@ -100,7 +105,8 @@ function Others({ rows, label }: { rows: ProgressRow[]; label: string }) {
  * holds it: the card says so and never plays on by itself.
  */
 function useCreditsUpNext(state: PlayerState, hasNext: boolean) {
-  const prefs = skipPrefs(useQuery(playerSettingsQuery()).data?.settings);
+  const settings = useQuery({ ...playerSettingsQuery(), enabled: !visiting() });
+  const prefs = skipPrefs(settings.data?.settings);
   const item = state.item;
   const key = item ? `${item.type}:${item.id}` : '';
   const credits = creditsUpNext({
@@ -200,7 +206,7 @@ export function EndScreen({ state }: { state: PlayerState }) {
   const nearEnd = !!state.duration && left <= UP_NEXT_S && left > 0;
   const auto = state.autoplayNext;
   const atCredits = useCreditsUpNext(state, hasNext);
-  const rateNow = rateMoment(state);
+  const rateNow = !visiting() && rateMoment(state);
   const card = (nearEnd && !ended) || (ended && !auto) || atCredits.active;
   const showing = state.stillWatching || (hasNext ? card || rateNow : ended || nearEnd || rateNow);
   const others = useOthers(state, showing);
@@ -319,7 +325,7 @@ export function EndScreen({ state }: { state: PlayerState }) {
     <div className={s.endScreen} role="dialog" aria-label="Finished">
       <p className={s.endTitle}>{state.item?.title}</p>
       {/* the guide is a channel: it never goes back anywhere */}
-      {state.live ? null : <BackToPage state={state} />}
+      {state.live || visiting() ? null : <BackToPage state={state} />}
       <div className={s.endButtons}>
         <button
           type="button"

@@ -817,6 +817,10 @@ def _auto_choice(item_type, item_id, part):
         try:
             from api.player_info import visible_versions
             versions = visible_versions(item_type, int(item_id))
+            from core.player.share_links import current as share_visit
+            if share_visit():
+                # a one-time link is for this title's own files, not another library's copy
+                versions = [v for v in versions if str(v.get("item_id") or item_id) == str(item_id)]
         except Exception:  # noqa: BLE001 - no list: judge the copy that was clicked
             logger.debug("versions for %s %s failed", item_type, item_id, exc_info=True)
             versions = []
@@ -1520,14 +1524,19 @@ def create_cast_token():
     })
 
 
-def _play_as(pid: int) -> bool:
+def _play_as(pid: int, item_type: str, item_id: str) -> bool:
     """the request becomes the token's profile. a friend's visitor (an id
     below zero, core/friends/sharing.py) is in no table: it exists only on the
     friend's own signed request, which already carries what it may do. its
     token is no good without that request, and that request opens no one
-    else's token."""
+    else's token. a one-time link's visitor (core/player/share_links.py) is
+    below zero too: its token plays while the link is open."""
     from core.friends import sharing
+    from core.player import share_links
     friend = sharing.current()
+    if friend is None and share_links.link_id_of(pid) is not None:
+        from database.music_database import get_database
+        return share_links.play_as(g, get_database(), pid, item_type, item_id)
     if friend is not None or pid < 0:
         return friend is not None and pid == sharing.virtual_id(friend["id"])
     from core import permission_store
@@ -1551,7 +1560,7 @@ def _resolve_cast_source(item_type: str, item_id: str):
         return None, None, None, (_add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401)
     pid, part, cast_decl = verified
     g.cast_decl = cast_decl
-    if not _play_as(pid):
+    if not _play_as(pid, item_type, item_id):
         return None, None, None, (_add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401)
     from core.player.playable import Refused, resolve
     try:
@@ -1643,7 +1652,7 @@ def cast_stream(item_type, item_id):
     if verified is None:
         return _add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401
     pid, part = verified
-    if not _play_as(pid):
+    if not _play_as(pid, item_type, item_id):
         return _add_cast_cors(jsonify({"success": False, "error": "invalid_cast_token"})), 401
     from core.player.playable import Refused, resolve
     from core.player.relay import relay

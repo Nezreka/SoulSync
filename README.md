@@ -297,6 +297,18 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Ratings and reviews**: half stars on films, shows, seasons, episodes, albums, songs, audiobooks and podcasts, set with **Rate** beside Watchlist on the title page, **Rate…** in any song's or album's menu, or right in the player: "How was it?" with small stars when a movie's or episode's credits start (or when it ends), beside up next without holding it, and a small "rate it?" card when anything else finishes (turn both off in Settings). Songs and albums share their stars with your music apps. Title pages show **On your server** beside the outside scores and a **Reviews** section: newest, most helpful or friends first, spoilers blurred until tapped, private or shared, with reactions, replies and a Helpful tap. **Your ratings** lists everything you rated, Movies and TV sort by **My rating** or **Server rating**, and Home has a quiet **Reviewed on your server** row. Your high ratings count toward your music mixes. Kids rate with stars only unless the admin allows words; admins can take any review down.
 - **Skip intro, recap and credits** in the app and the web player, from the server's markers: a button, skipped on its own with a way back, or never.
 
+## One-time share links
+
+Give someone with no account one film, show, season, episode, album or song. Open the ⋯ menu on it (or **One-time link** on an album's page), pick **Share a one-time link** and send what it makes.
+
+- **It opens once.** The page shows what was shared and a Play button. Whoever presses Play first has it, and nobody else can open it. Looking at the page, or a chat app making a preview of it, doesn't use it up.
+- **24 hours to open it, then 24 hours to watch.** As often as they like, for as long as that browser tab stays open. A refresh is fine; closing the tab ends it.
+- **It's the same web player with only that in it**, in order: an album's songs, a season's episodes, or a whole show season by season. There is no sidebar, search, library or manager behind it, and the server refuses everything else for that link.
+- **It follows the person who made it.** Libraries hidden from them, their age limit and their right to share all count, at the moment it plays. The quality limit for watching away from home counts too. Nothing they play is recorded.
+- **An admin decides who can make them**: turn on **Share links** in a person's permissions. Admins always can.
+- **Player Settings > Shared links** lists yours, says when one was opened and what's playing, and **End** stops it (admins see everyone's).
+- For someone outside your home the server needs an address that works from outside ([remote access](#remote-streaming)). The share window says so when it doesn't have one, and warns you when the server doesn't ask anyone to sign in.
+
 ## Downloads & offline
 
 - **A Download button on everything**: movie, episode, season, show, album, playlist, audiobook and podcast, saying where it already is (**Waiting**, **60%**, **On Pixel 8**, **Downloaded**).

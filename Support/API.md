@@ -1166,6 +1166,20 @@ The reactions are a fixed set of 18 animated emoji (Noto Animated Emoji by Googl
 - `POST /api/player/social/share/<id>/reply` with `{emoji}`: answer what was sent with a reaction (the same one again takes it back); the sender hears it (`share_reply`). `DELETE /api/player/social/share/<id>` takes it off your list.
 - Playing something that was sent to you opens it; playing it through finishes it (an episode opens a show that was sent), and the sender hears it unless you turned `tell_sender` off.
 
+#### One-time share links
+
+A film, show, season, episode, album or song for someone with no account. Making them needs the `share.links` permission (off until an admin turns it on; admins have it).
+
+- `GET /api/share-links`: `{links: [{id, kind, title, subtitle, count, state, created_at, open_by, opened_at, watch_until, art, playing, by?}]}`, newest first. `state` is `waiting` (not opened), `open` or `ended`; times are seconds since 1970. An admin gets everyone's, with `by`.
+- `POST /api/share-links` with `{kind, id, season?}`: `kind` is `movie`, `show`, `season`, `episode`, `album` or `track`; a season is its show's `id` with the `season` number. `201 {link, url, path, reach, no_login}`. `url` is said once and never again: only its hash is kept. `reach` is `anywhere`, `maybe` (an outside address nobody has tried from outside) or `home` (this network only); `no_login` means the address leads to a server that asks nobody to sign in. `404 nothing_to_play` when there's no file you can see, `429 too_many` past the limit of links going at once.
+- `DELETE /api/share-links/<id>`: end it. What is playing from it stops.
+
+For the page at `/share/<token>` (no sign-in):
+
+- `GET /api/shared/<token>`: what it is, with `by` and `open_by`. Never uses the link up.
+- `POST /api/shared/<token>/open`: uses it up. `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
+- With that key, GET only, and only for the link's own titles: `/api/shared/visit` (the same titles again, after a refresh), `/api/player/playable`, `/api/player/tracks`, `/api/player/subtitle`, `/api/player/lyrics/track` and `/api/player/speedtest`. The addresses in the answers are signed for the link and stop with it. Every other route answers `404 not_shared`, whatever cookie came along. Pictures take `?share_pic=<pictures>`.
+
 #### Album order
 
 `download_source.album_hybrid_order` (in `POST /api/settings`, the `download_source` section) is the order whole albums take the music sources in, in hybrid mode. It only rearranges `hybrid_order`'s sources: a name not in it is ignored, one it leaves out keeps its place after the named ones, and `[]` (the default) means albums use `hybrid_order`. Album downloads and album upgrades read it; singles never do.
