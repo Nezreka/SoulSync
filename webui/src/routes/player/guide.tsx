@@ -50,7 +50,7 @@ import {
   TONE_LABEL,
   type CategoryTone,
 } from './-lib/live-marks';
-import { hashSeed, mergeIntoBlocks, programsInWindow, type GuideProgram } from './-lib/schedule';
+import { mergeIntoBlocks, programsInWindow, type GuideProgram } from './-lib/schedule';
 import {
   favoritesNowQuery,
   favoritesQuery,
@@ -62,7 +62,7 @@ import {
   musicChannelsQuery,
   playlistQuery,
   saveFavorites,
-  songsQuery,
+  seededSongsQuery,
   playlistsQuery,
   studioCollectionsQuery,
   guideCatalogQuery,
@@ -114,15 +114,11 @@ function useNow(everyMs = 10_000): number {
   return now;
 }
 
-/** the music channel's pool: one page of the library, a different page each day */
+/** the music channel's pool: songs from all over the library, others each day */
 function useMusicPool(enabled: boolean) {
-  const probe = useQuery({ ...songsQuery({ limit: 1 }), enabled });
-  const total = probe.data?.pagination?.total_count ?? 0;
-  const pages = Math.max(1, Math.ceil(total / MUSIC_POOL));
-  const page = (hashSeed(`music|${new Date().toDateString()}`) % pages) + 1;
   const songs = useQuery({
-    ...songsQuery({ limit: MUSIC_POOL, page }),
-    enabled: enabled && total > 0,
+    ...seededSongsQuery(`music|${new Date().toDateString()}`, MUSIC_POOL),
+    enabled,
   });
   return useMemo(
     () =>

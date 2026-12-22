@@ -10,7 +10,7 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from core.player.guide import channels as C
-from core.player.guide.schedule import GuideClock, hash_seed
+from core.player.guide.schedule import GuideClock
 
 PLAYLIST_CHANNELS = 8
 MUSIC_POOL = 300
@@ -21,11 +21,13 @@ def first_playlists(playlists: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]
     return [p for p in playlists if (p.get("track_count") or 0) > 2][:PLAYLIST_CHANNELS]
 
 
-def music_pool_page(total: int, date_string: str) -> int:
-    """which page of the library's songs the Music channel airs today:
-    hashSeed(`music|${new Date().toDateString()}`) % pages + 1"""
-    pages = max(1, math.ceil(total / MUSIC_POOL))
-    return hash_seed(f"music|{date_string}") % pages + 1
+def music_pool_path(date_string: str) -> str:
+    """the songs the Music channel airs today, from all over the library: drawn by
+    id with the day as the seed. it was one page of the songs list, and a page
+    deep in 300k songs held every guide build up for most of a minute. guide.tsx
+    asks the same way"""
+    from urllib.parse import quote
+    return f"/api/library/v2/songs/shuffle?count={MUSIC_POOL}&seed={quote(f'music|{date_string}')}"
 
 
 def js_date_string(ms: float, tz) -> str:

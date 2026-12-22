@@ -254,6 +254,18 @@ export const songsQuery = (opts: {
     staleTime: 5 * MINUTE,
   });
 
+/** the same songs from all over the library for a seed: the guide's music channel
+ *  for a day (core/player/guide/assembly.py music_pool_path asks the same way) */
+export const seededSongsQuery = (seed: string, count: number) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'songs', 'seeded', seed, count],
+    queryFn: () =>
+      apiClient
+        .get('library/v2/songs/shuffle', { searchParams: { count, seed } })
+        .json<{ songs?: LibSong[] }>(),
+    staleTime: 30 * MINUTE,
+  });
+
 export const artistQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'music', 'artist', id],

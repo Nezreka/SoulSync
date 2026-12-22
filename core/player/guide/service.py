@@ -63,10 +63,9 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
     where an empty build would have been kept and shown as no channels"""
     first = ["/api/player/video-catalog?guide=1", "/api/player/playlists", "/api/player/collections",
              "/api/player/commercials/config?guide=1", "/api/player/guide/premieres",
-             "/api/player/guide/lineup", "/api/player/guide/channels", "/api/player/music-channels",
-             "/api/library/v2/songs?limit=1"]
-    (wire, playlists_wire, collections, commercials, premieres, lineup_wire, made, music_channels,
-     probe) = _fetch_all(fetch, first)
+             "/api/player/guide/lineup", "/api/player/guide/channels", "/api/player/music-channels"]
+    (wire, playlists_wire, collections, commercials, premieres, lineup_wire, made,
+     music_channels) = _fetch_all(fetch, first)
     if wire is None:
         raise InputsUnreadable("the video catalog could not be read")
     music_ok = playlists_wire is not None
@@ -89,7 +88,7 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
                       if p.get("type") == "show" and isinstance(p.get("id"), int)})
     person_ids = sorted({p["id"] for c in made_list for p in ((c.get("spec") or {}).get("people") or [])})
 
-    # the second wave, all at once: playlist details, today's songs page,
+    # the second wave, all at once: playlist details, today's songs,
     # the marathon shows and the people channels' titles
     second: List[str] = []
     picked = []
@@ -98,13 +97,9 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         picked = A.first_playlists((playlists_wire or {}).get("yours") or [])
         second += [f"/api/player/playlists/{p['id']}" for p in picked]
         out["music_channels"] = (music_channels or {}).get("channels") or []
-        total = int((((probe or {}).get("pagination") or {}).get("total_count")) or 0)
-        out["songs_total"] = total
-        if total > 0:
-            clock = GuideClock((wire.get("clock") or {}).get("tz"), (wire.get("clock") or {}).get("offset_minutes"))
-            page = A.music_pool_page(total, A.js_date_string(time.time() * 1000, clock.zone))
-            pool_path = f"/api/library/v2/songs?limit={A.MUSIC_POOL}&page={page}"
-            second.append(pool_path)
+        clock = GuideClock((wire.get("clock") or {}).get("tz"), (wire.get("clock") or {}).get("offset_minutes"))
+        pool_path = A.music_pool_path(A.js_date_string(time.time() * 1000, clock.zone))
+        second.append(pool_path)
     second += [f"/api/video/detail/show/{sid}" for sid in shows]
     second += [f"/api/player/guide/people/{pid}" for pid in person_ids]
     answers = dict(zip(second, _fetch_all(fetch, second), strict=True))

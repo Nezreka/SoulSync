@@ -47,7 +47,7 @@
 
 .menu {
   position: absolute;
-  z-index: var(--z-dropdown);
+  z-index: var(--z-menu);
   top: calc(100% + 6px);
   left: 0;
   display: grid;
