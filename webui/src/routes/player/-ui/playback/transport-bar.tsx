@@ -13,6 +13,7 @@ import { visiting } from '@/platform/share-visit';
 import { current } from '../../-engine/queue';
 import { chapterAt } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
+import { roomLine, useListening } from '../../-lib/listening';
 import { itemLine } from '../../-lib/missing-songs';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
 import { PlayerLink } from '../kit';
@@ -44,6 +45,7 @@ export function TransportBar() {
   const [videoOpen, setVideoOpen] = useVideoOpen();
   const [queueOpen, setQueueOpen] = useState(false);
   const loading = useLoading(state);
+  const room = useListening();
   const item = current(state.queue);
   const marks = useMarks(item);
   // a video tucked into the bar keeps its heat line
@@ -60,7 +62,7 @@ export function TransportBar() {
       ? state.error
       : loading
         ? [loading.title, loading.detail].filter(Boolean).join(' · ')
-        : (chapter?.title ?? itemLine(item, state.source?.clip));
+        : (chapter?.title ?? (roomLine(room, item) || itemLine(item, state.source?.clip)));
 
   return (
     <section className={s.bar} aria-label="Now playing" data-resume-host>
@@ -97,7 +99,7 @@ export function TransportBar() {
             </span>
           ) : null}
         </div>
-        {item.type === 'track' && !visiting() ? <SongActions item={item} /> : null}
+        {item.type === 'track' && !item.barred && !visiting() ? <SongActions item={item} /> : null}
       </div>
 
       <div className={s.center}>
@@ -118,6 +120,7 @@ export function TransportBar() {
               className={s.ctl}
               aria-label={state.queue.shuffle ? 'Shuffle on' : 'Shuffle'}
               aria-pressed={state.queue.shuffle}
+              disabled={state.room}
               onClick={() => engine.toggleShuffle()}
               data-nav
             >
@@ -170,6 +173,7 @@ export function TransportBar() {
               className={s.ctl}
               aria-label={`Repeat ${state.queue.repeat}`}
               aria-pressed={state.queue.repeat !== 'off'}
+              disabled={state.room}
               onClick={() => engine.cycleRepeat()}
               data-nav
             >
@@ -205,7 +209,7 @@ export function TransportBar() {
           <QueueIcon />
         </button>
         <VolumeControl volume={state.volume} muted={state.muted} />
-        {visiting() || item.missing ? null : (
+        {visiting() || item.missing || item.barred ? null : (
           <ReportIssueButton
             entityType={item.type}
             entityId={item.id}

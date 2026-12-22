@@ -54,6 +54,10 @@ export interface PlayItem {
   similar?: boolean;
   /** a song that isn't in the library: found online by name when it plays (-lib/missing-songs.ts) */
   missing?: boolean;
+  /** listening together: the room's own id for this song (-lib/listening.ts) */
+  roomSong?: number;
+  /** ...and one this profile may not hear: it's quiet until the next one */
+  barred?: boolean;
 }
 
 export const MEDIA_KIND: Record<ItemType, MediaKind> = {

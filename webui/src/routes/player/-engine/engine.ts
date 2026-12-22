@@ -307,7 +307,18 @@ export interface PlayerState {
   trackAnalysis: TrackAnalysis | null;
   /** computed AutoMix transition plan into the next queued track */
   transitionPlan: TransitionPlan | null;
+  /** listening together: a room says what plays, and its queue is everyone's */
+  room: boolean;
 }
+
+/** what someone does here that a room answers for everyone in it (-lib/listening.ts) */
+export type RoomAct =
+  | { kind: 'play'; items: PlayItem[]; start: number }
+  | { kind: 'add'; items: PlayItem[]; next: boolean }
+  | { kind: 'jump' | 'remove'; item: PlayItem }
+  | { kind: 'move'; item: PlayItem; before: PlayItem | null }
+  | { kind: 'seek'; to: number }
+  | { kind: 'pause' | 'resume' | 'next' | 'previous' | 'order' | 'stop' };
 
 /** what levelling did to the item playing (stats for nerds, the settings page) */
 export interface LevelInfo {
@@ -393,6 +404,8 @@ export interface PlayOptions {
   auto?: boolean;
   /** these are the first of many: where the queue gets the rest */
   source?: SongSource | null;
+  /** opened where it starts, and waiting for play */
+  paused?: boolean;
 }
 
 const SAVE_EVERY_MS = 10_000;
@@ -475,6 +488,7 @@ export class PlayerEngine {
       transitionPlan: null,
       resumed: null,
       resumeAsk: null,
+      room: false,
     };
     this.bindMediaSession();
   }
@@ -513,6 +527,7 @@ export class PlayerEngine {
 
   /** play these, from ``start`` (a whole album, a season, one movie) */
   playItems(items: PlayItem[], start = 0, options: PlayOptions = {}) {
+    if (this.taken({ kind: 'play', items, start })) return;
     this.chosen();
     this.saveNow();
     const queue = Q.play(this.state.queue, items, start);
@@ -521,6 +536,7 @@ export class PlayerEngine {
   }
 
   playNext(items: PlayItem[]) {
+    if (this.taken({ kind: 'add', items, next: true })) return;
     const empty = !this.state.item;
     this.set({ queue: Q.playNext(this.state.queue, items) });
     if (empty) void this.load();
@@ -528,24 +544,29 @@ export class PlayerEngine {
 
   /** the playing item stays; these replace what was queued after it */
   replaceUpcoming(items: PlayItem[]) {
+    if (this.taken({ kind: 'add', items, next: false })) return;
     const empty = !this.state.item;
     this.set({ queue: Q.replaceUpcoming(this.state.queue, items) });
     if (empty) void this.load();
   }
 
   append(items: PlayItem[]) {
+    if (this.taken({ kind: 'add', items, next: false })) return;
     const empty = !this.state.item;
     this.set({ queue: Q.append(this.state.queue, items) });
     if (empty) void this.load();
   }
 
   jump(index: number) {
+    const item = this.state.queue.items[index];
+    if (item && this.taken({ kind: 'jump', item })) return;
     this.saveNow();
     this.set({ queue: Q.goTo(this.state.queue, index) });
     void this.load({ live: this.state.live });
   }
 
   next() {
+    if (this.taken({ kind: 'next' })) return;
     this.chosen();
     const to = Q.nextIndex(this.state.queue, false);
     if (to !== null) this.jump(to);
@@ -553,6 +574,7 @@ export class PlayerEngine {
 
   /** a few seconds in, previous restarts the item; at its start, it goes back */
   previous() {
+    if (this.taken({ kind: 'previous' })) return;
     if (this.state.position > 3 && !this.isLongForm()) {
       this.seek(0);
       return;
@@ -563,14 +585,20 @@ export class PlayerEngine {
   }
 
   remove(index: number) {
+    const item = this.state.queue.items[index];
+    if (item && this.taken({ kind: 'remove', item })) return;
     this.set({ queue: Q.remove(this.state.queue, index) });
   }
 
   move(from: number, to: number) {
+    const { items } = this.state.queue;
+    const before = items[to > from ? to + 1 : to] ?? null;
+    if (items[from] && this.taken({ kind: 'move', item: items[from], before })) return;
     this.set({ queue: Q.move(this.state.queue, from, to) });
   }
 
   setRepeat(repeat: RepeatMode) {
+    if (this.taken({ kind: 'order' })) return;
     this.set({ queue: Q.setRepeat(this.state.queue, repeat) });
   }
 
@@ -579,7 +607,112 @@ export class PlayerEngine {
   }
 
   toggleShuffle() {
+    if (this.taken({ kind: 'order' })) return;
     this.set({ queue: Q.setShuffle(this.state.queue, !this.state.queue.shuffle, this.deps.now()) });
+  }
+
+  // ── listening together: the room has the last word ───────────────────
+
+  private room: ((act: RoomAct) => boolean) | null = null;
+  private byRoom = false;
+
+  private taken(act: RoomAct): boolean {
+    return !this.byRoom && !!this.room && this.room(act);
+  }
+
+  /** the room's own hand on the player: nothing it does here is asked about */
+  asRoom<T>(run: () => T): T {
+    const was = this.byRoom;
+    this.byRoom = true;
+    try {
+      return run();
+    } finally {
+      this.byRoom = was;
+    }
+  }
+
+  /**
+   * a room is joined: from now on ``take`` hears what's done here first, and
+   * what it answers with true isn't done here. null: the player is yours
+   * again, with the songs you may play
+   */
+  setRoom(take: ((act: RoomAct) => boolean) | null) {
+    this.room = take;
+    this.nudge(1);
+    const { queue } = this.state;
+    if (take) {
+      this.set({ room: true, queue: { ...queue, repeat: 'off', shuffle: false, source: null } });
+      return;
+    }
+    const items = queue.items.filter((x) => !x.barred);
+    const now = this.state.item;
+    this.set({
+      room: false,
+      queue: { ...queue, items, index: Math.max(0, now ? items.indexOf(now) : 0) },
+    });
+    if (now?.barred || !items.length) this.stop({ save: false });
+  }
+
+  /** the room's queue as it is now, at ``index``. what plays goes on when it's
+   *  the same song; it doesn't start anything */
+  roomQueue(items: PlayItem[], index: number) {
+    const now = this.state.item;
+    const same = items[index];
+    const kept = !!now && !!same && now.type === same.type && now.id === same.id;
+    // one that plays and is the room's song is that song from here on
+    const item = kept ? same : now;
+    this.set({
+      item,
+      queue: { items, index, repeat: 'off', shuffle: false, unshuffled: null, source: null },
+    });
+    this.lastAnalysisKey = null;
+  }
+
+  /** the room's song at ``index``, from ``at``. one this profile may not hear
+   *  is shown and stays quiet */
+  roomSong(index: number, at: number, play = true) {
+    this.nudge(1);
+    this.saveNow();
+    const queue = Q.goTo(this.state.queue, index);
+    const item = Q.current(queue);
+    if (!item?.barred) {
+      this.set({ queue });
+      void this.load({ startAt: at, paused: !play });
+      return;
+    }
+    this.loadToken++;
+    this.cancelGaplessBridge?.();
+    this.cancelGaplessBridge = null;
+    for (const el of Object.values(this.media)) el?.pause();
+    this.playable = null;
+    this.set({
+      queue,
+      item,
+      kind: 'audio',
+      status: 'ended',
+      phase: null,
+      error: null,
+      position: 0,
+      duration: item.duration ?? 0,
+      source: null,
+      trackAnalysis: null,
+      transitionPlan: null,
+    });
+  }
+
+  /** where it is this moment: the state's position moves a few times a second */
+  place(): number {
+    const el = this.active();
+    return this.playable && el && this.state.parts.length < 2
+      ? this.streamOffset + (this.pendingSeek ?? el.currentTime)
+      : this.state.position;
+  }
+
+  /** a touch faster or slower, until it's where the room is. never saved */
+  nudge(rate: number) {
+    const el = this.active();
+    if (el && this.state.kind === 'audio' && el.playbackRate !== rate * this.state.rate)
+      el.playbackRate = rate * this.state.rate;
   }
 
   // ── transport commands ───────────────────────────────────────────────
@@ -590,10 +723,12 @@ export class PlayerEngine {
   }
 
   pause() {
+    if (this.taken({ kind: 'pause' })) return;
     this.active()?.pause();
   }
 
   resume() {
+    if (this.taken({ kind: 'resume' })) return;
     const el = this.active();
     if (!el) return;
     if (this.state.status === 'ended') {
@@ -608,6 +743,7 @@ export class PlayerEngine {
     if (!el || !this.state.item) return;
     // still loading: there's no source yet, and the element holds the last item's
     if (!this.playable || this.state.status === 'loading') return;
+    if (this.taken({ kind: 'seek', to })) return;
     const target = Math.max(0, Math.min(to, this.state.duration || to));
     const { index, offset } = locate(this.state.parts, target);
     if (this.playable?.transcode) {
@@ -1025,6 +1161,7 @@ export class PlayerEngine {
 
   /** everything off: save where it was, empty the queue */
   stop(options: { save?: boolean } = {}) {
+    this.taken({ kind: 'stop' });
     if (options.save !== false) this.saveNow();
     this.loadToken++;
     this.cancelCrossfade?.();
@@ -1293,7 +1430,8 @@ export class PlayerEngine {
     });
     this.setPhase(start > 0 ? 'resuming' : 'opening');
     const at = locate(parts, start);
-    await this.loadPart(at.index, at.offset, true, token);
+    await this.loadPart(at.index, at.offset, !options.paused, token);
+    if (options.paused && token === this.loadToken) this.set({ status: 'paused', phase: null });
     this.setMediaSessionMetadata(item);
   }
 
@@ -1598,6 +1736,7 @@ export class PlayerEngine {
    * in something that isn't music
    */
   private async keepGoing(): Promise<void> {
+    if (this.room) return;
     const q = this.state.queue;
     const now = Q.current(q);
     if (!now || now !== this.state.item || now.type !== 'track') return;
@@ -1712,7 +1851,8 @@ export class PlayerEngine {
       return;
     }
     const to = Q.nextIndex(this.state.queue, true);
-    if (to === null) {
+    // the room's next song isn't for this profile: quiet, until the one after
+    if (to === null || this.state.queue.items[to].barred) {
       this.set({ status: 'ended' });
       return;
     }
@@ -1767,12 +1907,12 @@ export class PlayerEngine {
       getCrossfadeSeconds() || 12,
       this.state.duration,
     );
-    this.set({ trackAnalysis: currA, transitionPlan: plan });
+    this.set({ trackAnalysis: currA, transitionPlan: this.room ? null : plan });
   }
 
   /** Reorder upcoming music tracks in the queue so they flow like a DJ set. */
   async flowQueue(): Promise<boolean> {
-    if (!this.deps.flowOrder) return false;
+    if (!this.deps.flowOrder || this.room) return false;
     const asked = this.state.queue;
     const current = Q.current(asked);
     if (!current || current.type !== 'track') return false;
@@ -1879,7 +2019,7 @@ export class PlayerEngine {
     }
     const dur = this.state.duration || (Number.isFinite(el.duration) ? el.duration : 0);
     if (sleepAtEnd || dur <= 2) return;
-    if (to === null || !nextItem || nextItem.type !== 'track') return;
+    if (to === null || !nextItem || nextItem.type !== 'track' || nextItem.barred) return;
 
     const mode = getAutoMixMode();
     const cfSec = getCrossfadeSeconds();
@@ -1891,7 +2031,8 @@ export class PlayerEngine {
     const remaining = dur - position;
 
     // Sample-accurate Web Audio gapless bridge when fading is off or on an album segue.
-    if (!plan || plan.fadeSec <= 0) {
+    // in a room too: a fade starts the next song before its turn
+    if (!plan || plan.fadeSec <= 0 || this.room) {
       const gapKey = `${this.state.queue.index}:${item.id}->${nextItem.id}`;
       if (remaining > 0.08 && remaining <= 1.2 && this.gaplessScheduledKey !== gapKey) {
         const ctx = this.deps.audioContext?.();
@@ -1955,7 +2096,8 @@ export class PlayerEngine {
     const sleep = this.state.sleep;
     if (sleep && 'until' in sleep && this.deps.now() >= sleep.until) {
       this.set({ sleep: null });
-      this.pause();
+      // only here: the room plays on
+      this.asRoom(() => this.pause());
     }
   }
 

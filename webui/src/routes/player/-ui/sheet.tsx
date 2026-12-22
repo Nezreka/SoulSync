@@ -18,6 +18,7 @@ export function Sheet({
   footer,
   wide,
   large,
+  calm,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -27,6 +28,8 @@ export function Sheet({
   wide?: boolean;
   /** most of the screen: an editor with a list and a preview side by side */
   large?: boolean;
+  /** it isn't opened to type in: no keyboard comes up for the field further down */
+  calm?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -35,7 +38,7 @@ export function Sheet({
     const back = document.activeElement as HTMLElement | null;
     // the first field, else the first button
     const first =
-      panel.current?.querySelector<HTMLElement>('input, textarea, select') ??
+      (calm ? null : panel.current?.querySelector<HTMLElement>('input, textarea, select')) ??
       panel.current?.querySelector<HTMLElement>('button:not([data-close])');
     first?.focus();
     const onKey = (e: KeyboardEvent) => {

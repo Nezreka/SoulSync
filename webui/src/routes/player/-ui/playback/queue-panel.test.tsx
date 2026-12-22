@@ -11,7 +11,7 @@ import type { PlayItem } from '../../-engine/types';
 
 import { QueuePanel } from './queue-panel';
 
-vi.mock('./use-player', () => ({ getEngine: () => ({}) }));
+vi.mock('./use-player', () => ({ getEngine: () => ({}), usePlayer: () => ({ item: null }) }));
 
 const track = (id: string, more: Partial<PlayItem> = {}): PlayItem => ({
   type: 'track',

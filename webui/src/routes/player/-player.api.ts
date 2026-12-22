@@ -1,3 +1,5 @@
+import type { ResponsePromise } from 'ky';
+
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import type { FilesDeleted } from '@/features/playlists/files-too';
@@ -806,9 +808,11 @@ export interface WatchParty {
   can_control: boolean;
   majority_ready?: boolean;
   title: string;
-  item_type: 'movie' | 'episode' | 'youtube';
+  /** 'track': a listening party (``music`` has its queue) */
+  item_type: 'movie' | 'episode' | 'youtube' | 'track';
   item_id: string;
   meta: ProgressMeta;
+  music?: PartyMusic | null;
   pee_break?: WatchPartyPeeBreak | null;
   resume_at?: number | null;
   pee_cooldown_remaining?: number;
@@ -829,11 +833,44 @@ export interface WatchParty {
   updated_at: number;
 }
 
+/** a song in a listening party's queue. one this profile may not play has no name */
+export interface PartySong {
+  id: number;
+  track_id: number | null;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  album_id: number | null;
+  artwork: string | null;
+  duration_ms: number;
+  added_by: number;
+  profile: WatchingSession['profile'];
+  may_play: boolean;
+}
+
+/** who adds songs: only the host, others by suggestion, anyone */
+export type PartyAdds = 'host' | 'suggest' | 'everyone';
+
+export interface PartyMusic {
+  /** the song that's on */
+  song_id: number;
+  adds: PartyAdds;
+  can_add: 'yes' | 'suggest' | 'no';
+  /** the last song is over, and nothing comes after it */
+  finished: boolean;
+  /** changes with the queue: name it, and the songs only come when they're new */
+  rev: number;
+  songs?: PartySong[];
+  suggestions?: PartySong[];
+  /** in the list of parties: just the one that's on */
+  song?: PartySong | null;
+}
+
 export const watchPartiesQuery = () =>
   queryOptions({
     queryKey: ['player', 'parties'],
     queryFn: async () =>
-      (await apiClient.get('player/parties').json<{ parties: WatchParty[] }>()).parties,
+      (await apiClient.get('player/parties?music=1').json<{ parties: WatchParty[] }>()).parties,
     staleTime: 4_000,
     refetchInterval: 6_000,
   });
@@ -853,14 +890,16 @@ export const watchPartyQuery = (partyId: string) =>
     retry: 1,
   });
 
+const partyUrl = (id: string, more = '') => `player/parties/${encodeURIComponent(id)}${more}`;
+/** a party as the server answers it; a refusal throws with its words */
+const partyOf = async (call: ResponsePromise<{ party: WatchParty }>): Promise<WatchParty> =>
+  (await readJson(call)).party;
+
 export const watchPartyApi = {
-  get: async (partyId: string): Promise<WatchParty> =>
-    (
-      await apiClient
-        .get(`player/parties/${encodeURIComponent(partyId)}`)
-        .json<{ party: WatchParty }>()
-    ).party,
-  create: async (payload: {
+  /** ``rev``: the listening party's queue as it is here already */
+  get: (partyId: string, rev?: number): Promise<WatchParty> =>
+    partyOf(apiClient.get(partyUrl(partyId, rev === undefined ? '' : `?rev=${rev}`))),
+  create: (payload: {
     title?: string;
     item_type: 'movie' | 'episode' | 'youtube';
     item_id: string;
@@ -869,43 +908,76 @@ export const watchPartyApi = {
     scheduled_for?: number | null;
     control_mode?: 'host' | 'everyone';
     lobby_music?: boolean;
+  }): Promise<WatchParty> => partyOf(apiClient.post('player/parties', { json: payload })),
+  /** a listening party with these songs (library ids), playing from ``index`` at ``position`` */
+  listen: (payload: {
+    tracks: number[];
+    index: number;
+    position: number;
+    title?: string;
+    adds: PartyAdds;
+    control_mode: 'host' | 'everyone';
+    invite?: number[];
   }): Promise<WatchParty> =>
-    (await apiClient.post('player/parties', { json: payload }).json<{ party: WatchParty }>()).party,
-  join: async (partyId: string, opts?: { ready?: boolean; rsvp?: boolean }): Promise<WatchParty> =>
-    (
-      await apiClient
-        .post(`player/parties/${encodeURIComponent(partyId)}/join`, { json: opts ?? {} })
-        .json<{ party: WatchParty }>()
-    ).party,
+    partyOf(apiClient.post('player/parties', { json: { item_type: 'track', ...payload } })),
+  /** songs for its queue, or up as suggestions. 'now': the first of them plays */
+  addSongs: (
+    partyId: string,
+    tracks: number[],
+    where: 'end' | 'next' | 'now',
+  ): Promise<{ party: WatchParty; added: 'queue' | 'suggested' }> =>
+    readJson(apiClient.post(partyUrl(partyId, '/songs'), { json: { tracks, where } })),
+  changeSong: (
+    partyId: string,
+    songId: number,
+    action: 'move' | 'remove' | 'accept' | 'dismiss',
+    before?: number | null,
+  ): Promise<WatchParty> =>
+    partyOf(
+      apiClient.post(partyUrl(partyId, `/songs/${songId}`), {
+        json: { action, before: before ?? null },
+      }),
+    ),
+  join: (partyId: string, opts?: { ready?: boolean; rsvp?: boolean }): Promise<WatchParty> =>
+    partyOf(apiClient.post(partyUrl(partyId, '/join'), { json: opts ?? {} })),
   leave: async (partyId: string): Promise<void> => {
-    await apiClient.post(`player/parties/${encodeURIComponent(partyId)}/leave`).json();
+    await readJson(apiClient.post(partyUrl(partyId, '/leave')));
   },
-  state: async (
+  state: (
     partyId: string,
     payload: {
-      action?: 'start' | 'play' | 'resume' | 'pause' | 'pee_break' | 'seek' | 'lobby' | 'end';
+      action?:
+        | 'start'
+        | 'play'
+        | 'resume'
+        | 'pause'
+        | 'pee_break'
+        | 'seek'
+        | 'lobby'
+        | 'end'
+        | 'next'
+        | 'previous'
+        | 'song';
       position?: number;
+      /** 'song': go to this one. 'next': only while this one is on */
+      song_id?: number;
       shuffle_lobby_music?: boolean;
       control_mode?: 'host' | 'everyone';
+      adds?: PartyAdds;
     },
-  ): Promise<WatchParty> =>
-    (
-      await apiClient
-        .post(`player/parties/${encodeURIComponent(partyId)}/state`, { json: payload })
-        .json<{ party: WatchParty }>()
-    ).party,
+  ): Promise<WatchParty> => partyOf(apiClient.post(partyUrl(partyId, '/state'), { json: payload })),
   chat: async (
     partyId: string,
     kind: 'chat' | 'reaction',
     body: string,
   ): Promise<WatchPartyMessage> =>
     (
-      await apiClient
-        .post(`player/parties/${encodeURIComponent(partyId)}/chat`, { json: { kind, body } })
-        .json<{ message: WatchPartyMessage }>()
+      await readJson<{ message: WatchPartyMessage }>(
+        apiClient.post(partyUrl(partyId, '/chat'), { json: { kind, body } }),
+      )
     ).message,
   remove: async (partyId: string): Promise<void> => {
-    await apiClient.delete(`player/parties/${encodeURIComponent(partyId)}`).json();
+    await readJson(apiClient.delete(partyUrl(partyId)));
   },
 };
 

@@ -92,12 +92,29 @@ function takeFromStart(item: PlayItem | undefined): boolean {
   return true;
 }
 
+let together: { take: (items: PlayItem[], start: number) => void; until: number } | null = null;
+
+/**
+ * run a card's own play, but hand its songs to ``take`` instead of playing
+ * them (a listening party for them). the ask is used once, within a few seconds
+ */
+export function playInto<T>(take: (items: PlayItem[], start: number) => void, run: () => T): T {
+  together = { take, until: Date.now() + FROM_START_MS };
+  return run();
+}
+
 /** play these from ``start``; a video opens full screen.
  * one episode, collection movie or youtube video played on its own (never the
  * guide) gets what comes after it from the server: the next episodes, the
  * rest of the collection, the channel's next video. */
 export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   if (!items.length) return;
+  const into = together;
+  together = null;
+  if (into && Date.now() < into.until && items.every((x) => x.type === 'track')) {
+    into.take(items, start);
+    return;
+  }
   const wantsStart = takeFromStart(items[Math.min(start, items.length - 1)]);
   if (wantsStart && options?.startAt === undefined && !options?.live)
     options = { ...options, from: 'start' };

@@ -59,6 +59,8 @@ export function deviceName(ua = globalThis.navigator?.userAgent ?? ''): string {
 export function songQueue(
   state: PlayerState,
 ): { track_ids: number[]; current_id: number | null; position_ms: number } | null {
+  // a room's queue is the room's, not what this profile was playing
+  if (state.room) return null;
   // a song that isn't in the library can't be named to another app; the rest go
   const items = state.queue.items.filter((i) => !i.missing);
   if (!items.length || items.some((i) => i.type !== 'track') || state.item?.missing) return null;
@@ -122,7 +124,8 @@ export function installQueueSync(engine: PlayerEngine): void {
   channel.onmessage = (e: MessageEvent) => {
     const msg = e.data as { type?: string; tab?: string } | null;
     if (msg?.type === 'playing' && msg.tab !== tab && engine.getState().status === 'playing') {
-      engine.pause();
+      // here only: a listening room this tab is in plays on for the others
+      engine.asRoom(() => engine.pause());
     }
   };
 }
