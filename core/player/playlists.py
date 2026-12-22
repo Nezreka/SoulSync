@@ -72,7 +72,9 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
 def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     """the profile's playlists: yours (Liked Songs first, newest edit next),
     then mirrored (newest first). request lists are a download tool, not
-    something to listen to, so they stay out."""
+    something to listen to, so they stay out. ``pinned`` and ``position`` say
+    how this profile arranged them; the order here doesn't change for it."""
+    from core.playlists.shelf_order import stamp
     from core.playlists.smart import refresh_soon
     refresh_soon(db, int(profile_id))
     rows = db.get_mirrored_playlists(profile_id=int(profile_id), is_request_list=False,
@@ -84,6 +86,7 @@ def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     yours.sort(key=lambda p: not p["liked"])
     mirrored = sorted((p for p in shelf if p["kind"] == "mirrored"),
                       key=lambda p: str(p["updated_at"] or ""), reverse=True)
+    stamp(db, profile_id, shelf)
     return {"yours": yours, "mirrored": mirrored}
 
 
@@ -272,7 +275,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
         with db._get_connection() as conn:
             face = collab._profiles(conn, [owner]).get(owner) or {}
         p = {**p, "shared_role": role, "shared_by": face.get("name")}
-    out = summary(p)
+    from core.playlists.shelf_order import stamp
+    out = stamp(db, profile_id, [summary(p)])[0]
     out.update({"songs": songs, "duration_ms": total_ms, "hides_explicit": bool(hide_explicit),
                 "playable_count": sum(1 for s in songs if s["track_id"] is not None)})
     return out

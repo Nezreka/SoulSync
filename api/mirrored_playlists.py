@@ -399,7 +399,9 @@ def get_mirrored_playlists_endpoint():
             pl['pipeline_state'] = _snapshot_playlist_pipeline_state(pl['id'])
             # deleted, private or signed out at its service, in words for the card
             pl['source_problem'] = source_state.shown(pl, ask=profile_id == get_current_profile_id())
-        return jsonify(playlists + shared)
+        # what this person pinned and the order they put them in
+        from core.playlists.shelf_order import stamp
+        return jsonify(stamp(database, profile_id, playlists + shared))
     except Exception as e:
         logger.error(f"Error getting mirrored playlists: {e}")
         return jsonify({"error": str(e)}), 500

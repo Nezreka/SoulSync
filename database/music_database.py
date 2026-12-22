@@ -2157,6 +2157,9 @@ class MusicDatabase:
             # and the don't-count-plays switch (core/playlists/collab.py)
             from core.playlists.collab import ensure_schema as _ensure_playlist_collab
             _ensure_playlist_collab(cursor)
+            # pinned playlists and each person's own order of them
+            from core.playlists.shelf_order import ensure_schema as _ensure_playlist_order
+            _ensure_playlist_order(cursor)
 
             # Add notification columns to automations (migration)
             self._add_automation_notify_columns(cursor)

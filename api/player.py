@@ -1854,6 +1854,55 @@ def player_playlists():
         return _failed("playlists", "Couldn't load your playlists.")
 
 
+@bp.route("/api/player/playlists/<int:playlist_id>/pin", methods=["POST"])
+@device_playback
+@requires("music.access")
+def player_pin_playlist(playlist_id):
+    """keep a playlist at the top of this profile's lists, or stop. body
+    ``{"pinned": true}``"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    pinned = (request.get_json(silent=True) or {}).get("pinned")
+    if not isinstance(pinned, bool):
+        return _bad("Say pinned: true or false.")
+    from core.playlists import shelf_order
+    try:
+        done = shelf_order.set_pinned(get_database(), pid, playlist_id, pinned)
+    except Exception:  # noqa: BLE001
+        return _failed("pin playlist", "Couldn't pin that playlist." if pinned else "Couldn't unpin that playlist.")
+    if done is None:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, **done})
+
+
+@bp.route("/api/player/playlists/order", methods=["PUT", "DELETE"])
+@device_playback
+@requires("music.access")
+def player_order_playlists():
+    """this profile's own order of its playlists. PUT ``{"ids": [...]}``, in the
+    order they show (all of them or one kind; pinned ones are ordered among the
+    pinned). DELETE goes back to the usual order and keeps the pins"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.playlists import shelf_order
+    try:
+        if request.method == "DELETE":
+            shelf_order.clear_order(get_database(), pid)
+            return jsonify({"success": True})
+        ids = (request.get_json(silent=True) or {}).get("ids")
+        if not isinstance(ids, list) or not ids or len(ids) > shelf_order.MAX_IDS \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            return _bad("Send the playlists' ids in their new order.")
+        placed = shelf_order.save_order(get_database(), pid, ids)
+    except Exception:  # noqa: BLE001
+        return _failed("playlist order", "Couldn't save that order.")
+    if not placed:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, "placed": placed})
+
+
 @bp.route("/api/player/playlists/<int:playlist_id>", methods=["GET"])
 @device_playback
 @requires("music.access")
