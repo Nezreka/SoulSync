@@ -19,6 +19,11 @@ vi.mock('@tanstack/react-router', () => ({
   }),
 }));
 vi.mock('./sections', () => ({ useSections: () => ({ music: true }) }));
+// may search: what lets a song that isn't in the library be found
+vi.mock('@/platform/shell/my-permissions', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  usePermOn: (id: string) => id === 'music.search',
+}));
 
 const engine = vi.hoisted(() => ({
   playing: false,
@@ -80,6 +85,7 @@ vi.mock('../-player.api', async (importOriginal) => ({
 }));
 
 import { Route } from '../music/playlist.$playlistId';
+import { ContextMenuHost } from './context-menu';
 import { playItems } from './playback/use-player';
 
 function mount() {
@@ -89,6 +95,7 @@ function mount() {
   render(
     <QueryClientProvider client={client}>
       <Page />
+      <ContextMenuHost />
     </QueryClientProvider>,
   );
 }
