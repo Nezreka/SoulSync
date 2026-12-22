@@ -261,6 +261,29 @@ def test_plex_marks_playlist_membership(plex):
     assert row["in_playlist"] is True and row["path"] == "/music/c.flac"
 
 
+def test_plex_names_the_playlists_people_made(plex):
+    """a playlist's delete asks which ones hold the song. "All Music" holds
+    them all and nobody put them there, so it is never named"""
+    song = _plex_track("/music/c.flac")
+    plex._all_tracks = lambda: []
+    plex.server = SimpleNamespace(friendlyName="Home", playlists=lambda: [
+        SimpleNamespace(playlistType="audio", title="All Music", smart=True,
+                        items=lambda: [song, _plex_track("/music/d.flac")]),
+        SimpleNamespace(playlistType="audio", title="Mix", smart=False, items=lambda: [song])])
+    rows = {r["path"]: r for r in plex.get_curation_signals()["Home"]}
+    assert rows["/music/c.flac"]["playlists"] == ["Mix"]
+    assert rows["/music/d.flac"]["playlists"] == [] and rows["/music/d.flac"]["in_playlist"] is True
+
+
+def test_navidrome_names_the_playlists(nav):
+    nav._make_request = _nav_stub({
+        "getStarred2": {"starred2": {}},
+        "getPlaylists": {"playlists": {"playlist": [{"id": "p1", "name": "Mix"}]}},
+        "getPlaylist": {"playlist": {"entry": [{"path": "A/B/c.flac"}]}},
+    }, [])
+    assert nav.get_curation_signals()["admin"][0]["playlists"] == ["Mix"]
+
+
 def test_plex_ignores_video_playlists(plex):
     plex._all_tracks = lambda: []
     plex.server = SimpleNamespace(

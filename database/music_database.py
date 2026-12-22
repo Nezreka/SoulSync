@@ -1408,6 +1408,11 @@ class MusicDatabase:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_curation_track_key "
                 "ON curation_signals (track_key)")
+            # which playlists hold it (json names), NULL when the sweep that
+            # wrote the row didn't say
+            cursor.execute("PRAGMA table_info(curation_signals)")
+            if 'playlists' not in {c[1] for c in cursor.fetchall()}:
+                cursor.execute("ALTER TABLE curation_signals ADD COLUMN playlists TEXT")
 
             # Migration ledger — a single, readable record of which one-time
             # migrations have run. ADDITIVE backstop only: existing migrations
@@ -25984,7 +25989,8 @@ class MusicDatabase:
         no signals — which would read as "nobody wants any of this".
 
         ``signals`` items need ``track_key``; ``favorite``, ``rating``,
-        ``in_playlist`` and ``source_path`` are optional.
+        ``in_playlist``, ``playlists`` (their names) and ``source_path`` are
+        optional.
 
         Raises on any storage failure. This is a safety API: swallowing the
         error and returning 0 made a failed write indistinguishable from "this
@@ -26001,13 +26007,14 @@ class MusicDatabase:
             cursor.executemany(
                 "INSERT OR REPLACE INTO curation_signals "
                 "(server, user_key, track_key, favorite, rating, in_playlist, "
-                " source_path, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                " source_path, playlists, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
                 [(str(server), str(user_key), s['track_key'],
                   1 if s.get('favorite') else 0,
                   s.get('rating'),
                   1 if s.get('in_playlist') else 0,
-                  s.get('source_path'))
+                  s.get('source_path'),
+                  json.dumps(s['playlists']) if isinstance(s.get('playlists'), list) else None)
                  for s in rows])
             conn.commit()
         return len(rows)
@@ -26023,15 +26030,16 @@ class MusicDatabase:
         conn = self._get_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT track_key, server, user_key, favorite, rating, in_playlist "
+            "SELECT track_key, server, user_key, favorite, rating, in_playlist, playlists "
             "FROM curation_signals")
-        for track_key, server, user_key, favorite, rating, in_playlist in cursor.fetchall():
+        for track_key, server, user_key, favorite, rating, in_playlist, playlists in cursor.fetchall():
             grouped.setdefault(track_key, []).append({
                 'server': server,
                 'user': user_key,
                 'favorite': bool(favorite),
                 'rating': rating,
                 'in_playlist': bool(in_playlist),
+                'playlists': json.loads(playlists) if playlists else None,
             })
         return grouped
 

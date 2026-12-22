@@ -83,6 +83,7 @@ _spotify_client = None
 _matching_engine = None
 _get_automation_deps = None
 _repair_worker = None
+_media_server_engine = None
 
 
 def configure(**deps):
@@ -1424,16 +1425,101 @@ def mirrored_playlist_flow_order(playlist_id):
         return jsonify({"error": "Could not work out an order"}), 500
 
 
+# ── a playlist's own downloads can go with it ───────────────────────────────
+
+def _may_delete_files():
+    """files of the library are the admin's to delete, like everywhere else"""
+    return bool(getattr(g, "is_admin", False))
+
+
+def _playlist_ids(raw_ids):
+    """(ids, None) or (None, the 400 to answer)"""
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return None, (jsonify({"error": "ids must be a non-empty list"}), 400)
+    ids = [parse_strict_int(raw) for raw in raw_ids]
+    if any(pid is None for pid in ids):
+        return None, (jsonify({"error": "ids must be integers"}), 400)
+    if len(ids) > 500:
+        return None, (jsonify({"error": "at most 500 ids per call"}), 400)
+    return list(dict.fromkeys(ids)), None
+
+
+def _delete_with_files(database, ids, token):
+    """delete the playlists, then the files the dialog showed. the token is
+    checked first: a stale one deletes nothing at all."""
+    from core.imports.paths import docker_resolve_path
+    from core.playlists import delete_files
+    playlists = [p for p in (_owned_mirrored_playlist(database, pid) for pid in ids) if p]
+    names = delete_files.names_of(database, config_manager, playlists)
+    chosen = delete_files.claim(token, ids, profile_id=get_current_profile_id())
+    deleted, not_deleted = _delete_playlists(database, ids)
+    gone = [p for p in playlists if p['id'] in deleted]
+    if len(gone) != len(playlists):
+        names = {}  # one stayed, and with it any name the downloads are filed under
+    files = delete_files.start(
+        database, config_manager, gone, names, chosen,
+        transfer_folder=docker_resolve_path(config_manager.get('soulseek.transfer_path', './Transfer')))
+    return deleted, not_deleted, files
+
+
+def _delete_playlists(database, ids):
+    scope = _mirror_scope_profile_id()
+    deleted, not_deleted = [], []
+    for pid in ids:
+        if database.delete_mirrored_playlist(pid, profile_id=scope):
+            _up.remove_cover_file(pid, _cover_base_dir())
+            deleted.append(pid)
+        else:
+            not_deleted.append(pid)
+    return deleted, not_deleted
+
+
+@bp.route('/api/mirrored-playlists/delete-preview', methods=['POST'])
+@requires("music.access")
+def preview_mirrored_playlists_delete():
+    """what could go with these playlists: the files they downloaded that
+    nothing else wants. {ids} -> {allowed, songs, bytes, kept, reasons,
+    checking, token}. token goes to the delete as ``files``."""
+    try:
+        ids, refused = _playlist_ids((request.get_json(silent=True) or {}).get('ids'))
+        if refused:
+            return refused
+        if not _may_delete_files():
+            return jsonify({"success": True, "allowed": False})
+        from core.playlists import delete_files
+        database = get_database()
+        playlists = [p for p in (_owned_mirrored_playlist(database, pid) for pid in ids) if p]
+        if len(playlists) != len(ids):
+            return jsonify({"error": "Playlist not found"}), 404
+        engine = _media_server_engine() if callable(_media_server_engine) else None
+        return jsonify({"success": True, "allowed": True, **delete_files.preview(
+            database, config_manager, playlists, profile_id=get_current_profile_id(),
+            client_of=engine.client if engine else None)})
+    except Exception as e:
+        logger.error(f"Error looking at the files of playlists: {e}")
+        return jsonify({"error": "Couldn't look at the files"}), 500
+
+
 @bp.route('/api/mirrored-playlists/<int:playlist_id>', methods=['DELETE'])
 @requires("music.access")
 def delete_mirrored_playlist_endpoint(playlist_id):
-    """Delete a mirrored playlist."""
+    """Delete a mirrored playlist. ``?files=<token>`` takes the files the
+    delete preview showed with it."""
+    from core.playlists.delete_files import DeleteFilesError
     try:
         database = get_database()
-        if database.delete_mirrored_playlist(playlist_id, profile_id=_mirror_scope_profile_id()):
-            _up.remove_cover_file(playlist_id, _cover_base_dir())
+        token = request.args.get('files')
+        if token and not _may_delete_files():
+            return jsonify({"error": "Only an admin can delete files"}), 403
+        if token:
+            deleted, _missed, files = _delete_with_files(database, [playlist_id], token)
+            if deleted:
+                return jsonify({"success": True, "files": files})
+        elif _delete_playlists(database, [playlist_id])[0]:
             return jsonify({"success": True})
         return jsonify({"error": "Playlist not found"}), 404
+    except DeleteFilesError as e:
+        return jsonify({"error": str(e)}), 409
     except Exception as e:
         logger.error(f"Error deleting mirrored playlist: {e}")
         return jsonify({"error": str(e)}), 500
@@ -1445,30 +1531,25 @@ def batch_delete_mirrored_playlists_endpoint():
     playlists sharing a name, deleted three upstream, and was left clicking
     through the card menu one at a time. same ownership scope as the single
     delete: a foreign id is reported as not deleted, never as an error that
-    would confirm it exists."""
+    would confirm it exists. ``files`` is a delete preview's token."""
+    from core.playlists.delete_files import DeleteFilesError
     try:
         data = request.get_json(silent=True) or {}
-        raw_ids = data.get('ids')
-        if not isinstance(raw_ids, list) or not raw_ids:
-            return jsonify({"error": "ids must be a non-empty list"}), 400
-        ids = []
-        for raw in raw_ids:
-            pid = parse_strict_int(raw)
-            if pid is None:
-                return jsonify({"error": "ids must be integers"}), 400
-            ids.append(pid)
-        if len(ids) > 500:
-            return jsonify({"error": "at most 500 ids per call"}), 400
+        ids, refused = _playlist_ids(data.get('ids'))
+        if refused:
+            return refused
         database = get_database()
-        scope = _mirror_scope_profile_id()
-        deleted, not_deleted = [], []
-        for pid in dict.fromkeys(ids):
-            if database.delete_mirrored_playlist(pid, profile_id=scope):
-                _up.remove_cover_file(pid, _cover_base_dir())
-                deleted.append(pid)
-            else:
-                not_deleted.append(pid)
+        token = data.get('files')
+        if token and not _may_delete_files():
+            return jsonify({"error": "Only an admin can delete files"}), 403
+        if token:
+            deleted, not_deleted, files = _delete_with_files(database, ids, token)
+            return jsonify({"success": True, "deleted": deleted, "not_deleted": not_deleted,
+                            "files": files})
+        deleted, not_deleted = _delete_playlists(database, ids)
         return jsonify({"success": True, "deleted": deleted, "not_deleted": not_deleted})
+    except DeleteFilesError as e:
+        return jsonify({"error": str(e)}), 409
     except Exception as e:
         logger.error(f"Error batch-deleting mirrored playlists: {e}")
         return jsonify({"error": str(e)}), 500

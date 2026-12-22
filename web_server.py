@@ -26932,6 +26932,7 @@ _cfg_mpl(
     _matching_engine=lambda: matching_engine,
     _get_automation_deps=lambda: _automation_deps,
     _repair_worker=lambda: repair_worker,
+    _media_server_engine=lambda: media_server_engine,
 )
 app.register_blueprint(_bp_mpl())
 
