@@ -214,6 +214,44 @@ describe('suggestions', () => {
     });
   });
 
+  it('says why each one is there, and goes on when there are more', async () => {
+    suggestReply = {
+      success: true,
+      based_on: ['Air'],
+      more: true,
+      tracks: [
+        {
+          track_name: 'Les Nuits',
+          artist_name: 'Nightmares',
+          in_library: true,
+          reason: 'Sounds like Teardrop',
+        },
+        { track_name: 'Kelly', artist_name: 'Air', in_library: false, reason: 'More from Air' },
+      ],
+    };
+    setup();
+    const list = await screen.findByLabelText('Suggested songs');
+    expect(list).toHaveTextContent('Sounds like Teardrop · In your library');
+    expect(list).toHaveTextContent('More from Air');
+    suggestReply = {
+      success: true,
+      based_on: ['Air'],
+      more: false,
+      tracks: [{ track_name: 'Destiny', artist_name: 'Zero 7', in_library: false }],
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'More suggestions' }));
+    await waitFor(() => expect(list).toHaveTextContent('Destiny'));
+    expect(list).toHaveTextContent('Les Nuits');
+    expect(screen.queryByRole('button', { name: 'More suggestions' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('Add Les Nuits to this playlist'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    // the reason is for you, not for the playlist
+    expect(posts[0].body).toEqual({
+      tracks: [{ track_name: 'Les Nuits', artist_name: 'Nightmares' }],
+      allow_duplicates: false,
+    });
+  });
+
   it('a search hides them', async () => {
     suggestReply = {
       success: true,

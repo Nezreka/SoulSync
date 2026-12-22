@@ -29,21 +29,65 @@ export interface UserPlaylistTrack {
 /** #2550: a song to add, from the playlist's artists and the ones like them */
 export interface SuggestedTrack extends UserPlaylistTrack {
   in_library: boolean;
+  /** why it's suggested: "Sounds like Teardrop", "Similar to Air" */
+  reason?: string | null;
+}
+
+export interface PlaylistSuggestions {
+  tracks: SuggestedTrack[];
+  based_on: string[];
+  from_listening: boolean;
+  /** there's another page */
+  more: boolean;
 }
 
 export async function fetchPlaylistSuggestions(
   playlistId: number,
-): Promise<{ tracks: SuggestedTrack[]; based_on: string[]; from_listening: boolean }> {
+  page = 0,
+): Promise<PlaylistSuggestions> {
   const data = await send<{
     tracks?: SuggestedTrack[];
     based_on?: string[];
     from_listening?: boolean;
-  }>(`/api/user-playlists/${playlistId}/suggestions`);
+    more?: boolean;
+  }>(`/api/user-playlists/${playlistId}/suggestions${page ? `?page=${page}` : ''}`);
   return {
     tracks: data.tracks ?? [],
     based_on: data.based_on ?? [],
     from_listening: Boolean(data.from_listening),
+    more: Boolean(data.more),
   };
+}
+
+export interface FlowOrder {
+  /** the playlist's 1-based positions, in the order they flow */
+  order: number[];
+  /** how many of its songs have been listened to so far */
+  analysed: number;
+  total: number;
+  /** longer than an order can be worked out for */
+  too_long: boolean;
+}
+
+/** the order a playlist's songs follow each other best in, by sound, key and
+ *  tempo. nothing is saved by asking */
+export async function fetchFlowOrder(playlistId: number): Promise<FlowOrder> {
+  const data = await send<Partial<FlowOrder>>(`/api/mirrored-playlists/${playlistId}/flow-order`);
+  return {
+    order: data.order ?? [],
+    analysed: data.analysed ?? 0,
+    total: data.total ?? 0,
+    too_long: Boolean(data.too_long),
+  };
+}
+
+/** puts a saved order back: which position each song is at now, by where it was */
+export function undoOrder(order: readonly number[]): number[] {
+  const back: number[] = [];
+  order.forEach((was, i) => {
+    back[was - 1] = i + 1;
+  });
+  return back;
 }
 
 export interface UserPlaylistSummary {

@@ -42,6 +42,8 @@ import { playPlaylist, type PlaylistPlayMode } from '../../../features/playlists
 import {
   isLikedPlaylist,
   clearPlaylistCover,
+  fetchFlowOrder,
+  type FlowOrder,
   isUserPlaylist,
   movedOrder,
   playlistRole,
@@ -50,6 +52,7 @@ import {
   setPlaylistCoverFromTrack,
   setPlaylistCoverUrl,
   setPlaylistDescription,
+  undoOrder,
   uploadPlaylistCover,
 } from '../../../features/playlists/user-playlists';
 import { CoverArtSheet } from './cover-art-sheet';
@@ -83,8 +86,8 @@ export interface MirroredDetailModalProps {
   /** a user playlist's edits. set only for one (source 'soulsync'); a synced
    *  mirror's tracks belong to its source and stay read-only. */
   onRemoveTrack?: (position: number) => void;
-  /** the full 1-based position list in its new order. */
-  onReorder?: (order: number[]) => void;
+  /** the full 1-based position list in its new order. false when it didn't save */
+  onReorder?: (order: number[]) => void | Promise<boolean>;
   /** refetch the detail after a cover/description change. */
   onRefresh: () => void;
   /** copy the whole playlist; the tab opens the new one. */
@@ -108,7 +111,15 @@ export interface MirroredDetailModalProps {
   onLeft?: () => void;
 }
 
-export type TrackSort = 'custom' | 'title' | 'artist' | 'album' | 'added' | 'duration' | 'shuffle';
+export type TrackSort =
+  | 'custom'
+  | 'title'
+  | 'artist'
+  | 'album'
+  | 'added'
+  | 'duration'
+  | 'flow'
+  | 'shuffle';
 
 export const TRACK_SORTS: { value: TrackSort; label: string }[] = [
   { value: 'custom', label: 'Custom order' },
@@ -117,6 +128,7 @@ export const TRACK_SORTS: { value: TrackSort; label: string }[] = [
   { value: 'artist', label: 'Artist' },
   { value: 'album', label: 'Album' },
   { value: 'duration', label: 'Duration' },
+  { value: 'flow', label: 'By sound' },
   { value: 'shuffle', label: 'Shuffled' },
 ];
 
@@ -142,17 +154,23 @@ function seededShuffle<T>(items: readonly T[], seed: number): T[] {
 /** the rows in a display order. the playlist's own order never changes:
  *  positions stay the track's, so remove still hits the right row. date added
  *  is newest first; rows from before it was recorded keep their order at the
- *  end. */
+ *  end. by sound needs the order the server worked out (`flow`, 1-based). */
 export function sortTracks(
   tracks: readonly MirroredTrack[],
   sort: TrackSort,
   seed = 1,
+  flow: readonly number[] | null = null,
 ): MirroredTrack[] {
   if (sort === 'custom') return [...tracks];
+  if (sort === 'flow') {
+    // one for another version of the playlist places nothing: its own order
+    const fits = flow?.length === tracks.length && flow.every((p) => tracks[p - 1]);
+    return fits ? flow.map((p) => tracks[p - 1]) : [...tracks];
+  }
   if (sort === 'shuffle') return seededShuffle(tracks, seed);
   const text = (v: string | undefined) => (v ?? '').toLocaleLowerCase();
   const by: Record<
-    Exclude<TrackSort, 'custom' | 'shuffle'>,
+    Exclude<TrackSort, 'custom' | 'flow' | 'shuffle'>,
     (a: MirroredTrack, b: MirroredTrack) => number
   > = {
     title: (a, b) => text(a.track_name).localeCompare(text(b.track_name)),
@@ -180,6 +198,7 @@ const SORTS: readonly TrackSort[] = [
   'album',
   'added',
   'duration',
+  'flow',
   'shuffle',
 ];
 const sortKey = (playlistId: number | string) => `soulsync.mirrored.sort.${playlistId}`;
@@ -251,9 +270,24 @@ export function saveStatusFilter(playlistId: number | string, value: string | nu
 
 /** a sorted view as the playlist's own order: every current 1-based
  *  position once, in the order the view shows them (#2374) */
-export function sortedOrder(tracks: readonly MirroredTrack[], sort: TrackSort, seed = 1): number[] {
+export function sortedOrder(
+  tracks: readonly MirroredTrack[],
+  sort: TrackSort,
+  seed = 1,
+  flow: readonly number[] | null = null,
+): number[] {
   const at = new Map(tracks.map((t, i) => [t, i + 1]));
-  return sortTracks(tracks, sort, seed).map((t) => at.get(t) ?? 0);
+  return sortTracks(tracks, sort, seed, flow).map((t) => at.get(t) ?? 0);
+}
+
+/** what "by sound" did, when it isn't plain to see */
+export function flowNote(answer: FlowOrder | null): string {
+  if (!answer) return 'Couldn’t work out an order. Try again in a moment';
+  if (answer.too_long) return 'This playlist is too long to order by sound';
+  if (answer.analysed < 3) return 'SoulSync hasn’t listened to enough of these songs yet';
+  if (answer.analysed < answer.total)
+    return `Ordered by ${answer.analysed} of ${answer.total} songs, the rest aren’t in your library or haven’t been listened to yet`;
+  return 'Each song leads into the next, by sound, key and tempo';
 }
 
 function PlayGlyph() {
@@ -706,7 +740,32 @@ export function MirroredDetailModal({
     seg.status === 'unchecked' && checkingLibrary ? { ...seg, label: 'being checked…' } : seg,
   );
   const placements = placementSegments(data.placement_counts, data.server_type);
-  const shownTracks = sortTracks(tracks, sort, seed).filter(
+  // the order its songs flow in, asked for once per version of the list
+  const flowKey =
+    sort === 'flow' ? tracks.map((t) => `${t.track_name}\t${t.artist_name}`).join('\n') : '';
+  const [flow, setFlow] = useState<{ key: string; answer: FlowOrder | null } | null>(null);
+  useEffect(() => {
+    if (!flowKey) return;
+    let live = true;
+    fetchFlowOrder(playlistId)
+      .then((answer) => live && setFlow({ key: flowKey, answer }))
+      .catch(() => live && setFlow({ key: flowKey, answer: null }));
+    return () => {
+      live = false;
+    };
+  }, [playlistId, flowKey]);
+  const flowNow = flow && flow.key === flowKey ? flow : null;
+  const flowOrder = flowNow?.answer?.order ?? null;
+  const saveOrder = async () => {
+    const order = sortedOrder(tracks, sort, seed, flowOrder);
+    setBusy(true);
+    setSort('custom');
+    if ((await onReorder?.(order)) === false) return;
+    window.showToast?.('Saved as the playlist’s order', 'success', null, {
+      action: { label: 'Undo', run: () => void onReorder?.(undoOrder(order)) },
+    });
+  };
+  const shownTracks = sortTracks(tracks, sort, seed, flowOrder).filter(
     (t) =>
       !statusFilter ||
       (statusFilter === 'not_on_server' || statusFilter === 'duplicate'
@@ -1494,7 +1553,7 @@ export function MirroredDetailModal({
             {editable && sort !== 'custom' ? (
               <span className="mm-sort-note">
                 <span>Back to custom order to drag tracks around</span>
-                {statusFilter ? null : (
+                {statusFilter || (sort === 'flow' && !flowOrder) ? null : (
                   <>
                     {' · '}
                     <button
@@ -1502,16 +1561,17 @@ export function MirroredDetailModal({
                       className="mm-status-fix"
                       disabled={busy}
                       title="Make this the playlist's order. A sync puts the server playlist in it too"
-                      onClick={() => {
-                        setBusy(true);
-                        onReorder?.(sortedOrder(tracks, sort, seed));
-                        setSort('custom');
-                      }}
+                      onClick={() => void saveOrder()}
                     >
                       Save as playlist order
                     </button>
                   </>
                 )}
+              </span>
+            ) : null}
+            {sort === 'flow' ? (
+              <span className="mm-sort-note" role="status">
+                {flowNow ? flowNote(flowNow.answer) : 'Working out the best order…'}
               </span>
             ) : null}
             {sort === 'shuffle' ? (

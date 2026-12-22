@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MirroredTrack } from '../-sync.mirrored';
 
 import { MirroredDetailModal, sortedOrder, sortTracks, TRACK_SORTS } from './mirrored-detail-modal';
+import { undoOrder } from '../../../features/playlists/user-playlists';
 import { LikedArt } from './playlist-art';
 
 const playPlaylist = vi.hoisted(() => vi.fn(async () => true));
@@ -210,8 +211,84 @@ describe('sort', () => {
       'artist',
       'album',
       'duration',
+      'flow',
       'shuffle',
     ]);
+  });
+});
+
+describe('by sound', () => {
+  const answer = { success: true, order: [1, 3, 2], analysed: 3, total: 3, changed: true };
+  const stub = (body: unknown, status = 200) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(body), { status })),
+    );
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete window.showToast;
+  });
+  const pick = () =>
+    fireEvent.change(screen.getByLabelText('Sort tracks'), { target: { value: 'flow' } });
+
+  it('shows and plays the order the server worked out', async () => {
+    stub(answer);
+    renderModal({ name: 'Radar', source: 'spotify', tracks: TRACKS });
+    pick();
+    expect(screen.getByRole('status')).toHaveTextContent('Working out the best order…');
+    await waitFor(() => expect(titles()).toEqual(['Charlie', 'Bravo', 'alpha']));
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/mirrored-playlists/3/flow-order');
+    expect(screen.getByRole('status')).toHaveTextContent('Each song leads into the next');
+  });
+
+  it('saves as the playlist order, and undo puts the old one back', async () => {
+    stub(answer);
+    const showToast = vi.fn();
+    window.showToast = showToast;
+    const onReorder = vi.fn(async () => true);
+    renderModal(MINE, { ...EDITS, onReorder });
+    pick();
+    // nothing to save until there's an order
+    expect(screen.queryByText('Save as playlist order')).toBeNull();
+    fireEvent.click(await screen.findByText('Save as playlist order'));
+    expect(onReorder).toHaveBeenCalledWith([1, 3, 2]);
+    await waitFor(() => expect(showToast).toHaveBeenCalled());
+    showToast.mock.calls[0][3].action.run();
+    expect(onReorder).toHaveBeenLastCalledWith([1, 3, 2]);
+    expect(screen.getByLabelText('Sort tracks')).toHaveValue('custom');
+  });
+
+  it('says nothing was saved when it wasn’t', async () => {
+    stub(answer);
+    const showToast = vi.fn();
+    window.showToast = showToast;
+    const onReorder = vi.fn(async () => false);
+    renderModal(MINE, { ...EDITS, onReorder });
+    pick();
+    fireEvent.click(await screen.findByText('Save as playlist order'));
+    await waitFor(() => expect(onReorder).toHaveBeenCalled());
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('keeps the playlist’s own order when there is no answer', async () => {
+    stub({ error: 'nope' }, 500);
+    renderModal(MINE, EDITS);
+    pick();
+    expect(await screen.findByText(/Couldn’t work out an order/)).toBeInTheDocument();
+    expect(titles()).toEqual(['Charlie', 'alpha', 'Bravo']);
+    expect(screen.queryByText('Save as playlist order')).toBeNull();
+  });
+
+  it('an order for another version of the list places nothing', () => {
+    expect(sortTracks(TRACKS, 'flow', 1, [2, 1])).toEqual(TRACKS);
+    expect(sortTracks(TRACKS, 'flow', 1, [1, 2, 9])).toEqual(TRACKS);
+    expect(sortTracks(TRACKS, 'flow')).toEqual(TRACKS);
+  });
+
+  it('undoOrder is the way back', () => {
+    const order = [3, 1, 4, 2];
+    const now = order.map((p) => 'abcd'[p - 1]);
+    expect(undoOrder(order).map((p) => now[p - 1])).toEqual(['a', 'b', 'c', 'd']);
   });
 });
 

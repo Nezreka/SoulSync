@@ -736,10 +736,12 @@ export function MirroredTab({
    * what you see is what's saved.
    */
   const editTracks = useCallback(
-    async (playlistId: number, edit: () => Promise<unknown>) => {
+    async (playlistId: number, edit: () => Promise<unknown>): Promise<boolean> => {
+      let saved = true;
       try {
         await edit();
       } catch (err) {
+        saved = false;
         window.showToast?.(
           err instanceof Error ? err.message : 'Failed to update playlist',
           'error',
@@ -754,6 +756,7 @@ export function MirroredTab({
         // the next open shows it
       }
       void load();
+      return saved;
     },
     [load],
   );
@@ -2096,12 +2099,12 @@ export function MirroredTab({
           onReorder={
             isUserPlaylist(detail.data) || detail.data.curated
               ? (order) =>
-                  void editTracks(detail.playlistId, () =>
+                  editTracks(detail.playlistId, () =>
                     reorderUserPlaylist(detail.playlistId, order),
                   )
               : undefined
           }
-          onRefresh={() => editTracks(detail.playlistId, async () => {})}
+          onRefresh={() => void editTracks(detail.playlistId, async () => {})}
           onMakeMine={isUserPlaylist(detail.data) ? undefined : () => copyToMine(detail.playlistId)}
           onOpenEditor={
             onOpenServerEditor && !isUserPlaylist(detail.data)

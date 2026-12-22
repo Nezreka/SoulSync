@@ -185,15 +185,19 @@ def add_user_playlist_tracks(playlist_id):
 @bp.route('/api/user-playlists/<int:playlist_id>/suggestions', methods=['GET'])
 @requires("music.access")
 def user_playlist_suggestions(playlist_id):
-    """#2550: songs to add, from the playlist's own artists and the ones like
-    them, in your library and out of it. reads only, never fetches"""
+    """#2550: songs to add, ones that sound like the playlist's and ones by
+    artists like its own, in your library and out of it, each with its reason.
+    ?page=1 and on goes further down. reads only, never fetches"""
     try:
         database = get_database()
         playlist, _role, refused = _playlist_for(database, playlist_id, 'edit', curated_ok=True)
         if refused:
             return refused
         from core.playlists.suggestions import suggest
-        return jsonify({"success": True, **suggest(database, playlist, get_current_profile_id())})
+        from core.radio.smart import visible_to_me
+        return jsonify({"success": True, **suggest(
+            database, playlist, get_current_profile_id(), page=request.args.get('page', 0, type=int) or 0,
+            allow=visible_to_me(database))})
     except Exception as e:
         logger.error(f"Error suggesting songs for user playlist {playlist_id}: {e}")
         return jsonify({"error": "Failed to suggest songs"}), 500

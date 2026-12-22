@@ -1396,6 +1396,27 @@ def get_playlist_pipeline_history_endpoint():
         logger.error(f"Error getting playlist pipeline history: {e}")
         return jsonify({"error": str(e)}), 500
 
+@bp.route('/api/mirrored-playlists/<int:playlist_id>/flow-order', methods=['GET'])
+@requires("music.access")
+def mirrored_playlist_flow_order(playlist_id):
+    """the order this playlist's songs follow each other best in (sound, key,
+    tempo), its first song staying first. nothing is saved: the page shows and
+    plays it that way, and saves it through the order route when asked"""
+    try:
+        from core.playlists import collab
+        from core.playlists.flow_order import flow_order
+        database = get_database()
+        playlist = _owned_mirrored_playlist(database, playlist_id)
+        if not playlist:
+            playlist = database.get_mirrored_playlist(playlist_id)
+            if not playlist or collab.role_of(database, playlist, get_current_profile_id()) is None:
+                return jsonify({"error": "Playlist not found"}), 404
+        return jsonify({"success": True, **flow_order(database, playlist)})
+    except Exception as e:
+        logger.error(f"Error working out a flow for playlist {playlist_id}: {e}")
+        return jsonify({"error": "Could not work out an order"}), 500
+
+
 @bp.route('/api/mirrored-playlists/<int:playlist_id>', methods=['DELETE'])
 @requires("music.access")
 def delete_mirrored_playlist_endpoint(playlist_id):
