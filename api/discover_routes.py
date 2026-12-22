@@ -3116,7 +3116,7 @@ def refresh_discovery_inbox():
 
 # ── renewable mixes: recipes (plan 7) ──
 
-def _recipe_card(row, payload):
+def _recipe_card(row, payload, building=False):
     """One recipe as a mix card, in the daily-mix shape the page renders."""
     from core.discovery.explain import explanation as _expl
     recipe = row.get('recipe') or {}
@@ -3133,6 +3133,7 @@ def _recipe_card(row, payload):
         "counts": payload.get('counts') or {},
         "replaced": payload.get('replaced') or 0,
         "generated_at": payload.get('generated_at'),
+        "building": building,
     }
 
 
@@ -3146,6 +3147,10 @@ def list_mix_recipes():
         database, pid = get_database(), get_current_profile_id()
         mixes = []
         for row in _recipes.list_recipes(database, pid):
+            if _recipes.is_building(pid, row['id']):
+                # just saved: what it had until now (nothing, when it's new)
+                mixes.append(_recipe_card(row, _recipes.stored(database, pid, row['id']), building=True))
+                continue
             try:
                 payload = _recipes.get_or_build(database, pid, row['id'])
             except Exception as exc:  # noqa: BLE001 - one bad recipe never hides the rest
@@ -3189,7 +3194,8 @@ def create_mix_recipe():
         database, pid = get_database(), get_current_profile_id()
         rid = _recipes.save_recipe(database, pid, recipe)
         row = _recipes.get_recipe(database, pid, rid)
-        return jsonify({"success": True, "mix": _recipe_card(row, _recipes.get_or_build(database, pid, rid))})
+        payload = _recipes.build_soon(database, pid, rid)
+        return jsonify({"success": True, "mix": _recipe_card(row, payload, _recipes.is_building(pid, rid))})
     except Exception as e:
         logger.error(f"Error creating mix recipe: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -3208,8 +3214,9 @@ def update_mix_recipe(recipe_id):
         if not _recipes.save_recipe(database, pid, recipe, recipe_id):
             return jsonify({"success": False, "error": "no such recipe"}), 404
         row = _recipes.get_recipe(database, pid, recipe_id)
+        payload = _recipes.build_soon(database, pid, recipe_id)
         return jsonify({"success": True,
-                        "mix": _recipe_card(row, _recipes.get_or_build(database, pid, recipe_id))})
+                        "mix": _recipe_card(row, payload, _recipes.is_building(pid, recipe_id))})
     except Exception as e:
         logger.error(f"Error updating mix recipe: {e}")
         return jsonify({"success": False, "error": str(e)}), 500

@@ -76,7 +76,9 @@ export function RecipeEditor({
     saveRecipe(recipeFromForm(form), editing?.recipe_id)
       .then((res) => {
         if (res.success === false) throw new Error(res.error || "Couldn't save the mix.");
-        onSaved(editing ? `Updated ${form.name.trim()}` : `Built ${form.name.trim()}`);
+        const name = form.name.trim();
+        if (res.mix?.building) onSaved(`Saved ${name}. It's still building`);
+        else onSaved(editing ? `Updated ${name}` : `Built ${name}`);
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't save the mix."))
       .finally(() => setBusy(false));

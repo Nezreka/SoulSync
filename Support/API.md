@@ -373,9 +373,9 @@ Renewable mixes a profile describes once. Needs **Discover** (`music.discover`).
 
 Routes:
 
-- `GET /api/discover/recipes`: `{mixes: [{key, recipe_id, name, recipe, explanation, tracks, counts, replaced, broadened, generated_at}]}`, each renewed when due.
+- `GET /api/discover/recipes`: `{mixes: [{key, recipe_id, name, recipe, explanation, tracks, counts, replaced, broadened, generated_at, building}]}`, each renewed when due. `building` is true while a mix you just saved is still being built; `tracks` is what it had until now.
 - `GET /api/discover/recipes/starters`: `{starters: [{key, line, recipe}]}`, ready-made recipes from the profile's own listening (`discover-weekly`, `release-radar`, `deep-cuts`, `recent-favourites`, `library-blend` once there's listening; `top-charts` always).
-- `POST /api/discover/recipes` / `PUT /api/discover/recipes/<id>` (recipe body): save it; `400` with the reason when it isn't a recipe.
+- `POST /api/discover/recipes` / `PUT /api/discover/recipes/<id>` (recipe body): save it; `400` with the reason when it isn't a recipe. Answers within a few seconds: `mix.tracks` when the build was quick, else `mix.building: true`, and the list has it when it's done.
 - `DELETE /api/discover/recipes/<id>`.
 - `POST /api/discover/recipes/<id>/refresh`: build it again now.
 - `POST /api/discover/recipes/<id>/keep`: save the current mix as a normal playlist (`{playlist_id}`).

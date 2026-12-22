@@ -193,6 +193,21 @@ describe('the mix card', () => {
   });
 });
 
+describe('a mix still being built', () => {
+  it('offers only the edit: there is nothing to play, renew or keep yet', () => {
+    const mix = recipeMix({
+      key: 'recipe_4',
+      recipe_id: 4,
+      name: 'Prog',
+      recipe: RECIPE,
+      tracks: [],
+      building: true,
+    });
+    expect(mix.subtitle).toBe('Building this mix now');
+    expect(mix.actions?.map((a) => a.onclick)).toEqual(['recipe-edit:4']);
+  });
+});
+
 describe('the calls', () => {
   it('lists, saves, refreshes, keeps and deletes', async () => {
     const seen: string[] = [];

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -948,6 +949,15 @@ def _localise(naive: datetime) -> datetime:
     return datetime.fromtimestamp(_time.mktime(naive.timetuple())).astimezone()
 
 
+def stored(database, profile_id: int, recipe_id: int) -> Optional[Dict[str, Any]]:
+    """the last mix built, however old"""
+    try:
+        return database.get_curated_playlist(_key(recipe_id), profile_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("recipe payload unreadable: %s", exc)
+        return None
+
+
 def get_or_build(database, profile_id: int, recipe_id: int, force: bool = False) -> Optional[Dict[str, Any]]:
     """The mix as it stands: renewed when its schedule says so (or the recipe,
     the blocks or the feedback changed), failing tracks swapped for reserve."""
@@ -955,11 +965,7 @@ def get_or_build(database, profile_id: int, recipe_id: int, force: bool = False)
     if not row:
         return None
     recipe = Recipe.from_dict(row['recipe'])
-    payload = None
-    try:
-        payload = database.get_curated_playlist(_key(recipe_id), profile_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("recipe payload unreadable: %s", exc)
+    payload = stored(database, profile_id, recipe_id)
     if force or is_stale(payload, row, _fingerprints(database, profile_id)):
         payload = generate(database, profile_id, recipe_id, recipe,
                            seed=_now().isoformat() if force else None)
@@ -975,6 +981,45 @@ def get_or_build(database, profile_id: int, recipe_id: int, force: bool = False)
                            replaced=int(payload.get('replaced') or 0) + n)
             _store(database, profile_id, recipe_id, payload)
     return payload
+
+
+# a saved recipe is built on its own thread: a big library takes longer than
+# the browser waits, and a save that looked failed was saved again as a copy.
+# a quick build still answers with its songs
+BUILD_WAIT = 4.0
+_builds: Dict[Tuple[int, int], threading.Thread] = {}
+_builds_lock = threading.Lock()
+
+
+def build_soon(database, profile_id: int, recipe_id: int) -> Optional[Dict[str, Any]]:
+    """build a recipe, waiting BUILD_WAIT for it. None when it isn't done yet
+    (is_building says so until it is) or couldn't be built"""
+    from core.library_scope import carrying_scope
+    key = (int(profile_id), int(recipe_id))
+    built: List[Optional[Dict[str, Any]]] = []
+
+    def run():
+        try:
+            built.append(get_or_build(database, profile_id, recipe_id))
+        except Exception as exc:  # noqa: BLE001 - it is saved; the list tries again
+            logger.warning("recipe %s failed to build: %s", recipe_id, exc)
+        finally:
+            with _builds_lock:
+                # an edit since then has its own build going
+                if _builds.get(key) is threading.current_thread():
+                    del _builds[key]
+
+    thread = threading.Thread(target=carrying_scope(run), name=f"recipe-build-{recipe_id}", daemon=True)
+    with _builds_lock:
+        _builds[key] = thread
+    thread.start()
+    thread.join(BUILD_WAIT)
+    return built[0] if built else None
+
+
+def is_building(profile_id: int, recipe_id: int) -> bool:
+    with _builds_lock:
+        return (int(profile_id), int(recipe_id)) in _builds
 
 
 def _store(database, profile_id: int, recipe_id: int, payload: Dict[str, Any]) -> None:
