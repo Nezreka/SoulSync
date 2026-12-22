@@ -26,6 +26,7 @@ database/*.histbak
 webui/static/screensaver/roku/
 database/screensaver-roku/
 database/screensaver-roku.old/
+database/answer_cache/
 database/.roku-pack-*/
 database/backups/
 database/api_call_history.json
