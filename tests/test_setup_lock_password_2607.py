@@ -59,6 +59,9 @@ def fresh(monkeypatch):
     monkeypatch.setattr(type(db), 'profile_sign_in_methods',
                         lambda self, pid: real_methods(self, pid) if int(pid) == 1
                         else {'password': True, 'plex': False, 'oidc': False})
+    # the one read for everybody goes by the same answers
+    monkeypatch.setattr(type(db), 'all_profile_sign_in_methods', lambda self: {
+        p['id']: self.profile_sign_in_methods(p['id']) for p in self.get_all_profiles()})
     monkeypatch.setattr('core.security.step_up.request_refusal', lambda *a, **k: None)
 
     c = web_server.app.test_client()

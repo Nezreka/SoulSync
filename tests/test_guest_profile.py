@@ -209,6 +209,9 @@ def _sign_in_ready(monkeypatch, db, guest):
             return real_methods(self, pid)
         return {"password": True, "plex": False, "oidc": False}
     monkeypatch.setattr(type(db), "profile_sign_in_methods", methods)
+    # the one read for everybody goes by the same answers
+    monkeypatch.setattr(type(db), "all_profile_sign_in_methods", lambda self: {
+        p["id"]: self.profile_sign_in_methods(p["id"]) for p in self.get_all_profiles()})
     monkeypatch.setattr(type(db), "profile_has_password", lambda self, pid: True)
     return values
 
