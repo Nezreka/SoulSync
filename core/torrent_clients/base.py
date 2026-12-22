@@ -316,6 +316,11 @@ class ReleaseRejected(Exception):
         self.reason = reason
 
 
+class WrongContents(ReleaseRejected):
+    """The torrent's file list says it can't hold what was asked for. The
+    reason is a whole sentence, it has nothing to do with the profile."""
+
+
 async def add_torrent_smart(
     adapter: "TorrentClientAdapter",
     url_or_magnet: str,

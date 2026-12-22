@@ -114,6 +114,7 @@ from core.quality.release_format import (
     audio_quality_from_release_title,
     evaluate_release,
     is_sample_release,
+    is_video_release,
 )
 
 logger = get_logger("download_plugins.torrent")
@@ -438,12 +439,15 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             submission_row = self.active_downloads.get(download_id) or {}
 
         try:
-            from core.torrent_clients.base import ReleaseRejected, add_torrent_smart
+            from core.downloads.torrent_file_pick import holds_no_music
+            from core.torrent_clients.base import ReleaseRejected, WrongContents, add_torrent_smart
 
             # #1149 stage 2: the title cleared, now check what is actually in
             # the release. A title saying FLAC over a folder of MP3s is the
             # case a title-only check cannot catch.
             def _verify(names):
+                if holds_no_music(names):
+                    raise WrongContents("The torrent has no audio files")
                 if not allowed_formats:
                     return True, ''
                 return evaluate_release(
@@ -474,7 +478,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                         display_name, rejected.reason)
             self._mark_error(
                 download_id,
-                f"Does not match the quality profile: {rejected.reason}", failure_kind='content')
+                rejected.reason if isinstance(rejected, WrongContents)
+                else f"Does not match the quality profile: {rejected.reason}", failure_kind='content')
             return
         except Exception as e:
             self._mark_error(download_id, f"add_torrent failed: {e}")
@@ -955,9 +960,12 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         # Phase 2: try the preserved indexer endpoints for this release.
         # A fetch/add error can be endpoint-specific. A verified content
         # rejection is terminal for the whole identified release.
-        from core.torrent_clients.base import ReleaseRejected, add_torrent_smart
+        from core.downloads.torrent_file_pick import holds_no_music
+        from core.torrent_clients.base import ReleaseRejected, WrongContents, add_torrent_smart
 
         def _verify(names):
+            if holds_no_music(names):
+                raise WrongContents("The torrent has no audio files")
             if not allowed_formats:
                 return True, ''
             return evaluate_release(
@@ -987,7 +995,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             except ReleaseRejected as rejected:
                 logger.info("[Torrent album] Refused '%s' after reading its file list: %s",
                             picked.title, rejected.reason)
-                result['error'] = f'Release does not match the quality profile: {rejected.reason}'
+                result['error'] = (rejected.reason if isinstance(rejected, WrongContents)
+                                   else f'Release does not match the quality profile: {rejected.reason}')
                 result['fallback'] = True
                 return result
             except Exception:  # endpoint unavailable; keep its URLs out of logs
@@ -1627,7 +1636,11 @@ async def _prowlarr_search_query_with_variants(
             logger.error("Prowlarr %s search errored for %r: %s", protocol, variant, e)
             first_error = first_error or e
             continue
-        usable = [r for r in results if r.protocol == protocol]
+        # a music video is not the song. dropped here, before the check for an
+        # empty answer, so a wave of videos still gets the relaxed query
+        usable = [r for r in results
+                  if r.protocol == protocol and not is_video_release(
+                      r.title, getattr(r, 'categories', None))]
         if usable:
             if attempt:
                 logger.info(

@@ -58,7 +58,10 @@ MUSIC_CATEGORY_FOREIGN = 3060
 # releases structurally unfindable over Prowlarr while Soulseek — which has no
 # category filter at all — kept finding them, so the gap read as "Usenet is
 # broken for this artist".  Audiobook (3030) and Video (3020) stay out: those
-# are genuinely different media, not a script/region distinction.
+# are genuinely different media, not a script/region distinction.  Asking for
+# 3000 still brings the videos along (it is their parent, and it has to be
+# asked for: some indexers know no other), so the music search drops those rows
+# from the answer, core/quality/release_format.py::is_video_release.
 # Ceiling on a per-indexer fan-out (#1151). Deliberately well under the
 # shared slow-I/O pool's 16 workers: this must never be the thing that
 # starves every other provider call in the app.

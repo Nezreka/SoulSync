@@ -33,8 +33,8 @@ _NON_WORD = re.compile(r'[^\w]+')
 
 def _ext(name: str) -> str:
     lower = name.lower()
-    if lower.endswith('.tar.gz'):
-        return '.tar.gz'
+    if lower.endswith(('.tar.gz', '.tar.bz2', '.tar.xz')):
+        return '.tar.gz'   # one name for all three: an archive we unpack
     return os.path.splitext(lower)[1]
 
 
@@ -98,6 +98,12 @@ def pick_requested_files(files: Sequence[Tuple[str, int]] | Iterable[str],
     if hit is None:
         return None
     return [hit] + [n for n in names if _ext(n) in IMAGE_EXTENSIONS]
+
+
+def holds_no_music(names: Iterable[str]) -> bool:
+    """True when a torrent's file list has no audio file, and no archive one
+    could be in."""
+    return not any(_ext(n) in AUDIO_EXTENSIONS or _ext(n) in ARCHIVE_EXTENSIONS for n in names)
 
 
 def same_file(client_name: str, torrent_name: str) -> bool:
