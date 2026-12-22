@@ -25,6 +25,7 @@ from datetime import datetime
 
 from flask import Blueprint, jsonify, request, send_file
 
+from core.audio_files import MUSIC_EXTENSIONS
 from core.database_update_worker import DatabaseUpdateWorker
 from core.permissions import requires
 from core.profile_context import admin_only, is_admin_request
@@ -596,7 +597,6 @@ def _run_soulsync_full_refresh(incremental=False):
         _db_update_phase_callback('Scanning music library folder...')
         from core.repair_jobs.base import walk_library
 
-        audio_exts = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
         audio_files = []
         for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
@@ -605,7 +605,7 @@ def _run_soulsync_full_refresh(incremental=False):
                 # files, .name.ssync-tmp.flac, mid-write)
                 if fname.startswith('.'):
                     continue
-                if os.path.splitext(fname)[1].lower() in audio_exts:
+                if os.path.splitext(fname)[1].lower() in MUSIC_EXTENSIONS:
                     audio_files.append(os.path.join(root, fname))
 
         # Deterministic order, independent of the filesystem walk (#1696).
@@ -767,12 +767,11 @@ def _run_soulsync_deep_scan():
         # Phase 1: Collect all audio files in Transfer
         from core.repair_jobs.base import is_internal_transfer_dir, walk_library
 
-        audio_extensions = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
         transfer_files = set()
         for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
             for filename in files:
-                if os.path.splitext(filename)[1].lower() in audio_extensions:
+                if os.path.splitext(filename)[1].lower() in MUSIC_EXTENSIONS:
                     transfer_files.add(os.path.realpath(os.path.join(root, filename)))
 
         logger.info(f"[SoulSync Deep Scan] Found {len(transfer_files)} audio files in the music library folder")

@@ -49,7 +49,7 @@ _LIVE_STATUS = {
 _FORMAT_LABELS = {
     '.flac': 'FLAC', '.mp3': 'MP3', '.m4a': 'AAC', '.aac': 'AAC', '.ogg': 'OGG',
     '.opus': 'OPUS', '.wav': 'WAV', '.wma': 'WMA', '.aiff': 'AIFF', '.aif': 'AIFF',
-    '.ape': 'APE',
+    '.ape': 'APE', '.alac': 'ALAC', '.oga': 'OGG', '.wv': 'WavPack', '.dsf': 'DSD', '.dff': 'DSD',
 }
 
 

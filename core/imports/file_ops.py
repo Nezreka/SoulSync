@@ -798,11 +798,11 @@ def get_quality_tier_from_extension(file_path):
     ext = os.path.splitext(file_path)[1].lower()
     quality_tiers = {
         "lossless": {
-            "extensions": [".flac", ".ape", ".wav", ".alac", ".dsf", ".dff", ".aiff", ".aif"],
+            "extensions": [".flac", ".ape", ".wv", ".wav", ".alac", ".dsf", ".dff", ".aiff", ".aif"],
             "tier": 1,
         },
         "high_lossy": {
-            "extensions": [".opus", ".ogg"],
+            "extensions": [".opus", ".ogg", ".oga"],
             "tier": 2,
         },
         "standard_lossy": {

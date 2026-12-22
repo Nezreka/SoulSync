@@ -40,6 +40,7 @@ from flask import Flask, abort, render_template, request, jsonify, redirect, sen
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
+from core.audio_files import MUSIC_EXTENSIONS
 from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
@@ -18164,7 +18165,7 @@ def _attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 _staging_tag_cache = {}  # full_path -> (mtime, size, meta)
 _staging_cache_lock = threading.Lock()
 
-STAGING_AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif'}
+STAGING_AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 
 def _get_staging_file_cache(batch_id):

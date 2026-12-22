@@ -17,10 +17,9 @@ import posixpath
 import re
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-AUDIO_EXTS = frozenset({
-    ".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".m4b", ".aac", ".alac",
-    ".wav", ".wma", ".aiff", ".aif", ".ape", ".wv", ".dsf", ".dff", ".mka",
-})
+from core.audio_files import MUSIC_EXTENSIONS
+
+AUDIO_EXTS = MUSIC_EXTENSIONS | {".m4b", ".mka"}
 
 #: endings of files still being written: browsers, download clients, copy
 #: tools, SoulSync's own atomic writes

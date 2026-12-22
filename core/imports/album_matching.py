@@ -87,8 +87,8 @@ ALBUM_SEARCH_THRESHOLD = 0.4
 ALBUM_SEARCH_ARTIST_MIN_SIMILARITY = 0.6
 
 _FORMAT_QUALITY_RANK = {
-    '.flac': 10, '.wav': 9, '.aiff': 9, '.aif': 9, '.ape': 8,
-    '.m4a': 7, '.ogg': 6, '.opus': 6, '.mp3': 5, '.wma': 3, '.aac': 5,
+    '.flac': 10, '.wav': 9, '.aiff': 9, '.aif': 9, '.alac': 9, '.ape': 8, '.wv': 8, '.dsf': 8, '.dff': 8,
+    '.m4a': 7, '.ogg': 6, '.oga': 6, '.opus': 6, '.mp3': 5, '.wma': 3, '.aac': 5,
 }
 
 
