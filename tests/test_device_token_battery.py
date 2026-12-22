@@ -41,6 +41,7 @@ OPTED_IN = {
     "screensaver_roku_pack": A.PLAYBACK,
     "devices.device_me": A.PICK,
     "devices.device_pick_list": A.PICK,
+    "devices.device_pick_avatar": A.PICK,
     "devices.device_pick_profile": A.PICK,
     # login mode: the device signs in as an account, at its pick or to switch (#2846)
     "devices.device_sign_in": A.PICK,

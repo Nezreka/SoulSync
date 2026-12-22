@@ -217,7 +217,32 @@ def device_pick_list():
                         "message": "This device already has its profile."}), 409
     from core.connect.pick import pick_list
     profiles = pick_list(get_database(), dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
+    for p in profiles:
+        own, _, version = str(p.get("avatar_url") or "").partition("?")
+        if own == f"/api/profiles/{p['id']}/avatar":
+            # that one is for a device with a profile; this is the same picture
+            p["avatar_url"] = f"/api/devices/me/profiles/{p['id']}/avatar" + (f"?{version}" if version else "")
     return jsonify({"success": True, "profiles": profiles, "sign_in": _sign_in_view(profiles)})
+
+
+@bp.route("/api/devices/me/profiles/<int:profile_id>/avatar", methods=["GET"])
+@device_only
+@device_pick
+def device_pick_avatar(profile_id):
+    """the picture of a profile on this device's pick list. anyone else's is
+    "not found", the same as a profile with no picture."""
+    dev = _device()
+    if dev is None:
+        return _no_device()
+    if dev.get("profile_id") is not None:
+        return jsonify({"success": False, "error": "device_already_picked",
+                        "message": "This device already has its profile."}), 409
+    from api.profile_admin import avatar_response
+    from core.connect.pick import pick_list
+    listed = pick_list(get_database(), dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
+    if not any(p.get("id") == profile_id for p in listed):
+        return jsonify({"success": False, "error": "No avatar"}), 404
+    return avatar_response(profile_id)
 
 
 def _sign_in_view(profiles):

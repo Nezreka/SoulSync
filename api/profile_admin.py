@@ -518,6 +518,12 @@ def upload_avatar(profile_id):
 @device_playback
 @signed_in
 def get_avatar(profile_id):
+    return avatar_response(profile_id)
+
+
+def avatar_response(profile_id: int):
+    """the picture itself. who may have it is up to the route that asks (here,
+    and api/devices.py for a device still picking its profile)"""
     path = _avatar_path(profile_id)
     if not os.path.isfile(path):
         return jsonify({"success": False, "error": "No avatar"}), 404
