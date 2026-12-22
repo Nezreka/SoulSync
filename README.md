@@ -505,6 +505,8 @@ Live batches with speed and ETA, "download this next", and a step-by-step detail
 - Per-track audit trails: lifecycle, embedded tags, lyrics.
 - A **Review** queue for anything that needs a human.
 - A **Clients** pane that manages slskd, your torrent client and your usenet client from one place.
+- **Your own torrents are left alone**: one that was in your client before SoulSync wanted it is never removed or limited, and a private tracker's stalled torrent keeps running.
+- **Bad files aren't tried twice**: a download that was broken or the wrong song is skipped for 90 days, until you ask for it by hand.
 
 ## Quality, verification & tagging
 
