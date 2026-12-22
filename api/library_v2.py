@@ -2025,7 +2025,6 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         artists_removed = 0
         folders_removed = 0
         if delete_files and cleanup_empty:
-            _AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".aiff", ".alac", ".wma", ".wv", ".ape"}
             _SIDECAR_EXTS = {".lrc", ".txt", ".nfo", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".cue", ".log", ".m3u", ".m3u8"}
             roots = {os.path.normcase(os.path.abspath(transfer))}
             try:
@@ -2036,7 +2035,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except Exception as exc:  # noqa: BLE001
                 logger.debug("could not read configured_roots for cleanup: %s", exc)
 
-            # remove sidecars in folders that no longer hold any audio files, then prune empty folders up to library roots
+            # remove the sidecars of a folder that holds nothing else any more, then prune empty folders up to
+            # library roots. anything we don't know may be a song in a format no list has, so it keeps them all
             for folder in sorted(touched_dirs, key=len, reverse=True):
                 if not folder or not os.path.isdir(folder):
                     continue
@@ -2047,18 +2047,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     entries = os.listdir(folder)
                 except OSError:
                     continue
-                has_audio = any(
-                    os.path.splitext(name)[1].lower() in _AUDIO_EXTS
-                    or os.path.isdir(os.path.join(folder, name))
+                only_sidecars = all(
+                    os.path.splitext(name)[1].lower() in _SIDECAR_EXTS
+                    and not os.path.isdir(os.path.join(folder, name))
                     for name in entries
                 )
-                if not has_audio:
+                if only_sidecars:
                     for name in entries:
-                        if os.path.splitext(name)[1].lower() in _SIDECAR_EXTS:
-                            try:
-                                os.remove(os.path.join(folder, name))
-                            except OSError:
-                                pass
+                        try:
+                            os.remove(os.path.join(folder, name))
+                        except OSError:
+                            pass
                 cur_dir = folder
                 while cur_dir and os.path.isdir(cur_dir):
                     if os.path.normcase(os.path.abspath(cur_dir)) in roots:
