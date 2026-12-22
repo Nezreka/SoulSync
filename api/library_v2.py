@@ -1831,7 +1831,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_shuffle_songs():
         """songs from all over the library in a random order: "shuffle my
         library" (the app's home screen widget). ?count= up to 500; ?seed=
-        gives the same songs each time (the guide's music channel for a day)"""
+        gives the same songs each time (the guide's music channel for a day).
+
+        ?after= shuffles without an end (core/library2/song_shuffle.py): 0
+        starts, the answer's ``next`` with its ``seed`` goes on, and no song
+        comes twice until ``next`` is null. it takes the songs list's
+        ?search= ?letter= ?dupes= ?quality=, and ?artist= for one artist"""
         from core.library2 import queries as Q
         try:
             count = int(request.args.get("count", 150))
@@ -1839,6 +1844,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("count must be an integer")
         if not 1 <= count <= 500:
             return _fail("count must be between 1 and 500")
+        if "after" in request.args:
+            return _endless_shuffle(count)
         with closing(_conn()) as conn:
             from core.player.playlists import playable_shuffle
             from core.player.sources.music import _scope, hides_explicit
@@ -1847,6 +1854,27 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 seed=request.args.get("seed", "")[:80]))
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
+
+    def _endless_shuffle(count: int):
+        import secrets
+        from core.library2.queries import song_rows
+        from core.library2.song_shuffle import next_songs
+        from core.player.playlists import playable_ids
+        from core.player.sources.music import _scope, hides_explicit
+        seed = request.args.get("seed", "")[:80] or secrets.token_hex(8)
+        quality = request.args.get("quality", "")
+        with closing(_conn()) as conn:
+            scope, hide = _scope(), hides_explicit()
+            ids, go_on = next_songs(
+                conn, seed=seed, after=request.args.get("after", ""), count=count,
+                allow=lambda ids: playable_ids(conn, ids, scope=scope, hide_explicit=hide),
+                search=request.args.get("search", ""), letter=request.args.get("letter", "all"),
+                dupes=request.args.get("dupes") == "1",
+                quality=quality if quality in ("lossless", "upgradable") else "",
+                artist_id=request.args.get("artist", type=int), profile_id=_intent_profile())
+            songs = song_rows(conn, ids)
+        _song_payload(songs)
+        return jsonify({"success": True, "songs": songs, "seed": seed, "next": go_on})
 
     @_route("/api/library/v2/recent-albums")
     @device_playback
