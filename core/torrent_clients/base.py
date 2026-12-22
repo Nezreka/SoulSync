@@ -129,6 +129,9 @@ class TorrentStatus:
     # say (aria2). the games stall clock starts from it for a download that
     # was already stuck before the clock was stored
     added_on: Optional[float] = None
+    # a private tracker's torrent, as the client says it. None when the client
+    # doesn't say (aria2, qbittorrent before 5.0).
+    private: Optional[bool] = None
 
 
 def top_name(path) -> str:
@@ -351,7 +354,8 @@ async def add_torrent_smart(
     narrowed to those files; one the client already held is never narrowed
     (it may be the user's), the picked files are only switched back on.
     ``selection`` (a dict) is filled with ``keep``, ``sizes`` and ``applied``
-    so the caller can import only what it asked for.
+    so the caller can import only what it asked for, and with ``private`` when
+    the .torrent is a private tracker's.
     """
     from utils.logging_config import get_logger
     logger = get_logger('torrent.add')
@@ -396,6 +400,10 @@ async def add_torrent_smart(
         return done
 
     if file_bytes is not None:
+        from core.quality.torrent_contents import torrent_is_private
+        private = torrent_is_private(file_bytes)
+        if private and selection is not None:
+            selection['private'] = True
         keep = None
         if pick_files is not None:
             from core.quality.torrent_contents import torrent_files
@@ -409,14 +417,11 @@ async def add_torrent_smart(
             if keep and selection is not None:
                 selection['keep'] = list(keep)
                 selection['sizes'] = {name: size for name, size in listed if name in keep}
-            from core.quality.torrent_contents import torrent_is_private
-            if keep and torrent_is_private(file_bytes):
+            if keep and private:
                 # a private tracker counts a partial download as a hit and run:
                 # the whole torrent downloads, and the import still takes only
                 # the picked files (the plugin reads selection['private'])
                 logger.info("Torrent is private: downloading all of it, importing only %s", keep[0])
-                if selection is not None:
-                    selection['private'] = True
                 keep = None
         if verify_files is not None:
             from core.quality.torrent_contents import torrent_file_names

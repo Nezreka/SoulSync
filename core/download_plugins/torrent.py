@@ -520,6 +520,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         # instead of holding this worker for the full album deadline. Read
         # per-download so a settings change applies to in-flight torrents.
         stall = StallTracker(get_stall_timeout())
+        last_status = None
         while time.monotonic() < deadline:
             if self.shutdown_check and self.shutdown_check():
                 return
@@ -543,6 +544,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                 continue
 
             misses.reset()
+            last_status = status
 
             with self._lock:
                 row = self.active_downloads.get(download_id)
@@ -566,13 +568,15 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             if status.state == 'error':
                 # Clean the dead torrent out of the client, or it's left orphaned
                 # (active in qbit, untracked here) and re-grabbed as a duplicate.
-                self._cleanup_torrent(torrent_hash, get_stall_action())
+                self._cleanup_torrent(torrent_hash, get_stall_action(),
+                                      hit_and_run=_would_hit_and_run(selection, status))
                 self._mark_error(download_id, status.error or "Torrent client reported error")
                 return
 
             if stall.is_stalled(status.downloaded, status.state, time.monotonic(),
                                 size=status.size):
-                self._handle_stalled(download_id, torrent_hash, get_stall_action())
+                self._handle_stalled(download_id, torrent_hash, get_stall_action(),
+                                     hit_and_run=_would_hit_and_run(selection, status))
                 return
 
             time.sleep(_POLL_INTERVAL_SECONDS)
@@ -590,22 +594,30 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             self._finalize_download(download_id, final.save_path or last_save_path,
                                     torrent_name=final.name)
             return
-        self._cleanup_torrent(torrent_hash, get_stall_action())
+        self._cleanup_torrent(torrent_hash, get_stall_action(),
+                              hit_and_run=_would_hit_and_run(selection, final or last_status))
         self._mark_error(download_id, "Torrent download timed out")
 
-    def _cleanup_torrent(self, torrent_hash: str, action: str) -> str:
+    def _cleanup_torrent(self, torrent_hash: str, action: str, *,
+                         hit_and_run: bool = False) -> str:
         """Remove (abandon) or pause a dead/stalled/timed-out torrent in the
         client so it isn't left ORPHANED — active in qbit but no longer tracked
         here, which makes SoulSync re-grab the same dead torrent as a duplicate
         on the next attempt (noldevin). Best-effort: a client error is logged,
         not raised, so the download still fails cleanly.
 
-        One the client had before this grab is left as it is. Returns what
-        became of the torrent, in words for the error the user reads."""
+        One the client had before this grab is left as it is, and so is a
+        private one with data on it (``hit_and_run``) unless the user asked for
+        a pause: it can still finish and seed there. Returns what became of the
+        torrent, in words for the error the user reads."""
         if isinstance(torrent_hash, AdoptedRef):
             logger.info("Torrent %s was in the client before this grab, leaving it there",
                         torrent_hash[:8])
             return "left in your client, it was there before"
+        if hit_and_run and action != "pause":
+            logger.info("Torrent %s is a private one with data on it, leaving it in the client",
+                        torrent_hash[:8])
+            return "left in your client, removing it would be a hit and run"
         verb = "paused" if action == "pause" else "removed"
         adapter = get_active_torrent_adapter()
         if adapter is None or not torrent_hash:
@@ -622,12 +634,13 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                            action, torrent_hash[:8] if torrent_hash else "?", e)
         return verb
 
-    def _handle_stalled(self, download_id: str, torrent_hash: str, action: str) -> None:
+    def _handle_stalled(self, download_id: str, torrent_hash: str, action: str, *,
+                        hit_and_run: bool = False) -> None:
         """A torrent made no progress past the stall timeout. Abandon it
         (remove from client + delete its partial data) or pause it for the
         user, then fail the download so the worker frees up."""
         timeout_min = round(get_stall_timeout() / 60, 1)
-        verb = self._cleanup_torrent(torrent_hash, action)
+        verb = self._cleanup_torrent(torrent_hash, action, hit_and_run=hit_and_run)
         self._mark_error(
             download_id,
             f"Torrent stalled (no progress for {timeout_min} min) — {verb}",
@@ -953,6 +966,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             )
 
         torrent_id = None
+        selection: Dict[str, Any] = {}
         ov_cat, ov_save = _music_torrent_overrides()
         for source in release_sources(picked):
             source_url = source.download_url or source.magnet_uri
@@ -963,6 +977,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                     'fallback_magnet': source.magnet_uri,
                     'verify_files': _verify,
                     'adopt_existing': True,   # as in _download_thread
+                    'selection': selection,
                 }
                 if ov_cat:
                     add_kw['category'] = ov_cat
@@ -997,6 +1012,13 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         # thousands of polls while torrent_stall_timeout_seconds sat unread.
         # Same tracker, same settings, injected into the shared loop.
         stall = StallTracker(get_stall_timeout())
+        last_status = None
+
+        def _poll():
+            nonlocal last_status
+            status = run_async(adapter.get_status(torrent_id))
+            last_status = status or last_status
+            return status
 
         def _stalled(status, now) -> bool:
             return stall.is_stalled(
@@ -1008,13 +1030,14 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
 
         def _on_stall() -> str:
             nonlocal cleaned_up
-            verb = self._cleanup_torrent(torrent_id, get_stall_action())
+            verb = self._cleanup_torrent(torrent_id, get_stall_action(),
+                                         hit_and_run=_would_hit_and_run(selection, last_status))
             cleaned_up = True
             return (f'Torrent stalled (no progress for '
                     f'{round(get_stall_timeout() / 60, 1)} min) — {verb}')
 
         save_path = poll_album_download(
-            get_status=lambda: run_async(adapter.get_status(torrent_id)),
+            get_status=_poll,
             title=picked.title,
             emit=_emit,
             # Torrent adapters flip to 'seeding' on completion (files
@@ -1051,7 +1074,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             # (harmless, but the second remove logs a warning about a hash the
             # client has correctly forgotten).
             if not cleaned_up:
-                self._cleanup_torrent(torrent_id, get_stall_action())
+                self._cleanup_torrent(torrent_id, get_stall_action(),
+                                      hit_and_run=_would_hit_and_run(selection, last_status))
             # Fallback-eligible: the album source could not deliver, so the
             # batch should return to the per-track flow (and, in hybrid mode,
             # the next configured source) instead of hard-failing. Without
@@ -1115,6 +1139,16 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
 # ---------------------------------------------------------------------------
 # Module-level helpers (pure functions — easy to unit-test)
 # ---------------------------------------------------------------------------
+
+
+def _would_hit_and_run(selection: Dict[str, Any], status) -> bool:
+    """True when removing this torrent is a hit and run: it's a private
+    tracker's and it already took some data. ``selection`` has the flag from
+    the .torrent, the client's own flag covers a magnet or a link only the
+    client could read. With no status at all it may have data, so yes."""
+    if not (selection.get('private') or getattr(status, 'private', None)):
+        return False
+    return status is None or bool(status.downloaded or status.progress)
 
 
 def _song_picker(wanted_track, quality_profile_id):

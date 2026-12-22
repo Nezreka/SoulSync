@@ -1,9 +1,13 @@
 """a music grab only ever cleans up a torrent it added itself.
 
-when the client already held the torrent (the user added it) the add answers
-with the existing hash. music kept no note of that, so a stall, an error, a
-timeout or a cancel removed the user's torrent and its files, and a finished one
-was put on the seeding sweep, which removes torrents too.
+two ways the clean-up used to destroy somebody's data:
+
+- the client already held the torrent (the user added it). the add answers with
+  the existing hash, music kept no note of that, and a stall, an error, a
+  timeout or a cancel removed the user's torrent and its files. a finished one
+  was put on the seeding sweep, which removes torrents too.
+- the torrent is from a private tracker and stalled part way. removing it with
+  its data is a hit and run there.
 """
 
 from __future__ import annotations
@@ -34,9 +38,11 @@ def _bencode(value):
     return b"d" + b"".join(_bencode(k) + _bencode(value[k]) for k in sorted(value)) + b"e"
 
 
-def _torrent():
+def _torrent(private=False):
     info = {"name": "Artist - Album", "piece length": 16384, "pieces": b"x" * 20,
             "files": [{"length": 5, "path": ["01 Song.flac"]}]}
+    if private:
+        info["private"] = 1
     return (_bencode({"announce": "https://tracker.invalid/a", "info": info}),
             hashlib.sha1(_bencode(info)).hexdigest())
 
@@ -229,6 +235,53 @@ def test_our_own_finished_torrent_is_still_swept(grab, tmp_path):
     assert grab.seeds == [info_hash]
 
 
+# ── a private torrent that stalls or errors ──────────────────────────────────
+
+@pytest.mark.parametrize("status", [{}, {"state": "error", "error": "tracker down"}])
+def test_a_private_torrent_with_data_stays_in_the_client(grab, status):
+    payload, info_hash = _torrent(private=True)
+    client = _Client(status=status)
+    client.new_hash = info_hash
+
+    row = grab(client, payload)
+
+    assert client.removed == [] and client.paused == []
+    assert row["state"] == "Completed, Errored"         # the worker still frees up
+
+
+def test_a_private_torrent_with_data_survives_the_timeout(grab):
+    payload, info_hash = _torrent(private=True)
+    client = _Client(status={"state": "queued"})
+    client.new_hash = info_hash
+    grab(client, payload, timeout=0)
+    assert client.removed == []
+
+
+def test_a_private_torrent_that_never_got_a_byte_is_still_removed(grab):
+    payload, info_hash = _torrent(private=True)
+    client = _Client(status={"downloaded": 0, "progress": 0.0})
+    client.new_hash = info_hash
+    grab(client, payload)
+    assert client.removed == [(info_hash, True)]
+
+
+def test_pause_still_pauses_a_private_torrent(grab):
+    """nothing is deleted then, and it's what the user picked"""
+    payload, info_hash = _torrent(private=True)
+    client = _Client()
+    client.new_hash = info_hash
+    grab(client, payload, action="pause")
+    assert client.paused == [info_hash] and client.removed == []
+
+
+def test_the_clients_own_private_flag_counts_when_the_torrent_file_was_never_read(grab):
+    """a magnet, or a link only the client could fetch"""
+    client = _Client(status={"private": True})
+    client.new_hash = "c" * 40
+    grab(client, None, url="magnet:?xt=urn:btih:" + "c" * 40)
+    assert client.removed == []
+
+
 # ── the album flow ───────────────────────────────────────────────────────────
 
 def _album_grab(plugin, monkeypatch, client, payload, tmp_path):
@@ -260,6 +313,17 @@ def test_the_album_flow_leaves_the_users_torrent_alone(plugin, monkeypatch, tmp_
     result = _album_grab(plugin, monkeypatch, client, payload, tmp_path)
     assert result["success"] is False and result["fallback"] is True
     assert client.removed == []
+
+
+@pytest.mark.parametrize("state", ["stalled", "error"])
+@pytest.mark.parametrize("private", [True, False])
+def test_the_album_flow_keeps_a_private_torrent_and_drops_a_public_one(
+        plugin, monkeypatch, tmp_path, private, state):
+    payload, info_hash = _torrent(private=private)
+    client = _Client(status={"state": state})
+    client.new_hash = info_hash
+    _album_grab(plugin, monkeypatch, client, payload, tmp_path)
+    assert client.removed == ([] if private else [(info_hash, True)])
 
 
 # ── the client says "already have it" when we couldn't ask by hash ───────────
@@ -298,3 +362,17 @@ def test_qbittorrent_marks_a_duplicate_as_not_ours():
     assert isinstance(adapter([info_hash], "Fails.")._add_torrent_file_sync(payload, "s", None), AdoptedRef)
     fresh = adapter(["0" * 40], "Ok.")._add_torrent_sync(magnet, "s", None)
     assert fresh == info_hash and not isinstance(fresh, AdoptedRef)
+
+
+def test_the_clients_report_a_private_torrent():
+    from core.torrent_clients.deluge import DelugeAdapter
+
+    qbit = QBittorrentAdapter.__new__(QBittorrentAdapter)
+    assert qbit._parse_status({"hash": "a", "private": True}).private is True
+    assert qbit._parse_status({"hash": "a"}).private is None       # before 5.0
+    trans = TransmissionAdapter.__new__(TransmissionAdapter)
+    assert trans._parse_status({"hashString": "a", "isPrivate": True}).private is True
+    assert "isPrivate" in TransmissionAdapter._STATUS_FIELDS
+    deluge = DelugeAdapter.__new__(DelugeAdapter)
+    assert deluge._parse_status({"hash": "a", "private": True}).private is True
+    assert "private" in DelugeAdapter._STATUS_FIELDS

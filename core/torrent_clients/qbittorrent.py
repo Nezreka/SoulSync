@@ -682,6 +682,7 @@ class QBittorrentAdapter:
             moving=str(item.get('state') or '') == 'moving',
             added_on=float(item['added_on']) if isinstance(item.get('added_on'), (int, float))
             and item['added_on'] > 0 else None,
+            private=item['private'] if isinstance(item.get('private'), bool) else None,
         )
 
     async def remove(self, torrent_id: str, delete_files: bool = False) -> bool:
