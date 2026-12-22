@@ -17,7 +17,7 @@ from core.download_plugins.types import TrackResult, AlbumResult
 # Pure text helpers, no cycle back here (core.text imports only core.text).
 from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
-from core.text.title_match import is_trailing_version_qualifier, numbers_conflict
+from core.text.title_match import is_trailing_version_qualifier, numbers_conflict, strip_with_credits
 from core.text.track_prefix import strip_track_prefix
 
 
@@ -380,7 +380,7 @@ class MusicMatchingEngine:
 
     def clean_title(self, title: str) -> str:
         """Cleans title by removing common extra info using regex for fuzzy matching."""
-        cleaned = title
+        cleaned = strip_with_credits(title)
         
         for pattern in self.title_patterns:
             cleaned = re.sub(pattern, '', cleaned, flags=re.IGNORECASE).strip()
