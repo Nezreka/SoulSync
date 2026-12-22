@@ -15,6 +15,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 
 import { current, nextIndex } from '../../-engine/queue';
@@ -178,7 +180,12 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
         m: () => engine.setMuted(!v.muted),
         n: () => engine.next(),
         i: () => setStats((v) => !v),
-        e: () => (setChaptersOpen(false), setEpisodes((v) => !v)),
+        e: () => {
+          setChaptersOpen(false);
+          // a shared link's episodes are the page behind the video
+          if (visiting()) onLeave();
+          else setEpisodes((v) => !v);
+        },
         h: () => {
           if (v.chapters.length < 2) return;
           setEpisodes(false);
@@ -275,16 +282,18 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           {item.subtitle ? <span className={s.fullSub}>{item.subtitle}</span> : null}
         </div>
         <QualityBadgeRow state={state} />
-        <ReportIssueButton
-          entityType={item.type}
-          entityId={item.id}
-          title={item.title}
-          subtitle={item.subtitle}
-          positionSec={state.position}
-          part={item.part}
-          iconOnly
-          className={s.ctl}
-        />
+        {visiting() ? null : (
+          <ReportIssueButton
+            entityType={item.type}
+            entityId={item.id}
+            title={item.title}
+            subtitle={item.subtitle}
+            positionSec={state.position}
+            part={item.part}
+            iconOnly
+            className={s.ctl}
+          />
+        )}
         <button
           type="button"
           className={s.ctl}
@@ -396,7 +405,8 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
                 onClick={() => {
                   setFinding(false);
                   setChaptersOpen(false);
-                  setEpisodes((v) => !v);
+                  if (visiting()) onLeave();
+                  else setEpisodes((v) => !v);
                 }}
                 data-nav
               >
@@ -427,12 +437,12 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
                 <SendMomentButton item={item} className={s.ctl} />
               </>
             ) : null}
-            <MarkButton item={item} />
+            {visiting() ? null : <MarkButton item={item} />}
             <AudioMenu state={state} />
             <SubtitleMenu
               state={state}
               onFind={
-                item.type === 'movie' || item.type === 'episode'
+                (item.type === 'movie' || item.type === 'episode') && !visiting()
                   ? () => {
                       setEpisodes(false);
                       setFinding(true);

@@ -1141,8 +1141,53 @@ def _friend_server_scrub(response):
 
 
 @app.before_request
-def _device_token_gate():
+def _share_link_gate():
+    """someone with a one-time link (core/player/share_links.py). a request with
+    one of a link's keys is that link's visitor and nobody else: a short list of
+    routes, GET only, and only for the titles in it. every other route refuses
+    the key, and a cookie that came along counts for nothing"""
+    from core.player import share_links
+    if not share_links.asks(request):
+        return None
     if g.get("friend_server"):
+        return jsonify({"success": False, "error": "not_found"}), 404
+    from api.player_stream import _cast_secret
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    try:
+        share_links.enter(g, request, get_database(), _cast_secret())
+        # whoever's browser this is, the visitor is nobody, and leaves no cookie
+        session.clear()
+        session.modified = False
+    except share_links.Shut as e:
+        return jsonify({"success": False, "error": e.code, "message": e.words}), e.status
+    except Exception:
+        logger.exception("share link gate failed")
+        return jsonify({"success": False, "error": "try_again"}), 503
+    return None
+
+
+@app.after_request
+def _share_link_answer(response):
+    """a visitor's answers: nothing about the server or its people, and a long
+    download that stops when the link ends"""
+    visit = g.get("share_visit")
+    if not visit:
+        return response
+    from core.player import share_links
+    if response.mimetype == "application/json" and not response.is_streamed:
+        rule = request.url_rule.rule if request.url_rule else ""
+        if rule.startswith("/api/player/"):
+            response.set_data(json.dumps(share_links.tidy(rule, json.loads(response.get_data() or b"null"))))
+    elif request.path.startswith("/api/player/") and (response.is_streamed or response.direct_passthrough):
+        response.response = share_links.while_open(response.response, get_database(), visit["id"])
+    response.headers.pop("Set-Cookie", None)
+    return response
+
+
+@app.before_request
+def _device_token_gate():
+    if g.get("friend_server") or g.get("share_visit"):
         return None
     from core.connect.device_access import OK, decide, device_access, request_token
     token = request_token(request.headers)
@@ -1332,9 +1377,12 @@ _CONNECT_OPEN_PREFIXES = (
     "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
     "/api/player/token-stream/", "/api/player/token-transcode/", "/api/devices/whoami",
     "/api/friend-servers/peer/",
+    # a one-time link: its page, what its token opens, and the web app's own
+    # files (the same ones for everyone, nothing of this server's in them)
+    "/api/shared/", "/static/dist/", "/static/tokens.css", "/static/favicon.png",
 )
 # a friend's title for a header-less player, with its signed token (api/friend_place.py)
-_CONNECT_OPEN_PATTERNS = (re.compile(r"^/api/friends/\d+/api/player/token-"),)
+_CONNECT_OPEN_PATTERNS = (re.compile(r"^/api/friends/\d+/api/player/token-"), re.compile(r"^/share/[\w-]+$"))
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
 # minus home pairing: that one answers the home network only
@@ -27336,6 +27384,11 @@ app.register_blueprint(_bp_place())
 from api.friend_copies import configure as _cfg_copies, create_blueprint as _bp_copies
 _cfg_copies(get_database=get_database)
 app.register_blueprint(_bp_copies())
+
+# one-time share links (api/share_links.py)
+from api.share_links import configure as _cfg_share, create_blueprint as _bp_share
+_cfg_share(get_database=get_database, config_manager=config_manager, require_login_enabled=_require_login_enabled)
+app.register_blueprint(_bp_share())
 
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices

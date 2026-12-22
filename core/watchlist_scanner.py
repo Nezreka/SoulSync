@@ -2148,6 +2148,7 @@ class WatchlistScanner:
 
                 artist_new_tracks = 0
                 artist_added_tracks = 0
+                artist_found: List[Dict[str, Any]] = []
 
                 artist_was_cancelled = False
                 albums_processed = 0
@@ -2281,6 +2282,9 @@ class WatchlistScanner:
                                 else:
                                     added = False
 
+                                artist_found.append({'track': track_name, 'album': album_name,
+                                                     'image_url': album_image_url})
+
                                 track_artists = track.get('artists', [])
                                 track_artist_name = track_artists[0].get('name', 'Unknown Artist') if track_artists else 'Unknown Artist'
 
@@ -2348,6 +2352,7 @@ class WatchlistScanner:
                     albums_checked=albums_processed,
                     new_tracks_found=artist_new_tracks,
                     tracks_added_to_wishlist=artist_added_tracks,
+                    found=artist_found,
                 )
 
                 # a cancelled artist gets no discovery work and no pacing

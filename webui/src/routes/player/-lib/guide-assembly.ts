@@ -14,6 +14,7 @@ import type {
   PeopleTitles,
   SavedChannel,
   ServerMusicChannel,
+  ServerSeasonChannel,
 } from './channels';
 import type { ServerPremiere } from './premieres';
 import type { CommercialScheduleConfig, GuideItem } from './schedule';
@@ -23,6 +24,7 @@ import {
   musicTypeChannel,
   numberChannels,
   playlistChannel,
+  seasonChannel,
   serverMusicChannel,
   specChannel,
   studioCollectionChannels,
@@ -51,6 +53,8 @@ export interface GuideChannelParts {
   musicPool: readonly MusicTrackLike[];
   /** the first playlists that make channels, with their songs */
   playlists: readonly GuidePlaylist[];
+  /** the holiday channels on today */
+  seasons: readonly ServerSeasonChannel[];
   musicChannels: readonly ServerMusicChannel[];
   made: readonly SavedChannel[];
   /** every episode of the marathon shows and the picked shows */
@@ -85,6 +89,9 @@ export function guideChannelList(parts: GuideChannelParts): Channel[] {
     });
     if (channel) out.push(channel);
   }
+  out.push(
+    ...parts.seasons.map((c) => seasonChannel(c, parts.catalog)).filter((c): c is Channel => !!c),
+  );
   out.push(...parts.musicChannels.map(serverMusicChannel).filter((c): c is Channel => !!c));
   for (const saved of parts.made) {
     const channel = specChannel(

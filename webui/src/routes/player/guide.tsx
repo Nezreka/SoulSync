@@ -68,6 +68,7 @@ import {
   guideCatalogQuery,
   guideCommercialsQuery,
   guidePremieresQuery,
+  guideSeasonsQuery,
 } from './-player.api';
 import { ChannelForm } from './-ui/guide-form';
 import { GuideDetail, GuideGrid, OnNow, type Picked } from './-ui/guide-grid';
@@ -222,6 +223,7 @@ function GuidePage() {
   const lineupQ = useQuery(lineupQuery());
   const commConfigQ = useQuery(guideCommercialsQuery());
   const premieresQ = useQuery({ ...guidePremieresQuery(), enabled: sections.video });
+  const seasonsQ = useQuery({ ...guideSeasonsQuery(), enabled: sections.video });
   const queryClient = useQueryClient();
   const [making, setMaking] = useState<SavedChannel | 'new' | null>(null);
   const [editingLineup, setEditingLineup] = useState(false);
@@ -384,6 +386,7 @@ function GuidePage() {
           name: p.name,
           songs: playlistData.current[i]?.data?.songs ?? [],
         })),
+        seasons: seasonsQ.data ?? [],
         musicChannels: musicChannels.data ?? [],
         made: madeList,
         marathons,
@@ -396,6 +399,7 @@ function GuidePage() {
       cat,
       studioCols.data,
       musicPool,
+      seasonsQ.data,
       musicChannels.data,
       playlistKey,
       madeList,

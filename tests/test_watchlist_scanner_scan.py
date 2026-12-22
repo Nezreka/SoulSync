@@ -449,7 +449,9 @@ def test_scan_watchlist_artists_scans_tracks_and_updates_state(monkeypatch):
     monkeypatch.setattr(scanner, "_backfill_similar_artists_fallback_ids", lambda *_args, **_kwargs: 0)
 
     scan_state = {}
-    results = scanner.scan_watchlist_artists([artist], scan_state=scan_state)
+    told = []
+    results = scanner.scan_watchlist_artists([artist], scan_state=scan_state,
+                                             progress_callback=lambda kind, payload: told.append((kind, payload)))
 
     assert len(results) == 1
     assert results[0].success is True
@@ -460,6 +462,10 @@ def test_scan_watchlist_artists_scans_tracks_and_updates_state(monkeypatch):
     assert scan_state["summary"]["new_tracks_found"] == 1
     assert scan_state["summary"]["tracks_added_to_wishlist"] == 1
     assert scan_state["recent_wishlist_additions"][0]["track_name"] == "Track One"
+    # the "New Release Found" note says what it was (#2932)
+    done = [payload for kind, payload in told if kind == "artist_completed"]
+    assert done[0]["found"] == [{"track": "Track One", "album": "Album One",
+                                 "image_url": "https://example.com/album.jpg"}]
 
 
 def test_follow_only_artist_discovers_but_skips_wishlist_add(monkeypatch):

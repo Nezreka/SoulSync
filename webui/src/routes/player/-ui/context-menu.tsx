@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 
 import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
+import { usePermOn } from '@/platform/shell/my-permissions';
 
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
@@ -21,6 +22,7 @@ import { resumeFrom } from '../-engine/resume';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
 import { backdropUrl } from '../-lib/rails';
+import { SHARE_LINKS_PERMISSION, shareLinkFor } from '../-lib/share-links';
 import {
   addToWatchlist,
   albumQuery,
@@ -43,6 +45,7 @@ import {
   DownloadIcon,
   HeartIcon,
   InfoIcon,
+  LinkIcon,
   MoreIcon,
   PlayIcon,
   PlusIcon,
@@ -60,6 +63,7 @@ import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
+import { openShareLink } from './share-link';
 import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
 import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
@@ -445,6 +449,7 @@ export function ContextMenuHost() {
   const copying = useCopying();
   // your own taste: not in a friend's place
   const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -860,6 +865,15 @@ export function ContextMenuHost() {
       label: 'Send to…',
       icon: <SendIcon />,
       run: () => openSendSheet({ item: send }),
+    });
+  }
+  const link = canShareLinks && !currentPlace() ? shareLinkFor(target) : null;
+  if (link) {
+    items.push({
+      key: 'share-link',
+      label: 'Share a one-time link',
+      icon: <LinkIcon />,
+      run: () => openShareLink(link),
     });
   }
   // a title page has its own Rate with the main buttons: its ⋯ doesn't repeat it

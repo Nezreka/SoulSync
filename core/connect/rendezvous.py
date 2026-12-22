@@ -739,6 +739,26 @@ def serving_kind() -> str:
     return _serving_kind if _https_server is not None else ""
 
 
+def public_address(get_database, config_manager) -> str | None:
+    """this server's address from the internet, for any browser: only while the
+    connect port serves a certificate browsers trust. whether the router lets
+    anyone in is another question (core/connect/remote_guide.py)."""
+    if serving_kind() != "public":
+        return None
+    observed = _best_public_ip()
+    if not observed:
+        return None
+    try:
+        identity, _store = _identity_and_store(get_database, config_manager)
+        urls = build_address_list(
+            identity, observed_public_ip=observed, lan_ips=[], port=advertised_tls_port(config_manager),
+            external_port=_upnp_mapper.external_port if _upnp_mapper else None)
+    except Exception:  # noqa: BLE001 - no address is an answer
+        log.debug("no public address", exc_info=True)
+        return None
+    return urls[0] if urls else None
+
+
 def current_addresses(get_database, config_manager) -> list[str]:
     """Return the server's live LAN + WAN Connect candidate URLs (for /api/devices/me)."""
     try:

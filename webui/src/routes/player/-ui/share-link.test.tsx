@@ -1,0 +1,138 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTestQueryClient } from '@/test/query-client';
+
+import { leftWords, shareLinkFor } from '../-lib/share-links';
+import { sectionsFor } from './settings/catalog';
+import { ShareLinksSection } from './settings/share-links';
+import { openShareLink, ShareLinkHost } from './share-link';
+
+const NOW = Date.now() / 1000;
+const LINK = {
+  id: 4,
+  kind: 'movie',
+  title: 'Up',
+  subtitle: '2009',
+  count: 1,
+  state: 'waiting',
+  created_at: NOW,
+  open_by: NOW + 86_400,
+  opened_at: null,
+  watch_until: null,
+  art: null,
+  playing: null,
+};
+
+let made: Record<string, unknown>;
+let links: unknown[];
+let sent: [string, string, unknown][];
+
+beforeEach(() => {
+  made = { link: LINK, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+  links = [LINK];
+  sent = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: Request | string, init?: RequestInit) => {
+      const req = typeof input === 'string' ? null : input;
+      const method = init?.method ?? req?.method ?? 'GET';
+      const path = new URL(req?.url ?? String(input), 'http://x').pathname;
+      const body = init?.body ?? (method === 'POST' && req ? await req.clone().text() : null);
+      if (method !== 'GET') sent.push([method, path, body ? JSON.parse(String(body)) : null]);
+      return new Response(
+        JSON.stringify(method === 'GET' ? { links } : { success: true, ...made }),
+        {
+          status: method === 'POST' ? 201 : 200,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
+    }),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const wrap = (ui: React.ReactNode) =>
+  render(<QueryClientProvider client={createTestQueryClient()}>{ui}</QueryClientProvider>);
+
+describe('Share a one-time link', () => {
+  it('makes one only when asked, and copies it', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'season', id: '3', season: 2, title: 'Show · Season 2' }));
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Make the link' }));
+    expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
+    expect(sent).toEqual([['POST', '/api/share-links', { kind: 'season', id: '3', season: 2 }]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the link' }));
+    expect(await screen.findByText('Copied')).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith('https://me.example/share/abc');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('says when it only opens at home, was never tried, or has no sign-in behind it', async () => {
+    made = { ...made, reach: 'home', no_login: true };
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'movie', id: '1', title: 'Up' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make the link' }));
+    expect(await screen.findByText(/only opens on your home network/)).toBeTruthy();
+    expect(screen.getByText(/doesn't ask anyone to sign in/)).toBeTruthy();
+  });
+
+  it('is offered for what can be shared', () => {
+    const at = (t: object) => shareLinkFor({ kind: 'movie', id: '1', title: 'T', ...t });
+    expect(at({})).toMatchObject({ kind: 'movie', id: '1' });
+    expect(at({ kind: 'season', id: '88', href: '/player/tv/3?season=0' })).toMatchObject({
+      kind: 'season',
+      id: '3',
+      season: 0,
+    });
+    for (const no of [
+      { owned: false },
+      { kind: 'audiobook' },
+      { kind: 'youtube', id: 'abc' },
+      { id: null },
+      { kind: 'season', href: null },
+    ])
+      expect(at(no)).toBeNull();
+  });
+});
+
+describe('Shared links', () => {
+  it('lists them with what became of each, and ends one', async () => {
+    links = [
+      LINK,
+      {
+        ...LINK,
+        id: 5,
+        title: 'Heat',
+        state: 'open',
+        watch_until: NOW + 3 * 3600,
+        playing: 'Heat',
+        by: 'Ada',
+      },
+      { ...LINK, id: 6, title: 'Old', state: 'ended' },
+    ];
+    wrap(<ShareLinksSection />);
+    expect(await screen.findByText(/Not opened yet · 24 h left/)).toBeTruthy();
+    expect(screen.getByText('Playing Heat · ends in 3 h · from Ada')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'End the link to Old' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'End the link to Heat' }));
+    await waitFor(() => expect(sent).toEqual([['DELETE', '/api/share-links/5', null]]));
+  });
+
+  it('is a section only for people who may share', () => {
+    const ids = (admin: boolean, can?: boolean) => sectionsFor(admin, can).map((x) => x.id);
+    expect(ids(false)).not.toContain('share-links');
+    expect(ids(false, true)).toContain('share-links');
+    expect(ids(true)).toContain('share-links');
+  });
+
+  it('says what is left in hours, or minutes near the end', () => {
+    expect(leftWords(NOW + 7200, NOW)).toBe('2 h');
+    expect(leftWords(NOW + 600, NOW)).toBe('10 min');
+    expect(leftWords(NOW - 5, NOW)).toBe('1 min');
+  });
+});

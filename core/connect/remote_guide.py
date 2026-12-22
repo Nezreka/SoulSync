@@ -164,6 +164,11 @@ def _outside_hit(probe: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return None
 
 
+def outside_hit(probe: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """the visit from outside the home that proved the internet gets in"""
+    return _outside_hit(probe)
+
+
 def _tailnet_hit(probe: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     from core.connect.tailnet import is_tailnet_ip
 

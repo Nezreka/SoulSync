@@ -29,7 +29,7 @@ GUEST_OFF = {
     "movies.get": "none", "tv.get": "none", "music.get": "none", "books.get": "none",
     "podcasts.get": "none",
     "chat.use": False, "automations.personal": False, "account.connect": False,
-    "account.own_library": False, "music.playlist_sync": False, "music.import": False,
+    "account.own_library": False, "share.links": False, "music.playlist_sync": False, "music.import": False,
     "music.watchlist": False, "music.wishlist": False, "music.downloads": False,
     "music.sample_studio": False, "video.watchlist": False, "video.wishlist": False,
     "video.downloads": False,

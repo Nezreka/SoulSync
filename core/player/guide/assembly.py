@@ -69,6 +69,10 @@ def guide_channel_list(parts: Dict[str, Any], now_ms: float, local_tz=None) -> L
             for t in songs]})
         if channel:
             out.append(channel)
+    for season in parts.get("seasons") or []:
+        channel = C.season_channel(season, catalog)
+        if channel:
+            out.append(channel)
     for mc in parts.get("musicChannels") or []:
         channel = C.server_music_channel(mc)
         if channel:

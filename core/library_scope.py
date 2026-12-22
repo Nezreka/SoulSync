@@ -138,6 +138,12 @@ def own_navidrome_folder(profile_id: Optional[int], db=None) -> Optional[str]:
 
 def library_scope_for_profile(profile_id: Optional[int]) -> Scope:
     """the scope a profile reads the library through."""
+    if profile_id and int(profile_id) < 0:
+        # a one-time link plays from the library of whoever made it
+        from core.player.share_links import current as share_visit
+        visit = share_visit()
+        if visit:
+            return library_scope_for_profile(visit["profile_id"])
     if not profile_id or int(profile_id) <= 1:
         # profile 1 is always on the shared library; so is a friend's server
         # (below zero, core/friends/sharing.py): it has no library of its own
