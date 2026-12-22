@@ -52299,47 +52299,6 @@ body.max-performance #page-particles-canvas {
     color: var(--danger-light);
 }
 
-/* thin rule between "do something to the library" and "go somewhere". margin
-   auto on neither side, it should sit right where the list breaks.
-   No markup renders it now; kept because library-strip-layout.test.ts pins it. */
-.library-status-divider {
-    width: 1px;
-    align-self: stretch;
-    min-height: 20px;
-    margin: 0 4px;
-    background: var(--elev-a10);
-    flex-shrink: 0;
-}
-
-/* Review with files waiting. amber, same language as the badge on the
-   downloads page, so the two read as the same thing in two places. */
-.library-status-btn-attention {
-    background: rgba(var(--warning-strong-rgb), 0.12);
-    border-color: rgba(var(--warning-strong-rgb), 0.35);
-    color: var(--warning);
-}
-
-.library-status-btn-attention:hover {
-    background: rgba(var(--warning-strong-rgb), 0.2);
-    border-color: rgba(var(--warning-strong-rgb), 0.5);
-    color: #fcd34d;
-}
-
-.library-status-btn-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 17px;
-    height: 17px;
-    padding: 0 5px;
-    border-radius: 9px;
-    background: rgba(var(--warning-strong-rgb), 0.28);
-    color: #fcd34d;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 1;
-}
-
 .library-status-stats {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -54524,11 +54483,33 @@ body[data-artist-source="source"] .artist-detail-page #library-artist-enhance-bt
     background: var(--elev-a04);
     border: 1px solid var(--line-a12);
     color: var(--fg-a75);
+    text-decoration: none;
     cursor: pointer;
 }
 .dash-alert-action:hover {
     background: var(--elev-a09);
     color: var(--text-1);
+}
+/* a phone has no room beside the button: the detail goes under its label */
+@media (max-width: 600px) {
+    .dash-alert {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0 10px;
+        align-items: center;
+    }
+    .dash-alert-dot,
+    .dash-alert-action {
+        grid-row: 1 / span 2;
+    }
+    .dash-alert-action {
+        grid-column: 3;
+    }
+    .dash-alert-detail {
+        grid-column: 2;
+        grid-row: 2;
+        white-space: normal;
+    }
 }
 /* requests waiting on you (#2821): no pulse, it's a job not an outage,
    and the way in is the loud part */
@@ -68393,18 +68374,6 @@ body.src-modal-open { overflow: hidden; }
 }
 #dashboard-page .library-status-more:hover,
 #dashboard-page .library-status-more[aria-expanded="true"] { background: var(--elev-a10); border-color: var(--line-a26); }
-/* something waits in review: a quiet dot on the menu, the count inside it */
-#dashboard-page .library-status-more--attention::after {
-    content: '';
-    position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-circle);
-    background: #f0b35a;
-    box-shadow: 0 0 0 2px rgb(var(--s12-rgb));
-}
 #dashboard-page .library-status-menu {
     position: absolute;
     top: calc(100% + 8px);
@@ -68448,20 +68417,6 @@ body.src-modal-open { overflow: hidden; }
 #dashboard-page .library-status-history-attempt { grid-column: 1 / -1; font-size: 12px; overflow-wrap: anywhere; }
 #dashboard-page .library-status-history-attempt.is-running { color: var(--accent-light-ink); }
 #dashboard-page .library-status-history-attempt.is-bad { color: var(--danger-light); }
-#dashboard-page .library-status-menu-item .library-status-btn-badge {
-    margin-left: auto;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: rgba(240, 179, 90, 0.18);
-    color: #f0b35a;
-    font-size: 12px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
 #dashboard-page .dash-hero-library .library-status-progress { margin-top: 12px; max-width: 520px; }
 #dashboard-page .dash-hero-library .library-status-message {
     margin-top: 10px;

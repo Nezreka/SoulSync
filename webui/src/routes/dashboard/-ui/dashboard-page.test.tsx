@@ -194,7 +194,6 @@ describe("the server's state is the admin's (#2207 #2208)", () => {
     const line = view.container.querySelector('.dash-hero-main [data-card="library"]')!;
     expect(line).not.toBeNull();
     expect(line.querySelector('#library-status-browse-btn')).not.toBeNull();
-    expect(line.querySelector('#library-status-review-btn')).toBeNull();
     expect(line.querySelector('#library-status-scan-btn')).toBeNull();
     expect(view.container.querySelector('[data-card="alerts"]')).toBeNull();
     expect(urlsAsked().filter((url) => ADMIN_URLS.test(url))).toEqual([]);
@@ -232,7 +231,7 @@ describe("the server's state is the admin's (#2207 #2208)", () => {
     expect(view.container.querySelector('[data-card="alerts"]')).toBeNull();
   });
 
-  it('an admin keeps the alerts band and the review queue', async () => {
+  it('an admin keeps the alerts band, which leads to the setting', async () => {
     let view!: ReturnType<typeof render>;
     await act(async () => {
       view = render(<DashboardPage isAdmin />);
@@ -244,8 +243,10 @@ describe("the server's state is the admin's (#2207 #2208)", () => {
         }),
       );
     });
-    expect(view.container.querySelector('[data-card="alerts"]')).not.toBeNull();
-    expect(view.container.querySelector('#library-status-review-btn')).not.toBeNull();
+    const links = [...view.container.querySelectorAll('[data-card="alerts"] a')];
+    expect(links.map((a) => a.getAttribute('href'))).toContain(
+      '/settings?tab=connections&view=services',
+    );
     expect(urlsAsked()).toContain('/status');
   });
 });

@@ -130,7 +130,7 @@ describe('picking the release', () => {
 });
 
 describe('an album', () => {
-  it('Next loads the server mapping, and Download sends the assignments', async () => {
+  it('stops at the tracks when one is a guess, and sends the assignments', async () => {
     vi.mocked(api.matchRelease).mockResolvedValue({
       success: true,
       album: { id: 'al1', name: 'Glastonbury 2003' },
@@ -152,7 +152,7 @@ describe('an album', () => {
     await settle();
     await screen.findByText('Best match');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     expect(await screen.findByText('Check the tracks')).toBeTruthy();
     expect(vi.mocked(api.matchRelease).mock.calls[0][0]).toMatchObject({
       source: 'deezer',
@@ -179,6 +179,50 @@ describe('an album', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  const mapping = (assignments: { track_index: number | null; confidence: number }[]) =>
+    vi.mocked(api.matchRelease).mockResolvedValue({
+      success: true,
+      tracks: [
+        { index: 0, name: '2 + 2 = 5', track_number: 1, disc_number: 1, duration_ms: 0 },
+        { index: 1, name: 'Lucky', track_number: 2, disc_number: 1, duration_ms: 0 },
+      ],
+      assignments: assignments.map((a, i) => ({
+        ...a,
+        file_key: `peer::Music\\Glasto\\${i ? '01 - 2 + 2 = 5' : '02 - Lucky'}.flac`,
+      })),
+    });
+
+  it('downloads straight away when every track matched for sure', async () => {
+    mapping([
+      { track_index: 1, confidence: 0.95 },
+      { track_index: 0, confidence: 0.8 },
+    ]);
+    vi.mocked(api.startEnriched).mockResolvedValue({ success: true });
+    const onClose = vi.fn();
+    render(<EnrichedModal target={{ kind: 'album', album }} onClose={onClose} />);
+    await settle();
+    await screen.findByText('Best match');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.queryByText('Check the tracks')).toBeNull();
+    expect(vi.mocked(api.startEnriched).mock.calls[0][0]).toMatchObject({
+      assignments: [{ track_index: 1 }, { track_index: 0 }],
+    });
+  });
+
+  it('two files on one track is something to check, however sure', async () => {
+    mapping([
+      { track_index: 1, confidence: 0.95 },
+      { track_index: 1, confidence: 0.95 },
+    ]);
+    render(<EnrichedModal target={{ kind: 'album', album }} onClose={vi.fn()} />);
+    await settle();
+    await screen.findByText('Best match');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(await screen.findByText('Check the tracks')).toBeTruthy();
+    expect(api.startEnriched).not.toHaveBeenCalled();
+  });
+
   it('a skipped file is left out, and the count follows', async () => {
     vi.mocked(api.matchRelease).mockResolvedValue({
       success: true,
@@ -191,7 +235,7 @@ describe('an album', () => {
     render(<EnrichedModal target={{ kind: 'album', album }} onClose={vi.fn()} />);
     await settle();
     await screen.findByText('Best match');
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     expect(await screen.findByRole('button', { name: 'Download 1 track' })).toBeTruthy();
     expect(screen.getByText('Skipped')).toBeTruthy();
   });
@@ -204,7 +248,7 @@ describe('an album', () => {
     render(<EnrichedModal target={{ kind: 'album', album }} onClose={vi.fn()} />);
     await settle();
     await screen.findByText('Best match');
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     expect(await screen.findByText(/Try another source/)).toBeTruthy();
   });
 });

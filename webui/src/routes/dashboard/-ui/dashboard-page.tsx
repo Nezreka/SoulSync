@@ -31,13 +31,13 @@ import { usePermNotOff } from '@/platform/shell/my-permissions';
 import { useDashboardHeader } from '../-dash.header';
 import { ActiveDownloadsShell } from './active-downloads-shell';
 import { AlertsBand } from './alerts-band';
+import { AttentionBand } from './attention-band';
 import { AutomationsCard, DashboardFooter } from './automations-card';
 import { ContentBand } from './content-rails';
 import { DashboardHeaderView, QuickNavTiles } from './dashboard-header';
 import { LibraryCard } from './library-card';
 import { ListenBand } from './listen-band';
 import { ListeningHistoryBand } from './listening-history-band';
-import { RequestsAttentionBand } from './requests-attention-band';
 import { SyncRail } from './sync-band';
 import { WeeklyDigest } from './weekly-digest';
 import { YearReadyBanner } from './year-ready-banner';
@@ -70,9 +70,10 @@ export function DashboardPage({ isAdmin }: { isAdmin: boolean }) {
           That human is the admin: a down server or a spotify ban, with a
           jump to Settings, is nothing a member can act on (#2208). */}
       {isAdmin ? <AlertsBand /> : null}
-      {/* Requests waiting on you (#2821). Counts only what this profile can
-          answer, so it's nothing for everyone else. */}
-      <RequestsAttentionBand />
+      {/* What waits on you: requests (#2821), downloads to review, stuck
+          imports, reported problems. Counts only what this profile can act
+          on, so it's nothing for everyone else. */}
+      <AttentionBand />
       <div className="room-top">
         {/* "Your <year> is ready", Dec 1 to Jan 15, until this profile
             hides it. Renders nothing the rest of the year. */}
