@@ -987,7 +987,7 @@ export function MusicUsenetPolicy({ store }: { store: SettingsStore }) {
       id="music-usenet-remove-completed-group"
       label="When a download has imported"
       htmlFor="music-usenet-remove-completed"
-      help="Music grabs copy the audio out, so without this the whole release stays in your client's completed folder. Only SoulSync's own downloads are touched: an album goes once every track in it imported, and one your client could not download goes when it fails. One that arrived but didn't match stays for you."
+      help="Music grabs copy the audio out, so without this the whole release stays in your client's completed folder. Only downloads SoulSync has imported are touched: an album goes once every track in it imported, and a failed or unmatched download stays for you."
     >
       <Select
         id="music-usenet-remove-completed"

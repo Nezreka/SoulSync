@@ -130,33 +130,13 @@ def _music_library_roots() -> list:
     return roots
 
 
-def _remove_job(job_id, mode: str, *, adapter=None, label: str = '', outcome: str = 'imported') -> bool:
+def _remove_job(job_id, mode: str, *, adapter=None, label: str = '') -> bool:
     from core.downloads import remove_completed
     return remove_completed.remove_imported_job(
         job_id, mode, run=run_async,
         adapter=adapter if adapter is not None else get_active_usenet_adapter(),
         label=label, resolve=resolve_reported_save_path,
-        protected=_music_protected_roots(), libraries=_music_library_roots(), outcome=outcome)
-
-
-def _remove_failed_job(job_id: str, label: str = '') -> bool:
-    """Remove Completed for a job the client gave up on: nothing of it will be
-    imported, and every failed release stayed in the client with what it had
-    downloaded. The client is asked again, so a job that only took too long or
-    that someone retried there stays."""
-    from core.downloads import remove_completed
-    mode = _remove_completed_mode()
-    if mode == remove_completed.OFF or not job_id:
-        return False
-    adapter = get_active_usenet_adapter()
-    try:
-        status = run_async(adapter.get_status(str(job_id)))
-    except Exception as e:  # noqa: BLE001 - it stays in the client, as before
-        logger.debug("remove completed: no status for failed job %s: %s", job_id, e)
-        return False
-    if getattr(status, 'state', None) != 'failed':
-        return False
-    return _remove_job(job_id, mode, adapter=adapter, label=label, outcome='failed')
+        protected=_music_protected_roots(), libraries=_music_library_roots())
 
 
 def remove_imported_album_job(job_id: str, label: str = '') -> bool:
@@ -1075,9 +1055,6 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                     status.error or "Usenet client reported failure",
                     failure_kind="candidate",
                 )
-                # another track on the job still has to read that it failed
-                if not self._shared_with_others(job_id, download_id):
-                    _remove_failed_job(job_id, status.name)
                 return
             if status.state == 'error':
                 logger.warning(
@@ -1471,7 +1448,6 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             # explicit failure / unmapped). UI is unstuck either way.
             result['error'] = 'Usenet download failed or timed out'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
-            _remove_failed_job(job_id, picked.title)
             return result
 
         _emit('staging', release=picked.title)

@@ -135,10 +135,10 @@ def _delete_job_folder(path: str, what: str, logger) -> bool:
     try:
         shutil.rmtree(path)
     except OSError as e:
-        logger.warning("usenet: couldn't delete the folder of %s (%s): %s",
+        logger.warning("usenet: couldn't delete the folder of imported job %s (%s): %s",
                        what, os.path.basename(path), e)
         return False
-    logger.info("usenet: deleted the folder of %s: %s", what,
+    logger.info("usenet: deleted the folder of imported job %s: %s", what,
                 os.path.basename(path))
     return True
 
@@ -147,9 +147,8 @@ def remove_imported_job(job_id: Any, mode: Any, *, run: Callable[[Any], Any],
                         adapter: Optional[Any] = None, label: str = "",
                         resolve: Optional[Callable[[str], str]] = None,
                         protected: Iterable[Any] = (),
-                        libraries: Iterable[Any] = (), outcome: str = "imported") -> bool:
-    """Take an imported usenet job out of the client per ``mode`` (or one that
-    ``outcome`` says "failed", which leaves nothing to import).
+                        libraries: Iterable[Any] = ()) -> bool:
+    """Take an imported usenet job out of the client per ``mode``.
 
     ``run`` executes the adapter's coroutine (each side passes the runner it
     already uses for client calls). ``adapter`` defaults to the active usenet
@@ -162,7 +161,7 @@ def remove_imported_job(job_id: Any, mode: Any, *, run: Callable[[Any], Any],
         return False
     from utils.logging_config import get_logger
     logger = get_logger("usenet.remove_completed")
-    what = "%s job %s" % (outcome, "%s (%s)" % (label, job_id) if label else job_id)
+    what = "%s (%s)" % (label, job_id) if label else str(job_id)
     folder = None
     gone = False                 # the client named a path that no longer exists
     try:
@@ -184,20 +183,20 @@ def remove_imported_job(job_id: Any, mode: Any, *, run: Callable[[Any], Any],
                 gone = folder is None and _reported_path_gone(reported, resolve)
         removed = bool(run(adapter.remove(str(job_id), delete_files=(mode == FILES))))
     except Exception:  # noqa: BLE001 - external client boundary; the import already landed
-        logger.warning("usenet: couldn't remove %s from the client", what,
+        logger.warning("usenet: couldn't remove imported job %s from the client", what,
                        exc_info=True)
         return False
     if not removed:
-        logger.info("usenet: the client did not remove %s", what)
+        logger.info("usenet: the client did not remove imported job %s", what)
         return False
-    logger.info("usenet: removed %s from the client (%s)", what,
+    logger.info("usenet: removed imported job %s from the client (%s)", what,
                 "and its leftover files" if mode == FILES else "history only")
     if mode == FILES:
         if folder is None and gone:
             # the importer already took the file and removed the emptied folder
-            logger.info("usenet: nothing left of the folder of %s", what)
+            logger.info("usenet: nothing left of the folder of imported job %s", what)
         elif folder is None:
-            logger.info("usenet: kept the folder of %s -- the client's report "
+            logger.info("usenet: kept the folder of imported job %s -- the client's report "
                         "did not name a folder of its own", what)
         elif os.path.isdir(folder):
             _delete_job_folder(folder, what, logger)

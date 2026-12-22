@@ -132,7 +132,7 @@ def _release(indexer=1):
     })
 
 
-def _album(monkeypatch, tmp_path, mode, *, audio=True, adapter=None, saved='release'):
+def _album(monkeypatch, tmp_path, mode, *, audio=True):
     import core.download_plugins.torrent as torrent
     plugin = UsenetDownloadPlugin()
     source = tmp_path / 'release'
@@ -147,13 +147,13 @@ def _album(monkeypatch, tmp_path, mode, *, audio=True, adapter=None, saved='rele
     async def add(url):
         return 'client-job'
 
-    adapter = adapter or _Adapter()
+    adapter = _Adapter()
     adapter.add_nzb = add
     monkeypatch.setattr(plugin, 'is_configured', lambda: True)
     monkeypatch.setattr(usenet, 'get_active_usenet_adapter', lambda: adapter)
     monkeypatch.setattr(torrent, '_prowlarr_search_query_with_variants', search)
     monkeypatch.setattr(usenet, 'run_async', asyncio.run)
-    monkeypatch.setattr(usenet, 'poll_album_download', lambda **kwargs: saved and str(source))
+    monkeypatch.setattr(usenet, 'poll_album_download', lambda **kwargs: str(source))
     monkeypatch.setattr(usenet, 'profile_allowed_formats', lambda *args: None)
     monkeypatch.setattr(usenet, 'profile_quality_targets', lambda *args: ([], True))
     monkeypatch.setattr(usenet, '_grabs_conn', lambda: None)
@@ -276,64 +276,6 @@ def test_the_album_job_follows_the_setting(monkeypatch):
     assert usenet.remove_imported_album_job('nzo_9', label='Release') is True
     assert usenet.remove_imported_album_job('') is False
     assert adapter.removed == [('nzo_9', False)]
-
-
-# ── a job the client gave up on ───────────────────────────────────────────────
-
-class _Failing(_Adapter):
-    """SABnzbd or NZBGet with a job in its history, until it is removed"""
-    def __init__(self, state='failed'):
-        super().__init__()
-        self.state = state
-
-    async def get_status(self, job_id):
-        if self.removed:
-            return None
-        return SimpleNamespace(name='Example.Release', state=self.state, save_path=None, progress=0.0,
-                               size=10, downloaded=0, download_speed=0, error='FAILURE/PAR')
-
-
-def _polled(monkeypatch, adapter, mode, *downloads):
-    monkeypatch.setattr(usenet, 'get_active_usenet_adapter', lambda: adapter)
-    monkeypatch.setattr(usenet, 'run_async', asyncio.run)
-    monkeypatch.setattr(usenet, '_POLL_INTERVAL_SECONDS', 0)
-    _mode(monkeypatch, mode)
-    plugin = UsenetDownloadPlugin()
-    for download_id in downloads:
-        plugin.active_downloads[download_id] = {'id': download_id, 'job_id': 'SABnzbd_nzo_1', 'state': 'Initializing'}
-    for download_id in downloads:
-        plugin._poll_job(download_id, 'SABnzbd_nzo_1')
-    return [plugin.active_downloads[d] for d in downloads]
-
-
-@pytest.mark.parametrize('mode, removed', [
-    ('off', []), ('history', [('SABnzbd_nzo_1', False)]), ('files', [('SABnzbd_nzo_1', True)])])
-def test_a_failed_track_job_is_removed_per_the_setting(grabs_db, monkeypatch, mode, removed):
-    _grab(grabs_db, 'dl-1')
-    adapter = _Failing()
-    row, = _polled(monkeypatch, adapter, mode, 'dl-1')
-    assert row['state'] == 'Completed, Errored' and row['error'] == 'FAILURE/PAR'
-    assert adapter.removed == removed
-
-
-def test_a_failed_job_stays_until_every_track_on_it_has_read_that(grabs_db, monkeypatch):
-    # #2371: tracks of one release share a job. gone too early, the second one
-    # read "disappeared from client" and the release was tried again
-    _grab(grabs_db, 'dl-1')
-    _grab(grabs_db, 'dl-2')
-    adapter = _Failing()
-    rows = _polled(monkeypatch, adapter, 'files', 'dl-1', 'dl-2')
-    assert [r['error'] for r in rows] == ['FAILURE/PAR'] * 2
-    assert adapter.removed == [('SABnzbd_nzo_1', True)]
-
-
-@pytest.mark.parametrize('state, removed', [('failed', [('client-job', True)]), ('downloading', []), ('completed', [])])
-def test_a_failed_album_job_goes_but_a_slow_one_stays(monkeypatch, tmp_path, state, removed):
-    # the poll gives up on a job that takes too long as well (None too)
-    adapter = _Failing(state)
-    outcome, _, _ = _album(monkeypatch, tmp_path, 'files', adapter=adapter, saved=None)
-    assert outcome['success'] is False
-    assert adapter.removed == removed
 
 
 # ── files: the music side deletes the job's own folder ────────────────────────
