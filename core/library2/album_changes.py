@@ -373,6 +373,10 @@ class AlbumChanges:
                     "all" if self._wanted is None else len(self._wanted), self.total_albums,
                     time.monotonic() - started)
 
+    # set by only(): the next turn of this pass (left()) keeps the narrowing,
+    # so a job need not work it out again
+    narrowed = False
+
     def only(self, album_ids: Iterable[Any]) -> None:
         """leave out of this run the albums the job has no say about now; they
         are not remembered, so one that qualifies later is judged then"""
@@ -381,6 +385,7 @@ class AlbumChanges:
         keep = {int(a) for a in album_ids}
         wanted = set(self._signatures) if self._wanted is None else self._wanted
         self._wanted = wanted & keep
+        self.narrowed = True
 
     def left(self) -> "AlbumChanges":
         """this same pass without the albums it already went through: the next

@@ -59,3 +59,24 @@ def test_a_stop_is_heard_during_the_wait(db, monkeypatch):
     threading.Timer(0.3, stop.set).start()
     result, asked = _scan(db, monkeypatch, {"0": 99, "1": 99, "2": 99}, waits=(60,), stop=stop)
     assert len(asked) == 1 and result.errors == 0
+
+
+def test_a_turn_ends_between_tracks_not_at_the_end_of_the_chunk(db, monkeypatch):
+    """with MusicBrainz shedding load each track took seconds, and the turn
+    was only looked at after the whole chunk: a 45-minute turn ran for hours
+    with the other jobs queued behind it"""
+    asked = []
+
+    def lookup(mbid, includes=None, raise_on_error=False):
+        asked.append(mbid[0])
+        return {"title": f"Song {mbid[0]}", "artist-credit": []}
+
+    monkeypatch.setattr(detector.MbidMismatchDetectorJob, "_scan_album_releases", lambda *a: None)
+    context = JobContext(db=db, transfer_folder="/music", config_manager=None,
+                         mb_client=SimpleNamespace(get_recording=lookup))
+    context.slice_ends = 0.0
+    context.slice_over = lambda: bool(asked)     # the turn is over once a track was asked
+    result = detector.MbidMismatchDetectorJob().scan(context)
+    assert asked == ["0"]
+    assert result.unfinished and "Turn over" in result.stopped_early
+    assert result.errors == 0

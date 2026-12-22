@@ -209,13 +209,19 @@ class MbidMismatchDetectorJob(RepairJob):
             run = {'seen': set(), 'done': 0, 'total': len(subjects)}
         seen = run['seen']
         client = context.mb_client or run.get('client')
-        if self._ask_in_batches(context, subjects, threshold, run, client):
+        if self._ask_in_batches(context, subjects, threshold, run, client, result):
             return True
         client = client or run.get('client')
         for subject in subjects:
             i = run['done']
             run['done'] = i + 1
             if context.check_stop():
+                return True
+            # a turn can end between tracks: with musicbrainz shedding load a
+            # chunk takes hours. its albums are not marked checked, so the
+            # next turn walks them again, from the answers stored so far
+            if context.slice_over():
+                result.end_slice()
                 return True
             # and on any item while musicbrainz is paused, not 99 items later
             if (i % 100 == 0 or context.waiting_on_outage()) and context.wait_if_paused():
@@ -268,7 +274,7 @@ class MbidMismatchDetectorJob(RepairJob):
                     context, result, subject, mbid, answer.get('title'), answer.get('artist'),
                     f'MBID points to "{answer.get("title")}" by {answer.get("artist")}, expected "{title}"')
 
-    def _ask_in_batches(self, context, subjects, threshold, run, client):
+    def _ask_in_batches(self, context, subjects, threshold, run, client, result=None):
         """store MusicBrainz's answer for the ids that fit their track, a
         hundred per request, so the walk after it only asks by itself about
         the ones that don't. True when the run must stop. A failed or empty
@@ -295,6 +301,9 @@ class MbidMismatchDetectorJob(RepairJob):
         ids = list(waiting)
         for start in range(0, len(ids), BATCH):
             if context.check_stop() or context.wait_if_paused():
+                return True
+            if result is not None and context.slice_over():
+                result.end_slice()
                 return True
             asked = {track_id: waiting[track_id] for track_id in ids[start:start + BATCH]}
             if len(asked) < 3:

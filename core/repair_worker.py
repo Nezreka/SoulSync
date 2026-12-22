@@ -2173,6 +2173,11 @@ class RepairWorker:
         except Exception as exc:  # noqa: BLE001 - a whole pass, as before
             logger.warning("change check for %s skipped: %s", job_id, exc)
             context.album_changes = None
+        # a job that finds its own work again on every run (it only picks
+        # what is still missing) can take turns without an album memory
+        if (context.slice_ends is None and getattr(job, 'resumes_by_itself', False)
+                and not any(k != 'library' for k in (run_scope or {}))):
+            context.slice_ends = time.monotonic() + self.SLICE_SECONDS
         if context.album_changes is not None:
             _report_progress(phase=('Whole library' if context.album_changes.full else
                                     f'Changed albums only: {context.album_changes.album_count}'
