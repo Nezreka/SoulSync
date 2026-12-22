@@ -88,7 +88,8 @@ def test_the_whole_song_plays_when_one_fits(web):
     client, world = web
     got = find(client).get_json()
     assert got == {"success": True, "key": got["key"], "url": f"/api/player/music/missing/{got['key']}",
-                   "clip": False, "seconds": 180, "image_url": None}
+                   "clip": False, "seconds": 180, "image_url": None, "mime": "audio/webm",
+                   "stream_url": None}         # nobody's signed in here, so there's nobody to sign for
     assert world.looks == [("Blue", "Joni", 180_000)]       # its length goes along, to be matched
     heard = client.get(got["url"])
     assert (heard.status_code, heard.data) == (206, b"sound")
@@ -100,6 +101,7 @@ def test_a_clip_when_there_is_no_whole_song(web):
     world.found = None
     got = find(client).get_json()
     assert (got["clip"], got["seconds"], got["key"], got["image_url"]) == (True, 30, "c77", "https://art/blue")
+    assert got["mime"] == "audio/mpeg"
     client.get(got["url"])
     client.get(got["url"])
     # a fresh address, asked once for all the ranges a browser wants

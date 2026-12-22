@@ -2575,6 +2575,7 @@ def reset_discovery_taste():
 
 @bp.route('/api/discover/left-out', methods=['GET'])
 @requires("music.discover")
+@device_playback
 def list_left_out():
     """What this profile keeps out of its recommendations, newest first."""
     try:
@@ -2587,6 +2588,7 @@ def list_left_out():
 
 @bp.route('/api/discover/left-out', methods=['POST'])
 @requires("music.discover")
+@device_playback
 def add_left_out():
     """Keep a song, an artist, a playlist or a mix from shaping what this
     profile is recommended. ``{kind, name, artist?, key?}``: a song needs its
@@ -2609,6 +2611,7 @@ def add_left_out():
 
 @bp.route('/api/discover/left-out/<int:item_id>', methods=['DELETE'])
 @requires("music.discover")
+@device_playback
 def remove_left_out(item_id):
     """Let it shape recommendations again, its old plays too."""
     try:

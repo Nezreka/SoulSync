@@ -45,7 +45,7 @@ def _full(db: Any, song: Dict[str, Any], wait_s: float) -> Optional[Dict[str, An
     if found is None:
         return None
     return {"key": f"s{row['id']}", "clip": False, "seconds": round(song["duration_ms"] / 1000) or None,
-            "image_url": None}
+            "image_url": None, "mime": found.content_type}
 
 
 def _clip(client: Any, song: Dict[str, Any], *, clean: bool) -> Optional[Dict[str, Any]]:
@@ -54,7 +54,7 @@ def _clip(client: Any, song: Dict[str, Any], *, clean: bool) -> Optional[Dict[st
     if not hit or (clean and hit.get("explicit")):
         return None
     return {"key": f"c{hit['deezer_id']}", "clip": True, "seconds": PREVIEW_SECONDS,
-            "image_url": hit.get("image_url")}
+            "image_url": hit.get("image_url"), "mime": "audio/mpeg"}
 
 
 def find(db: Any, song: Dict[str, Any], *, deezer: Callable[[], Any], clean: bool = False,

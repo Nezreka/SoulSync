@@ -167,6 +167,17 @@ OPTED_IN = {
     "player.music_set_radio": A.PLAYBACK,
     # a sonic adventure between two songs (the app's Sonic adventure)
     "player.music_sonic_adventure": A.PLAYBACK,
+    # a song played on a tv or phone is a play, like one in the browser: its
+    # own history, and its own scrobbles once it has counted
+    "library_log_play": A.PLAYBACK,
+    "library_log_play_eligible": A.PLAYBACK,
+    # songs of a queue that aren't in the library (api/player_missing.py)
+    "player_missing.find_missing_song": A.PLAYBACK,
+    "player_missing.missing_song_audio": A.PLAYBACK,
+    # don't learn my taste from this: the profile's own list
+    "discover_routes.list_left_out": A.PLAYBACK,
+    "discover_routes.add_left_out": A.PLAYBACK,
+    "discover_routes.remove_left_out": A.PLAYBACK,
     "player.get_player_settings": A.PLAYBACK,
     "player.put_player_settings": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,

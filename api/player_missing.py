@@ -2,6 +2,8 @@
 
 - ``POST /api/player/music/missing``: find one by name, ready to play
 - ``GET /api/player/music/missing/<key>``: its sound, with range support
+- ``GET /api/player/token-stream/missing/<key>?ct=``: the same, for a player
+  that can't send headers. the answer's ``stream_url`` has the token in it
 
 a whole song is for profiles that may search music. one that may only play it
 hears clips, where the server streams clips. the player setting "play songs
@@ -10,15 +12,19 @@ you don't have" turns it off.
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
-from core.permissions import can, enforcing, refusal, requires
+from core.connect.device_access import device_playback
+from core.permissions import can, enforcing, public, refusal, requires
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
 
 logger = get_logger("player_missing")
 
 bp = Blueprint("player_missing", __name__)
+
+# what a token for one of these is made for (api/player_stream.py)
+TOKEN_TYPE = "missing"
 
 _deps: dict = {}
 
@@ -49,6 +55,7 @@ def _clips_only() -> bool:
 
 @bp.route("/api/player/music/missing", methods=["POST"])
 @requires("music.access")
+@device_playback
 def find_missing_song():
     from core.player import missing_songs, settings
     from core.search.stream import is_deezer_preview_source
@@ -78,12 +85,44 @@ def find_missing_song():
         found = None
     if not found:
         return jsonify({"success": False, "error": "not_found"}), 404
-    return jsonify({"success": True, **found, "url": f"/api/player/music/missing/{found['key']}"})
+    return jsonify({"success": True, **found, "url": f"/api/player/music/missing/{found['key']}",
+                    "stream_url": _signed(found["key"])})
+
+
+def _signed(key):
+    """the address for a player that only loads an url (roku's video node):
+    the token says who plays what, and ends with the device it was made for"""
+    from urllib.parse import quote
+
+    from api.player_stream import _request_device_id, _sign_cast_token
+    pid = getattr(g, "profile_id", None)
+    if not pid:
+        return None
+    ct = _sign_cast_token(int(pid), TOKEN_TYPE, key, None, device_id=_request_device_id())
+    return f"/api/player/token-stream/missing/{key}?ct={quote(ct, safe='')}"
+
+
+@bp.route("/api/player/token-stream/missing/<key>", methods=["GET"])
+@public
+def missing_song_by_token(key):
+    from api.player_stream import _play_as, _verify_cast_token
+    who = _verify_cast_token(request.args.get("ct", ""), TOKEN_TYPE, key)
+    if who is None or who[0] <= 0 or not _play_as(who[0], TOKEN_TYPE, key):
+        return jsonify({"success": False, "error": "invalid_cast_token"}), 401
+    # what it may do now, not when the address was made
+    if enforcing() and not can(None, "music.access"):
+        return refusal("music.access")
+    return _sound(key)
 
 
 @bp.route("/api/player/music/missing/<key>", methods=["GET"])
 @requires("music.access")
+@device_playback
 def missing_song_audio(key):
+    return _sound(key)
+
+
+def _sound(key):
     from core.player import missing_songs
     answer = missing_songs.audio(_db(), key, deezer=_deps["deezer"], proxy=_deps["proxy"],
                                  serve_file=_deps["serve_file"], clean=_clean(), clips_only=_clips_only())

@@ -12813,6 +12813,7 @@ def library_play_track():
 
 @app.route('/api/library/log-play', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play():
     """Record a SoulSync web-player play into listening_history + bump the
     track's play_count/last_played (feeds 'recently played' and smart radio).
@@ -12848,6 +12849,7 @@ def library_log_play():
 
 @app.route('/api/library/log-play/eligible', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play_eligible():
     """Mark a web-player listening_history row as scrobble-eligible.
 
