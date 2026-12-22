@@ -50,13 +50,7 @@ import {
   TONE_LABEL,
   type CategoryTone,
 } from './-lib/live-marks';
-import {
-  hashSeed,
-  mergeIntoBlocks,
-  programsInWindow,
-  type GuideItem,
-  type GuideProgram,
-} from './-lib/schedule';
+import { hashSeed, mergeIntoBlocks, programsInWindow, type GuideProgram } from './-lib/schedule';
 import {
   favoritesNowQuery,
   favoritesQuery,
@@ -88,6 +82,7 @@ import { notifyError } from './-ui/notice';
 import { setLineup } from './-ui/playback/tuner';
 import { useSections } from './-ui/sections';
 import { ConfirmSheet } from './-ui/sheet';
+import { YourChannels } from './-ui/your-channels';
 
 type GuideView = 'grid' | 'now';
 
@@ -234,6 +229,7 @@ function GuidePage() {
   const queryClient = useQueryClient();
   const [making, setMaking] = useState<SavedChannel | 'new' | null>(null);
   const [editingLineup, setEditingLineup] = useState(false);
+  const [listingMade, setListingMade] = useState(false);
   const [removing, setRemoving] = useState<SavedChannel | null>(null);
   const madeList = useMemo(
     () => [...(made.data?.server ?? []), ...(made.data?.mine ?? [])],
@@ -721,6 +717,9 @@ function GuidePage() {
           <button type="button" className={s.btn} onClick={() => setEditingLineup(true)} data-nav>
             Your lineup
           </button>
+          <button type="button" className={s.btn} onClick={() => setListingMade(true)} data-nav>
+            Your channels
+          </button>
           <button type="button" className={s.btnPrimary} onClick={() => setMaking('new')} data-nav>
             Make a channel
           </button>
@@ -857,6 +856,24 @@ function GuidePage() {
             setMaking(null);
             void refreshMade();
           }}
+        />
+      ) : null}
+
+      {listingMade ? (
+        <YourChannels
+          made={madeList}
+          channels={lined.map((c) => ({ ...c, number: numbers.get(c.id) }))}
+          canEditServer={!!made.data?.can_edit_server}
+          onEdit={(c) => {
+            setListingMade(false);
+            setMaking(c);
+          }}
+          onRemove={(c) => setRemoving(c)}
+          onMake={() => {
+            setListingMade(false);
+            setMaking('new');
+          }}
+          onClose={() => setListingMade(false)}
         />
       ) : null}
 
