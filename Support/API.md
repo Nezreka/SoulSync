@@ -778,7 +778,7 @@ Person invites are the same as Settings > People > Invites: `GET/POST /api/profi
 
 The Roku app and the Shield's native screensaver draw the web player's Soul City themselves, from a *pack* of art baked from the web's own renderer (`scripts/screensaver_pack`). A paired device fetches it with its token (`@device_playback`); the urls pass the login, launch PIN and profile gates and never change between versions:
 
-- `GET /static/screensaver/roku/city.json`: the index. `{format, version, tile, tiles, seed, frozen, plan, events, layers: [{i, layer, variant, file, x, y, w, h}], sprites: {key: {file, w, h, ...}}, audio}`. `file` paths are relative to a scale folder.
+- `GET /static/screensaver/roku/city.json`: the index. `{format, version, tile, tiles, seed, frozen, plan, events, layers: [{i, layer, variant, file, x, y, w, h}], sprites: {key: {file, w, h, ...}}, audio}`. `file` paths are relative to a scale folder. A light mask (`emit-<parent>-N`) covers its parent's whole box and is nearly all empty, so it also has `lit: {file, x, y, w, h}`: the part with light in it, placed as fractions of that box. Draw that one; `w: 0` means there is nothing to draw.
 - `GET /static/screensaver/roku/pack.json`: the manifest. `{version, files: {path: {sha256, size}}}`, every file but itself.
 - `GET /static/screensaver/roku/fhd/<file>` and `/hd/<file>`: the art at 1:1 (1080p) and 2/3 (720p, and low-memory sticks): `tiles/world-night-NN.png`, `tiles/water-{night,day}-NN.png`, `sprites/<key>.png`.
 - `GET /static/screensaver/roku/audio/city-pad.wav`: the city's mood, a 36 s loop.
