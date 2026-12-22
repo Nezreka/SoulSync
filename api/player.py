@@ -2567,6 +2567,23 @@ def _beat_client() -> dict:
                               ("platform", system)) if v}
 
 
+def _tell_scrobble_accounts(pid: int, screen) -> None:
+    """last.fm and listenbrainz show what the player, the apps and the tvs
+    play too, not only the sidebar player. songs of the library: one that
+    was found online may be a clip"""
+    if not str(screen.item_id).isdigit():
+        return
+    try:
+        from core.settings import config_manager
+        from core.playback.record_play import now_playing
+        now_playing(get_database(), config_manager, pid, {
+            "title": screen.meta.get("title") or "", "artist": screen.meta.get("subtitle") or "",
+            "album": screen.meta.get("parent_title") or "", "duration_seconds": screen.duration or 0},
+            context=screen.context, beats=True)
+    except Exception:  # noqa: BLE001 - a scrobble account being down isn't the player's problem
+        logger.debug("now playing send failed", exc_info=True)
+
+
 @bp.route("/api/player/presence", methods=["POST"])
 @device_playback
 @self_only
@@ -2585,10 +2602,12 @@ def presence_beat():
     shared = _shares(pid)
     try:
         dev = getattr(g, "device", None) or {}
-        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
-                      device_id=dev.get("id"))
+        screen = presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
+                               device_id=dev.get("id"))
     except presence.PresenceError as e:
         return _bad(e)
+    if presence.newly_heard(screen):
+        _tell_scrobble_accounts(pid, screen)
     return jsonify({"success": True, "shared": shared,
                     **presence.orders(pid, str((body or {}).get("session") or ""))})
 

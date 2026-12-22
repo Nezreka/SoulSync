@@ -297,6 +297,23 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 `
         },
         {
+            id: 'player-discord',
+            title: 'Discord Status',
+            lede: "Show the song you're playing on your Discord profile.",
+            body: `
+Your Discord profile can say **Listening to** with the song, who it's by, the album's cover and how far in it is. It works for the web player, the sidebar player, the apps and the TVs, and it's off until you turn it on: **Settings, Playback, Discord status** in the player.
+
+Discord only listens to programs on the computer it runs on, so there are two ways:
+
+- **Discord on SoulSync's own computer**: for when you sit at the computer SoulSync runs on. One switch, for an admin. It shows one profile. A SoulSync in Docker can't reach the Discord outside it, so use the other way there.
+- **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
+
+**The application ID.** Discord shows nothing without one. If the settings ask for it, an admin makes an application in [Discord's developer portal](https://discord.com/developers/applications) (it's free) and pastes its **Application ID**. Everyone on the server uses it. Its name is what Discord shows, so call it SoulSync, or anything you like.
+
+Nothing shows in a private session, or for songs from a playlist that doesn't count plays (played in a browser). Pausing takes the status off. Another music app (Subsonic) only says when a song starts, so its status stays until the song would be over. The cover comes from Deezer or Apple, never from your server. In Discord, **Settings, Activity Privacy** has to allow sharing your activity.
+`
+        },
+        {
             id: 'player-shortcuts',
             title: 'Keyboard Shortcuts',
             lede: 'Control playback without touching the mouse.',
@@ -483,6 +500,8 @@ The button opens the download sheet:
 - **Quality**: *Original* is the file as it is on the server. Smaller copies (**1080p**, **720p**, **480p** for video, **320**, **256** or **128 kbps** for music) are made by the server first. Each one shows its real size before you commit, and the quality you pick is remembered for next time. A copy never goes above the source: a 720p file only offers 720p and 480p.
 - **Whole things in one go**: a season, a show, an album, a playlist, a book, or a podcast's newest episodes.
 - **Fits**: for a phone, the sheet says how much room is left under its storage limit.
+
+**An album is one ZIP** on this computer: the songs named \`01 Title.flac\` and the cover, in the album's folder. It's written while it's sent, so it starts at once. Turn **One ZIP file** off to get the songs as separate files. A smaller copy always comes as separate files, and so does an album whose files only your media server can reach.
 
 When you pick **This computer**, the server gets the file ready (a smaller copy shows its progress while it's made) and then your browser downloads it. When you pick a phone, the download waits for it: the phone picks it up the next time the app is open and online.
 

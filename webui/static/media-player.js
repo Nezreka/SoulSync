@@ -31,6 +31,7 @@ function initializeMediaPlayer() {
         // suspended. The 'play' event fires on EVERY playback start (every
         // code path, incl. ones that bypass setPlayingState), so resume here.
         audioPlayer.addEventListener('play', npEnsureAudioContextRunning);
+        for (const change of ['play', 'pause', 'seeked', 'ended']) audioPlayer.addEventListener(change, npFollowChange);
 
         // Set initial volume — restore the saved level (Spotify-style), else 70%.
         const _savedVol = npLoadSavedVolume();
@@ -280,6 +281,7 @@ function checkAndEnableScrolling(element, text) {
 function clearTrack() {
     // Clear track state
     currentTrack = null;
+    npFollowChange();
     window.__ssCurrentTrack = null;
     isPlaying = false;
     try {
@@ -4738,6 +4740,44 @@ function npMaybeLogPlay() {
 // scrobble) once the track has really started: a second in, so a track
 // skipped straight past never shows. Previews never count.
 let npNowPlayingSent = false;
+// somebody follows along (Discord status): say when it pauses, goes on or jumps
+let npFollowed = false;
+let npFollowTimer = null;
+function npNowPlayingBody() {
+    return {
+        track: {
+            title: _stripSourceIdPrefix(currentTrack.title) || '',
+            artist: _stripSourceIdPrefix(currentTrack.artist) || '',
+            album: _stripSourceIdPrefix(currentTrack.album) || '',
+        },
+        duration_ms: Math.round((audioPlayer.duration || 0) * 1000) || 0,
+        context: currentTrack.play_context || null,
+    };
+}
+function npTellFollower(gone) {
+    clearTimeout(npFollowTimer);
+    const playing = !gone && !!currentTrack && !!audioPlayer && !audioPlayer.paused && !audioPlayer.ended;
+    // a new song says so itself once it has really started
+    if (playing && !npNowPlayingSent) return;
+    fetch('/api/library/now-playing', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            ...(playing ? npNowPlayingBody() : {}),
+            going_on: true,
+            playing,
+            position_ms: playing ? Math.round(audioPlayer.currentTime * 1000) : 0,
+        }),
+    }).catch(() => {});   // must never affect playback
+}
+function npFollowChange() {
+    if (!npFollowed) return;
+    // changing songs pauses and starts again: wait until it settles
+    clearTimeout(npFollowTimer);
+    npFollowTimer = setTimeout(() => npTellFollower(false), 1200);
+}
+window.addEventListener('pagehide', () => { if (npFollowed && currentTrack) npTellFollower(true); });
 function npMaybeSendNowPlaying() {
     if (npNowPlayingSent || !currentTrack || !audioPlayer) return;
     if (currentTrack.is_preview || _isNonCountingPlayContext(currentTrack.play_context)) return;
@@ -4747,16 +4787,10 @@ function npMaybeSendNowPlaying() {
         fetch('/api/library/now-playing', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                track: {
-                    title: _stripSourceIdPrefix(currentTrack.title) || '',
-                    artist: _stripSourceIdPrefix(currentTrack.artist) || '',
-                    album: _stripSourceIdPrefix(currentTrack.album) || '',
-                },
-                duration_ms: Math.round((audioPlayer.duration || 0) * 1000),
-                context: currentTrack.play_context || null,
-            }),
-        }).catch(() => {});   // fire-and-forget; must never affect playback
+            body: JSON.stringify(npNowPlayingBody()),
+        }).then(r => (r && r.ok) ? r.json() : null)
+          .then(d => { npFollowed = !!(d && d.follow); })
+          .catch(() => {});   // fire-and-forget; must never affect playback
     } catch (e) { /* non-fatal */ }
 }
 

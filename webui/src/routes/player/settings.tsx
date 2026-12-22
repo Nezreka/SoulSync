@@ -25,6 +25,7 @@ import {
   type SectionInfo,
 } from './-ui/settings/catalog';
 import { ConvertingSection } from './-ui/settings/converting';
+import { DiscordCard } from './-ui/settings/discord';
 import { SavedContext } from './-ui/settings/kit';
 import { LinkDeviceSection } from './-ui/settings/link-device';
 import { LiveTvSection } from './-ui/settings/live-tv';
@@ -57,7 +58,12 @@ export const Route = createFileRoute('/player/settings')({
 function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
   switch (id) {
     case 'playback':
-      return <PlaybackSection />;
+      return (
+        <>
+          <PlaybackSection />
+          <DiscordCard />
+        </>
+      );
     case 'picture':
       return <PictureSection />;
     case 'subtitles':

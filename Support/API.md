@@ -1156,6 +1156,7 @@ Phones, tablets and the web player keep downloads; the TV app sends things to an
 - `POST devices/report` with the device's whole list; `GET devices` lists the profile's devices with their items, smart rules and pending adds/removes.
 - `POST wishes` with `{device_id, action: add|remove, type, id, quality}` and `POST rules` with `{device_id, type: show|playlist|podcast, id, quality, keep_next, delete_watched, follow}` (`DELETE rules/<rule_id>`). `GET devices/<device_id>/wanted` is what that device should add and remove now.
 - `POST sync` with `{device_id, events}`: positions, watched marks and plays made offline. A position only lands when it's newer than the server's; a play counts once.
+- `GET album/<id>/zip`: the album's songs and its cover as one ZIP, written while it's sent. `?check=1` answers `{success, filename, size_bytes, songs, missing}` instead. `409 {error: "one_by_one"}` when its files are only on the media server: take them song by song.
 - `GET settings` (anyone) and `PUT settings` (admin): `allow_conversion_for_members`, `max_conversions`, `cache_gb`.
 
 #### Playlists (music)
@@ -1210,8 +1211,14 @@ What's new for this profile (new episodes of shows it watches, well-rated films,
 #### Watching now
 
 - `POST /api/player/presence` with `{session, item_type, item_id, position, duration, playing, live, channel?, meta?}`: a screen is playing something. Sent every 15 seconds and on a start, pause or change; forgotten 75 seconds after the last one. Kept in memory only. A profile that doesn't share gets `{shared: false}` and nothing is kept.
+- `context` in a beat (`{type: "playlist", id}`): where the song came from. A song that has really started is sent to the profile's Last.fm / ListenBrainz as now playing, once; not in a private session, and not from a playlist that doesn't count plays.
 - `DELETE /api/player/presence?session=`: the screen stopped.
 - `GET /api/player/presence`: what's playing right now, `{sessions: [{profile, item_type, item_id, position, duration, playing, live, channel, meta, started, seen, you}], sharing}`. Your own screens come first with `you: true` (kept only while you share); then others, only profiles that share and only what this profile may see (its media access and its rating cap).
+- Discord status, off until a profile turns it on:
+  - `GET /api/player/discord`: `{on, ready, helper_connected}`. `ready` is false without an application ID. An admin also gets `{here, here_found, here_problem, application_id, built_in}`: `here` is the server's own Discord, `here_found` whether one runs there.
+  - `PUT /api/player/discord` with any of `{on, here, new_link, application_id}`. `here` (one profile at a time) and `application_id` (17 to 20 digits, `""` for SoulSync's own) are an admin's: 403 for others. Turning it on without an application ID is a 409.
+  - `GET /api/player/discord/helper.py?server=<this server's address>`: the file for the computer the profile's Discord runs on, filled in with a link of its own.
+  - `GET /api/player/discord/link/<secret>.json`: what that file asks every 5 seconds, `{song: {title, artist, album, cover, duration, position} | null}` (seconds). No session: the secret says whose. 404 for one that was turned off or replaced. `cover` is a public address or null. `song` is null in a private session.
 - `GET /api/player/presence/together`: titles you and others (that share) both started in the last two months, your place and theirs. A show counts as one title, whichever episode each of you is on.
 
 #### Comments and marks
@@ -2919,6 +2926,8 @@ All of them are off for every profile until that profile turns them on. A blend 
 #### Plays from a playlist: `context` on `POST /api/library/log-play` and `/api/library/now-playing`
 
 Both take an optional `"context": {"type": "playlist", "id": <playlist id>}` (or `{"playlist_id": <id>}`): the playlist the song was started from. When that playlist has **Don't count plays from this playlist** on (`private_plays`, set with `PATCH /api/mirrored-playlists/<id>/preferences` and `{"private_plays": true}`), the play is kept out like a private session: log-play answers `{"success": true, "skipped": true, "private": true}` and records nothing, and now-playing queues nothing. Only a playlist the profile owns or is a member of counts; any other id is ignored. Works on user and mirrored playlists. The web player and the /player page send it for every song played from a playlist. Music apps (Subsonic `scrobble`) and the phone and TV app's progress reports carry no playlist, so their plays always count.
+
+`POST /api/library/now-playing` answers `{success, queued, follow}`. With `follow` true (the profile has Discord status on) a player that doesn't send presence beats also posts when it pauses, goes on or jumps: `{going_on: true, playing, position_ms, track, duration_ms, context}`. Those never reach the scrobble accounts.
 
 #### Shared playlists: `/api/user-playlists/<id>/members`
 

@@ -2308,6 +2308,36 @@ export const watchlistSyncQuery = () =>
     staleTime: 30_000,
   });
 
+/** what you play, on your Discord profile (core/playback/discord_status.py) */
+export interface DiscordStatus {
+  on: boolean;
+  /** there's an application ID to use */
+  ready: boolean;
+  /** the helper asked in the last half minute */
+  helper_connected: boolean;
+  /** an admin only, from here down: on the server's own Discord */
+  here?: boolean;
+  here_found?: boolean;
+  here_problem?: string;
+  application_id?: string;
+  built_in?: boolean;
+}
+
+export const discordStatusQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'discord'],
+    queryFn: () => apiClient.get('player/discord').json<DiscordStatus>(),
+    // is the helper there yet? only asked while the settings are open
+    refetchInterval: (q) => (q.state.data?.on ? 5000 : false),
+  });
+
+export const saveDiscordStatus = (changes: {
+  on?: boolean;
+  here?: boolean;
+  new_link?: boolean;
+  application_id?: string;
+}) => apiClient.put('player/discord', { json: changes }).json<DiscordStatus>();
+
 export const setWatchlistSyncEnabled = (enabled: boolean) =>
   apiClient
     .put('player/watchlist/sync/enabled', { json: { enabled } })

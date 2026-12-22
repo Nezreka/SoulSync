@@ -68,6 +68,8 @@ function payload(state: PlayerState, session: string) {
       parent_id: item.parentId,
       parent_title: item.parentTitle,
     },
+    // a playlist that doesn't count plays says nothing outside either
+    context: item.playlistId ? { type: 'playlist', id: item.playlistId } : undefined,
     stream: stream(state),
     // a real stall (not a seek, a resume or the start): the server's heavy
     // background work steps aside for a while (core/background_work)

@@ -12883,6 +12883,11 @@ def library_now_playing():
     Body: ``{track: {title, artist, album}, duration_ms}``. Fire-and-forget
     from the player; the send runs in the background, so this answers at
     once with how many account sets were queued. Never a scrobble.
+
+    ``follow`` in the answer: somebody wants to know more than that a song
+    started (Discord status). the player then also says when it pauses, goes
+    on or jumps: ``{track, position_ms, playing, going_on: true}``, which
+    never reaches the accounts.
     """
     try:
         data = request.get_json(silent=True) or {}
@@ -12896,15 +12901,25 @@ def library_now_playing():
         # through record_play's gate: a private session, or a playlist that
         # doesn't count plays, says nothing to last.fm / listenbrainz either.
         # this called queue_now_playing straight and skipped the private check
+        from core.playback import discord_status, playing
         from core.playback.record_play import now_playing
+        from database.player_database import get_player_database
         context = data.get('context') if isinstance(data.get('context'), dict) else None
-        queued = now_playing(get_database(), config_manager, get_current_profile_id(), {
+        song = {
             'title': str(track.get('title') or ''),
             'artist': str(track.get('artist') or ''),
             'album': str(track.get('album') or ''),
             'duration_seconds': duration_seconds,
-        }, context=context)
-        return jsonify({"success": True, "queued": queued})
+        }
+        profile_id = get_current_profile_id()
+        if data.get('going_on') is True:
+            position = data.get('position_ms')
+            playing.say(profile_id, song, context=context, playing=data.get('playing') is True,
+                        position=position / 1000.0 if isinstance(position, (int, float)) else 0)
+            return jsonify({"success": True, "queued": 0})
+        queued = now_playing(get_database(), config_manager, profile_id, song, context=context)
+        return jsonify({"success": True, "queued": queued,
+                        "follow": discord_status.follows(get_player_database(), profile_id)})
     except Exception as e:
         logger.debug(f"now-playing failed (non-fatal): {e}")
         return jsonify({"success": False, "error": str(e)}), 200
@@ -27071,6 +27086,8 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+from api.discord_status import create_blueprint as _bp_discord_status
+app.register_blueprint(_bp_discord_status())
 # ...and the songs of a queue that aren't in the library
 from api.player_missing import configure as _cfg_missing, create_blueprint as _bp_missing
 _cfg_missing(config_manager=config_manager, deezer=lambda: _get_deezer_client(),
@@ -28828,6 +28845,15 @@ def start_runtime_services():
         from core.screensaver import roku_pack
         threading.Thread(target=roku_pack.refresh_until_ready, daemon=True,
                          name='city-pack-refresh').start()
+
+        # what a profile plays, on this computer's own Discord. asleep until
+        # somebody turns it on (core/playback/discord_status.py)
+        try:
+            from core.playback import discord_status
+            from database.player_database import get_player_database
+            discord_status.start(get_player_database, get_database, config_manager)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("discord status not started: %s", e)
 
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:
