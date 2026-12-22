@@ -176,7 +176,9 @@ describe('your own order', () => {
     expect(card('Alpha').getAttribute('draggable')).toBeNull();
     sortBy('Your order');
     expect(card('Alpha').getAttribute('draggable')).toBe('true');
-    expect(screen.getByText('Drag playlists into the order you want, or move them from ⋯')).toBeTruthy();
+    expect(
+      screen.getByText('Drag playlists into the order you want, or move them from ⋯'),
+    ).toBeTruthy();
     // in part of the list a place would be a guess
     fireEvent.change(document.querySelector('input[type="search"], input') as Element, {
       target: { value: 'a' },
@@ -218,7 +220,9 @@ describe('your own order', () => {
     await shown(['New one', 'Bravo', 'Charlie', 'Alpha']);
     sortBy('Reset your order');
     await shown(['Alpha', 'Bravo', 'Charlie', 'New one']);
-    expect(asked).toEqual([{ method: 'DELETE', url: '/api/player/playlists/order', body: null }]);
+    expect(asked).toEqual([
+      { method: 'DELETE', url: '/api/player/playlists/order', body: { ids: [1, 2, 3, 4] } },
+    ]);
     expect(card('Alpha').getAttribute('draggable')).toBeNull();
   });
 

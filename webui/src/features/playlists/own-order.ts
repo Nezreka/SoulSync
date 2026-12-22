@@ -86,9 +86,9 @@ export function withOrder<T extends Placed>(rows: readonly T[], ids: readonly nu
   return rows.map((r) => (at.has(r.id) ? { ...r, position: at.get(r.id) } : r));
 }
 
-/** and after your order is reset: the pins stay */
-export function withoutOrder<T extends Placed>(rows: readonly T[]): T[] {
-  return rows.map((r) => (r.pinned ? r : { ...r, position: null }));
+/** and after the order of these is reset: the pins stay */
+export function withoutOrder<T extends Placed>(rows: readonly T[], ids: readonly number[]): T[] {
+  return rows.map((r) => (r.pinned || !ids.includes(r.id) ? r : { ...r, position: null }));
 }
 
 export const shelfOrder = {
@@ -101,6 +101,6 @@ export const shelfOrder = {
     return { pinned: now.pinned, position: now.position };
   },
   save: (ids: number[]) => send('/api/player/playlists/order', json('PUT', { ids })),
-  /** back to the usual order; pinned ones stay pinned */
-  clear: () => send('/api/player/playlists/order', { method: 'DELETE' }),
+  /** these back to the usual order; pinned ones stay pinned */
+  clear: (ids: number[]) => send('/api/player/playlists/order', json('DELETE', { ids })),
 };

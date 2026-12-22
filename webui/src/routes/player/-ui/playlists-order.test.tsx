@@ -193,7 +193,10 @@ describe('your own order in the player', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     await shown(['Alpha', 'Bravo', 'New one']);
     expect(sort().value).toBe('recent');
-    expect(asked).toEqual([{ method: 'DELETE', url: '/api/player/playlists/order', body: null }]);
+    // the mirrored list keeps its own
+    expect(asked).toEqual([
+      { method: 'DELETE', url: '/api/player/playlists/order', body: { ids: [4, 3, 2] } },
+    ]);
   });
 
   it('moves one from its menu', async () => {
