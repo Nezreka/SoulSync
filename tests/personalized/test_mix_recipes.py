@@ -796,10 +796,10 @@ def test_a_set_hour_keeps_its_wall_clock_across_daylight_saving():
     try:
         # the sunday after the nov 1 2026 fall-back, asking for saturday 06:00
         now = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
-        due = R.last_due(now, 'weekly', 5, 6)
+        due = R.last_due(now, 'weekly', [5], 6)
         assert due.astimezone(timezone.utc).hour == 10, "saturday oct 31 was still EDT: 06:00 is 10:00 utc, not 11"
         assert due.astimezone().hour == 6
-        summer = R.last_due(datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc), 'weekly', 5, 6)
+        summer = R.last_due(datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc), 'weekly', [5], 6)
         assert summer.astimezone(timezone.utc).hour == 10 and summer.astimezone().hour == 6
     finally:
         if old is None:

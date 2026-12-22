@@ -2036,7 +2036,6 @@ class DeezerClient:
             logger.error(f"Error getting preview for track {track_id}: {e}")
             return None
 
-    @rate_limited
     def _playlist_page(self, playlist_id: str, index: int) -> Dict[str, Any]:
         """one more page of a playlist's songs. a used up quota clears in a few
         seconds, so that's waited out and asked again"""
@@ -2056,6 +2055,7 @@ class DeezerClient:
             note_quota_exceeded()
         return page
 
+    @rate_limited
     def get_playlist(self, playlist_id, progress_cb=None) -> Optional[Dict[str, Any]]:
         """
         Get a playlist with all its tracks by ID.
