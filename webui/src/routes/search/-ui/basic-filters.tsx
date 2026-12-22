@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { BasicResult, FilterState, FormatFilter, SortKey, TypeFilter } from '../-basic.types';
 
 import { FORMAT_FILTERS, SORT_OPTIONS, TYPE_FILTERS } from '../-basic.types';
@@ -30,6 +32,7 @@ export function BasicFilters({
   onChange: (patch: Partial<FilterState>) => void;
   onToggleOrder: () => void;
 }) {
+  const { t } = useTranslation();
   if (!visible) return null;
   const albums = results.filter((result) => result.result_type === 'album').length;
   const tracks = results.length - albums;
@@ -40,13 +43,37 @@ export function BasicFilters({
     <div id="filters-container" className={styles.toolbar}>
       <div className={styles.count}>
         <b>
-          {results.length} {results.length === 1 ? 'result' : 'results'}
+          {t('search.basic.resultCount', {
+            count: results.length,
+            defaultValue_one: '{{count}} result',
+            defaultValue_other: '{{count}} results',
+          })}
         </b>
-        {sourceName ? ` from ${sourceName}` : ''} · {albums} {albums === 1 ? 'album' : 'albums'},{' '}
-        {tracks} {tracks === 1 ? 'track' : 'tracks'}
+        {sourceName
+          ? ` ${t('search.basic.fromSource', {
+              defaultValue: 'from {{source}}',
+              source: sourceName,
+            })}`
+          : ''}{' '}
+        ·{' '}
+        {t('search.basic.albumCount', {
+          count: albums,
+          defaultValue_one: '{{count}} album',
+          defaultValue_other: '{{count}} albums',
+        })}
+        ,{' '}
+        {t('search.basic.trackCount', {
+          count: tracks,
+          defaultValue_one: '{{count}} track',
+          defaultValue_other: '{{count}} tracks',
+        })}
       </div>
 
-      <div className={styles.segmented} role="group" aria-label="Type">
+      <div
+        className={styles.segmented}
+        role="group"
+        aria-label={t('search.basic.filters.typeAria', { defaultValue: 'Type' })}
+      >
         {TYPE_FILTERS.map((option) => (
           <button
             key={option.value}
@@ -60,26 +87,33 @@ export function BasicFilters({
       </div>
 
       <label className={styles.menu}>
-        Format <b>{format && format.value !== 'all' ? format.label : 'Any'}</b>
+        {t('search.basic.filters.format', { defaultValue: 'Format' })}{' '}
+        <b>
+          {format && format.value !== 'all'
+            ? format.label
+            : t('search.basic.filters.any', { defaultValue: 'Any' })}
+        </b>
         <Caret />
         <select
-          aria-label="Format"
+          aria-label={t('search.basic.filters.format', { defaultValue: 'Format' })}
           value={filters.format}
           onChange={(event) => onChange({ format: event.target.value as FormatFilter })}
         >
           {FORMAT_FILTERS.map((option) => (
             <option key={option.value} value={option.value}>
-              {option.value === 'all' ? 'Any' : option.label}
+              {option.value === 'all'
+                ? t('search.basic.filters.any', { defaultValue: 'Any' })
+                : option.label}
             </option>
           ))}
         </select>
       </label>
 
       <label className={styles.menu}>
-        Sort <b>{sort?.label ?? ''}</b>
+        {t('search.basic.filters.sort', { defaultValue: 'Sort' })} <b>{sort?.label ?? ''}</b>
         <Caret />
         <select
-          aria-label="Sort by"
+          aria-label={t('search.basic.filters.sortByAria', { defaultValue: 'Sort by' })}
           value={filters.sort}
           onChange={(event) => onChange({ sort: event.target.value as SortKey })}
         >
@@ -96,8 +130,16 @@ export function BasicFilters({
         className={styles.orderButton}
         type="button"
         data-reversed={filters.reversed}
-        aria-label={filters.reversed ? 'Reversed order' : 'Default order'}
-        title={filters.reversed ? 'Reversed order' : 'Default order'}
+        aria-label={
+          filters.reversed
+            ? t('search.basic.filters.reversedOrder', { defaultValue: 'Reversed order' })
+            : t('search.basic.filters.defaultOrder', { defaultValue: 'Default order' })
+        }
+        title={
+          filters.reversed
+            ? t('search.basic.filters.reversedOrder', { defaultValue: 'Reversed order' })
+            : t('search.basic.filters.defaultOrder', { defaultValue: 'Default order' })
+        }
         onClick={onToggleOrder}
       >
         <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
