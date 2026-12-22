@@ -54,6 +54,8 @@ export function radioQueue(seed: PlayItem, answer: RadioAnswer): PlayItem[] {
 /** how many it goes on with at a time, and the most a request says are in the queue */
 const MORE = 10;
 const KNOWN = 250;
+/** a song nobody has listened to yet is analysed first, and the server says when that takes too long */
+const PATIENCE = 30_000;
 
 /** what to go on with after `recent` (newest first): songs like those, none of `inQueue` */
 export async function moreLike(
@@ -65,6 +67,7 @@ export async function moreLike(
   if (!from) return [];
   const answer = await apiClient
     .get(`player/music/radio/${from}`, {
+      timeout: PATIENCE,
       searchParams: {
         count: MORE,
         recent: before.join(','),
@@ -93,7 +96,10 @@ export function adventureWords(answer: RadioAnswer): string | null {
 
 export async function fetchRadio(trackId: string, count = 50): Promise<RadioAnswer> {
   return apiClient
-    .get(`player/music/radio/${encodeURIComponent(trackId)}`, { searchParams: { count } })
+    .get(`player/music/radio/${encodeURIComponent(trackId)}`, {
+      timeout: PATIENCE,
+      searchParams: { count },
+    })
     .json<RadioAnswer>();
 }
 
@@ -112,7 +118,10 @@ export function radioSetOf(href: string | null | undefined): RadioSet | null {
 /** its `seed` is the song it opens with, another one each time */
 export async function fetchSetRadio(from: RadioSet, count = 50): Promise<RadioAnswer> {
   return apiClient
-    .get(`player/music/radio/${from.kind}/${from.id}`, { searchParams: { count } })
+    .get(`player/music/radio/${from.kind}/${from.id}`, {
+      timeout: PATIENCE,
+      searchParams: { count },
+    })
     .json<RadioAnswer>();
 }
 
@@ -128,6 +137,7 @@ export async function fetchAdventure(
 ): Promise<RadioAnswer> {
   return apiClient
     .get('player/music/adventure', {
+      timeout: PATIENCE,
       searchParams: { from, to, steps, ...(avoid.length ? { avoid: avoid.join(',') } : {}) },
     })
     .json<RadioAnswer>();

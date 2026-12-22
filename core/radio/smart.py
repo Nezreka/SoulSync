@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import math
 import random
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -35,6 +37,8 @@ from utils.logging_config import get_logger
 logger = get_logger("radio.smart")
 
 ON_DEMAND_MAX = 2            # songs analysed on the spot per request, a few seconds each
+ANALYSE_WAIT_S = 6.0         # what a request waits for them. a busy server takes a minute for one
+LISTENING_MAX = 4            # songs on their way at once, over all requests
 SEEDS = 5                    # how many of the last songs steer it
 SEED_FADE = 0.66             # each song further back counts this much of the one after it
 SET_SEEDS = 12               # how many songs of an album, artist or playlist stand for it
@@ -453,22 +457,52 @@ def pick(database, seeds: Sequence[Any], *, limit: int = 50, exclude: Iterable[A
     return flow(picks, idx, seeds[0])
 
 
-def analyse_missing(database, ids: Sequence[int]) -> None:
+_listening: Dict[Tuple[str, int], threading.Event] = {}
+_listening_lock = threading.Lock()
+
+
+def _listen(database, tid: int) -> Optional[threading.Event]:
+    """analyse this song in the background, or join whoever is at it. the
+    event is set when it's done; None when enough songs are on their way"""
+    from core.analysis.worker import analyze_now
+    key = (str(getattr(database, "database_path", id(database))), int(tid))
+    with _listening_lock:
+        if key in _listening:
+            return _listening[key]
+        if len(_listening) >= LISTENING_MAX:
+            return None
+        done = _listening[key] = threading.Event()
+
+    def run():
+        try:
+            analyze_now(database, int(tid))
+        except Exception:  # noqa: BLE001
+            logger.debug("listening to %s failed", tid, exc_info=True)
+        finally:
+            with _listening_lock:
+                _listening.pop(key, None)
+            done.set()
+    threading.Thread(target=run, name="radio-listen", daemon=True).start()
+    return done
+
+
+def analyse_missing(database, ids: Sequence[int], *, wait_s: float = ANALYSE_WAIT_S) -> None:
     """the songs a request starts from (and ends on) that the background
     analysis hasn't reached yet are analysed right now, so a radio or a bridge
     works from any song, not only the part of a big library that's done. a
-    failure leaves the answer that needs no analysis"""
+    failure leaves the answer that needs no analysis, and so does one that
+    takes longer than ``wait_s``: it goes on by itself, and the songs that
+    follow are picked with it"""
     try:
         from core.analysis import sonic
-        from core.analysis.worker import analyze_now
+        until = time.monotonic() + wait_s
+        started = [_listen(database, int(tid)) for tid in list(ids)[:ON_DEMAND_MAX]
+                   if not sonic.in_index(database, tid)]
     except Exception:  # noqa: BLE001 - no analysis on this install
         return
-    for tid in list(ids)[:ON_DEMAND_MAX]:
-        try:
-            if not sonic.in_index(database, tid):
-                analyze_now(database, int(tid))
-        except Exception:  # noqa: BLE001
-            continue
+    for done in started:
+        if done is not None:
+            done.wait(max(0.0, until - time.monotonic()))
 
 
 def _holiday_row(r: Dict[str, Any]) -> Dict[str, Any]:

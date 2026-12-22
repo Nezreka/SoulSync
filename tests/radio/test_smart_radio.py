@@ -4,6 +4,8 @@ never comes back shorter than the plain one"""
 from __future__ import annotations
 
 import random
+import threading
+import time
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -322,3 +324,40 @@ def test_less_of_a_kind_of_music_plays_less_of_it(lib):
     # a radio you start in that genre is still all of it
     got = {a for n in range(20) for a in _artists(_pick(lib, [200], n, limit=4))}
     assert 2 in got
+
+
+@pytest.fixture
+def listening(monkeypatch):
+    """an analysis that takes until ``go`` is set"""
+    from core.analysis import worker
+    asked, go = [], threading.Event()
+    monkeypatch.setattr(sonic, "in_index", lambda db, tid: False)
+    monkeypatch.setattr(worker, "analyze_now", lambda db, tid: asked.append(tid) or go.wait(20))
+    yield asked, go
+    go.set()
+    deadline = time.time() + 20
+    while smart._listening and time.time() < deadline:
+        time.sleep(0.01)
+
+
+def test_a_radio_doesnt_wait_for_a_slow_analysis(listening):
+    """a busy server takes a minute for a song, and the player gives up after ten seconds"""
+    asked, go = listening
+    t = time.monotonic()
+    smart.analyse_missing("lib", [1, 2, 3], wait_s=0.3)
+    assert time.monotonic() - t < 5
+    assert sorted(asked) == [1, 2]                      # both at once, and no more than two
+    smart.analyse_missing("lib", [1], wait_s=0.1)
+    assert sorted(asked) == [1, 2], "asked again it joins the one that's on it"
+    smart.analyse_missing("lib", [4, 5], wait_s=0.1)
+    smart.analyse_missing("lib", [6, 7], wait_s=0.1)
+    assert sorted(asked) == [1, 2, 4, 5], "a few at a time, over all requests"
+    go.set()
+
+
+def test_a_quick_analysis_is_waited_for(listening):
+    asked, go = listening
+    threading.Timer(0.2, go.set).start()
+    t = time.monotonic()
+    smart.analyse_missing("lib", [1], wait_s=20)
+    assert asked == [1] and 0.1 < time.monotonic() - t < 10 and not smart._listening
