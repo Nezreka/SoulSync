@@ -28323,12 +28323,13 @@ class MusicDatabase:
                     logger.debug("Failed to preserve mirrored playlist extra_data: %s", e)
                 # and when each track first joined, so a rewrite (an add, a
                 # remove, a reorder, a re-mirror) never resets its date added
+                # one from before dates were kept has none, and today isn't it
                 old_added_map = {}
                 try:
                     cursor.execute("""
                         SELECT source_track_id, added_at FROM mirrored_playlist_tracks
-                        WHERE playlist_id = ? AND source_track_id IS NOT NULL AND added_at IS NOT NULL
-                        ORDER BY position
+                        WHERE playlist_id = ? AND source_track_id IS NOT NULL
+                        ORDER BY added_at IS NULL, position
                     """, (playlist_id,))
                     for row in cursor.fetchall():
                         old_added_map.setdefault(row['source_track_id'], row['added_at'])
@@ -28367,7 +28368,10 @@ class MusicDatabase:
                     # Restore preserved discovery data if the incoming track doesn't have its own
                     if not extra and sid and sid in old_extra_map:
                         extra = old_extra_map[sid]
-                    added_at = t.get('added_at') or (old_added_map.get(sid) if sid else None) or now_utc
+                    added_at = t.get('added_at')
+                    # an edit hands back every row it had, its missing date too
+                    if not added_at and not (edit and 'added_at' in t):
+                        added_at = old_added_map.get(sid, now_utc) if sid else now_utc
                     added_by = t.get('added_by_profile_id') or (old_by_map.get(sid) if sid else None)
                     origin = t.get('origin')
                     origin = origin if origin in ('manual', 'kept') else None

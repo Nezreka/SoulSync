@@ -258,6 +258,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
             "duration_ms": length,
             "image_url": r.get("image_url") or None,
             "added_at": r.get("added_at"),
+            # which row it is, for the batch edits (remove, move, copy)
+            "key": r.get("source_track_id") or None,
             # playable: in this profile's library and not hidden from it
             "track_id": tid if playable else None,
             # why it can't play: "explicit" (hidden for this profile) or "missing"
