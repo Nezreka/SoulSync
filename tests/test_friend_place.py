@@ -227,6 +227,7 @@ def test_your_home_rail_has_their_titles_marked_and_linked(friend):
     one = theirs[0]
     assert (one["kind"], one["item_id"], one["friend"]["name"]) == ("movie", "42", "Alex's place")
     assert one["meta"]["artwork"] == f"/api/friends/{fid}/api/video/poster/movie/42"
+    assert one["meta"]["backdrop"] == f"/api/friends/{fid}/api/video/backdrop/movie/42"
     assert one["meta"]["href"] == f"/player?visit={fid}&to=%2Fplayer%2Fmovies%2F42"
     assert "at Alex's place" in one["meta"]["subtitle"]
     # this server's own music rail doesn't get them

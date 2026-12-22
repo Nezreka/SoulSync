@@ -158,6 +158,11 @@ def home_rows(db, player_db, profile_id: int, limit: Any = None) -> List[Dict[st
         for row in progress.continue_list(player_db, profile_id, [kept_type(fid, k) for k in ("movie", "episode")],
                                           limit):
             meta = dict(row.get("meta") or {})
+            if not meta.get("backdrop"):
+                # a player that kept only the poster: the wide picture beside it
+                poster = re.match(r"/api/video/poster/(movie|show)/(\d+)", str(meta.get("artwork") or ""))
+                if poster:
+                    meta["backdrop"] = f"/api/video/backdrop/{poster[1]}/{poster[2]}"
             for key in ("artwork", "backdrop"):
                 if str(meta.get(key) or "").startswith("/api/"):
                     meta[key] = base + meta[key]
