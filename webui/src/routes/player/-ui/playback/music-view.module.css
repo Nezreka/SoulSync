@@ -31,6 +31,8 @@
   position: absolute;
   inset: 0;
   z-index: -1;
+  /* the blurred cover is bigger than the view: focus must not scroll to it */
+  overflow: clip;
   pointer-events: none;
 }
 
@@ -62,6 +64,11 @@
   height: 100%;
   opacity: var(--viz-opacity);
   mix-blend-mode: screen;
+}
+
+/* milkdrop fills the whole picture, often in white: words come first */
+.bgCanvas[data-visual='milkdrop'] {
+  opacity: 0.5;
 }
 
 /* a vignette, so words and controls read over any visual */

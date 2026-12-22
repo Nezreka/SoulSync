@@ -251,6 +251,10 @@ declare global {
       typeof import('@/routes/player/-engine/loudness'),
       'dbToLinear' | 'inAlbumContext' | 'levelPrefsFrom' | 'songLevelDb'
     >;
+    /** lib/milkdrop: the visual, for the dock player. */
+    SoulSyncMilkdrop?: typeof import('@/lib/milkdrop').milkdrop;
+    /** media-player-v2.js: shows its row when it's the visual picked. */
+    npv2SyncMilkdrop?: () => void;
     /** platform/audio-output.ts: the output picker, for the dock player. */
     SoulSyncAudioOutput?: Pick<
       typeof import('@/platform/audio-output'),

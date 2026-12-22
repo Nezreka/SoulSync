@@ -22,3 +22,7 @@ The consoles on the remote play cards, in `webui/static/img/consoles/photo/`, tr
 
 - `ps5.webp`: [PlayStation 5 and DualSense](https://commons.wikimedia.org/wiki/File:PlayStation_5_and_DualSense_with_transparent_background_(cropped).png) by Osh33m, retouched by Soberian, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The trimmed copy is under the same license.
 - `ps4.webp`: [PlayStation 4](https://commons.wikimedia.org/wiki/File:PS4-Console-wDS4.png) by Evan-Amos, public domain.
+
+## MilkDrop visuals
+
+The MilkDrop visual in the players is drawn by [Butterchurn](https://github.com/jberg/butterchurn), with presets from [butterchurn-presets](https://github.com/jberg/butterchurn-presets), both by Jordan Berg and under the MIT license. The presets were made by the MilkDrop community; each one's name says by whom. MilkDrop itself is by Ryan Geiss.

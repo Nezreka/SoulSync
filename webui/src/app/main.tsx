@@ -12,6 +12,7 @@ import { mountSettingsHost } from '@/features/settings/host';
 import { mountPersonEditorHost } from '@/features/settings/tabs/people/editor';
 import { mountVideoLibraryTabHost } from '@/features/video-library/host';
 import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
+import { milkdrop } from '@/lib/milkdrop';
 import { installDockOutput } from '@/platform/audio-output';
 import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
@@ -112,6 +113,9 @@ window.mountServerCollections = async (host, toast) => {
 installDockOutput();
 // and how loud each song: /player's rules, on the same measurements
 window.SoulSyncLevelling = { dbToLinear, inAlbumContext, levelPrefsFrom, songLevelDb };
+// milkdrop, for the dock player's visuals
+window.SoulSyncMilkdrop = milkdrop;
+window.npv2SyncMilkdrop?.();
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings

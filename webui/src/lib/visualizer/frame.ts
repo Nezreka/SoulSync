@@ -24,6 +24,8 @@ export interface VizFrame {
   t: number;
   // this frame's seconds
   dt: number;
+  // less motion was asked for
+  calm: boolean;
   // no real audio, painting the idle synth
   idle: boolean;
   // quality factor for particle counts
@@ -47,6 +49,7 @@ export function createFrame(): VizFrame {
     onset: false,
     t: 0,
     dt: 0.016,
+    calm: false,
     idle: true,
     q: 1,
     pal: { r: 29, g: 185, b: 84 },

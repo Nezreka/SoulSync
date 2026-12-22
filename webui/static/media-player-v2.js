@@ -250,6 +250,7 @@ function npv2ThemeList() {
         { id: 'warp', name: 'Warp', blurb: 'Starfield at light speed' },
         { id: 'nebula', name: 'Nebula', blurb: 'Drifting deep-space clouds' },
         { id: 'bloom', name: 'Bloom', blurb: 'Beat rings expanding out' },
+        { id: 'milkdrop', name: 'MilkDrop', blurb: 'The Winamp classic, 470 presets' },
         { id: 'none', name: 'Off', blurb: 'Just the ambient glow' },
     ];
 }
@@ -1922,6 +1923,19 @@ const NPV2_PAINT = {
         }
     },
 
+    // --- MilkDrop: its own engine (webui/src/lib/milkdrop), aurora until it's there ---
+    milkdrop(ctx, w, h, S) {
+        const under = () => NPV2_PAINT.aurora(ctx, w, h, S);
+        if (!window.SoulSyncMilkdrop) return under();
+        window.SoulSyncMilkdrop.paint(ctx, w, h, S, under);
+        // it fills the whole picture, often in white: behind the player's words
+        // it's darker, on its own it isn't
+        if (!npv2VisualsModeOn()) {
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.fillRect(0, 0, w, h);
+        }
+    },
+
     // --- Bloom: beat rings expanding from center --------------------------------------
     bloom(ctx, w, h, S) {
         const q = npv2Q(S);
@@ -2118,6 +2132,7 @@ const NPV2_VIZ = {
     pal: { r: 29, g: 185, b: 84 },
     pal2: { r: 185, g: 84, b: 29 }, // accent palette: channel-rotated
     q: 1,           // quality factor for particle counts
+    calm: false,    // less motion was asked for
 };
 
 function npv2IdleSynth(S, t) {
@@ -2214,6 +2229,7 @@ function npv2VizFrame(now) {
     // energy scaled by the user's visual energy; capped in reduce-motion
     S.energy = Math.min(1, S.energy * NPV2.vizEnergy);
     if (NPV2.reduceMotion) S.energy = Math.min(S.energy, 0.45);
+    S.calm = NPV2.reduceMotion;
     // the beat envelope is set AND decayed once, in npv2ReadAudio (spectral
     // flux, or the bass fallback without the dedicated analyser). a second
     // bass-threshold pass here re-fired on any steady loud bassline and
@@ -2501,6 +2517,47 @@ function npv2SetTheme(id, opts) {
     if (!opts || !opts.silent) npv2Toast('Visuals: ' + (meta ? meta.name : next), 'info');
     npv2SyncVisualBtn();
     npv2SyncVisualsHeader();
+    npv2SyncMilkdrop();
+}
+
+// milkdrop's row under the visuals: the preset showing, the ones around it,
+// favourites, and how often it changes
+function npv2SyncMilkdrop() {
+    const row = document.getElementById('np-v2-milkdrop');
+    const md = window.SoulSyncMilkdrop;
+    if (!row) return;
+    const on = NPV2.theme === 'milkdrop' && !!md;
+    row.classList.toggle('hidden', !on);
+    if (!on) return;
+    if (!NPV2.milkdropWired) {
+        NPV2.milkdropWired = true;
+        md.subscribe(npv2SyncMilkdrop);
+        const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+        on('np-v2-milkdrop-prev', 'click', md.previous);
+        on('np-v2-milkdrop-next', 'click', md.next);
+        on('np-v2-milkdrop-fav', 'click', md.toggleFavourite);
+        on('np-v2-milkdrop-only', 'change', (e) => md.setOnlyFavourites(e.target.checked));
+        on('np-v2-milkdrop-every', 'change', (e) => {
+            const v = e.target.value;
+            md.setEvery(v === 'song' ? v : Number(v));
+        });
+    }
+    const m = md.getState();
+    const set = (id, fn) => { const el = document.getElementById(id); if (el) fn(el); };
+    const failed = m.status === 'failed';
+    set('np-v2-milkdrop-name', (el) => {
+        el.textContent = failed ? "It doesn't run here: it needs WebGL 2." : (m.name || 'Loading…');
+    });
+    set('np-v2-milkdrop-fav', (el) => {
+        el.textContent = m.favourite ? '♥' : '♡';
+        el.title = m.favourite ? 'Remove from favourites' : 'Add to favourites';
+        el.setAttribute('aria-pressed', m.favourite ? 'true' : 'false');
+        el.disabled = failed || !m.name;
+    });
+    set('np-v2-milkdrop-prev', (el) => { el.disabled = failed; });
+    set('np-v2-milkdrop-next', (el) => { el.disabled = failed; });
+    set('np-v2-milkdrop-every', (el) => { el.value = String(m.every); });
+    set('np-v2-milkdrop-only', (el) => { el.checked = m.onlyFavourites; el.disabled = !m.favourites; });
 }
 
 function npv2CycleTheme(skipOff) {
@@ -3984,6 +4041,13 @@ function npv2HandleKeys(event) {
             event.preventDefault();
             if (event.shiftKey) npv2PrevTheme(); else npv2CycleTheme();
             break;
+        case 'h':
+        case 'H':
+            // milkdrop's own key: the next preset, shift for the one before
+            if (NPV2.theme !== 'milkdrop' || !window.SoulSyncMilkdrop) return;
+            event.preventDefault();
+            if (event.shiftKey) window.SoulSyncMilkdrop.previous(); else window.SoulSyncMilkdrop.next();
+            break;
         case 'f':
         case 'F':
             event.preventDefault();
@@ -4018,6 +4082,7 @@ function npv2Init() {
         npv2LoadEqSettings();
 
         npv2BuildThemePicker();
+        npv2SyncMilkdrop();
         npv2BuildEqUI();
         npv2RenderEqUI();
         npv2WireTransport();

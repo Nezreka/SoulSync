@@ -2859,6 +2859,36 @@
                         <div class="np-v2-settings-panel np-v2-settings hidden" id="np-v2-settings-panel" role="tabpanel">
                             <h3>Animated background</h3>
                             <div class="np-v2-theme-grid" id="np-v2-theme-grid"></div>
+                            <div class="hidden" id="np-v2-milkdrop">
+                                <div class="np-v2-setting-row">
+                                    <div class="np-v2-setting-label">MilkDrop preset
+                                        <small id="np-v2-milkdrop-name" aria-live="polite"></small>
+                                    </div>
+                                    <div class="np-v2-details-actions">
+                                        <button type="button" class="np-v2-ghost-btn" id="np-v2-milkdrop-fav" aria-label="Favourite preset">♡</button>
+                                        <button type="button" class="np-v2-ghost-btn" id="np-v2-milkdrop-prev" title="Previous preset (Shift+H)">Previous</button>
+                                        <button type="button" class="np-v2-ghost-btn" id="np-v2-milkdrop-next" title="Next preset (H)">Next</button>
+                                    </div>
+                                </div>
+                                <div class="np-v2-setting-row">
+                                    <div class="np-v2-setting-label">Change preset
+                                        <small>On the beat, once the time is up. Some presets flash.</small>
+                                    </div>
+                                    <select class="np-v2-select" id="np-v2-milkdrop-every" aria-label="How often the preset changes">
+                                        <option value="0">Never</option>
+                                        <option value="15">Every 15 seconds</option>
+                                        <option value="30">Every 30 seconds</option>
+                                        <option value="60">Every minute</option>
+                                        <option value="song">With each song</option>
+                                    </select>
+                                </div>
+                                <div class="np-v2-setting-row">
+                                    <div class="np-v2-setting-label">Only favourite presets
+                                        <small>Mark one with the heart first.</small>
+                                    </div>
+                                    <label class="np-v2-switch"><input type="checkbox" id="np-v2-milkdrop-only"><span class="np-v2-slider"></span></label>
+                                </div>
+                            </div>
                             <div class="np-v2-setting-row">
                                 <div class="np-v2-setting-label">Animated background
                                     <small>Windows Media Player-style visuals behind the player.</small>

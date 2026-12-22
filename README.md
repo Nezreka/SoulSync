@@ -278,6 +278,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Play when it's ready**: a song or album on its way plays the moment it's in, or goes in the queue when something is on.
 - **Pick your output**: headphones or speakers per browser, remembered, back to the default when they're unplugged.
 - **Plays count**: a song played in the player is a play in your stats, mixes and scrobbles.
+- **MilkDrop**: the Winamp visuals, 470 presets, next to SoulSync's own in the web player and the sidebar player. It moves on by itself on the beat (or with each song, or never), **H** is the next one, and you can keep to your favourites. Nothing of it is downloaded until you pick it.
 - **The manager's sidebar player** is still there for music while you work: a Now Playing view with album-colour glow, synced lyrics, visualizers, crossfade, a sleep timer and OS media controls; a reorderable queue that can **auto-download** tracks you don't own yet, volume levelling from each song's measured loudness; and **Radio mode**, **Artist Radio** and **Library Radio** (an endless shuffle of your own collection).
 
 ## Live guide

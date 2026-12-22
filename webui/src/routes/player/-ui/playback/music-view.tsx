@@ -62,7 +62,7 @@ import { StatsOverlay } from './stats';
 import { ChannelButtons } from './tuner';
 import { useLoading } from './use-loading';
 import { getEngine, usePlayer, useVideoOpen } from './use-player';
-import { cycleVisual, Visuals, VisualsMenu } from './visuals';
+import { cycleVisual, stepMilkdrop, Visuals, VisualsMenu } from './visuals';
 
 type Tab = 'lyrics' | 'queue' | 'chapters';
 
@@ -269,6 +269,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         l: () => music && setTab('lyrics'),
         q: () => setTab('queue'),
         v: () => music && cycleVisual(),
+        h: () => music && stepMilkdrop(false),
+        H: () => music && stepMilkdrop(true),
         m: () => engine.setMuted(!v.muted),
         Escape: onClose,
       };
@@ -300,7 +302,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
       aria-label={`Now playing ${item.title}`}
       data-resting={resting ? 'true' : undefined}
     >
-      <Visuals art={art} music={music} />
+      <Visuals art={art} music={music} title={item.title} />
 
       <header className={s.top}>
         <button
