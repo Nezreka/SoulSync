@@ -5517,20 +5517,20 @@ body:has(.download-missing-modal[style*="display: flex"]) .hamburger-btn {
 }
 
 /* and the discover mix modal: on a phone the hamburger sat on its title and
-   the floating buttons on its track list */
-body:has(#mix-modal-overlay) #gsearch-bar,
-body:has(#mix-modal-overlay) #gsearch-aura,
-body:has(#mix-modal-overlay) #notif-bell-btn,
-body:has(#mix-modal-overlay) #helper-float-btn,
-body:has(#mix-modal-overlay) #activity-float-btn,
-body:has(#mix-modal-overlay) .hamburger-btn,
-/* the mix and smart playlist editors: their save button is down there too */
+   the floating buttons on its track list. the mix and smart playlist
+   editors: their save button is down there too */
 body:has(#mix-editor) #gsearch-bar,
 body:has(#mix-editor) #gsearch-aura,
 body:has(#mix-editor) #notif-bell-btn,
 body:has(#mix-editor) #helper-float-btn,
 body:has(#mix-editor) #activity-float-btn,
-body:has(#mix-editor) .hamburger-btn {
+body:has(#mix-editor) .hamburger-btn,
+body:has(#mix-modal-overlay) #gsearch-bar,
+body:has(#mix-modal-overlay) #gsearch-aura,
+body:has(#mix-modal-overlay) #notif-bell-btn,
+body:has(#mix-modal-overlay) #helper-float-btn,
+body:has(#mix-modal-overlay) #activity-float-btn,
+body:has(#mix-modal-overlay) .hamburger-btn {
     display: none !important;
 }
 
