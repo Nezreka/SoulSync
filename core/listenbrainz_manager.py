@@ -86,7 +86,14 @@ class ListenBrainzManager:
         # title (this week's and "last week's" exploration, #2291)
         cursor.execute("PRAGMA table_info(listenbrainz_playlists)")
         if "source_created" not in {r[1] for r in cursor.fetchall()}:
-            cursor.execute("ALTER TABLE listenbrainz_playlists ADD COLUMN source_created TEXT")
+            try:
+                cursor.execute("ALTER TABLE listenbrainz_playlists ADD COLUMN source_created TEXT")
+            except sqlite3.OperationalError as e:
+                # discover asks for several shelves at once: another request
+                # added it between the look and here
+                if "duplicate column" not in str(e).lower():
+                    conn.close()
+                    raise
         conn.commit()
         conn.close()
 
