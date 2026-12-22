@@ -308,7 +308,7 @@ Discord only listens to programs on the computer it runs on, so there are two wa
 - **Discord on SoulSync's own computer**: for when you sit at the computer SoulSync runs on. One switch, for an admin. It shows one profile. A SoulSync in Docker can't reach the Discord outside it, so use the other way there.
 - **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
 
-**The application ID.** Discord shows nothing without one. If the settings ask for it, an admin makes an application in [Discord's developer portal](https://discord.com/developers/applications) (it's free) and pastes its **Application ID**. Everyone on the server uses it. Its name is what Discord shows, so call it SoulSync, or anything you like.
+**The name it shows.** Discord says SoulSync. An admin who wants another name makes an application with it in [Discord's developer portal](https://discord.com/developers/applications) (it's free) and pastes its **Application ID** in the same settings. Everyone on the server uses it, and an empty box goes back to SoulSync's own.
 
 Nothing shows in a private session, or for songs from a playlist that doesn't count plays (played in a browser). Pausing takes the status off. Another music app (Subsonic) only says when a song starts, so its status stays until the song would be over. The cover comes from Deezer or Apple, never from your server. In Discord, **Settings, Activity Privacy** has to allow sharing your activity.
 `

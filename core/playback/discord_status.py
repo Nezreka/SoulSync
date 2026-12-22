@@ -32,9 +32,9 @@ from utils.logging_config import get_logger
 
 logger = get_logger("playback.discord")
 
-# SoulSync's own application at discord.com/developers. an admin can put
-# their own in (discord.application_id)
-APPLICATION_ID = ""
+# SoulSync's own application at discord.com/developers: public, not a
+# secret. an admin can put their own in (discord.application_id)
+APPLICATION_ID = "1585020313811427448"
 
 PREFIX = "/api/player/discord/link/"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,64}")

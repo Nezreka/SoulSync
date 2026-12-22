@@ -452,11 +452,23 @@ def test_what_only_an_admin_may(world):
     assert D.get(world.db, 2)["here"] == 0 and D.get(world.db, 3)["here"] == 1
 
 
-def test_no_application_and_the_guest(world):
+def test_nobody_has_to_make_an_application(world):
     world.config["discord.application_id"] = ""
-    if not D.APPLICATION_ID:
-        assert world.c.get("/api/player/discord").get_json()["ready"] is False
-        assert world.c.put("/api/player/discord", json={"on": True}).status_code == 409
+    assert D._APP_ID.fullmatch(D.APPLICATION_ID)
+    assert world.c.get("/api/player/discord").get_json()["ready"] is True
+    assert world.c.put("/api/player/discord", json={"on": True}).status_code == 200
+    world.who.admin = True
+    assert world.c.get("/api/player/discord").get_json()["built_in"] is True
+    # an admin's own goes first, and one that isn't an ID is as good as none
+    assert D.application_id(Config({"discord.application_id": APP})) == APP
+    assert D.application_id(Config({"discord.application_id": "nope"})) == D.APPLICATION_ID
+
+
+def test_no_application_and_the_guest(world, monkeypatch):
+    world.config["discord.application_id"] = ""
+    monkeypatch.setattr(D, "APPLICATION_ID", "")
+    assert world.c.get("/api/player/discord").get_json()["ready"] is False
+    assert world.c.put("/api/player/discord", json={"on": True}).status_code == 409
     world.who.pid = 9
     assert world.c.get("/api/player/discord").status_code == 403
 
