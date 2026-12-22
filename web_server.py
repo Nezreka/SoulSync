@@ -1065,7 +1065,85 @@ def _device_refusal(status, code, words):
 
 
 @app.before_request
+def _friend_server_gate():
+    """a linked friend's server (core/friends/sharing.py) asking for a title or
+    a stream: signed by its key, read only, a short list of routes, and the
+    share its admin was given. like a paired device, every gate below steps
+    aside for it (g.device_auth), and a credential of any other kind never
+    rides along"""
+    from core.friends import sharing
+    if not sharing.asks(request.headers, request.path):
+        return None
+    from core.connect.rendezvous import CONNECT_ENVIRON_KEY
+    from core.connect.server_key import server_identity
+    from database.player_database import get_player_database
+    try:
+        row, share, hidden, perms = sharing.enter(
+            request, is_connect=bool(request.environ.get(CONNECT_ENVIRON_KEY)),
+            rule=request.url_rule.rule if request.url_rule else None, player_db=get_player_database(),
+            db=get_database(), identity=server_identity(get_database(), config_manager))
+    except sharing.Turned as e:
+        return jsonify({"success": False, "error": e.code}), e.status
+    except Exception:
+        logger.exception("friend server gate failed")
+        return jsonify({"success": False, "error": "try_again"}), 503
+    from core.friends import limits
+    from core.friends import music as friend_music
+    limited = request.headers.get(limits.HEADER)
+    if limited is not None:
+        perms = limits.narrow(perms, limited)     # the visitor's own limits hold here too
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    sharing.become(g, row, share, hidden, perms, limited=limited is not None,
+                   viewer=str(request.headers.get(sharing.VIEWER_HEADER) or ""))
+    if request.url_rule.rule in friend_music.ROUTES:
+        from werkzeug.datastructures import ImmutableMultiDict
+        request.args = ImmutableMultiDict(friend_music.options(request.args))
+        if request.url_rule.rule == friend_music.ARTWORK:
+            with contextlib.closing(get_database()._get_connection()) as conn:
+                if not friend_music.may_open(conn, friend_music.ARTWORK, request.view_args or {}):
+                    return jsonify({"success": False, "error": "not_found"}), 404
+    if request.path.startswith(sharing.PLAY_PREFIXES):
+        args = request.view_args or {}
+        if not sharing.admit_play(g.friend_server, args.get("item_type"), args.get("item_id")):
+            return jsonify({"success": False, "error": "streams_taken",
+                            "message": "This friend's streams are all in use right now."}), 429
+    return None
+
+
+@app.after_request
+def _friend_server_scrub(response):
+    """no file paths or people in what a friend's server is told"""
+    if not g.get("friend_server"):
+        return response
+    from core.friends import limits, music
+    if response.mimetype == "application/json" and not response.is_streamed:
+        from core.friends.sharing import TITLES, scrub, title_page
+        data = json.loads(response.get_data() or b"null")
+        rule = request.url_rule.rule if request.url_rule else ""
+        if rule in TITLES and response.status_code == 200:
+            data = title_page(data)
+        if rule in music.SHAPES and response.status_code == 200:
+            try:
+                with contextlib.closing(get_database()._get_connection()) as conn:
+                    data = music.shape(conn, rule, data)
+            except Exception:
+                logger.exception("a friend's music answer couldn't be made")
+                data = None
+            if data is None:
+                response.status_code = 404
+                data = {"success": False, "error": "not_found"}
+        response.set_data(json.dumps(scrub(data)))
+    if g.friend_server.get("limited"):
+        response.headers[limits.HEADER] = limits.APPLIED
+    response.headers.pop("Set-Cookie", None)
+    return response
+
+
+@app.before_request
 def _device_token_gate():
+    if g.get("friend_server"):
+        return None
     from core.connect.device_access import OK, decide, device_access, request_token
     token = request_token(request.headers)
     # music apps (/rest, api/subsonic.py) sign in with their own parameters
@@ -1253,7 +1331,10 @@ _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
     "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
     "/api/player/token-stream/", "/api/player/token-transcode/", "/api/devices/whoami",
+    "/api/friend-servers/peer/",
 )
+# a friend's title for a header-less player, with its signed token (api/friend_place.py)
+_CONNECT_OPEN_PATTERNS = (re.compile(r"^/api/friends/\d+/api/player/token-"),)
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
 # minus home pairing: that one answers the home network only
@@ -1271,6 +1352,8 @@ def _connect_port_gate():
     if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or request.method == 'OPTIONS':
         return None
     if request.path.startswith(_TUNNEL_OPEN_PREFIXES if tunnel else _CONNECT_OPEN_PREFIXES):
+        return None
+    if any(p.match(request.path) for p in _CONNECT_OPEN_PATTERNS):
         return None
     # the app's reachability probe before pairing (CandidateAddressRacer): a
     # tokenless GET here must answer 401 from the device check, not 403, or
@@ -4626,7 +4709,7 @@ def get_status():
             # don't depend on slskd being reachable — when one of these is the
             # active source, surface "connected" without probing slskd so the
             # dashboard / sidebar indicator stays green.
-            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
             is_serverless = (download_mode in serverless_sources or
                              (download_mode == 'hybrid' and
                               hybrid_order and any(s in serverless_sources for s in hybrid_order)))
@@ -5475,7 +5558,7 @@ def handle_settings():
                         config_manager.set('setup.in_progress', True)
                         config_manager.set('setup.rerun_at', time.time())
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
+                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'jackett', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue
@@ -5700,10 +5783,11 @@ def prowlarr_indexers_endpoint():
     SoulSync. Returns ``[]`` if Prowlarr isn't configured / reachable.
     """
     try:
-        from core.prowlarr_client import ProwlarrClient
-        client = ProwlarrClient()
+        # prowlarr's and jackett's indexers on one card (#2860)
+        from core.indexer_client import IndexerClient
+        client = IndexerClient()
         if not client.is_configured():
-            return jsonify({"success": False, "error": "Prowlarr not configured", "indexers": []}), 200
+            return jsonify({"success": False, "error": "Set up Prowlarr or Jackett first", "indexers": []}), 200
         indexers = run_async(client.get_indexers())
         # resting: it turned down a grab with a 429 (core.prowlarr_throttle)
         from core.prowlarr_throttle import resting_indexers
@@ -5715,14 +5799,37 @@ def prowlarr_indexers_endpoint():
                 'protocol': idx.protocol,
                 'enable': idx.enable,
                 'privacy': idx.privacy,
+                'priority': idx.priority,
+                'source': (idx.capabilities or {}).get('source') or 'prowlarr',
                 'resting_until': int(resting[idx.id]) if idx.id in resting else None,
             }
             for idx in indexers
         ]
+        # Prowlarr's own order (#2858): priority 1 first, then the name
+        items.sort(key=lambda i: (i['priority'], str(i['name'] or '').lower()))
         return jsonify({"success": True, "indexers": items})
     except Exception as e:
         logger.error(f"prowlarr indexers fetch error: {e}")
         return jsonify({"success": False, "error": str(e), "indexers": []}), 500
+
+
+@app.route('/api/prowlarr/indexers/<int:indexer_id>/priority', methods=['POST'])
+@admin_only
+def prowlarr_indexer_priority_endpoint(indexer_id):
+    """Set an indexer's priority in Prowlarr itself (#2858). Body {priority}:
+    1 to 50, 1 searched and preferred first. SoulSync's release ranking reads
+    it back, so the order lives in one place."""
+    from core.indexer_client import IndexerClient
+    from core.prowlarr_client import ProwlarrSearchError
+    data = request.get_json(silent=True) or {}
+    try:
+        # a jackett indexer's priority is kept in soulsync (#2860)
+        value = IndexerClient().set_indexer_priority(indexer_id, data.get('priority'))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except ProwlarrSearchError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
+    return jsonify({"success": True, "id": indexer_id, "priority": value})
 
 
 @app.route('/api/settings/path-preview', methods=['POST'])
@@ -9170,7 +9277,7 @@ def start_download():
                 bind_correlated_grab_transfer(_acq_markers, download_id)
                 # Register download for post-processing (simple transfer to /Transfer)
                 context_key = _make_context_key(username, filename)
-                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
                 # Per-download check overrides (Library v2 interactive search passes
                 # these): skip AcoustID and/or quality-quarantine checks on request.
                 _skip_checks = []
@@ -9828,7 +9935,7 @@ def _sweep_completed_downloads():
         _streaming_listed = True
 
         for download in all_streaming_downloads:
-            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
                 source_label = download.username.title()
                 # Convert DownloadStatus to transfer format that frontend expects
                 streaming_transfer = {
@@ -9991,7 +10098,7 @@ _DOWNLOAD_SWEEP_SECONDS = 5
 # which client listings the last sweep could read: a download is only called
 # vanished when its own client was read and didn't list it
 _last_sweep_listing: dict = {'slskd': False, 'streaming': False}
-_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
 # release-level sources: a grab is a whole release, which only batch-task
 # post-processing (release import) can map to tracks. this single-file sweep
 # can't import one, so their contexts never keep it awake. a torrent or usenet
@@ -10225,6 +10332,11 @@ def _list_available_download_sources() -> tuple:
         client = download_orchestrator.client(download_mode)
         if client:
             sources.append(_make_entry(download_mode))
+
+    # a searched friend is a source without being placed in the order
+    friends = download_orchestrator.client('friend')
+    if friends and friends.is_configured() and all(s['id'] != 'friend' for s in sources):
+        sources.append(_make_entry('friend'))
 
     return download_mode, sources
 
@@ -13904,7 +14016,9 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
 
-def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False):
+def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False,
+                                 progressive=False, expected_size=0,
+                                 progressive_state=None, progressive_wait_s=15.0):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
@@ -13914,11 +14028,15 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     the on-disk extension isn't the audio extension — e.g. the quarantine
     streamer, whose files end in ``.quarantined`` (real type recovered from the
     sidecar). When None, the type is inferred from the file extension as before.
-    """
+
+    ``progressive``: file is still growing on disk (§12d); skips song_convert
+    probe, waits up to ``progressive_wait_s`` for requested bytes to arrive
+    before returning 416, and announces ``expected_size`` as the Content-Range
+    total so the browser keeps requesting newer ranges."""
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
 
-    if for_browser and not mimetype_override:
+    if for_browser and not mimetype_override and not progressive:
         # a song a browser can't play (alac, aiff, wma...) goes out as its
         # converted copy (core/player/song_convert.py), made once and kept.
         # music apps (subsonic) never ask for this: they get the file
@@ -13933,11 +14051,12 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     file_ext = os.path.splitext(file_path)[1].lower()
     mimetype = mimetype_override or _AUDIO_MIME_TYPES.get(file_ext, 'audio/mpeg')
     file_size = os.path.getsize(file_path)
+    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
 
     range_header = request.headers.get('Range', None)
     if range_header:
         byte_start = 0
-        byte_end = file_size - 1
+        byte_end = None
         try:
             range_match = re.match(r'bytes=(\d*)-(\d*)', range_header)
             if range_match:
@@ -13946,13 +14065,47 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     byte_start = int(start_str)
                 if end_str:
                     byte_end = int(end_str)
-                else:
-                    byte_end = file_size - 1
         except (ValueError, AttributeError):
             pass
 
+        if progressive and (file_size <= 0 or byte_start >= file_size):
+            # Slow progressive download: wait up to progressive_wait_s for the
+            # requested offset to land on disk instead of answering 416 immediately
+            # (which browsers treat as a fatal media error).
+            deadline = time.monotonic() + max(0.0, float(progressive_wait_s or 0.0))
+            while time.monotonic() < deadline:
+                if progressive_state is not None:
+                    try:
+                        with progressive_state.lock:
+                            still_prog = bool(progressive_state.get("progressive"))
+                            st = progressive_state.get("status")
+                            cur_fp = progressive_state.get("file_path")
+                        if cur_fp and cur_fp != file_path and os.path.exists(cur_fp):
+                            file_path = cur_fp
+                        if not still_prog or st != "ready":
+                            progressive = False
+                            if os.path.exists(file_path):
+                                file_size = os.path.getsize(file_path)
+                                total_size = file_size
+                            break
+                    except Exception:  # noqa: BLE001
+                        logger.debug("progressive range state check failed", exc_info=True)
+                try:
+                    file_size = os.path.getsize(file_path)
+                except OSError:
+                    file_size = 0
+                if file_size > byte_start:
+                    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
+                    break
+                time.sleep(0.1)
+
+        if file_size <= 0 or byte_start >= file_size:
+            resp = Response(b'', status=416, mimetype=mimetype)
+            resp.headers['Content-Range'] = f'bytes */{total_size}'
+            return resp
+
         byte_start = max(0, byte_start)
-        byte_end = min(file_size - 1, byte_end)
+        byte_end = min(file_size - 1, byte_end if byte_end is not None else file_size - 1)
         content_length = byte_end - byte_start + 1
 
         def generate():
@@ -13971,10 +14124,26 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     yield chunk
 
         response = Response(generate(), status=206, mimetype=mimetype, direct_passthrough=True)
-        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{file_size}')
+        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{total_size}')
         response.headers.add('Accept-Ranges', 'bytes')
         response.headers.add('Content-Length', str(content_length))
-        response.headers.add('Cache-Control', 'no-cache')
+        response.headers.add('Cache-Control', 'no-store' if progressive else 'no-cache')
+        return response
+    elif progressive:
+        def generate_full():
+            with open(file_path, 'rb') as f:
+                remaining = file_size
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        response = Response(generate_full(), status=200, mimetype=mimetype, direct_passthrough=True)
+        response.headers.add('Accept-Ranges', 'bytes')
+        response.headers.add('Content-Length', str(file_size))
+        response.headers['Cache-Control'] = 'no-store'
         return response
     else:
         response = send_file(file_path, as_attachment=False, mimetype=mimetype)
@@ -14006,6 +14175,8 @@ def stream_audio():
             mimetype_override = (sess.get("mimetype_override")
                                  if sess.get("mimetype_override_path") == file_path
                                  else None)
+            progressive = bool(sess.get("progressive"))
+            expected_size = int(sess.get("expected_size") or 0)
 
         # Library track played via the media server's stream API (#809).
         if stream_url:
@@ -14020,7 +14191,11 @@ def stream_audio():
         if file_path != _LAST_SERVED_AUDIO.get('path'):
             _LAST_SERVED_AUDIO['path'] = file_path
             logger.info(f"Serving audio file: {os.path.basename(file_path)}")
-        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override, for_browser=True)
+        return _serve_audio_file_with_range(
+            file_path, mimetype_override=mimetype_override, for_browser=True,
+            progressive=progressive, expected_size=expected_size,
+            progressive_state=sess if progressive else None,
+        )
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -18066,7 +18241,7 @@ def _try_source_reuse(task_id, batch_id, track):
     if not source_tracks or not last_source:
         _sr.info("Skipped — no source_tracks or no last_source")
         return False
-    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
         _sr.info(f"Skipped — {last_source.get('username')} source (no folder-based reuse)")
         return False
 
@@ -18168,7 +18343,7 @@ def _store_batch_source(batch_id, username, filename):
     """Browse the successful download's folder and store results on the batch for reuse."""
     _sr = source_reuse_logger
     _sr.info(f"_store_batch_source called: batch={batch_id}, user={username}, file={filename}")
-    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'torrent', 'usenet'):
+    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'torrent', 'usenet'):
         _sr.info(f"Skipped — no batch_id or streaming source ({username})")
         return
 
@@ -24696,6 +24871,11 @@ def _start_discover_warmer():
 
     def loop():
         _t.sleep(15)  # let boot finish before the first sweep
+        from core.discovery.shelf_store import has_any
+        if has_any(get_database(), "shelf_"):
+            # the pages have the answers from before the restart: leave the
+            # disk to the startup work first, which the sweep slowed down
+            _t.sleep(285)
         while True:
             # #2614: the library upgrade has the database. warming every
             # shelf on top of it slowed every page while it ran
@@ -27113,6 +27293,19 @@ _cfg_dev(get_database=get_database, config_manager=config_manager,
          require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_dev())
 
+# friend servers (api/friend_servers.py): two servers linked by their admins
+from api.friend_servers import configure as _cfg_friends, create_blueprint as _bp_friends
+_cfg_friends(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_friends())
+# a friend's place, for the people here (api/friend_place.py)
+from api.friend_place import configure as _cfg_place, create_blueprint as _bp_place
+_cfg_place(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_place())
+# copies between two friends' libraries (api/friend_copies.py)
+from api.friend_copies import configure as _cfg_copies, create_blueprint as _bp_copies
+_cfg_copies(get_database=get_database)
+app.register_blueprint(_bp_copies())
+
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
 from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra
@@ -27144,6 +27337,7 @@ _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,
               otf_search=_subsonic_otf.default_otf_search,
+              otf_twin=_subsonic_otf.primary_twin,
               version=SOULSYNC_VERSION)
 app.register_blueprint(_bp_subsonic())
 
@@ -27290,6 +27484,28 @@ if 'pytest' not in _sys.modules and os.environ.get('SOULSYNC_NO_LIBRARY_BACKGROU
     _sides.register("video", "chapter pictures", _start_chapter_thumbs, _chapter_thumbs_stop,
                     alive=_chapter_thumbs_alive, module="core.player.chapter_thumbs")
 
+# player watchlist sync (core/player/watchlist_sync.py, #2845): each linked
+# profile's watchlist kept in step with its own plex watchlist or jellyfin /
+# emby favorites, every 30 minutes and soon after an edit. nothing runs for a
+# profile that linked nothing. never under pytest (it would reach plex.tv)
+if 'pytest' not in _sys.modules:
+    def _start_watchlist_sync():
+        from core.player.watchlist_sync import ensure_started
+        from database.player_database import get_player_database
+        ensure_started(get_player_database)
+
+    def _watchlist_sync_stop():
+        from core.player.watchlist_sync import stop
+        stop()
+
+    def _watchlist_sync_alive():
+        from core.player.watchlist_sync import get_worker
+        w = get_worker()
+        return bool(w is not None and w.running)
+
+    _sides.register("video", "watchlist sync", _start_watchlist_sync, _watchlist_sync_stop,
+                    alive=_watchlist_sync_alive, module="core.player.watchlist_sync")
+
 # Library Manager v2 — the UI-facing API mounted on /api/library/v2/*.
 # NOT opt-in: the cutover happened, lib2_* is the maintained catalogue, and
 # zero runtime SQL touches the legacy tables (enforced by
@@ -27378,6 +27594,11 @@ def _library_v2_scoped_direct_search(tracks, profile_id):
     return payload
 
 
+# songs copied from a friend's server file through the same two paths
+from core.friends import copies_filing as _copies_filing
+_copies_filing.configure(songs=_library_v2_scoped_direct_search, wishes=_library_v2_scoped_wishlist_search)
+
+
 # core.library2.match_status.SERVICES ids that spell their "configured" flag
 # under a different key in _get_enrichment_status() (the enrichment workers'
 # keys carry a '_enrichment' suffix for some services; others match as-is).
@@ -27449,8 +27670,13 @@ def _library_v2_configured_match_services() -> set:
     return configured
 
 
-def _acquisition_runtime_evidence():
-    """Take short, lock-protected copies before any client or DB I/O."""
+def _acquisition_runtime_evidence(*, markers_only=False):
+    """Take short, lock-protected copies before any client or DB I/O.
+
+    ``markers_only``: the quarantine entries carry just the download marker.
+    The monitor runs every 15 s and needs no more; reading every sidecar in
+    full each time (750 of them, 11 MB, twice) kept a sixth of the process's
+    python time busy."""
     with tasks_lock:
         runtime_tasks = {
             str(task_id): dict(task)
@@ -27468,6 +27694,11 @@ def _acquisition_runtime_evidence():
         get_quarantine_entry_context,
         list_quarantine_entries,
     )
+    if markers_only:
+        from core.acquisition.reconciler import marker_context
+        from core.imports.quarantine import list_reduced_contexts
+        return runtime_tasks, matched_contexts, list_reduced_contexts(
+            _get_quarantine_dir(), marker_context)
     quarantine_entries = []
     for entry in list_quarantine_entries(_get_quarantine_dir()):
         item = dict(entry)
@@ -27512,7 +27743,7 @@ def _run_persistent_acquisition_reconciliation(*, dry_run=True):
     from core.acquisition.reconciler import reconcile_persistent_grabs
 
     runtime_tasks, matched_contexts, quarantine_entries = (
-        _acquisition_runtime_evidence()
+        _acquisition_runtime_evidence(markers_only=True)
     )
     client_observations = _acquisition_client_observations()
     conn = get_database()._get_connection()
@@ -28543,6 +28774,10 @@ def start_runtime_services():
         try:
             from core.connect import rendezvous as _connect_rendezvous
             _connect_rendezvous.start_runtime(app, get_database, config_manager)
+            from core.friends.links import start_keeper as _start_friend_keeper
+            _start_friend_keeper()
+            from core.friends.copies_in import start_keeper as _start_copy_keeper
+            _start_copy_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 
@@ -28993,6 +29228,13 @@ def start_runtime_services():
                 _coll_warm.start()
             except Exception as _coll_err:
                 logger.error("Player collections warm-up not started: %s", _coll_err)
+
+        # what older versions stored on every wished-for track, dropped once (#2649)
+        try:
+            from core.wishlist.stored import start_slimming as _start_wishlist_slimming
+            _start_wishlist_slimming(get_database)
+        except Exception as _slim_err:
+            logger.error("Wishlist slimming not started: %s", _slim_err)
 
         # #2783: a side switched on or off somewhere no switch announces (a
         # profile deleted, a template edited) is picked up within a minute

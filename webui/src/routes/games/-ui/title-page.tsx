@@ -57,6 +57,7 @@ import {
 import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.format';
 import { GameAddons } from './addons';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
+import { GameEmulator } from './core-manager';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
 import { MetadataFieldsPanel } from './metadata-fields-panel';
@@ -1691,6 +1692,14 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                         </select>
                       </label>
                     </div>
+                    {isAdmin && installedCores.length > 0 ? (
+                      <GameEmulator
+                        gameId={catalogId}
+                        coreId={data.play_override?.core_id || installedCores[0].core_id}
+                        version={data.play_override?.core_version_hash ?? null}
+                        settings={data.play_override?.core_settings ?? {}}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </div>

@@ -33,6 +33,7 @@ export const DLCHAIN_GROUPS = [
   { label: 'Public video', ids: ['youtube'] },
   { label: 'Torrent & Usenet', ids: ['torrent', 'usenet', 'extto'] },
   { label: 'Library manager', ids: ['lidarr'] },
+  { label: 'Friend servers', ids: ['friend'] },
 ];
 
 export const HYBRID_SOURCES: SourceMeta[] = [
@@ -46,6 +47,7 @@ export const HYBRID_SOURCES: SourceMeta[] = [
   { id: 'soundcloud', name: 'SoundCloud', icon: '/static/img/brands/soundcloud.png', emoji: '☁️' },
   { id: 'torrent', name: 'Torrent', icon: null, emoji: '🧲' },
   { id: 'usenet', name: 'Usenet', icon: null, emoji: '📰' },
+  { id: 'friend', name: 'Friend servers', icon: null, emoji: '🤝' },
 ];
 
 /** Prowlarr is not a link in a chain (torrent and usenet search through it),
@@ -107,13 +109,14 @@ export const CHAIN_KINDS: Record<ChainKind, ChainSpec> = {
   video: {
     label: 'Video',
     help: "Video downloads try each source in order, top first. These settings are the video side's own and save immediately.",
-    sources: () => ['soulseek', 'torrent', 'usenet', 'extto'],
+    sources: () => ['soulseek', 'torrent', 'usenet', 'extto', 'friend'],
     meta: (id) =>
       ({
         soulseek: { id, name: 'Soulseek', emoji: '🎵', icon: '/static/img/brands/slskd.png' },
         torrent: { id, name: 'Torrent', emoji: '🧲', icon: null },
         usenet: { id, name: 'Usenet', emoji: '📰', icon: null },
         extto: { id, name: 'External', emoji: '🔗', icon: null },
+        friend: { id, name: 'Friend servers', emoji: '🤝', icon: null },
       })[id] || { id, name: id, emoji: '🎬', icon: null },
   },
   audiobooks: {

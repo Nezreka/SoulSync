@@ -1,0 +1,197 @@
+/**
+ * Unit & component tests for PC / Steam (Moonlight / Sunshine / Apollo)
+ * mouse & keyboard passthrough helpers and stage hook.
+ */
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  ML_BUTTON_LEFT,
+  ML_BUTTON_MIDDLE,
+  ML_BUTTON_RIGHT,
+  ML_BUTTON_X1,
+  ML_BUTTON_X2,
+  ML_MOD_ALT,
+  ML_MOD_CTRL,
+  ML_MOD_EXTENDED,
+  ML_MOD_SHIFT,
+  type PcKeyPayload,
+  pressSender,
+  type PcMousePayload,
+  buildPcModifiers,
+  domButtonToMoonlight,
+  mapCodeToWinVk,
+  mapPointerToVideoPos,
+  wheelDeltaToHighResScroll,
+} from './pc-mouse-keyboard';
+import { useStagePcTools } from './use-stage-pc-tools';
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('PC / Steam mouse & keyboard pure helpers', () => {
+  it('maps KeyboardEvent.code to Win32 VK codes and extended flags accurately', () => {
+    expect(mapCodeToWinVk('KeyW')).toEqual({ vk: 0x57, extended: false });
+    expect(mapCodeToWinVk('Digit5')).toEqual({ vk: 0x35, extended: false });
+    expect(mapCodeToWinVk('Enter')).toEqual({ vk: 0x0d, extended: false });
+    expect(mapCodeToWinVk('NumpadEnter')).toEqual({ vk: 0x0d, extended: true });
+    expect(mapCodeToWinVk('ArrowUp')).toEqual({ vk: 0x26, extended: true });
+    expect(mapCodeToWinVk('F12')).toEqual({ vk: 0x7b, extended: false });
+    expect(mapCodeToWinVk('Escape')).toEqual({ vk: 0x1b, extended: false });
+    expect(mapCodeToWinVk('Unidentified')).toBeNull();
+
+    expect(buildPcModifiers({ shiftKey: true, ctrlKey: true }, false)).toBe(
+      ML_MOD_SHIFT | ML_MOD_CTRL,
+    );
+    expect(buildPcModifiers({ altKey: true }, true)).toBe(ML_MOD_ALT | ML_MOD_EXTENDED);
+  });
+
+  it('maps mouse buttons, letterbox/pillarbox video positions, and high-res scroll deltas', () => {
+    expect(domButtonToMoonlight(0)).toBe(ML_BUTTON_LEFT);
+    expect(domButtonToMoonlight(1)).toBe(ML_BUTTON_MIDDLE);
+    expect(domButtonToMoonlight(2)).toBe(ML_BUTTON_RIGHT);
+    expect(domButtonToMoonlight(3)).toBe(ML_BUTTON_X1);
+    expect(domButtonToMoonlight(4)).toBe(ML_BUTTON_X2);
+    expect(domButtonToMoonlight(9)).toBeNull();
+
+    // Pillarboxed 16:9 video inside a wider 2000x900 box (200px side bars)
+    const wideRect = { left: 0, top: 0, width: 2000, height: 900 };
+    expect(mapPointerToVideoPos(200, 0, wideRect, 1920, 1080)).toEqual({
+      x: 0,
+      y: 0,
+      ref_w: 1920,
+      ref_h: 1080,
+    });
+    expect(mapPointerToVideoPos(1000, 450, wideRect, 1920, 1080)).toEqual({
+      x: 960,
+      y: 540,
+      ref_w: 1920,
+      ref_h: 1080,
+    });
+    expect(mapPointerToVideoPos(1800, 900, wideRect, 1920, 1080)).toEqual({
+      x: 1920,
+      y: 1080,
+      ref_w: 1920,
+      ref_h: 1080,
+    });
+
+    // Wheel up (negative deltaY in DOM) -> positive Win32 WHEEL_DELTA when inverted
+    expect(wheelDeltaToHighResScroll(-100, 0, true)).toBe(120);
+    expect(wheelDeltaToHighResScroll(100, 0, true)).toBe(-120);
+    expect(wheelDeltaToHighResScroll(3, 1, false)).toBe(120);
+    expect(wheelDeltaToHighResScroll(0, 0, true)).toBe(0);
+  });
+});
+
+describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)', () => {
+  it('forwards mouse clicks/moves/wheel, blocks right-click menu, and releases stuck keys on blur', () => {
+    const sentMouse: PcMousePayload[] = [];
+    const sentKeys: PcKeyPayload[] = [];
+    const onPress = vi.fn();
+
+    function PcHarness() {
+      const videoRef = useRef<HTMLVideoElement | null>(null);
+      const tools = useStagePcTools({
+        isPcRemote: true,
+        videoRef,
+        sendMouse: (m) => sentMouse.push(m),
+        sendKey: (k) => sentKeys.push(k),
+        onInputPress: onPress,
+      });
+      return (
+        <div>
+          <video ref={videoRef} data-testid="pc-video" {...tools.pcVideoProps} />
+          <input data-testid="chat-input" />
+          <button type="button" data-testid="kb-toggle" onClick={tools.toggleKeyboard}>
+            {tools.keyboardEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
+      );
+    }
+
+    render(<PcHarness />);
+    const video = screen.getByTestId('pc-video') as HTMLVideoElement;
+    Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1920 });
+    Object.defineProperty(video, 'videoHeight', { configurable: true, value: 1080 });
+    vi.spyOn(video, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1920,
+      height: 1080,
+      right: 1920,
+      bottom: 1080,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Absolute right-click sends mouse_pos then mouse_btn(RIGHT, down/up) and blocks context menu
+    fireEvent.pointerDown(video, { button: 2, clientX: 960, clientY: 540 });
+    fireEvent.pointerUp(video, { button: 2, clientX: 960, clientY: 540 });
+    const ctxEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    video.dispatchEvent(ctxEv);
+    expect(ctxEv.defaultPrevented).toBe(true);
+    expect(sentMouse).toEqual([
+      { type: 'mouse_pos', x: 960, y: 540, ref_w: 1920, ref_h: 1080 },
+      { type: 'mouse_btn', button: ML_BUTTON_RIGHT, down: true },
+      { type: 'mouse_btn', button: ML_BUTTON_RIGHT, down: false },
+    ]);
+
+    // Wheel sends high-res scroll
+    sentMouse.length = 0;
+    fireEvent.wheel(video, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    expect(sentMouse).toEqual([{ type: 'mouse_wheel', dx: 0, dy: 120 }]);
+
+    // Relative mouse movement when Pointer Lock is active on the video
+    sentMouse.length = 0;
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: video });
+    const moveEv = new Event('pointermove', { bubbles: true });
+    Object.defineProperty(moveEv, 'movementX', { value: 14 });
+    Object.defineProperty(moveEv, 'movementY', { value: -9 });
+    video.dispatchEvent(moveEv);
+    expect(sentMouse).toEqual([{ type: 'mouse_move', dx: 14, dy: -9 }]);
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: null });
+
+    // Keyboard passthrough forwards KeyW, skips F9, skips typing in <input>
+    fireEvent.keyDown(window, { code: 'KeyW', key: 'w' });
+    fireEvent.keyDown(window, { code: 'F9', key: 'F9' });
+    const input = screen.getByTestId('chat-input');
+    fireEvent.keyDown(input, { code: 'KeyA', key: 'a' });
+    expect(sentKeys).toEqual([{ type: 'key', vk: 0x57, down: true, mods: 0 }]);
+
+    // Window blur releases held KeyW cleanly so keys never stick
+    window.dispatchEvent(new Event('blur'));
+    expect(sentKeys).toEqual([
+      { type: 'key', vk: 0x57, down: true, mods: 0 },
+      { type: 'key', vk: 0x57, down: false, mods: 0 },
+    ]);
+  });
+});
+
+describe('pressSender', () => {
+  it('says a release again, unless the key is pressed again first', () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      const send = pressSender((m) => {
+        if (m.type === 'key') sent.push((m.down ? 'v' : '^') + m.vk);
+      });
+      const key = (vk: number, down: boolean) => send({ type: 'key', vk, down, mods: 0 });
+      key(87, true);
+      key(87, false);
+      vi.advanceTimersByTime(200);
+      expect(sent).toEqual(['v87', '^87', '^87', '^87']);
+      sent.length = 0;
+      key(87, false);
+      vi.advanceTimersByTime(30);
+      key(87, true);
+      vi.advanceTimersByTime(200);
+      expect(sent).toEqual(['^87', '^87', 'v87']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -17,6 +17,7 @@ export function Sheet({
   children,
   footer,
   wide,
+  large,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -24,6 +25,8 @@ export function Sheet({
   children?: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** most of the screen: an editor with a list and a preview side by side */
+  large?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -53,6 +56,7 @@ export function Sheet({
         ref={panel}
         className={s.panel}
         data-wide={wide ? 'true' : undefined}
+        data-large={large ? 'true' : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={title}

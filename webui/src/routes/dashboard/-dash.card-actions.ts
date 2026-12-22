@@ -10,6 +10,8 @@
  * otherwise, which the player resolves like any other metadata row.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { RecentlyAddedAlbum } from './-dash.content';
 import type { RecentPlay } from './-dash.listening';
 
@@ -67,12 +69,24 @@ export async function playRecentAlbum(album: RecentlyAddedAlbum): Promise<void> 
   try {
     const tracks = await recentAlbumTracks(album);
     if (!tracks.length) {
-      window.showToast?.(`Nothing in ${album.albumName} to play`, 'info');
+      window.showToast?.(
+        i18nT('dashboard.rail.nothingToPlay', {
+          defaultValue: 'Nothing in {{album}} to play',
+          album: album.albumName,
+        }),
+        'info',
+      );
       return;
     }
     await window.playTrackList?.(tracks, album.albumName);
   } catch {
-    window.showToast?.(`Could not play ${album.albumName}`, 'error');
+    window.showToast?.(
+      i18nT('dashboard.rail.playFailed', {
+        defaultValue: 'Could not play {{album}}',
+        album: album.albumName,
+      }),
+      'error',
+    );
   }
 }
 
@@ -80,12 +94,24 @@ export async function queueRecentAlbum(album: RecentlyAddedAlbum): Promise<void>
   try {
     const tracks = await recentAlbumTracks(album);
     if (!tracks.length) {
-      window.showToast?.(`Nothing in ${album.albumName} to queue`, 'info');
+      window.showToast?.(
+        i18nT('dashboard.rail.nothingToQueue', {
+          defaultValue: 'Nothing in {{album}} to queue',
+          album: album.albumName,
+        }),
+        'info',
+      );
       return;
     }
     queueTracks(tracks);
   } catch {
-    window.showToast?.(`Could not queue ${album.albumName}`, 'error');
+    window.showToast?.(
+      i18nT('dashboard.rail.queueFailed', {
+        defaultValue: 'Could not queue {{album}}',
+        album: album.albumName,
+      }),
+      'error',
+    );
   }
 }
 
@@ -105,7 +131,13 @@ export async function addRecentAlbumToPlaylist(
       anchor,
     );
   } catch {
-    window.showToast?.(`Could not load ${album.albumName}`, 'error');
+    window.showToast?.(
+      i18nT('dashboard.rail.loadFailed', {
+        defaultValue: 'Could not load {{album}}',
+        album: album.albumName,
+      }),
+      'error',
+    );
   }
 }
 

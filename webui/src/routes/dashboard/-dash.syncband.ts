@@ -14,6 +14,8 @@
  * its display_name, so the names agree by construction.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { AutoSyncCardRow, AutoSyncSeamPlaylist } from './-dash.autosync';
 import type { SyncCardView } from './-dash.library';
 
@@ -125,7 +127,10 @@ export function syncBandRows(
           playlist.display_name ||
             playlist.custom_name ||
             playlist.name ||
-            `Playlist #${playlist.id}`,
+            i18nT('dashboard.sync.playlistFallback', {
+              defaultValue: 'Playlist #{{id}}',
+              id: playlist.id,
+            }),
         );
         const id = String(playlist.id);
         const scheduled = rows.find((row) => String(row.schedule?.key) === id);

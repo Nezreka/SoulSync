@@ -95,7 +95,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 92   # v92: video_wish_attempts + video_wish_blocklist + video_grab_log + video_import_parked (a wished title's attempt budget, the releases it already grabbed, the breaker's grab count, and finished downloads waiting on an import retry, #2838); v91: video_downloads.cleared_at (a cleared torrent the seeding sweep still owes a removal, #2825); v90: video_stream_links (.strm files and stream symlinks under the stream folders, #2565); v89: video_leaving_rules + video_leaving_soon (rules put titles on a dated Leaving Soon list, then act, #2503); v88: video_file_libraries + video_title_memberships (a title is in every library its files sit in, each file follows its own library, #2501) + video_downloads.slow_since (the slow-download rule, #2502); v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 94   # v94: media_files bit_depth + pix_fmt + interlaced + video_bitrate_kbps (the converter's probed facts, kept across restarts and same-size rescans, #2873); v93: shows.pack_numbering (a show whose packs are numbered by another TMDB order, translated on import, #2861); v92: video_wish_attempts + video_wish_blocklist + video_grab_log + video_import_parked (a wished title's attempt budget, the releases it already grabbed, the breaker's grab count, and finished downloads waiting on an import retry, #2838); v91: video_downloads.cleared_at (a cleared torrent the seeding sweep still owes a removal, #2825); v90: video_stream_links (.strm files and stream symlinks under the stream folders, #2565); v89: video_leaving_rules + video_leaving_soon (rules put titles on a dated Leaving Soon list, then act, #2503); v88: video_file_libraries + video_title_memberships (a title is in every library its files sit in, each file follows its own library, #2501) + video_downloads.slow_since (the slow-download rule, #2502); v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -313,6 +313,11 @@ _COLUMN_MIGRATIONS = [
     # _set_media_file carries a probed value over for the same file.
     ("media_files", "audio_languages", "TEXT"),
     ("media_files", "subtitle_languages", "TEXT"),
+    # transcoder facts persisted from ffprobe (§8) so restarts don't re-probe
+    ("media_files", "bit_depth", "INTEGER"),
+    ("media_files", "pix_fmt", "TEXT"),
+    ("media_files", "interlaced", "INTEGER"),
+    ("media_files", "video_bitrate_kbps", "INTEGER"),
     # v61: anime movies get the anilist backfill too (shows had it already)
     ("movies", "anilist_status", "TEXT"),
     ("movies", "anilist_attempted", "TEXT"),
@@ -450,6 +455,10 @@ _COLUMN_MIGRATIONS = [
     # series type (P8, Sonarr parity): standard | daily | anime — drives how the
     # drain QUERIES for episodes (SxxExx vs air date vs absolute number).
     ("shows", "series_type", "TEXT"),
+    # packs numbered another way than TMDB (#2861): the TMDB episode group
+    # they follow and its translation, JSON (core/video/pack_numbering.py).
+    # NULL = packs use TMDB's own numbering
+    ("shows", "pack_numbering", "TEXT"),
     # which media-server library the show was scanned from (Plex section /
     # Jellyfin view title). a library marked anime makes its shows anime
     # (see effective_series_type); NULL for rows scanned before v54.
@@ -3333,6 +3342,13 @@ class VideoDatabase:
                     "DELETE FROM seasons WHERE show_id=? AND id NOT IN "
                     "(SELECT DISTINCT season_id FROM episodes WHERE show_id=? AND season_id IS NOT NULL)",
                     (item_id, item_id))
+                # the season posters the old match filled in (TMDB's, never
+                # the server's own): kept, one show's seasons wore another's
+                # art, the 1987 and 2012 TMNT side by side (#2856)
+                if service == "tmdb":
+                    conn.execute(
+                        "UPDATE seasons SET poster_url=NULL WHERE show_id=? "
+                        "AND poster_url LIKE 'https://image.tmdb.org/%'", (item_id,))
             conn.commit()
             return True
         finally:
@@ -6426,12 +6442,14 @@ class VideoDatabase:
         a file's id (its menu, an open preview, an undo) still points at that
         file after a scan or a refresh of the title."""
         was = conn.execute(
-            f"SELECT id, relative_path, added_at, size_bytes FROM media_files WHERE {owner_col} = ?",
+            f"SELECT id, relative_path, added_at, size_bytes, "
+            f"bit_depth, pix_fmt, interlaced, video_bitrate_kbps "
+            f"FROM media_files WHERE {owner_col} = ?",
             (owner_id,)).fetchall()
-        kept = {r[1]: (r[0], r[2]) for r in was}
+        kept = {r[1]: (r[0], r[2], r[3], (r[4], r[5], r[6], r[7])) for r in was}
         # a file renamed in place is the same file: a row whose path is gone
-        # hands its id and add date to the new path of the same size, when
-        # that is the only candidate either way
+        # hands its id, add date, and probed facts to the new path of the same
+        # size, when that is the only candidate either way
         if files:
             flist = [files] if isinstance(files, dict) else [f for f in files if f]
             new_paths = {(f.get("relative_path") or f.get("path") or "") for f in flist}
@@ -6441,8 +6459,11 @@ class VideoDatabase:
                 same = [r for r in gone if r[3] and r[3] == f.get("size_bytes")]
                 twins = [x for x in fresh if x.get("size_bytes") == f.get("size_bytes")]
                 if len(same) == 1 and len(twins) == 1:
-                    kept[f.get("relative_path") or f.get("path") or ""] = (same[0][0], same[0][2])
-                    gone.remove(same[0])
+                    r0 = same[0]
+                    kept[f.get("relative_path") or f.get("path") or ""] = (
+                        r0[0], r0[2], r0[3], (r0[4], r0[5], r0[6], r0[7]),
+                    )
+                    gone.remove(r0)
         # a new file is numbered past every row there was, so it never takes
         # the id of a file this same rewrite just dropped
         next_id = (conn.execute("SELECT MAX(id) FROM media_files").fetchone()[0] or 0) + 1
@@ -6477,27 +6498,44 @@ class VideoDatabase:
                 if not file.get("atmos") and probed.get("atmos"):
                     file["atmos"] = True
             # two copies reported at one path would both claim the id: the first keeps it
-            old_id, old_added = kept.pop(path, (None, None))
+            old_id, old_added, old_size, old_facts = kept.pop(path, (None, None, None, (None, None, None, None)))
             if old_id is None:
                 old_id, next_id = next_id, next_id + 1
+            # carry over persisted transcoder facts across library syncs when
+            # the file size hasn't changed; a replaced file resets to NULL (§8)
+            same_file = (old_size is not None and file.get("size_bytes") is not None
+                         and int(old_size) == int(file.get("size_bytes")))
+            f_bd, f_pf, f_il, f_br = old_facts if same_file else (None, None, None, None)
+            bit_depth = file.get("bit_depth") if file.get("bit_depth") is not None else f_bd
+            pix_fmt = file.get("pix_fmt") if file.get("pix_fmt") is not None else f_pf
+            interlaced = file.get("interlaced") if file.get("interlaced") is not None else f_il
+            v_kbps = file.get("video_bitrate_kbps") if file.get("video_bitrate_kbps") is not None else f_br
             conn.execute(
                 f"INSERT INTO media_files (id, added_at, {owner_col}, relative_path, size_bytes, resolution, "
                 "video_codec, audio_codec, release_source, quality, runtime_seconds, aspect, "
-                "audio_channels, dynamic_range, atmos, audio_languages, subtitle_languages, edition) "
-                "VALUES (?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "audio_channels, dynamic_range, atmos, audio_languages, subtitle_languages, edition, "
+                "bit_depth, pix_fmt, interlaced, video_bitrate_kbps) "
+                "VALUES (?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (old_id, old_added, owner_id, path,
                  file.get("size_bytes"), file.get("resolution"), file.get("video_codec"),
                  file.get("audio_codec"), file.get("release_source"), file.get("quality"),
                  file.get("runtime_seconds"), canonical_aspect(file.get("aspect")),
                  channels, file.get("dynamic_range"),
                  1 if file.get("atmos") else 0, audio_langs, sub_langs,
-                 (str(file.get("edition")).strip() or None) if file.get("edition") else None),
+                 (str(file.get("edition")).strip() or None) if file.get("edition") else None,
+                 bit_depth, pix_fmt, interlaced, v_kbps),
             )
 
     @staticmethod
     def _file_name(path) -> str:
         """the last path component, whichever separator the server used"""
         return re.split(r"[\\/]", str(path or ""))[-1]
+
+    @staticmethod
+    def _show_files(item: dict) -> list:
+        """every episode file a scanned show lists"""
+        return [f for se in item.get("seasons") or [] for ep in se.get("episodes") or []
+                for f in ep.get("files") or ([ep["file"]] if ep.get("file") else []) if isinstance(f, dict)]
 
     @staticmethod
     def _folder_name(path) -> str:
@@ -7379,6 +7417,24 @@ class VideoDatabase:
         # no id from the server yet (a title it hasn't matched, or matched in
         # another language): the very file soulsync placed, by name and size,
         # is the same movie, never a second card (#2642)
+        if table == "shows":
+            # a show's files are its episodes': one of them is enough (#2855)
+            for f in VideoDatabase._show_files(item):
+                name, size = VideoDatabase._file_name(f.get("relative_path") or f.get("path")), f.get("size_bytes")
+                if not name or not size or size < _SAME_FILE_MIN_BYTES:
+                    continue
+                for r in conn.execute(
+                        "SELECT e.show_id, f.relative_path FROM media_files f "
+                        "JOIN episodes e ON e.id = f.episode_id JOIN shows s ON s.id = e.show_id "
+                        "WHERE f.size_bytes=? AND s.server_id LIKE 'ss:%' AND s.server_source IN (?, 'soulsync') "
+                        "ORDER BY e.show_id", (size, server_source)).fetchall():
+                    if VideoDatabase._file_name(r["relative_path"]) == name:
+                        conn.execute("UPDATE shows SET server_source=?, server_id=? WHERE id=?",
+                                     (server_source, sid, r["show_id"]))
+                        logger.info("video scan: %s took over soulsync's show row %s by its file",
+                                    server_source, r["show_id"])
+                        return
+            return
         if table != "movies":
             return
         files = item.get("files") or ([item["file"]] if item.get("file") else [])
@@ -12466,6 +12522,51 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def shows_sharing_a_file(self, server_source: str) -> list:
+        """show rows of one server whose episode files another row of it
+        already holds, the one to forget from each pair (#2855, the shows'
+        #2642): soulsync's own row ("ss:") when one server show has every one
+        of its files by name and size, else a row whose every path another
+        row lists too (the server listing one folder twice). a row with an
+        episode file of its own is never forgotten. rows only, files untouched"""
+        conn = self._get_connection()
+        try:
+            paths: dict = {}
+            named: dict = {}
+            ss: set = set()
+            for r in conn.execute(
+                    "SELECT s.id, s.server_id, f.relative_path, f.size_bytes FROM shows s "
+                    "JOIN episodes e ON e.show_id = s.id JOIN media_files f ON f.episode_id = e.id "
+                    "WHERE s.server_source=? OR (s.server_source='soulsync' AND s.server_id LIKE 'ss:%')",
+                    (server_source,)):
+                if str(r["server_id"]).startswith("ss:"):
+                    ss.add(r["id"])
+                if r["relative_path"]:
+                    paths.setdefault(r["id"], set()).add(r["relative_path"])
+                    named.setdefault(r["id"], set()).add((self._file_name(r["relative_path"]), r["size_bytes"]))
+            servers = [i for i in paths if i not in ss]
+            drop: set = set()
+            # one folder listed twice: a row whose every path another row has
+            holders: dict = {}
+            for sid in servers:
+                for p in paths[sid]:
+                    holders.setdefault(p, set()).add(sid)
+            for sid in sorted(servers, reverse=True):
+                others = set.intersection(*(holders[p] for p in paths[sid])) - {sid} - drop
+                if others and any(paths[o] >= paths[sid] for o in others):
+                    drop.add(sid)
+            # soulsync's row beside the server's: every big file of it held by
+            # one server show, by name and size
+            for sid in ss:
+                mine = {(n, z) for n, z in named.get(sid, ()) if z and z >= _SAME_FILE_MIN_BYTES}
+                if not mine or mine != named.get(sid, set()):
+                    continue
+                if any(o not in drop and mine <= named[o] for o in servers):
+                    drop.add(sid)
+            return sorted(drop)
+        finally:
+            conn.close()
+
     def drop_files_in_soulsync_folders(self) -> int:
         """Forget the file rows that point into soulsync's own folders (a copy
         of a kept title the server indexed in the recycle bin, #2526). A movie
@@ -13780,6 +13881,33 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def take_back_wishes(self, kind: str, tmdb_id: int, profile_id: int, *, since: str,
+                         seasons=None) -> int:
+        """Remove what one request put on ``profile_id``'s wishlist: rows added
+        since it came in, still only wanted. A row that was there before, one
+        being downloaded and every other profile's stay. For a show the follow
+        the request made goes too, deleted rather than muted: a mute would keep
+        a show the library has from being watched by default. Returns rows
+        removed (#2922)."""
+        conn = self._get_connection()
+        try:
+            sql = ("DELETE FROM video_wishlist WHERE kind=? AND tmdb_id=? AND profile_id=? "
+                   "AND status IN ('wanted', 'monitored', 'failed') AND datetime(date_added) >= datetime(?)")
+            args = ["movie" if kind == "movie" else "episode", int(tmdb_id), int(profile_id), since]
+            if kind != "movie" and seasons:
+                sql += " AND season_number IN (%s)" % ",".join("?" for _ in seasons)
+                args += [int(s) for s in seasons]
+            gone = conn.execute(sql, args).rowcount
+            if kind != "movie":
+                gone += conn.execute(
+                    "DELETE FROM video_watchlist WHERE kind='show' AND tmdb_id=? AND profile_id=? "
+                    "AND state='follow' AND datetime(date_added) >= datetime(?)",
+                    (int(tmdb_id), int(profile_id), since)).rowcount
+            conn.commit()
+            return gone
+        finally:
+            conn.close()
+
     def wishlist_has(self, kind, *, tmdb_id, season_number=None, episode_number=None) -> bool:
         """Is this still on ANY profile's wishlist? ``kind`` is 'movie' or
         'episode'; for an episode, leaving ``episode_number`` None asks about the
@@ -14608,6 +14736,35 @@ class VideoDatabase:
             return cur.rowcount > 0
         except sqlite3.Error:
             logger.exception("set_show_series_type failed")
+            return False
+        finally:
+            conn.close()
+
+    def show_pack_numbering(self, library_id):
+        """A show's pack numbering (#2861), the stored dict, or None. Never raises."""
+        from core.video.pack_numbering import loads
+        conn = self._get_connection()
+        try:
+            row = conn.execute("SELECT pack_numbering FROM shows WHERE id=?",
+                               (int(library_id),)).fetchone()
+            return loads(row[0]) if row else None
+        except (sqlite3.Error, ValueError, TypeError):
+            return None
+        finally:
+            conn.close()
+
+    def set_show_pack_numbering(self, library_id, numbering) -> bool:
+        """Store a show's pack numbering (a pack_numbering.build dict), or
+        None for TMDB's own. False when the show doesn't exist."""
+        from core.video.pack_numbering import dumps
+        conn = self._get_connection()
+        try:
+            cur = conn.execute("UPDATE shows SET pack_numbering=? WHERE id=?",
+                               (dumps(numbering), int(library_id)))
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error:
+            logger.exception("set_show_pack_numbering failed")
             return False
         finally:
             conn.close()

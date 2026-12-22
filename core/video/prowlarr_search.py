@@ -41,8 +41,9 @@ def _categories(scope: str) -> List[int]:
 
 
 def _client():
-    from core.prowlarr_client import ProwlarrClient
-    return ProwlarrClient()
+    # prowlarr and/or jackett (#2860)
+    from core.indexer_client import IndexerClient
+    return IndexerClient()
 
 
 def is_configured() -> bool:
@@ -378,4 +379,15 @@ def prowlarr_search(scope: str, title: Any, *, year: Any = None, season: Any = N
 
     if not hits and errors:
         return {"configured": True, "error": errors[0], "hits": []}
+    # each hit's indexer priority, the one Prowlarr keeps (#2858): it ranks
+    # equal releases, after the deadline (a cached listing, never a search cost)
+    priorities = {}
+    if hits:
+        try:
+            priorities = _client().indexer_priorities() or {}
+        except Exception as e:  # noqa: BLE001 - the order is a nicety, the hits aren't
+            logger.debug("prowlarr indexer priorities unavailable: %s", e)
+    for hit in hits.values():
+        if hit.get("indexer_id") in priorities:
+            hit["indexer_priority"] = priorities[hit["indexer_id"]]
     return {"configured": True, "hits": list(hits.values())}

@@ -9,6 +9,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
+import { fetchUserPlaylists } from '@/features/playlists/user-playlists';
+
+import { importDestination, type ImportDestination } from '../-sync.destination';
 import {
   DEEZER_PLAYLIST_PROGRESS_EVENT,
   deezerProgressLabel,
@@ -29,6 +32,8 @@ export interface ImportLanding {
   land: (mirrorId: number, name: string, already: boolean) => void;
   /** After a batch: the Mirrored tab, reloaded, nothing opened. */
   showList: () => void;
+  /** The same for a batch that went to My Playlists (#2921). */
+  showMine?: () => void;
   /** A copy kept as your own (#1913): My Playlists, its window open. */
   landMine?: (playlistId: number, name: string) => void;
   /** An imported one's copy on the server, in the server editor. */
@@ -41,12 +46,18 @@ const ImportLandingContext = createContext<ImportLanding>(NO_LANDING);
 
 export const ImportLandingProvider = ImportLandingContext.Provider;
 
+/** for a tab that saves its own way (a file) but lands in the same place */
+export function useImportLanding(): ImportLanding {
+  return useContext(ImportLandingContext);
+}
+
 export type ImportStatus = 'checking' | 'new' | 'importing' | 'imported';
 
 export interface Importer {
   statusOf: (source: string, sourceId: string | number) => ImportStatus;
-  /** Open it when it's already in, import it (then open it) when it isn't. */
-  importOrOpen: (spec: ImportSpec) => Promise<void>;
+  /** Open it when it's already in, import it (then open it) when it isn't.
+   *  It goes where the tab's switch says (#2921), or to `to`. */
+  importOrOpen: (spec: ImportSpec, to?: ImportDestination) => Promise<void>;
   /** Import every one not in yet, one at a time, then show the list. */
   importAll: (specs: ImportSpec[]) => Promise<void>;
   /** A tab that mirrored a playlist itself (a pasted link) records it here. */
@@ -162,67 +173,6 @@ export function useImporter(): Importer {
     [busy, index],
   );
 
-  const importOrOpen = useCallback(
-    async (spec: ImportSpec) => {
-      const key = mirrorKey(spec.source, spec.sourceId);
-      await indexReady.current;
-      const existing = indexRef.current?.get(key);
-      if (existing !== undefined) {
-        landing.land(existing, spec.name, true);
-        return;
-      }
-      setBusyKey(key, true);
-      try {
-        const mirrorId = await withOverlay(spec, () => importPlaylist(spec));
-        markImported(spec.source, spec.sourceId, mirrorId);
-        landing.land(mirrorId, spec.name, false);
-      } catch (error) {
-        window.showToast?.(
-          error instanceof Error ? error.message : `Couldn't import ${spec.name}`,
-          'error',
-        );
-      } finally {
-        setBusyKey(key, false);
-      }
-    },
-    [landing, markImported, setBusyKey, withOverlay],
-  );
-
-  const importAll = useCallback(
-    async (specs: ImportSpec[]) => {
-      await indexReady.current;
-      const todo = specs.filter((s) => !indexRef.current?.has(mirrorKey(s.source, s.sourceId)));
-      if (!todo.length) {
-        window.showToast?.('Everything here is already in SoulSync', 'info');
-        return;
-      }
-      let done = 0;
-      const failed: string[] = [];
-      for (const spec of todo) {
-        const key = mirrorKey(spec.source, spec.sourceId);
-        setBusyKey(key, true);
-        window.showLoadingOverlay?.(`Importing ${done + 1} of ${todo.length}: ${spec.name}...`);
-        try {
-          markImported(spec.source, spec.sourceId, await importPlaylist(spec));
-          done += 1;
-        } catch {
-          failed.push(spec.name);
-        } finally {
-          setBusyKey(key, false);
-        }
-      }
-      window.hideLoadingOverlay?.();
-      if (done) landing.showList();
-      window.showToast?.(
-        failed.length
-          ? `Imported ${done} of ${todo.length}. Couldn't import: ${failed.join(', ')}`
-          : `Imported ${done} playlist${done === 1 ? '' : 's'}. They're identifying in the background`,
-        failed.length ? 'error' : 'success',
-      );
-    },
-    [landing, markImported, setBusyKey],
-  );
-
   const copyAsMine = useCallback(
     async (spec: ImportSpec) => {
       const key = `mine:${mirrorKey(spec.source, spec.sourceId)}`;
@@ -241,6 +191,83 @@ export function useImporter(): Importer {
       }
     },
     [landing, setBusyKey, withOverlay],
+  );
+
+  const importOrOpen = useCallback(
+    async (spec: ImportSpec, to: ImportDestination = importDestination()) => {
+      const key = mirrorKey(spec.source, spec.sourceId);
+      await indexReady.current;
+      const existing = indexRef.current?.get(key);
+      if (existing !== undefined) {
+        landing.land(existing, spec.name, true);
+        return;
+      }
+      setBusyKey(key, true);
+      // one that only saves itself as a mirror goes there whatever the switch says
+      if (to === 'mine' && canCopyAsMine(spec)) {
+        await copyAsMine(spec);
+        setBusyKey(key, false);
+        return;
+      }
+      try {
+        const mirrorId = await withOverlay(spec, () => importPlaylist(spec));
+        markImported(spec.source, spec.sourceId, mirrorId);
+        landing.land(mirrorId, spec.name, false);
+      } catch (error) {
+        window.showToast?.(
+          error instanceof Error ? error.message : `Couldn't import ${spec.name}`,
+          'error',
+        );
+      } finally {
+        setBusyKey(key, false);
+      }
+    },
+    [copyAsMine, landing, markImported, setBusyKey, withOverlay],
+  );
+
+  const importAll = useCallback(
+    async (specs: ImportSpec[]) => {
+      await indexReady.current;
+      const mine = importDestination() === 'mine';
+      let todo = specs.filter((s) => !indexRef.current?.has(mirrorKey(s.source, s.sourceId)));
+      if (mine) {
+        // a copy has no link back to its source: its name says it's here already
+        const have = await fetchUserPlaylists().catch(() => []);
+        const names = new Set(have.map((p) => p.name.trim().toLowerCase()));
+        todo = todo.filter((s) => !names.has(s.name.trim().toLowerCase()));
+      }
+      if (!todo.length) {
+        window.showToast?.('Everything here is already in SoulSync', 'info');
+        return;
+      }
+      let done = 0;
+      const failed: string[] = [];
+      for (const spec of todo) {
+        const key = mirrorKey(spec.source, spec.sourceId);
+        setBusyKey(key, true);
+        window.showLoadingOverlay?.(`Importing ${done + 1} of ${todo.length}: ${spec.name}...`);
+        try {
+          if (mine && canCopyAsMine(spec)) await copyPlaylistAsMine(spec);
+          else markImported(spec.source, spec.sourceId, await importPlaylist(spec));
+          done += 1;
+        } catch {
+          failed.push(spec.name);
+        } finally {
+          setBusyKey(key, false);
+        }
+      }
+      window.hideLoadingOverlay?.();
+      if (done) (mine && landing.showMine ? landing.showMine : landing.showList)();
+      window.showToast?.(
+        failed.length
+          ? `Imported ${done} of ${todo.length}. Couldn't import: ${failed.join(', ')}`
+          : mine
+            ? `${done} playlist${done === 1 ? ' is' : 's are'} in My Playlists`
+            : `Imported ${done} playlist${done === 1 ? '' : 's'}. They're identifying in the background`,
+        failed.length ? 'error' : 'success',
+      );
+    },
+    [landing, markImported, setBusyKey],
   );
 
   const copyAsMineFor = useCallback(

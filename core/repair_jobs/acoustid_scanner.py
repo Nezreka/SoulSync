@@ -64,12 +64,33 @@ def _import_recording_mbids(subject: Dict[str, Any]) -> frozenset:
     return frozenset(str(v) for v in values if v)
 
 
+def _import_acoustid_result(subject: Dict[str, Any]) -> str:
+    """What the import-time check concluded ('pass', 'skip', ...), or '' for a
+    file imported before it was stored (#2886)."""
+    import json
+
+    raw = subject.get("pipeline_result_json")
+    if not raw:
+        return ""
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(parsed, dict):
+        return ""
+    return str(parsed.get("acoustid_result") or "").strip().lower()
+
+
 # progress is saved this often while a pass runs (#2404). it used to be saved
 # every 200 fingerprinted tracks only, so a worker killed before that (the
 # oom killer, a restart) lost the whole run and the next one redid the same
 # tracks, every day
 CHECKPOINT_EVERY_TRACKS = 10
 CHECKPOINT_EVERY_SECONDS = 30.0
+# how often the scan checks the container's memory, and how often it logs it
+# while memory tracking is on (#2891)
+MEMORY_CHECK_EVERY = 5
+MEMORY_LOG_EVERY = 25
 
 # catalogue rows read at once (#2404). the whole library used to be read up
 # front, every subject with its artist bio, lyrics and tag json, ~20-40 KB a
@@ -162,6 +183,7 @@ def _track_info(subject: Dict[str, Any]) -> Dict[str, Any]:
         "lib2_file_id": int(subject["file_id"]),
         "lib2_subject": subject,
         "import_recording_mbids": _import_recording_mbids(subject),
+        "import_acoustid_result": _import_acoustid_result(subject),
         "db_verification_status": subject.get("verification_status"),
     }
 
@@ -439,6 +461,12 @@ class AcoustIDScannerJob(RepairJob):
                     if strict_left == 0 and whole_pass:
                         self._set_cfg(context, 'inflight', {'strict': False})
 
+            # #2891: the worker grew to the container's limit and the kernel
+            # killed it, and the app with it. near the limit the scan stops
+            # at its checkpoint instead, and carries on next run
+            from core.diagnostics import memory_guard
+            guard = memory_guard.Guard()
+
             for i, (track_id, track_info) in enumerate(track_iter):
                 if context.check_stop():
                     save_progress(last_completed_id)
@@ -446,6 +474,18 @@ class AcoustIDScannerJob(RepairJob):
                 if i % 10 == 0 and context.wait_if_paused():
                     save_progress(last_completed_id)
                     return result
+                if i and i % MEMORY_CHECK_EVERY == 0:
+                    if i % MEMORY_LOG_EVERY == 0:
+                        self._log_memory(i, total)
+                    why = guard.tripped()
+                    if why:
+                        msg = (f"AcoustID scan stopped to keep SoulSync running: {why}. "
+                               f"The next run carries on from here")
+                        logger.warning(msg)
+                        if context.report_progress:
+                            context.report_progress(log_line=msg, log_type='warning')
+                        save_progress(last_completed_id)
+                        return result
 
                 # Resolve the DB path to an actual file on disk
                 file_path = track_info.get('file_path', '')
@@ -801,7 +841,8 @@ class AcoustIDScannerJob(RepairJob):
         elif outcome.decision == Decision.SKIP and not verif_status:
             new_status = 'unverified'
         elif (outcome.decision == Decision.SKIP and verif_status == 'unverified'
-                and same_recording_as_import):
+                and same_recording_as_import
+                and expected.get('import_acoustid_result') == 'pass'):
             # Healing, for the files an earlier build of this scanner demoted.
             # It read the standing from the file TAG and wrote to the catalogue
             # COLUMN, so a file whose tag had gone missing was recorded
@@ -809,8 +850,12 @@ class AcoustIDScannerJob(RepairJob):
             # gives it back, because a SKIP is by design not allowed to move the
             # standing. The one thing that settles it is identity: the
             # fingerprint still lands on the recording the import checked this
-            # file against, and only files the import let through are here at
-            # all. That is the same evidence the FAIL guard above trusts.
+            # file against, and the import PASSED it. That is the same evidence
+            # the FAIL guard above trusts. An import SKIP stores its recordings
+            # too and is how a file gets 'unverified' in the first place: the
+            # same inconclusive answer again confirms nothing, so the file
+            # stays in Review (#2886). A file imported before the verdict was
+            # stored doesn't heal: it's left for a person to look at.
             new_status = 'verified'
         # The fingerprint's own verdict is recorded even when the overall
         # verification standing does not move. Those are different questions —
@@ -1170,6 +1215,22 @@ class AcoustIDScannerJob(RepairJob):
     def _set_cfg(self, context: JobContext, name: str, value) -> None:
         if context.config_manager:
             context.config_manager.set(f'repair.jobs.{self.job_id}.{name}', value)
+
+    @staticmethod
+    def _log_memory(done: int, total: int) -> None:
+        """#2891's debug option: while memory tracking is on
+        (/api/debug/memory/start), every MEMORY_LOG_EVERY tracks log the
+        process and container memory and where it grew"""
+        try:
+            from core.diagnostics import memory_guard, memory_tracker
+            if not memory_tracker.is_tracking():
+                return
+            top = memory_tracker.report(top=8).get("top_growth") or []
+            sites = "; ".join(f"{s['location']} +{s['size_diff_mb']} MB" for s in top)
+            logger.info("AcoustID scan memory at %d/%d: %s. grew most at: %s",
+                        done, total, memory_guard.describe(), sites or "nothing traced")
+        except Exception as exc:  # noqa: BLE001 - a debug line never stops the scan
+            logger.debug("AcoustID memory log failed: %s", exc)
 
     def _save_progress(self, context: JobContext, track_id, result, pass_dirty: bool) -> None:
         """Save the checkpoint together with whether the pass has gone dirty,

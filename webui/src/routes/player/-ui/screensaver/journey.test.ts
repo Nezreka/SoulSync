@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
+import festive from '../../../../../static/screensaver/festive.json';
 import plan from '../../../../../static/screensaver/journey.json';
 import {
   encounter,
@@ -12,6 +13,7 @@ import {
   sidewalkMotion,
   streetCast,
 } from './city-life';
+import { winterSnowStrength } from './city-seasons';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
@@ -629,6 +631,47 @@ it('separates neighboring facades on the same street, including the TV loop seam
       const next = lights(n / 10);
       expect(next.filter((v, i) => v !== prev[i]).length).toBeLessThanOrEqual(1);
       prev = next;
+    }
+  }
+});
+
+it('keeps a continuous snowfall through the full Christmas lap', () => {
+  for (const width of [1280, 1920, 2560]) {
+    let last = 1;
+    for (let x = 0; x <= plan.block * 3.5; x += 36) {
+      const strength = winterSnowStrength(x, width);
+      expect(strength).toBeGreaterThanOrEqual(0.43);
+      expect(strength).toBeLessThanOrEqual(last);
+      expect(strength).toBe(winterSnowStrength(-x, width));
+      last = strength;
+    }
+    expect(last).toBe(0.43);
+  }
+});
+
+it('schedules the painted rooms across every holiday street, including the TV rewind', () => {
+  for (let n = 0; n < 4; n++) {
+    const town = 'town' + n;
+    const more = 'more' + (n || '');
+    for (const street of [
+      [town + 'palace', more + 'corner'],
+      [town + 'palace', town + 'shops'],
+      [town + 'homes', more + 'estate', more + 'porches'],
+    ]) {
+      const state = (frame: number) =>
+        street.flatMap((key) => {
+          const panes = festive.rooms[key as keyof typeof festive.rooms];
+          const track = windowTrack(key, 0);
+          return panes.map(
+            (_, i) => facadeRoomLife(0, key.length, i, panes.length, frame, track).light,
+          );
+        });
+      let previous = state(7);
+      for (let frame = 0; frame < 8; frame++) {
+        const next = state(frame);
+        expect(next.filter((v, i) => v !== previous[i]).length).toBeLessThanOrEqual(1);
+        previous = next;
+      }
     }
   }
 });

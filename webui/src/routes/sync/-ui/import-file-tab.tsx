@@ -30,6 +30,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { ImportColumnRole, ImportTrack } from '../-sync.import';
 
 import { postMirrorPlaylist } from '../-sync.api';
+import { importDestination } from '../-sync.destination';
 import {
   IMPORT_FILE_EXTENSIONS,
   buildMirrorPayload,
@@ -41,8 +42,11 @@ import {
   importTracksFromCsv,
   importTracksFromText,
 } from '../-sync.import';
+import { keepAsMine } from '../-sync.importer';
 import { isNewPipeFile } from '../-sync.newpipe';
+import { ImportTo } from './import-card';
 import { NewPipeImport } from './newpipe-import';
+import { useImportLanding } from './use-importer';
 
 type TextOrder = 'artist-title' | 'title-artist';
 
@@ -177,6 +181,8 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
 
   const validCount = tracks.filter(isValidTrack).length;
 
+  const landing = useImportLanding();
+
   /** importFileClear (412-421). */
   const clear = useCallback(() => {
     setParsed(null);
@@ -214,23 +220,40 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
     }
     // Timestamped id so repeated imports never collide (438-439).
     const sourceId = `file_${Date.now()}`;
-    void postMirrorPlaylist(
-      buildMirrorPayload('file', sourceId, name, valid, {
-        description: `Imported from ${parsed?.fileName ?? ''}`,
-        owner: 'local',
-      }),
-    ).catch(() => undefined);
+    const payload = buildMirrorPayload('file', sourceId, name, valid, {
+      description: `Imported from ${parsed?.fileName ?? ''}`,
+      owner: 'local',
+    });
+    if (importDestination() === 'mine') {
+      // #2921: straight into My Playlists. it says how it went, so the file
+      // stays on screen until it's in
+      void keepAsMine(payload)
+        .then((playlistId) => {
+          clear();
+          if (landing.landMine) landing.landMine(playlistId, name);
+          else window.showToast?.(`${name} is in My Playlists`, 'success');
+        })
+        .catch((error: unknown) =>
+          window.showToast?.(
+            error instanceof Error ? error.message : `Couldn't add ${name}`,
+            'error',
+          ),
+        );
+      return;
+    }
+    void postMirrorPlaylist(payload).catch(() => undefined);
     window.showToast?.(`Imported "${name}" with ${valid.length} tracks`, 'success');
     clear();
     // The vanilla clicked the mirrored tab button and reloaded that list
     // (449-455); the page shell owns tab state now, so it gets a callback.
     onImported();
-  }, [playlistName, tracks, parsed, clear, onImported]);
+  }, [playlistName, tracks, parsed, clear, onImported, landing]);
 
   return (
     <div>
       <div className="playlist-header">
         <h3>Import Playlist from File</h3>
+        <ImportTo />
       </div>
 
       {newpipeFile ? (

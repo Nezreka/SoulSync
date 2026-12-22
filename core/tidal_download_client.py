@@ -236,6 +236,9 @@ HLS_MAP_TAG_RE = re.compile(r'#EXT-X-MAP:.*URI="([^"]+)"')
 
 from core.download_plugins.base import DownloadSourcePlugin
 
+# a playlist this short may be the 30 second sample: the track's length decides
+_PREVIEW_MAX_SECONDS = 35.0
+
 
 def _looks_like_json_decode_error(exc: Exception) -> bool:
     name = exc.__class__.__name__.lower()
@@ -425,12 +428,28 @@ class TidalDownloadClient(DownloadSourcePlugin):
         next attempt can retry. Never raises."""
         try:
             expiry_dt = datetime.fromtimestamp(expiry_time, tz=timezone.utc) if expiry_time else None
-            restored = self.session.load_oauth_session(
-                token_type=token_type,
-                access_token=access_token,
-                refresh_token=refresh_token,
-                expiry_time=expiry_dt,
-            )
+            try:
+                restored = self.session.load_oauth_session(
+                    token_type=token_type,
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                    expiry_time=expiry_dt,
+                )
+            except Exception as e:
+                # tidal can answer the load itself with a 401 (tidalapi only
+                # refreshes by itself on its "token has expired" message).
+                # that says the access token is dead, not the refresh token
+                if not refresh_token or self._is_transient_error(e):
+                    raise
+                logger.info("Tidal rejected the saved access token, refreshing it")
+                if not self.session.token_refresh(refresh_token):
+                    raise
+                restored = self.session.load_oauth_session(
+                    token_type=self.session.token_type,
+                    access_token=self.session.access_token,
+                    refresh_token=refresh_token,
+                    expiry_time=self.session.expiry_time,
+                )
             if not restored:
                 logger.warning("Saved Tidal session tokens are invalid/expired")
                 return False
@@ -492,6 +511,12 @@ class TidalDownloadClient(DownloadSourcePlugin):
             self._next_restore_retry_at = now + 60.0
             return True
         self._boot_session_tokens = None
+        if not result and self.session:
+            # the rejected token stays on the session with an expiry still
+            # ahead, which is_authenticated() reads as logged in: every search
+            # then went out without a session and came back 400. the saved
+            # config keeps its tokens for the next start
+            self.session.access_token = None
         return result
 
     def _save_session(self):
@@ -1228,9 +1253,13 @@ class TidalDownloadClient(DownloadSourcePlugin):
                 variant_resp.raise_for_status()
                 variant_text = variant_resp.text
                 init_uri, segment_uris = self._parse_hls_playlist(variant_text, playlist_uri)
+                playlist_text = variant_text
             except Exception as e:
                 logger.warning(f"Failed to fetch variant playlist for track {track_id}: {e}")
                 return None
+
+        if self._is_preview(track_id, attrs, playlist_text):
+            return {'preview': True, 'segment_uris': []}
 
         if init_uri:
             logger.info(f"Tidal HLS manifest for track {track_id}: "
@@ -1246,6 +1275,22 @@ class TidalDownloadClient(DownloadSourcePlugin):
             'codec': QUALITY_MAP.get(quality, {}).get('codec', 'flac'),
             'quality': quality,
         }
+
+    def _is_preview(self, track_id: int, attrs: Dict, playlist_text: str) -> bool:
+        """Tidal offers only the 30 second sample of this track: it says so, or
+        the playlist is that short and the track is not. Downloaded, it failed
+        the length check and went to quarantine, once for every candidate."""
+        if str(attrs.get('trackPresentation') or '').upper() == 'PREVIEW':
+            return True
+        from core.hifi_client import hls_total_seconds, is_preview_playlist
+        seconds = hls_total_seconds(playlist_text)
+        if not 0 < seconds <= _PREVIEW_MAX_SECONDS:
+            return False
+        try:
+            return is_preview_playlist(seconds, float(self.session.track(track_id).duration or 0))
+        except Exception as e:  # noqa: BLE001 - unknown length: the import checks it
+            logger.debug(f"Tidal track {track_id}: length not read: {e}")
+            return False
 
     def _demux_flac(self, input_path: Path, output_path: Path) -> None:
         ffmpeg = shutil.which('ffmpeg')
@@ -1330,6 +1375,10 @@ class TidalDownloadClient(DownloadSourcePlugin):
                 return None
 
             manifest_info = self._get_hls_manifest(track_id, quality=q_key)
+            if manifest_info and manifest_info.get('preview'):
+                # the same in every quality
+                logger.warning(f"Tidal only has a preview of '{display_name}', not downloading it")
+                return None
             if not manifest_info or not manifest_info.get('segment_uris'):
                 logger.warning(f"No HLS manifest at quality {q_key}, trying next")
                 continue
@@ -1337,7 +1386,8 @@ class TidalDownloadClient(DownloadSourcePlugin):
             extension = manifest_info['extension']
             safe_name = re.sub(r'[<>:"/\\|?*]', '_', display_name)
             out_filename = f"{safe_name}.{extension}"
-            out_path = self.download_path / out_filename
+            from core.downloads.own_path import own_download_path
+            out_path = own_download_path(self.download_path / out_filename, download_id)
 
             is_flac = q_key in ('hires', 'lossless')
             intermediate_path = out_path.with_suffix('.m4a') if is_flac else out_path

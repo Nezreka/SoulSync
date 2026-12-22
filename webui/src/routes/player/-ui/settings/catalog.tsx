@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 
 import {
   BellIcon,
+  BookmarkIcon,
   CamcorderIcon,
   DownloadIcon,
   GearIcon,
@@ -16,6 +17,7 @@ import {
   ListIcon,
   MusicIcon,
   PeopleIcon,
+  PhoneIcon,
   PlayIcon,
   SparkIcon,
   TvIcon,
@@ -29,7 +31,9 @@ export type SectionId =
   | 'look'
   | 'sidebar'
   | 'notifications'
+  | 'watchlist'
   | 'sharing'
+  | 'link'
   | 'setup'
   | 'downloads'
   | 'converting'
@@ -60,7 +64,9 @@ export const SECTION_IDS: readonly SectionId[] = [
   'look',
   'sidebar',
   'notifications',
+  'watchlist',
   'sharing',
+  'link',
   'setup',
   'downloads',
   'converting',
@@ -142,6 +148,16 @@ const YOU: SectionInfo[] = [
     scope: 'This profile',
   },
   {
+    id: 'watchlist',
+    group: 'you',
+    icon: <BookmarkIcon />,
+    title: 'Watchlist sync',
+    inside: 'Plex, Jellyfin, Emby',
+    description:
+      'Keep your watchlist in step with your own Plex watchlist or your Jellyfin or Emby favorites. Nothing is downloaded or asked for.',
+    scope: 'This profile',
+  },
+  {
     id: 'sharing',
     group: 'you',
     icon: <PeopleIcon />,
@@ -149,6 +165,16 @@ const YOU: SectionInfo[] = [
     inside: 'Reactions while watching, sending',
     description:
       'Whose reactions show while you watch, and whether people who send you something hear that you watched it.',
+    scope: 'This profile',
+  },
+  {
+    id: 'link',
+    group: 'you',
+    icon: <PhoneIcon />,
+    title: 'Link a device',
+    inside: 'Type the code a TV shows',
+    description:
+      'A TV or phone that shows a short code joins this server when you type that code here. No server address to type on a remote.',
     scope: 'This profile',
   },
 ];

@@ -26,13 +26,27 @@ import {
   type GameHostStats,
   type GameHostUnavailable,
   fetchGameWebRtcConfig,
+  isRemoteGameSession,
   postGameTelemetry,
   sendGameWebRtcIce,
   sendGameWebRtcOffer,
 } from '../-games.api';
-import { InputLatencyMeter, intervalBufferMs, intervalLossPct } from './input-latency';
+import {
+  DualSenseHidSession,
+  type DualSenseTriggerEffects,
+  isWebHidSupported,
+} from './dualsense-webhid';
+import {
+  FrameDisplayLatencyMeter,
+  InputLatencyMeter,
+  intervalBufferMs,
+  intervalLossPct,
+} from './input-latency';
 import { bindKeyRelease } from './key-release';
+import { type PcKeyPayload, type PcMousePayload, pressSender } from './pc-mouse-keyboard';
+import { type TouchpadEventPayload, buildTouchpadClickMessage } from './ps5-touchpad';
 import { rightStick } from './right-stick';
+import { RumbleController, RumbleHold } from './rumble-controller';
 import { videoStart } from './video-start';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
@@ -50,6 +64,8 @@ export interface LiveTelemetry {
   /** press to screen (ms): the median and the slow end of the last 60 presses */
   inputLatencyMs?: number | null;
   inputLatencyP90Ms?: number | null;
+  /** frame arrival -> displayed time (ms) from requestVideoFrameCallback */
+  frameDisplayLatencyMs?: number | null;
   /** how long the sound and the picture wait in the receiver's buffers (ms) */
   audioBufferMs?: number | null;
   videoBufferMs?: number | null;
@@ -61,9 +77,66 @@ export interface LiveTelemetry {
 // channel heals within this), and how often a gamepad is read
 const HEARTBEAT_MS = 50;
 const GAMEPAD_POLL_MS = 4;
+// a held console rumble is played again this often (each output stops on its
+// own after ~200-250 ms), for at most this long without a new event
+const RUMBLE_HOLD_REFRESH_MS = 150;
+const RUMBLE_HOLD_MAX_MS = 3000;
 
-// Libretro joypad button bit positions (matches services/emu_host/include/libretro_min.h)
-const KEY_TO_RETRO_BIT: Record<string, number> = {
+/** Encode a compact 24-byte little-endian binary input packet matching
+ *  services/emu_host/src/stream_control.hpp `parse_binary_input_packet`. */
+export function encodeBinaryInputPacket(
+  slot: number,
+  buttonsMask: number,
+  axes: readonly number[],
+  seq: number,
+  epoch: number,
+): ArrayBuffer {
+  const buf = new ArrayBuffer(24);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x53); // 'S'
+  view.setUint8(1, 0x01); // v1 input snapshot
+  view.setUint8(2, Math.max(1, Math.min(4, slot)));
+  view.setUint8(3, 0);
+  view.setUint32(4, buttonsMask >>> 0, true);
+  for (let i = 0; i < 4; i++) {
+    const v = Math.max(-32767, Math.min(32767, Math.round(axes[i] ?? 0)));
+    view.setInt16(8 + i * 2, v, true);
+  }
+  view.setUint32(16, seq >>> 0, true);
+  view.setUint32(20, epoch >>> 0, true);
+  return buf;
+}
+
+/** Encode a 26-byte v2 binary input packet carrying full 0..255 analog L2/R2
+ *  triggers for PS5/PS4 (Chiaki) and PC (Moonlight) Remote Play bridges. */
+export function encodeBinaryInputPacketV2(
+  slot: number,
+  buttonsMask: number,
+  axes: readonly number[],
+  seq: number,
+  epoch: number,
+  l2: number,
+  r2: number,
+): ArrayBuffer {
+  const buf = new ArrayBuffer(26);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x53); // 'S'
+  view.setUint8(1, 0x02); // v2 input snapshot with analog triggers
+  view.setUint8(2, Math.max(1, Math.min(4, slot)));
+  view.setUint8(3, 0);
+  view.setUint32(4, buttonsMask >>> 0, true);
+  for (let i = 0; i < 4; i++) {
+    const v = Math.max(-32767, Math.min(32767, Math.round(axes[i] ?? 0)));
+    view.setInt16(8 + i * 2, v, true);
+  }
+  view.setUint32(16, seq >>> 0, true);
+  view.setUint32(20, epoch >>> 0, true);
+  view.setUint8(24, Math.max(0, Math.min(255, Math.round(l2))));
+  view.setUint8(25, Math.max(0, Math.min(255, Math.round(r2))));
+  return buf;
+}
+
+export const DEFAULT_KEY_TO_RETRO_BIT: Record<string, number> = {
   KeyZ: 0, // B
   KeyA: 1, // Y
   ShiftRight: 2, // Select
@@ -81,6 +154,18 @@ const KEY_TO_RETRO_BIT: Record<string, number> = {
   KeyQ: 10, // L
   KeyE: 11, // R
 };
+
+const KEY_TO_RETRO_BIT = DEFAULT_KEY_TO_RETRO_BIT;
+
+export function buildKeyMap(overrides?: Record<string, number>): Record<string, number> {
+  if (!overrides || Object.keys(overrides).length === 0) return KEY_TO_RETRO_BIT;
+  const overriddenBits = new Set(Object.values(overrides));
+  const next: Record<string, number> = {};
+  for (const [code, bit] of Object.entries(KEY_TO_RETRO_BIT)) {
+    if (!overriddenBits.has(bit)) next[code] = bit;
+  }
+  return { ...next, ...overrides };
+}
 
 // Standard W3C Gamepad button index -> libretro joypad bit position
 const GAMEPAD_TO_RETRO_BIT: ReadonlyArray<readonly [number, number]> = [
@@ -100,6 +185,8 @@ const GAMEPAD_TO_RETRO_BIT: ReadonlyArray<readonly [number, number]> = [
   [13, 5], // D-pad Down
   [14, 6], // D-pad Left
   [15, 7], // D-pad Right
+  [16, 16], // PS / Guide button (used by Chiaki PS5/PS4 bridge; ignored by retro cores)
+  [17, 17], // DualSense / DualShock touchpad click
 ];
 
 interface ChromiumReceiver extends RTCRtpReceiver {
@@ -131,6 +218,11 @@ function quantizeAxis(v: number | undefined, deadzone = 0.08): number {
   return Math.round(clamped * 32767);
 }
 
+/** the stream's network path never came up: the server's own fix when it has one */
+export const NETWORK_FAILED = (hint: string | null) =>
+  hint ??
+  "The stream couldn't connect over the network. If SoulSync runs in Docker, publish a UDP port range and set it in Settings > Games > Stream UDP ports, or use host networking.";
+
 export function useGamesWebRtc({
   sessionId,
   handoffEpoch,
@@ -138,6 +230,10 @@ export function useGamesWebRtc({
   gamepadIndex = null,
   deadzone = 0.08,
   rumbleEnabled = true,
+  keyOverrides,
+  gamepadOverrides,
+  disableRetroKeyboard = false,
+  onInputPress,
   videoRef,
 }: {
   sessionId: string;
@@ -146,6 +242,14 @@ export function useGamesWebRtc({
   gamepadIndex?: number | null;
   deadzone?: number;
   rumbleEnabled?: boolean;
+  /** Custom KeyboardEvent.code -> libretro bit overrides (merged over defaults). */
+  keyOverrides?: Record<string, number>;
+  /** Custom W3C gamepad button index -> libretro bit overrides. */
+  gamepadOverrides?: Record<string, number>;
+  /** When true (e.g. PC/Moonlight native keyboard passthrough), don't map keyboard keys to virtual gamepad buttons. */
+  disableRetroKeyboard?: boolean;
+  /** Fired synchronously on any button rising edge (used by 240 fps Latency Test flash marker). */
+  onInputPress?: () => void;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
   const [retryVideo, setRetryVideo] = useState<(() => void) | undefined>();
@@ -154,7 +258,14 @@ export function useGamesWebRtc({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetry | null>(null);
+  const [dualSenseConnected, setDualSenseConnected] = useState(false);
+  const [dualSenseName, setDualSenseName] = useState<string | null>(null);
+  const dualSenseSupported = isWebHidSupported();
 
+  const dcRef = useRef<RTCDataChannel | null>(null);
+  const dualSenseRef = useRef<DualSenseHidSession | null>(null);
+  const onInputPressRef = useRef(onInputPress);
+  onInputPressRef.current = onInputPress;
   const epochRef = useRef(handoffEpoch);
   epochRef.current = handoffEpoch;
   const slotRef = useRef(slot);
@@ -165,8 +276,22 @@ export function useGamesWebRtc({
   deadzoneRef.current = deadzone;
   const rumbleRef = useRef(rumbleEnabled);
   rumbleRef.current = rumbleEnabled;
+  const disableRetroKeyboardRef = useRef(disableRetroKeyboard);
+  disableRetroKeyboardRef.current = disableRetroKeyboard;
+  const keyMapRef = useRef<Record<string, number>>(KEY_TO_RETRO_BIT);
+  keyMapRef.current = buildKeyMap(keyOverrides);
+  const padMapRef = useRef<ReadonlyArray<readonly [number, number]>>(GAMEPAD_TO_RETRO_BIT);
+  padMapRef.current =
+    gamepadOverrides && Object.keys(gamepadOverrides).length > 0
+      ? GAMEPAD_TO_RETRO_BIT.map(([idx, bit]) => {
+          const custom = gamepadOverrides[String(idx)];
+          return [idx, typeof custom === 'number' ? custom : bit] as const;
+        })
+      : GAMEPAD_TO_RETRO_BIT;
 
   useEffect(() => {
+    // no session yet (the route still resolving): nothing to ask the server about
+    if (!sessionId) return;
     if (typeof window === 'undefined' || typeof RTCPeerConnection === 'undefined') {
       setStreamState('simulator');
       setStatusMessage('Browser WebRTC unavailable in this environment.');
@@ -185,18 +310,66 @@ export function useGamesWebRtc({
     let seq = 0;
     let lastMask = -1;
     let lastAxesKey = '';
+    let lastTriggersKey = '';
     let lastSentAt = 0;
+    const isRemote = isRemoteGameSession(sessionId);
     let repeatChange = false;
     let lastBytesReceived = 0;
     let lastStatsTs = 0;
     let prevVideoIn: Record<string, number> | null = null;
     let prevAudioIn: Record<string, number> | null = null;
     const latency = new InputLatencyMeter();
+    const frameDisplay = new FrameDisplayLatencyMeter();
+
+    const resolveActiveGamepad = () => {
+      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+      const preferred =
+        padIndexRef.current !== null && padIndexRef.current !== undefined
+          ? pads[padIndexRef.current]
+          : null;
+      return preferred && preferred.connected
+        ? preferred
+        : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
+    };
+
+    const rumble = new RumbleController({
+      getGamepad: () =>
+        resolveActiveGamepad() as (Gamepad & { vibrationActuator?: DualRumbleActuator }) | null,
+      isEnabled: () => rumbleRef.current,
+    });
+    const unbindRumbleGuards = rumble.bindWindowGuards(window, document);
+    // a console's rumble event holds until the next one (see RumbleHold)
+    // eslint-disable-next-line prefer-const -- set once playRumble exists
+    let rumbleHold: RumbleHold | null = null;
+    const clearRumbleHold = () => rumbleHold?.clear();
+    const stopAllRumble = () => {
+      clearRumbleHold();
+      rumble.stop();
+      void dualSenseRef.current?.setRumble(0, 0);
+    };
+    const onBlurStopHid = () => {
+      clearRumbleHold();
+      void dualSenseRef.current?.setRumble(0, 0);
+    };
+    const onVisStopHid = () => {
+      if (!document.hidden) return;
+      clearRumbleHold();
+      void dualSenseRef.current?.setRumble(0, 0);
+    };
+    window.addEventListener('blur', onBlurStopHid);
+    document.addEventListener('visibilitychange', onVisStopHid);
 
     // the current input out on the data channel. a change gets a new seq (timed
     // press to screen) and goes again, same seq, on the next tick: one lost
     // datagram doesn't hold a press back until the heartbeat
-    const sendInput = (mask: number, axes: number[], change: boolean, again = false) => {
+    const sendInput = (
+      mask: number,
+      axes: number[],
+      l2: number,
+      r2: number,
+      change: boolean,
+      again = false,
+    ) => {
       if (!dc || dc.readyState !== 'open') return;
       if (!again) seq++;
       const now = performance.now();
@@ -204,41 +377,58 @@ export function useGamesWebRtc({
       lastSentAt = now;
       try {
         dc.send(
-          JSON.stringify({
-            slot: slotRef.current,
-            buttons_mask: mask,
-            axes,
-            seq,
-            epoch: epochRef.current,
-          }),
+          isRemote
+            ? encodeBinaryInputPacketV2(slotRef.current, mask, axes, seq, epochRef.current, l2, r2)
+            : encodeBinaryInputPacket(slotRef.current, mask, axes, seq, epochRef.current),
         );
       } catch {
-        // Unreliable channel: drop silently if congested.
+        try {
+          dc.send(
+            JSON.stringify({
+              slot: slotRef.current,
+              buttons_mask: mask,
+              axes,
+              l2,
+              r2,
+              seq,
+              epoch: epochRef.current,
+            }),
+          );
+        } catch {
+          // Unreliable channel: drop silently if congested.
+        }
       }
     };
     // read everything now; out at once if it changed, else only on the heartbeat
     const pushInput = () => {
-      const { mask, axes, pad } = sampleInput();
+      const { mask, axes, l2, r2, pad } = sampleInput();
       setGamepadConnected(pad);
       const axesKey = axes.join(',');
+      const triggersKey = `${l2},${r2}`;
       const now = performance.now();
-      if (mask !== lastMask || axesKey !== lastAxesKey) {
+      if (mask !== lastMask || axesKey !== lastAxesKey || triggersKey !== lastTriggersKey) {
+        const prevMask = lastMask < 0 ? 0 : lastMask;
+        if ((mask & ~prevMask) !== 0) {
+          onInputPressRef.current?.();
+        }
         lastMask = mask;
         lastAxesKey = axesKey;
-        sendInput(mask, axes, true);
+        lastTriggersKey = triggersKey;
+        sendInput(mask, axes, l2, r2, true);
         repeatChange = true;
       } else if (repeatChange) {
         repeatChange = false;
-        sendInput(mask, axes, false, true);
+        sendInput(mask, axes, l2, r2, false, true);
       } else if (now - lastSentAt >= HEARTBEAT_MS) {
-        sendInput(mask, axes, false);
+        sendInput(mask, axes, l2, r2, false);
       }
     };
 
     const pressedKeys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (disableRetroKeyboardRef.current) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.code in KEY_TO_RETRO_BIT && !pressedKeys.has(e.code)) {
+      if (e.code in keyMapRef.current && !pressedKeys.has(e.code)) {
         pressedKeys.add(e.code);
         pushInput();
       }
@@ -258,14 +448,23 @@ export function useGamesWebRtc({
     const sampleInput = (): {
       mask: number;
       axes: [number, number, number, number];
+      l2: number;
+      r2: number;
       pad: boolean;
     } => {
       let mask = 0;
-      for (const code of pressedKeys) {
-        const bit = KEY_TO_RETRO_BIT[code];
-        if (bit !== undefined) mask |= 1 << bit;
+      if (disableRetroKeyboardRef.current) {
+        pressedKeys.clear();
+      } else {
+        const km = keyMapRef.current;
+        for (const code of pressedKeys) {
+          const bit = km[code];
+          if (bit !== undefined) mask |= 1 << bit;
+        }
       }
       let axes: [number, number, number, number] = [0, 0, 0, 0];
+      let l2 = (mask & (1 << 12)) !== 0 ? 255 : 0;
+      let r2 = (mask & (1 << 13)) !== 0 ? 255 : 0;
       let hasPad = false;
       const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
       const preferred =
@@ -278,8 +477,18 @@ export function useGamesWebRtc({
           : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
       if (chosen) {
         hasPad = true;
-        for (const [gpIdx, retroBit] of GAMEPAD_TO_RETRO_BIT) {
+        for (const [gpIdx, retroBit] of padMapRef.current) {
           if (chosen.buttons[gpIdx]?.pressed) mask |= 1 << retroBit;
+        }
+        const rawL2 = chosen.buttons[6];
+        const rawR2 = chosen.buttons[7];
+        if (rawL2) {
+          const v = Number.isFinite(rawL2.value) ? Math.max(0, Math.min(1, rawL2.value)) : 0;
+          l2 = Math.max(l2, v > 0 ? Math.round(v * 255) : rawL2.pressed ? 255 : 0);
+        }
+        if (rawR2) {
+          const v = Number.isFinite(rawR2.value) ? Math.max(0, Math.min(1, rawR2.value)) : 0;
+          r2 = Math.max(r2, v > 0 ? Math.round(v * 255) : rawR2.pressed ? 255 : 0);
         }
         const dz = deadzoneRef.current;
         const [rx, ry] = rightStick(chosen);
@@ -290,33 +499,27 @@ export function useGamesWebRtc({
           quantizeAxis(ry, dz),
         ];
       }
-      return { mask, axes, pad: hasPad };
+      return { mask, axes, l2, r2, pad: hasPad };
     };
 
-    const triggerRumble = (strong: number, weak: number) => {
+    const playRumble = (strong: number, weak: number) => {
       if (!rumbleRef.current) return;
-      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-      const preferred =
-        padIndexRef.current !== null && padIndexRef.current !== undefined
-          ? pads[padIndexRef.current]
-          : null;
-      const chosen =
-        preferred && preferred.connected
-          ? preferred
-          : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
-      if (!chosen) return;
-      const actuator = (chosen as Gamepad & { vibrationActuator?: DualRumbleActuator })
-        .vibrationActuator;
-      if (actuator?.playEffect) {
-        void actuator
-          .playEffect('dual-rumble', {
-            duration: 120,
-            strongMagnitude: Math.max(0, Math.min(1, strong)),
-            weakMagnitude: Math.max(0, Math.min(1, weak)),
-          })
-          .catch(() => {});
+      // When Chrome WebHID owns a DualSense, send rumble directly via HID report
+      // 0x02/0x31 combined with adaptive triggers so the two never clobber each other.
+      if (dualSenseRef.current?.connected) {
+        void dualSenseRef.current.setRumble(strong, weak);
+        return;
       }
+      rumble.set(strong, weak);
     };
+    rumbleHold = new RumbleHold(
+      playRumble,
+      stopAllRumble,
+      RUMBLE_HOLD_REFRESH_MS,
+      RUMBLE_HOLD_MAX_MS,
+    );
+    const triggerRumble = (strong: number, weak: number, source?: string) =>
+      rumbleHold?.event(strong, weak, source);
 
     async function connect() {
       setRetryVideo(undefined);
@@ -344,11 +547,30 @@ export function useGamesWebRtc({
         lowLatency(aTrans.receiver as ChromiumReceiver);
 
         const remoteStream = new MediaStream();
-        startup = videoStart(remoteStream, (message, retry) => {
-          if (cancelled) return;
-          setRetryVideo(() => retry);
-          setStatusMessage(message);
-          setStreamState(message ? 'error' : 'live');
+        // the network never connected: say why (the server's hint, #2852) in place of a bare timeout
+        let networkHint: string | null = null;
+        const notConnected = () => {
+          const ice = pc?.iceConnectionState;
+          return ice === 'connected' || ice === 'completed' ? null : NETWORK_FAILED(networkHint);
+        };
+        startup = videoStart(
+          remoteStream,
+          (message, retry) => {
+            if (cancelled) return;
+            setRetryVideo(() => retry);
+            setStatusMessage(message);
+            setStreamState(message ? 'error' : 'live');
+          },
+          notConnected,
+        );
+        pc.addEventListener('iceconnectionstatechange', () => {
+          const st = pc?.iceConnectionState;
+          if (st === 'disconnected' || st === 'failed' || st === 'closed') {
+            stopAllRumble();
+          }
+          if (cancelled || st !== 'failed') return;
+          setStatusMessage(NETWORK_FAILED(networkHint));
+          setStreamState('error');
         });
         // each shown frame's RTP timestamp and when it's on screen: the other
         // half of press to screen (Chromium, Safari; Firefox has no rtpTimestamp)
@@ -358,6 +580,7 @@ export function useGamesWebRtc({
           const onFrame: VideoFrameRequestCallback = (_now, meta) => {
             if (cancelled || watching !== video) return;
             startup?.presented();
+            frameDisplay.noteFrame(meta.receiveTime, meta.expectedDisplayTime);
             if (meta.rtpTimestamp !== undefined) {
               latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
             }
@@ -397,23 +620,50 @@ export function useGamesWebRtc({
           ordered: false,
           maxRetransmits: 0,
         });
+        dcRef.current = dc;
+        dc.onclose = () => {
+          stopAllRumble();
+        };
         dc.onmessage = (ev) => {
           if (typeof ev.data !== 'string') return;
           try {
             const parsed = JSON.parse(ev.data) as {
               type?: string;
               strong?: number;
+              source?: string;
               weak?: number;
               slot?: number;
               seq?: number;
               rtp?: number;
+              type_left?: number;
+              type_right?: number;
+              left?: number[];
+              right?: number[];
             };
             if (parsed.type === 'frame') {
               if (parsed.slot === slotRef.current && parsed.seq != null && parsed.rtp != null) {
                 latency.noteAck(parsed.seq, parsed.rtp);
               }
             } else if (parsed.type === 'rumble') {
-              triggerRumble(parsed.strong ?? 0, parsed.weak ?? 0);
+              triggerRumble(
+                parsed.strong ?? 0,
+                parsed.weak ?? 0,
+                typeof parsed.source === 'string' ? parsed.source : undefined,
+              );
+            } else if (
+              parsed.type === 'trigger_effects' &&
+              Array.isArray(parsed.left) &&
+              Array.isArray(parsed.right)
+            ) {
+              const eff: DualSenseTriggerEffects = {
+                type_left: Number(parsed.type_left ?? 0),
+                type_right: Number(parsed.type_right ?? 0),
+                left: parsed.left,
+                right: parsed.right,
+              };
+              void dualSenseRef.current?.applyTriggerEffects(eff);
+            } else if (parsed.type === 'motion_reset') {
+              dualSenseRef.current?.resetOrientation();
             }
           } catch {
             // Ignore malformed unreliable datagrams.
@@ -424,7 +674,7 @@ export function useGamesWebRtc({
         await pc.setLocalDescription(offer);
         if (cancelled || !offer.sdp) return;
 
-        const answer = await sendGameWebRtcOffer(sessionId, offer.sdp, offer.type);
+        const answer = await sendGameWebRtcOffer(sessionId, offer.sdp, offer.type, true);
         if (cancelled) return;
         if (!answer.ok || !answer.sdp) {
           setStreamState(answer.simulated ? 'simulator' : 'error');
@@ -433,6 +683,7 @@ export function useGamesWebRtc({
           return;
         }
         if (cancelled) return;
+        networkHint = answer.network_hint ?? null;
         startup.wait();
         await pc.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
 
@@ -498,7 +749,7 @@ export function useGamesWebRtc({
               }
             });
 
-            // the host sets its bitrate by these: loss this second, the round trip
+            // the host sets its bitrate by these: loss this second, round trip, and jitter trend
             if (dc && dc.readyState === 'open') {
               try {
                 dc.send(
@@ -507,6 +758,7 @@ export function useGamesWebRtc({
                     loss_pct: intervalLoss,
                     rtt_ms: rttMs,
                     recv_kbps: bitrateKbps,
+                    jitter_ms: jitterMs,
                   }),
                 );
               } catch {
@@ -515,6 +767,7 @@ export function useGamesWebRtc({
             }
             const inputLatencyMs = latency.percentile(0.5);
             const inputLatencyP90Ms = latency.percentile(0.9);
+            const frameDisplayLatencyMs = frameDisplay.medianMs();
             const browser = {
               rttMs,
               decodeMs,
@@ -526,6 +779,7 @@ export function useGamesWebRtc({
               freezeCount,
               inputLatencyMs,
               inputLatencyP90Ms,
+              frameDisplayLatencyMs,
               audioBufferMs,
               videoBufferMs,
             };
@@ -576,8 +830,18 @@ export function useGamesWebRtc({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       unbindRelease();
+      unbindRumbleGuards();
+      window.removeEventListener('blur', onBlurStopHid);
+      document.removeEventListener('visibilitychange', onVisStopHid);
+      clearRumbleHold();
+      rumble.dispose();
       if (pollTimer) window.clearInterval(pollTimer);
       if (statsTimer) window.clearInterval(statsTimer);
+      if (dcRef.current === dc) dcRef.current = null;
+      void dualSenseRef.current?.disconnect();
+      dualSenseRef.current = null;
+      setDualSenseConnected(false);
+      setDualSenseName(null);
       try {
         dc?.close();
         pc?.close();
@@ -587,5 +851,75 @@ export function useGamesWebRtc({
     };
   }, [sessionId, videoRef]);
 
-  return { retryVideo, streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable };
+  const sendTouchpad = (msg: TouchpadEventPayload) => {
+    const ch = dcRef.current;
+    if (!ch || ch.readyState !== 'open') return;
+    try {
+      ch.send(JSON.stringify(msg));
+    } catch {
+      // Unreliable channel: drop silently if congested.
+    }
+  };
+
+  const sendTouchpadClick = (pressed: boolean) => {
+    if (pressed) onInputPressRef.current?.();
+    sendTouchpad(buildTouchpadClickMessage(pressed));
+  };
+
+  // one for the life of the page: it remembers what's pressed between renders
+  const pressRef = useRef<ReturnType<typeof pressSender> | null>(null);
+  pressRef.current ??= pressSender((msg) => {
+    const ch = dcRef.current;
+    if (!ch || ch.readyState !== 'open') return;
+    try {
+      ch.send(JSON.stringify(msg));
+    } catch {
+      // Unreliable channel: drop silently if congested.
+    }
+  });
+  const sendMouse = (msg: PcMousePayload) => pressRef.current?.(msg);
+  const sendKey = (msg: PcKeyPayload) => pressRef.current?.(msg);
+
+  const connectDualSense = async (): Promise<boolean> => {
+    if (!isWebHidSupported()) return false;
+    if (!dualSenseRef.current) {
+      dualSenseRef.current = new DualSenseHidSession((motion) => {
+        const ch = dcRef.current;
+        if (!ch || ch.readyState !== 'open') return;
+        try {
+          ch.send(JSON.stringify(motion));
+        } catch {
+          // Unreliable channel: drop silently if congested.
+        }
+      });
+    }
+    const ok = await dualSenseRef.current.connect();
+    setDualSenseConnected(ok);
+    setDualSenseName(ok ? dualSenseRef.current.productName : null);
+    return ok;
+  };
+
+  const disconnectDualSense = async (): Promise<void> => {
+    await dualSenseRef.current?.disconnect();
+    setDualSenseConnected(false);
+    setDualSenseName(null);
+  };
+
+  return {
+    retryVideo,
+    streamState,
+    statusMessage,
+    gamepadConnected,
+    liveTelemetry,
+    unavailable,
+    sendTouchpad,
+    sendTouchpadClick,
+    sendMouse,
+    sendKey,
+    dualSenseSupported,
+    dualSenseConnected,
+    dualSenseName,
+    connectDualSense,
+    disconnectDualSense,
+  };
 }

@@ -3487,7 +3487,9 @@ export function playbackScene(sc: SceneDef): SceneDef {
       height: 106,
       lampEvery: 360,
     },
-    sprites: sc.sprites.filter((sp) => sp.holiday),
+    // The journey's decorated tree is rooted in the square. The old mid-plane
+    // sprite has no layer here and otherwise slides through moving traffic.
+    sprites: sc.sprites.filter((sp) => sp.holiday && sp.image !== 'lm-tree.png'),
   };
 }
 const winterArt = ['northline.png', 'snowbank.png', 'snowline.png'];

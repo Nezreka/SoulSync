@@ -256,6 +256,39 @@ function DeadFilePrompt({
   );
 }
 
+/** #2923: two artists that are one. which of the two names the page, the files
+ *  and the folders keep is the user's to say: the albums can't tell. */
+function KeepNamePrompt({
+  artists,
+  resolve,
+}: {
+  artists: Array<{ id: number; name: string }>;
+  resolve: (value: string | null) => void;
+}) {
+  return (
+    <PromptOverlay
+      maxWidth={460}
+      title="Which name should stay?"
+      body="The two become one artist, with all the albums of both. You can undo it from Artist Merge Review."
+      cancelId="_keep-name-cancel"
+      onCancel={() => resolve(null)}
+    >
+      <div style={ROW_WRAP}>
+        {artists.map((artist) => (
+          <button
+            key={artist.id}
+            type="button"
+            style={GREEN}
+            onClick={() => resolve(`keep:${artist.id}`)}
+          >
+            {artist.name}
+          </button>
+        ))}
+      </div>
+    </PromptOverlay>
+  );
+}
+
 /** #2552: a genre enrichment finding whose raw genre matched several of the
  *  allowed genres. the user picks the one it is, or keeps things as they are. */
 function GenrePickPrompt({
@@ -980,6 +1013,11 @@ type PendingPrompt =
       choices: Array<{ raw: string; candidates: string[] }>;
       resolve: (value: string | null) => void;
     }
+  | {
+      kind: 'keepName';
+      artists: Array<{ id: number; name: string }>;
+      resolve: (value: string | null) => void;
+    }
   | { kind: 'backfill'; count: number; resolve: (value: BackfillFixAction | null) => void }
   | {
       kind: 'retag';
@@ -1007,6 +1045,7 @@ export interface FindingPrompts {
     name: string,
     choices: Array<{ raw: string; candidates: string[] }>,
   ) => Promise<string | null>;
+  promptKeepName: (artists: Array<{ id: number; name: string }>) => Promise<string | null>;
   promptBackfill: (count: number) => Promise<BackfillFixAction | null>;
   promptRetag: (
     count: number,
@@ -1060,6 +1099,13 @@ export function useFindingPrompts(): FindingPrompts {
     (name: string, choices: Array<{ raw: string; candidates: string[] }>) =>
       new Promise<string | null>((resolve) => {
         setPending({ kind: 'genrePick', name, choices, resolve });
+      }),
+    [],
+  );
+  const promptKeepName = useCallback(
+    (artists: Array<{ id: number; name: string }>) =>
+      new Promise<string | null>((resolve) => {
+        setPending({ kind: 'keepName', artists, resolve });
       }),
     [],
   );
@@ -1130,6 +1176,13 @@ export function useFindingPrompts(): FindingPrompts {
         resolve={(v) => settle(pending.resolve as never, v)}
       />
     );
+  } else if (pending?.kind === 'keepName') {
+    promptNode = (
+      <KeepNamePrompt
+        artists={pending.artists}
+        resolve={(v) => settle(pending.resolve as never, v)}
+      />
+    );
   } else if (pending?.kind === 'quality') {
     promptNode = <QualityPrompt resolve={(v) => settle(pending.resolve as never, v)} />;
   } else if (pending?.kind === 'backfill') {
@@ -1175,6 +1228,7 @@ export function useFindingPrompts(): FindingPrompts {
     promptAcoustid,
     promptQuality,
     promptGenrePick,
+    promptKeepName,
     promptBackfill,
     promptRetag,
     promptWitnessMe,

@@ -93,6 +93,16 @@ def log_start_state(config_manager) -> None:
             logger.warning("%s is set, but OIDC-only sign-in isn't on. Remove it.", OVERRIDE_ENV)
 
 
+def _methods_of(db):
+    """how each profile can sign in, read once for all of them. a profile the
+    read doesn't know has no way in, as before"""
+    read_all = getattr(db, "all_profile_sign_in_methods", None)
+    if not callable(read_all):
+        return db.profile_sign_in_methods
+    methods = read_all()
+    return lambda pid: methods.get(int(pid)) or {}
+
+
 def status(config_manager, *, db=None, profiles=None) -> Dict[str, Any]:
     """what settings > security and the admin's indicator show"""
     out: Dict[str, Any] = {
@@ -111,7 +121,7 @@ def status(config_manager, *, db=None, profiles=None) -> Dict[str, Any]:
             from core.security.login_provisioning import profiles_without_oidc
             out["unlinked"] = profiles_without_oidc(
                 profiles if profiles is not None else db.get_all_profiles(),
-                db.profile_sign_in_methods)
+                _methods_of(db))
         except Exception:  # noqa: BLE001
             out["unlinked"] = []
     return out
@@ -209,7 +219,7 @@ def check_security_change(config_manager, incoming: Dict[str, Any], db, *,
         if not session_signed_in_with_oidc(db, device_id, profile_id):
             return {"error": "Sign out and sign back in with OIDC first. OIDC-only can only be "
                              "turned on from a session that signed in with it."}
-        unlinked = profiles_without_oidc(db.get_all_profiles(), db.profile_sign_in_methods)
+        unlinked = profiles_without_oidc(db.get_all_profiles(), _methods_of(db))
         if unlinked:
             names = ", ".join(str(m.get("name") or "?") for m in unlinked)
             return {"error": f"These profiles have no OIDC connection and couldn't sign in: {names}. "
@@ -223,7 +233,7 @@ def check_security_change(config_manager, incoming: Dict[str, Any], db, *,
     turning_on = not login_before
     narrower = (ways_before.plex and not ways_after.plex) or (ways_before.oidc and not ways_after.oidc)
     if turning_on or narrower:
-        stranded = members_without_a_way_in(db.get_all_profiles(), db.profile_sign_in_methods, ways_after)
+        stranded = members_without_a_way_in(db.get_all_profiles(), _methods_of(db), ways_after)
         if stranded:
             names = ", ".join(str(m.get("name") or "?") for m in stranded)
             if turning_on:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from core.idle_executor import IdleThreadPool
 from utils.bounded_dict import put_bounded
@@ -42,6 +42,43 @@ _PLACEHOLDER_IMAGE_MARKERS = (
 # ``/images/artist//1000x1000-000000-80-0-0.jpg`` — and serves a grey
 # silhouette for it. Verified live against api.deezer.com/artist/5541359.
 _EMPTY_ASSET_PATH = re.compile(r"/images/[a-z]+//")
+
+
+# deezer photos that turned out to be its stand-in behind a redirect (#2888):
+# the address looks like any picture, so only asking tells. the photo scan
+# asks once per address and remembers here; the placeholder sweep reads it
+PHOTO_CHECKS_SQL = (
+    "CREATE TABLE IF NOT EXISTS artist_photo_checks ("
+    " url TEXT PRIMARY KEY,"
+    " placeholder INTEGER NOT NULL,"
+    " checked_at REAL NOT NULL)"
+)
+
+
+def checked_photo_urls(conn) -> Dict[str, bool]:
+    """every remembered check, url -> is a placeholder ({} before the first)"""
+    try:
+        has = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='artist_photo_checks'"
+        ).fetchone()
+        if not has:
+            return {}
+        return {str(r[0]): bool(r[1])
+                for r in conn.execute("SELECT url, placeholder FROM artist_photo_checks")}
+    except Exception:  # noqa: BLE001 - nothing remembered
+        return {}
+
+
+def remember_photo_checks(conn, answers: Dict[str, bool]) -> None:
+    import time
+    if not answers:
+        return
+    conn.execute(PHOTO_CHECKS_SQL)
+    now = time.time()
+    conn.executemany(
+        "INSERT OR REPLACE INTO artist_photo_checks (url, placeholder, checked_at) VALUES (?, ?, ?)",
+        [(url, 1 if placeholder else 0, now) for url, placeholder in answers.items()],
+    )
 
 
 def is_placeholder_artist_image(url: Any) -> bool:

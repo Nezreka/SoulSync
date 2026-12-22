@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.imports.album_unit import edition_alternates, sibling_release, tags_agree_with_album
 from core.imports.folder_artist import resolve_folder_artist
 from core.imports.paths import artist_folder_names
+from core.text.release_folder import artist_among
 from core.imports.paths import config_root_path, docker_resolve_path
 from core.imports.pipeline import import_rejection_reason, kept_existing_library_file
 from utils.logging_config import get_logger
@@ -221,7 +222,8 @@ def _read_file_tags(file_path: str) -> Dict[str, Any]:
                 # artist often includes features like "Kendrick Lamar, Drake"
                 # which fragment consensus when grouping tracks into an album).
                 # Fall back to artist for files that lack albumartist.
-                result['artist'] = (tags.get('albumartist', [''])[0] or tags.get('artist', [''])[0] or '').strip()
+                # An album folder's name written there by mistake names no one (#2930).
+                result['artist'] = artist_among(tags.get('albumartist', [''])[0], tags.get('artist', [''])[0])
                 result['album'] = (tags.get('album', [''])[0] or '').strip()
                 # Date/year — try 'date' first, fall back to 'year'
                 date_str = (tags.get('date', [''])[0] or tags.get('year', [''])[0] or '').strip()
@@ -2368,7 +2370,7 @@ class AutoImportWorker:
                 rel_path = os.path.relpath(candidate.path, staging_root)
                 folder_artist = resolve_folder_artist(
                     rel_path, artist_name, enabled=True,
-                    same_as=artist_folder_names(artist_name))
+                    same_as=artist_folder_names(artist_name), album=album_name)
                 if folder_artist:
                     logger.info(f"[Auto-Import] Parent folder artist '{folder_artist}' differs from tag artist '{artist_name}' — using folder artist")
                     artist_name = folder_artist

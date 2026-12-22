@@ -934,12 +934,18 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
         _remember_rehome_mark(conn, mark)
         conn.commit()
         return {}
-    stats = rehome_track_lead_releases(conn, album_ids=album_ids)
+    # one transaction a release, its follow-up with it: 376 merges in one
+    # held the write lock for over 20 minutes, and a restart undid them all
+    conn.commit()
+    followed = []
+    stats = rehome_track_lead_releases(
+        conn, album_ids=album_ids, commit_each=True,
+        on_moved=lambda moved: followed.append(queue_findings_followup(
+            conn, moved, reason="release_back_under_album_artist")))
     track_ids = stats.pop("track_ids", [])
     _remember_rehome_held(conn, album_ids, stats.pop("held", None) or [])
     if track_ids:
-        stats["files_followed_up"] = queue_findings_followup(
-            conn, track_ids, reason="release_back_under_album_artist")
+        stats["files_followed_up"] = sum(followed)
     _mark_done(cursor, full)
     _remember_rehome_mark(conn, mark)
     conn.commit()

@@ -88,6 +88,19 @@ describe('rankWhyHTML', () => {
     expect(html).toContain('then seeders, then the bigger file');
   });
 
+  it("shows the indexer's Prowlarr priority after the tie-breaks, as an order (#2858)", () => {
+    const html = api.rankWhyHTML({
+      ...row,
+      breakdown: [...row.breakdown!, { group: 'indexer', label: 'Prowlarr priority 5', points: 0 }],
+    });
+    const t = html.indexOf('Tie-breaks');
+    const i = html.indexOf('<span>Indexer</span></div>');
+    expect(i).toBeGreaterThan(t);
+    expect(html).toContain('<span>Prowlarr priority 5</span><em>lower wins a tie</em>');
+    expect(html).not.toContain('<span>Indexer</span><b>');
+    expect(html).toContain("then the indexer's Prowlarr priority, then seeders");
+  });
+
   it('says free slots for a Soulseek row', () => {
     expect(api.rankWhyHTML({ ...row, username: 'peer' })).toContain('then free slots and queue');
   });

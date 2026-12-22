@@ -92,7 +92,7 @@ function roomActivity(phase: number, bedtime: number, key: number) {
 // Neighbors share a clock. Allocate its four TV switch pairs across
 // adjacent strips. Web towers use the spaces between street-level fades.
 export function windowTrack(name: string, slot: number) {
-  switch (name) {
+  switch (name.replace(/^(town\d|more\d?)/, '')) {
     case 'palace':
       return { offset: 0, stride: 2 };
     case 'shops':
@@ -1573,9 +1573,11 @@ export class Journey {
     streak(this, w, t);
     this.probe?.mark('curio + streak');
     this.traffic(w, t);
-    if (h === 'christmas') {
-      for (let i = first - 1; i <= last + 1; i++)
-        if (section(i, h) === null) winterFlurries(this, i * spacing - scroll, w, t);
+    if (h === 'christmas' && weather !== 'snow' && weather !== 'rain') {
+      const lapWidth = spacing * (route.length + 1);
+      const distance =
+        mod(scroll + w / 2 - 4 * spacing - block / 2 + lapWidth / 2, lapWidth) - lapWidth / 2;
+      winterFlurries(this, distance, w, t);
     }
     this.probe?.mark('traffic');
     c.restore();
@@ -1602,18 +1604,18 @@ export class Journey {
         // Last continuous opaque row in each 2172 x 724 source. Tuck four
         // pixels under the pavement so sampling never reveals the back plate.
         const foot = facadeFeet[name];
-        const base = !this.holiday && foot ? 951 + ((724 - foot) * width) / 2172 : bottom;
-        if (!this.holiday && foot) {
+        const base = foot ? 951 + ((724 - foot) * width) / 2172 : bottom;
+        if (foot) {
           // The painted lawns and stoops have feathered edges. Extend their
           // earth or paving underneath, leaving the bridge openings clear.
           const lawn = strip.district === 'neighborhood';
-          const ground = lawn ? '#384133' : '#79616a';
+          const ground = this.holiday === 'christmas' ? '#aeb4cd' : lawn ? '#384133' : '#79616a';
           this.box(
             Math.floor(x),
             933,
             Math.ceil(x + width) - Math.floor(x),
             16,
-            this.wash(933, 943, ground + '00', ground),
+            this.wash(933, 939, ground + '00', ground),
           );
         }
         this.facade(name, x, base, width, i * spacing + left, this.time);
@@ -1823,6 +1825,7 @@ export class Journey {
     key: number,
     ratio: number,
     frame?: number,
+    guestsOnly = false,
   ) {
     const c = this.c,
       // The TV panels are held for seconds. Sampling curtain motion and
@@ -1830,10 +1833,25 @@ export class Journey {
       t = frame === undefined ? this.time : 0,
       alpha = c.globalAlpha;
     if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name, key);
+    // Seasonal panes use atlas coordinates and share the street clock.
+    const building = name.replace(/^(town\d|more\d?)/, '');
     const track = windowTrack(name, key - this.seed * 37);
     const clock = key + name.charCodeAt(0) * 103 + name.length;
     rooms.forEach(([u, v, w, h], i) => {
-      const { light, crossing, arrival } = facadeRoomLife(t, clock, i, rooms.length, frame, track);
+      const life = facadeRoomLife(t, clock, i, rooms.length, frame, track);
+      const { light, arrival } = life;
+      // TV glass is held for several seconds. Export an arriving guest separately
+      // so the clients can ease them across only the pane that just lit up.
+      if (
+        guestsOnly &&
+        (frame === undefined ||
+          !light ||
+          !arrival ||
+          frame % 2 !== 0 ||
+          facadeRoomLife(t, clock, i, rooms.length, mod(frame - 1, 8), track).light)
+      )
+        return;
+      const crossing = guestsOnly ? 0.5 : frame === undefined ? life.crossing : -1;
       // Tint the glass only. The lit state reveals the actual painted room.
       if (light < 1) {
         c.globalAlpha = alpha * (1 - light);
@@ -1849,13 +1867,13 @@ export class Journey {
         c.globalAlpha *= 0.61 + 0.23 * wave(t * 1.19) + 0.16 * wave(t * 2.6);
         this.glow(u + w / 2, v + h / 2, w, '#76caff78');
         c.globalAlpha = alpha * light;
-      } else if (w >= 15 && light > 0) {
+      } else if (!guestsOnly && w >= 15 && light > 0) {
         // Warm spill fades with the switch and never stays behind on dark panes.
         c.globalAlpha *= 1 - this.daylight;
         this.glow(u + w * 0.5, v + h * 0.6, Math.max(w, h) * 0.88, '#ffbf5a1e');
         c.globalAlpha = alpha * light;
       }
-      if (w >= 6 && h >= 9 && !tv) {
+      if (!guestsOnly && w >= 6 && h >= 9 && !tv) {
         c.save();
         c.beginPath();
         c.rect(u, v, w, h);
@@ -1884,7 +1902,7 @@ export class Journey {
         c.restore();
       }
       if (h < 8 || tv) return;
-      const downtown = Object.hasOwn(storefronts, name);
+      const downtown = Object.hasOwn(storefronts, building);
       if (crossing <= 0 || crossing >= 1) {
         c.save();
         c.beginPath();
@@ -1938,14 +1956,14 @@ export class Journey {
       c.clip();
       const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
       const stride = crossing * (w / h + 0.6) * 8;
-      const size = downtown ? Math.min(11, h * 0.6) : h;
+      const size = Math.min(w * 0.94, h * (downtown ? 0.58 : 0.72), ratio === 1 ? 24 : 15);
       c.translate(
         cx,
         v +
           (h - size) * 0.82 +
           size * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)),
       );
-      c.scale(size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
+      c.scale(guestsOnly ? size : size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
       c.fillStyle = '#271e32';
       c.globalAlpha *= downtown ? 0.5 : 0.8;
       // A single filled profile keeps head, shoulders and swinging arm at the same opacity.
@@ -2028,7 +2046,8 @@ export class Journey {
 
   // Coordinates in the manifest are measured on each uncropped strip at 640px.
   private facade(name: string, x: number, bottom: number, width: number, slot: number, t: number) {
-    if (painting(this, name, x + width / 2, bottom > 960 ? 951 : bottom - 40, width)) return true;
+    if (painting(this, name, x + width / 2, facadeFeet[name] ? 951 : bottom - 40, width))
+      return true;
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
     // Secondary stacks on the split-level and the last two bungalows.
@@ -2970,7 +2989,15 @@ export class Journey {
       tile.height = 654;
       const ctx = tile.getContext('2d');
       if (!ctx) return;
-      ctx.drawImage(img, 0, 0);
+      // The original slope begins in autumn. Mirror the snowy end around
+      // the firs so the snow cover continues on both sides of the village.
+      const mid = tile.width / 2;
+      ctx.drawImage(img, mid, 0, mid, tile.height, mid, 0, mid, tile.height);
+      ctx.save();
+      ctx.translate(tile.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, mid, 0, mid, tile.height, mid, 0, mid, tile.height);
+      ctx.restore();
       ctx.globalCompositeOperation = 'destination-in';
       const taper = ctx.createLinearGradient(0, 0, tile.width, 0);
       for (const [at, alpha] of [
@@ -3128,7 +3155,7 @@ export class Journey {
       else this.facade('barn', u + 104, 897, 890, k, this.time);
       if (k === 2 && u + 250 > 0 && u + 90 < w) {
         watermill(this, u + 169, this.time);
-        if (!this.holiday) this.shimmer(u + 168, 863, 86, 5);
+        this.shimmer(u + 168, 863, 86, 5);
       }
     }
     herd(this, x, w, index, this.time);
@@ -3177,7 +3204,8 @@ export class Journey {
       c.save();
       c.translate(center, track);
       c.scale(-side, 1);
-      this.cutout('parks', plan.parks[1], 0, 15, span);
+      if (!winter || !painting(this, 'forest', 0, 34, span))
+        this.cutout('parks', plan.parks[1], 0, 15, span);
       c.restore();
     }
     // The snow sprite includes a transparent apron. Bury its uneven edge
@@ -3232,7 +3260,7 @@ export class Journey {
     this.box(x, track - 3, block, 1, '#e2b893');
     // Paint the intact bore beneath the train. Only the front layer
     // has a clearance mask, so the sky cannot show through the opening.
-    const tunnel = this.art.get('tunnel.png');
+    const tunnel = (winter && this.art.get('fest-tunnel.png')) || this.art.get('tunnel.png');
     if (tunnel)
       for (const side of [-1, 1]) {
         const portal = side === 1 ? x + block - 494 : x + 494;
@@ -3338,7 +3366,9 @@ export class Journey {
     }
   }
   stamp(name: string, x: number, bottom: number, width: number) {
-    const img = this.art.get(name + '.png');
+    const img =
+      (name === 'cove' && this.holiday === 'christmas' && this.art.get('fest-cove.png')) ||
+      this.art.get(name + '.png');
     if (!img) return false;
     const h = (width * img.height) / img.width;
     this.c.drawImage(

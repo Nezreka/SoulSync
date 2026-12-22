@@ -382,6 +382,39 @@ describe('converted video', () => {
     expect(t.engine.getState().transcode?.reasons[0]).toMatch(/couldn't play it as it is/);
   });
 
+  it('a remux-primary playable carrying a transcode block swaps to its full-convert fallback on media error', async () => {
+    const t = setup({
+      playable: () => ({
+        url: '/t/movie/1?q=original&codecs=h264,hevc',
+        duration: 6000,
+        transcode: { video: 'copy', audio: 'copy', reasons: [] },
+        fallback_url: '/t/movie/1?q=original&vcopy=0',
+        fallback_transcode: {
+          video: 'h264',
+          audio: 'aac',
+          reasons: ['HEVC video to H.264'],
+        },
+      }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(240);
+    el.emit('error');
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&vcopy=0&t=240.00');
+    expect(t.engine.getState().status).not.toBe('error');
+    expect(t.engine.getState().transcode).toEqual({
+      video: 'h264',
+      audio: 'aac',
+      reasons: ['HEVC video to H.264'],
+    });
+    // a second failure on the fallback itself lands on error instead of looping
+    el.emit('error');
+    await t.flush();
+    expect(t.engine.getState().status).toBe('error');
+  });
+
   it('a file that needs converting but cannot be says why', async () => {
     const t = setup({
       playable: () => ({

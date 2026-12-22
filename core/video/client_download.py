@@ -93,7 +93,7 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
         source = str(dl.get("source") or "").lower()
         if (source == "torrent"
                 and str(getattr(status, "state", "") or "").lower() == "queued") \
-                or (source == "usenet" and getattr(status, "waiting_in_queue", False) is True):
+                or (source in ("usenet", "friend") and getattr(status, "waiting_in_queue", False) is True):
             patch["_client_queued"] = True
         # still fetching the NZB (SAB's 'Grabbing' placeholder): the job is about
         # to drop out of sight while the client adds its files, so the monitor
@@ -175,7 +175,7 @@ def current_job_file(dl: dict, *, get_status: Optional[Callable[[str, str], Any]
     or None (no client job, the client forgot it, or nothing found). For an
     unplaced download whose stored path went stale because the client moved
     the file after we read it (#2176)."""
-    if str(dl.get("source") or "").lower() not in ("torrent", "usenet") or not dl.get("client_ref"):
+    if str(dl.get("source") or "").lower() not in ("torrent", "usenet", "friend") or not dl.get("client_ref"):
         return None
     row_status, row_resolve = row_seams(dl)
     status = (get_status or row_status)(str(dl.get("source") or ""), str(dl.get("client_ref")))
@@ -194,7 +194,7 @@ def current_job_dir(dl: dict, *, get_status: Optional[Callable[[str, str], Any]]
     the client, or None (no client job, the client forgot it, or the job is a
     single file). Never the shared download folder: a pack placed by hand
     (#2755) imports everything in what this returns."""
-    if str(dl.get("source") or "").lower() not in ("torrent", "usenet") or not dl.get("client_ref"):
+    if str(dl.get("source") or "").lower() not in ("torrent", "usenet", "friend") or not dl.get("client_ref"):
         return None
     row_status, row_resolve = row_seams(dl)
     status = (get_status or row_status)(str(dl.get("source") or ""), str(dl.get("client_ref")))
@@ -517,6 +517,10 @@ def row_seams(dl: dict):
     client_id = str(dl.get("client_id") or "").strip() or None
     routing_key = str(dl.get("routing_key") or "").strip() or None
     source = str(dl.get("source") or "torrent").lower()
+    if source == "friend":
+        # a copy from a friend's server: this one is its own client
+        from core.friends.copies_in import status as copy_status
+        return (lambda _src, ref: copy_status(ref)), (lambda path: path)
     if not client_id and not routing_key:
         return _get_status, _resolve_path
 

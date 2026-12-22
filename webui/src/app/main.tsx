@@ -95,6 +95,12 @@ window.openKometaReview = async () => {
   const { openReview } = await import('@/features/kometa/review');
   openReview();
 };
+// Collection Studio's On server list (#2912, #2913), inside the vanilla studio
+window.mountServerCollections = async (host, toast) => {
+  const { mount } = await import('@/features/server-collections/server-collections');
+  host.replaceChildren();
+  return mount(host, toast);
+};
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings

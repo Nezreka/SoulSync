@@ -507,6 +507,11 @@
   object-fit: contain;
 }
 
+.viewportVideoPixelated {
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
 .viewportPlaceholder {
   display: flex;
   flex-direction: column;

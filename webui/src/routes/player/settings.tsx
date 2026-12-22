@@ -23,6 +23,7 @@ import {
 } from './-ui/settings/catalog';
 import { ConvertingSection } from './-ui/settings/converting';
 import { SavedContext } from './-ui/settings/kit';
+import { LinkDeviceSection } from './-ui/settings/link-device';
 import { LiveTvSection } from './-ui/settings/live-tv';
 import { NotificationsSection } from './-ui/settings/notifications';
 import {
@@ -33,6 +34,7 @@ import {
 } from './-ui/settings/server';
 import p from './-ui/settings/settings.module.css';
 import { SharingSection } from './-ui/settings/sharing';
+import { WatchlistSyncSection } from './-ui/settings/watchlist-sync';
 import {
   LookSection,
   MusicSection,
@@ -68,8 +70,12 @@ function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
       );
     case 'notifications':
       return <NotificationsSection />;
+    case 'watchlist':
+      return <WatchlistSyncSection />;
     case 'sharing':
       return <SharingSection />;
+    case 'link':
+      return <LinkDeviceSection />;
     case 'setup':
       return <SetupSection />;
     case 'downloads':

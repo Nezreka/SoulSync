@@ -66,7 +66,7 @@ import {
   youtubeUrlError,
 } from '../-sync.url-tabs';
 import { URL_HISTORY_SOURCES } from '../-sync.urls';
-import { ImportCard, ImportGrid } from './import-card';
+import { ImportCard, ImportGrid, LinkImportTo } from './import-card';
 import { playlistArtUrl } from './playlist-art';
 import { PlaylistSearch, noMatchText, playlistNameMatches } from './playlist-search';
 import { UrlHistoryBar, useUrlHistory } from './url-history-bar';
@@ -252,6 +252,7 @@ function LinkTabShell({
         onChange={setInput}
         onSubmit={() => parse(input.trim())}
       />
+      <LinkImportTo />
       <UrlHistoryBar
         containerId={`${chrome.historySource}-url-history`}
         icon={URL_HISTORY_SOURCES[chrome.historySource].icon}
@@ -295,7 +296,7 @@ function LinkTabShell({
                   glyph={cardIcon(p)}
                   badge={typeBadge?.(p).text}
                   status={importer.statusOf(spec.source, spec.sourceId)}
-                  onAction={() => void importer.importOrOpen(spec)}
+                  onAction={(to) => void importer.importOrOpen(spec, to)}
                   onCopy={importer.copyAsMineFor(spec)}
                   loadPreview={importer.previewFor(spec)}
                   copying={importer.copyingOf(spec.source, spec.sourceId)}
@@ -771,6 +772,7 @@ export function YouTubeTab({
         onChange={setInput}
         onSubmit={() => void parse(input.trim())}
       />
+      <LinkImportTo />
       <UrlHistoryBar
         containerId="youtube-url-history"
         icon={URL_HISTORY_SOURCES.youtube.icon}
@@ -813,7 +815,7 @@ export function YouTubeTab({
                     artUrl={playlistArtUrl(p)}
                     glyph="▶"
                     status={importer.statusOf('youtube', urlHash)}
-                    onAction={() => void importer.importOrOpen(youtubeSpec(p))}
+                    onAction={(to) => void importer.importOrOpen(youtubeSpec(p), to)}
                     onCopy={importer.copyAsMineFor(youtubeSpec(p))}
                     loadPreview={importer.previewFor(youtubeSpec(p))}
                     copying={importer.copyingOf('youtube', urlHash)}

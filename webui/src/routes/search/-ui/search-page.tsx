@@ -3,6 +3,7 @@ import { useRouter, useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Skeleton } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { profileAsksFirst, useMusicGet } from '@/platform/shell/download-rights';
 
 import type { BasicSource } from '../-basic.types';
@@ -78,12 +79,19 @@ import { catalogSources, ModeTabs, modeOf, SourcePicker } from './source-row';
  *  means (#1199). Only on an install with more than one library, and only when
  *  it is not simply the shared one -- or the admin can switch it. */
 function LibraryTargetNote() {
+  const { t } = useTranslation();
   const { data } = useQuery(libraryScopesQueryOptions());
   if (!data?.separated || (!data.switchable && data.target === 'shared')) return null;
   return (
     <p className={styles.libraryTarget} data-library-target={data.target}>
-      Downloads land in <strong>{data.targetName}</strong>
-      {data.switchable ? <span> · switch in the sidebar</span> : null}
+      {t('search.page.downloadsLandIn', { defaultValue: 'Downloads land in' })}{' '}
+      <strong>{data.targetName}</strong>
+      {data.switchable ? (
+        <span>
+          {' '}
+          · {t('search.page.switchInSidebar', { defaultValue: 'switch in the sidebar' })}
+        </span>
+      ) : null}
     </p>
   );
 }
@@ -105,6 +113,7 @@ type DropdownView = 'hidden' | 'loading' | 'empty' | 'results';
  * the empty state — exactly as it does today.
  */
 export function SearchPage() {
+  const { t } = useTranslation();
   // Seeded from the restored cache: coming back to results sitting above an
   // empty search box reads as a bug even when the results are right.
   const router = useRouter();
@@ -247,15 +256,22 @@ export function SearchPage() {
         } else {
           // The backend's own hint, surfaced without destroying what is on
           // screen — the vanilla toasts and shows the empty state.
-          window.showToast?.(data?.message || 'No match for that link.', 'warning');
+          window.showToast?.(
+            data?.message ||
+              t('search.page.noMatchForLink', { defaultValue: 'No match for that link.' }),
+            'warning',
+          );
         }
       } catch {
-        window.showToast?.('Link/ID lookup failed.', 'error');
+        window.showToast?.(
+          t('search.page.lookupFailed', { defaultValue: 'Link/ID lookup failed.' }),
+          'error',
+        );
       } finally {
         setIdLookupPending(false);
       }
     },
-    [seedFromIdLookup],
+    [seedFromIdLookup, t],
   );
 
   /**
@@ -420,13 +436,18 @@ export function SearchPage() {
         <div className={`downloads-main-panel ${styles.page}`}>
           <header className={styles.head} id="search-head">
             <div>
-              <h1 className="pgf-title">Search</h1>
+              <h1 className="pgf-title">{t('search.page.title', { defaultValue: 'Search' })}</h1>
               <p className="pgf-status">
                 {soulseekActive
                   ? filesSubtitle(filesSource)
                   : videosMode
-                    ? 'Music videos from YouTube, straight to your library'
-                    : 'Find any artist, album or track, then download it tagged and filed'}
+                    ? t('search.page.videosSubtitle', {
+                        defaultValue: 'Music videos from YouTube, straight to your library',
+                      })
+                    : t('search.page.subtitle', {
+                        defaultValue:
+                          'Find any artist, album or track, then download it tagged and filed',
+                      })}
               </p>
               <LibraryTargetNote />
             </div>
@@ -456,7 +477,11 @@ export function SearchPage() {
               }}
               searching={loading}
               placeholder={
-                videosMode ? 'Search music videos' : 'Artists, albums, tracks, or paste a link'
+                videosMode
+                  ? t('search.page.videosPlaceholder', { defaultValue: 'Search music videos' })
+                  : t('search.bar.placeholder', {
+                      defaultValue: 'Artists, albums, tracks, or paste a link',
+                    })
               }
               picker={
                 <SourcePicker
@@ -474,7 +499,9 @@ export function SearchPage() {
                 {recents.length > 0 ? (
                   <section id="enh-recent-searches">
                     <div className={styles.sectionHead}>
-                      <h2 className={styles.sectionTitle}>Recent</h2>
+                      <h2 className={styles.sectionTitle}>
+                        {t('search.page.recent', { defaultValue: 'Recent' })}
+                      </h2>
                       <button
                         type="button"
                         className={styles.textLink}
@@ -485,7 +512,7 @@ export function SearchPage() {
                           setRecents([]);
                         }}
                       >
-                        Clear all
+                        {t('search.page.clearAll', { defaultValue: 'Clear all' })}
                       </button>
                     </div>
                     <div className={styles.chips}>
@@ -505,8 +532,11 @@ export function SearchPage() {
                           <button
                             type="button"
                             className={styles.chipX}
-                            aria-label={`Remove ${entry} from recent searches`}
-                            title="Remove"
+                            aria-label={t('search.page.removeRecentAria', {
+                              defaultValue: 'Remove {{entry}} from recent searches',
+                              entry,
+                            })}
+                            title={t('search.page.remove', { defaultValue: 'Remove' })}
                             onClick={() => setRecents(removeRecentSearch(entry))}
                           >
                             ×
@@ -520,7 +550,9 @@ export function SearchPage() {
                 {!videosMode ? (
                   <section id="enh-explore-section">
                     <div className={styles.sectionHead}>
-                      <h2 className={styles.sectionTitle}>Browse</h2>
+                      <h2 className={styles.sectionTitle}>
+                        {t('search.page.browse', { defaultValue: 'Browse' })}
+                      </h2>
                     </div>
                     <div className={styles.explore}>
                       {BROWSE_TILES.map((tile) => (
@@ -554,7 +586,7 @@ export function SearchPage() {
                     className={styles.textLink}
                     onClick={() => void router.navigate({ href: '/search' })}
                   >
-                    ← Browse
+                    {t('search.page.browseBack', { defaultValue: '← Browse' })}
                   </button>
                   <h2 className={styles.browseTitle}>{browse?.title ?? browseTitle(browseId)}</h2>
                   {browse?.subtitle ? <p className={styles.browseSub}>{browse.subtitle}</p> : null}
@@ -589,16 +621,32 @@ export function SearchPage() {
                   </div>
                 ) : browseQuery.isError ? (
                   <div className={styles.state}>
-                    <p className={styles.stateTitle}>Couldn’t load this right now</p>
-                    <p className={styles.stateText}>Try again in a moment, or search above.</p>
+                    <p className={styles.stateTitle}>
+                      {t('search.page.browseLoadErrorTitle', {
+                        defaultValue: 'Couldn’t load this right now',
+                      })}
+                    </p>
+                    <p className={styles.stateText}>
+                      {t('search.page.browseLoadErrorText', {
+                        defaultValue: 'Try again in a moment, or search above.',
+                      })}
+                    </p>
                   </div>
                 ) : browse && browseCount(browse) === 0 ? (
                   <div className={styles.state}>
-                    <p className={styles.stateTitle}>Nothing here yet</p>
+                    <p className={styles.stateTitle}>
+                      {t('search.page.browseEmptyTitle', { defaultValue: 'Nothing here yet' })}
+                    </p>
                     <p className={styles.stateText}>
                       {browseId === 'new'
-                        ? 'New releases fill in as your watchlist and discovery scans run.'
-                        : 'This fills in as SoulSync learns more music. Try another tile, or search above.'}
+                        ? t('search.page.browseEmptyNew', {
+                            defaultValue:
+                              'New releases fill in as your watchlist and discovery scans run.',
+                          })
+                        : t('search.page.browseEmptyDefault', {
+                            defaultValue:
+                              'This fills in as SoulSync learns more music. Try another tile, or search above.',
+                          })}
                     </p>
                   </div>
                 ) : browse ? (
@@ -656,17 +704,25 @@ export function SearchPage() {
                   </div>
                   <p className={styles.stateText} id="enhanced-loading-text" style={{ margin: 0 }}>
                     {idLookupPending
-                      ? 'Looking up that link…'
+                      ? t('search.page.lookingUpLink', { defaultValue: 'Looking up that link…' })
                       : allSources
-                        ? `Searching ${unified?.total ?? 0} sources…`
-                        : `Searching ${sourceLabel(state.activeSource)}…`}
+                        ? t('search.page.searchingAllSources', {
+                            defaultValue: 'Searching {{count}} sources…',
+                            count: unified?.total ?? 0,
+                          })
+                        : t('search.page.searchingSource', {
+                            defaultValue: 'Searching {{source}}…',
+                            source: sourceLabel(state.activeSource),
+                          })}
                   </p>
                   {/* a search that hangs used to say "Searching Deezer…" for
                     as long as it took, two minutes once, with nothing else */}
                   {loadingFor >= 8 ? (
                     <p className={styles.stateHint} role="status">
-                      Taking longer than usual. SoulSync is busy, results will show as soon as it
-                      answers.
+                      {t('search.page.slowHint', {
+                        defaultValue:
+                          'Taking longer than usual. SoulSync is busy, results will show as soon as it answers.',
+                      })}
                     </p>
                   ) : null}
                   {loadingFor >= 20 && !idLookupPending ? (
@@ -675,7 +731,7 @@ export function SearchPage() {
                       className={styles.stateRetry}
                       onClick={() => runSearch(query)}
                     >
-                      Try again
+                      {t('search.page.tryAgain', { defaultValue: 'Try again' })}
                     </button>
                   ) : null}
                 </div>
@@ -684,10 +740,18 @@ export function SearchPage() {
               {view === 'empty' ? (
                 <div className={styles.state} id="enhanced-empty">
                   <p className={styles.stateTitle}>
-                    {query.trim() ? `Nothing for “${query.trim()}”` : 'No results'}
+                    {query.trim()
+                      ? t('search.page.nothingFor', {
+                          defaultValue: 'Nothing for “{{query}}”',
+                          query: query.trim(),
+                        })
+                      : t('search.page.noResults', { defaultValue: 'No results' })}
                   </p>
                   <p className={styles.stateText}>
-                    Check the spelling, try fewer words, or search another source.
+                    {t('search.page.emptyHint', {
+                      defaultValue:
+                        'Check the spelling, try fewer words, or search another source.',
+                    })}
                   </p>
                 </div>
               ) : null}
@@ -763,11 +827,16 @@ export function SearchPage() {
           */}
             <div className={`search-results-container${open ? ' enh-results-active-hide' : ''}`}>
               <div className="search-results-header">
-                <h3>Search Results</h3>
+                <h3>{t('search.page.resultsHeading', { defaultValue: 'Search Results' })}</h3>
               </div>
               <div className="search-results-scroll-area" id="enhanced-main-results-area">
                 <div className="search-results-placeholder">
-                  <p>Search results will appear here when you select an album or track.</p>
+                  <p>
+                    {t('search.page.resultsPlaceholder', {
+                      defaultValue:
+                        'Search results will appear here when you select an album or track.',
+                    })}
+                  </p>
                 </div>
               </div>
             </div>
@@ -791,11 +860,15 @@ export function SearchPage() {
  * once everything is in.
  */
 function UnifiedStatus({ progress }: { progress: UnifiedProgress }) {
+  const { t } = useTranslation();
   const { answered, pending, failed, total } = progress;
   if (!pending.length && !failed.length) {
     return (
       <p className={styles.unified} id="enh-unified-status">
-        From {total} sources. The same release from several shows once.
+        {t('search.page.unifiedDone', {
+          defaultValue: 'From {{total}} sources. The same release from several shows once.',
+          total,
+        })}
       </p>
     );
   }
@@ -804,15 +877,29 @@ function UnifiedStatus({ progress }: { progress: UnifiedProgress }) {
       {pending.length ? (
         <>
           <span className={styles.unifiedDot} aria-hidden="true" />
-          {answered.length} of {total} sources answered. Still searching{' '}
-          {pending.map(sourceLabel).join(', ')}.
+          {t('search.page.unifiedPending', {
+            defaultValue:
+              '{{answered}} of {{total}} sources answered. Still searching {{pending}}.',
+            answered: answered.length,
+            total,
+            pending: pending.map(sourceLabel).join(', '),
+          })}
         </>
       ) : (
         <>
-          From {answered.length} of {total} sources.
+          {t('search.page.unifiedAnswered', {
+            defaultValue: 'From {{answered}} of {{total}} sources.',
+            answered: answered.length,
+            total,
+          })}
         </>
       )}
-      {failed.length ? ` No answer from ${failed.map(sourceLabel).join(', ')}.` : ''}
+      {failed.length
+        ? t('search.page.unifiedFailed', {
+            defaultValue: ' No answer from {{sources}}.',
+            sources: failed.map(sourceLabel).join(', '),
+          })
+        : ''}
     </p>
   );
 }
@@ -825,9 +912,18 @@ function openSettings(source: string) {
 function filesSubtitle(source: BasicSource | undefined): string {
   // before the source list loads there's nothing to name, and guessing
   // soulseek is what put "from Soulseek" over deezer results (#1313)
-  if (!source) return 'Raw files from your download sources, grabbed as they come';
-  if (source.name === 'soulseek') return 'Raw files from Soulseek, grabbed exactly as shared';
-  return `Files straight from ${basicSourceLabel(source)}, grabbed as they come`;
+  if (!source)
+    return i18nT('search.page.filesSubtitleNoSource', {
+      defaultValue: 'Raw files from your download sources, grabbed as they come',
+    });
+  if (source.name === 'soulseek')
+    return i18nT('search.page.filesSubtitleSoulseek', {
+      defaultValue: 'Raw files from Soulseek, grabbed exactly as shared',
+    });
+  return i18nT('search.page.filesSubtitleSource', {
+    defaultValue: 'Files straight from {{source}}, grabbed as they come',
+    source: basicSourceLabel(source),
+  });
 }
 
 /** whole seconds since `active` turned true, 0 while it is false */

@@ -13,6 +13,8 @@
  * - run deltas        = autoSyncDelta over before/after_json (auto-sync.js:1499)
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { relativeTime } from './-dash.library';
 
 // ── The seam state's shape (what the card reads of it) ──────────────────────
@@ -81,33 +83,59 @@ export interface AutoSyncSeamState {
 
 /** autoSyncIntervalLabel (auto-sync.js:68), verbatim semantics. */
 export function intervalLabel(hours: number): string {
-  if (hours === 168) return 'Every week';
+  if (hours === 168) {
+    return i18nT('dashboard.sync.everyWeek', { defaultValue: 'Every week' });
+  }
   if (hours >= 24) {
     const days = hours / 24;
-    return `Every ${days} day${days === 1 ? '' : 's'}`;
+    return i18nT('dashboard.sync.everyDays', {
+      count: days,
+      defaultValue_one: 'Every {{count}} day',
+      defaultValue_other: 'Every {{count}} days',
+    });
   }
-  return `Every ${hours} hour${hours === 1 ? '' : 's'}`;
+  return i18nT('dashboard.sync.everyHours', {
+    count: hours,
+    defaultValue_one: 'Every {{count}} hour',
+    defaultValue_other: 'Every {{count}} hours',
+  });
 }
 
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-const WEEKDAY_LABELS: Record<string, string> = {
-  mon: 'Mon',
-  tue: 'Tue',
-  wed: 'Wed',
-  thu: 'Thu',
-  fri: 'Fri',
-  sat: 'Sat',
-  sun: 'Sun',
-};
+
+function weekdayLabel(day: string): string {
+  switch (day) {
+    case 'mon':
+      return i18nT('dashboard.sync.weekdayMon', { defaultValue: 'Mon' });
+    case 'tue':
+      return i18nT('dashboard.sync.weekdayTue', { defaultValue: 'Tue' });
+    case 'wed':
+      return i18nT('dashboard.sync.weekdayWed', { defaultValue: 'Wed' });
+    case 'thu':
+      return i18nT('dashboard.sync.weekdayThu', { defaultValue: 'Thu' });
+    case 'fri':
+      return i18nT('dashboard.sync.weekdayFri', { defaultValue: 'Fri' });
+    case 'sat':
+      return i18nT('dashboard.sync.weekdaySat', { defaultValue: 'Sat' });
+    case 'sun':
+      return i18nT('dashboard.sync.weekdaySun', { defaultValue: 'Sun' });
+    default:
+      return day;
+  }
+}
 
 /** autoSyncWeeklyLabel (auto-sync.js:146): full/empty week → Daily, else the
  *  canonical Mon–Sun order regardless of how the days were toggled on. */
 export function weeklyLabel(time: string, days: string[]): string {
   if (!Array.isArray(days) || days.length === 0 || days.length === 7) {
-    return `Daily @ ${time}`;
+    return i18nT('dashboard.sync.dailyAt', { defaultValue: 'Daily @ {{time}}', time });
   }
   const ordered = WEEKDAYS.filter((d) => days.includes(d));
-  return `${ordered.map((d) => WEEKDAY_LABELS[d]).join(', ')} @ ${time}`;
+  return i18nT('dashboard.sync.weeklyAt', {
+    defaultValue: '{{days}} @ {{time}}',
+    days: ordered.map(weekdayLabel).join(', '),
+    time,
+  });
 }
 
 /** autoSyncSourceLabel's map (auto-sync.js:161); unknown sources capitalize. */
@@ -165,11 +193,24 @@ export function nextRunText(nextRun: string | null | undefined, nowMs: number): 
   const t = parseDbUtc(nextRun);
   if (!Number.isFinite(t)) return null;
   const diffMin = Math.floor((t - nowMs) / 60000);
-  if (diffMin <= 0) return 'due now';
-  if (diffMin < 60) return `in ${diffMin}m`;
+  if (diffMin <= 0) return i18nT('dashboard.sync.nextRunDue', { defaultValue: 'due now' });
+  if (diffMin < 60) {
+    return i18nT('dashboard.sync.nextRunMinutes', {
+      defaultValue: 'in {{count}}m',
+      count: diffMin,
+    });
+  }
   const hrs = Math.floor(diffMin / 60);
-  if (hrs < 24) return `in ${hrs}h`;
-  return `in ${Math.floor(hrs / 24)}d`;
+  if (hrs < 24) {
+    return i18nT('dashboard.sync.nextRunHours', {
+      defaultValue: 'in {{count}}h',
+      count: hrs,
+    });
+  }
+  return i18nT('dashboard.sync.nextRunDays', {
+    defaultValue: 'in {{count}}d',
+    count: Math.floor(hrs / 24),
+  });
 }
 
 // ── Row assembly ────────────────────────────────────────────────────────────
@@ -232,7 +273,13 @@ function lastRunFor(
   const before = (entry.before_json || {}) as Record<string, unknown>;
   const after = (entry.after_json || {}) as Record<string, unknown>;
   const libDelta = Number(after.in_library_count ?? NaN) - Number(before.in_library_count ?? NaN);
-  const delta = Number.isFinite(libDelta) && libDelta > 0 ? `+${libDelta} to library` : null;
+  const delta =
+    Number.isFinite(libDelta) && libDelta > 0
+      ? i18nT('dashboard.sync.deltaToLibrary', {
+          defaultValue: '+{{count}} to library',
+          count: libDelta,
+        })
+      : null;
   return {
     ok,
     ago: entry.started_at ? relativeTime(entry.started_at, nowMs) : '',
@@ -244,7 +291,10 @@ function runningFor(playlist: AutoSyncSeamPlaylist | undefined): AutoSyncRowRunn
   const state = playlist?.pipeline_state;
   if (!state || state.status !== 'running') return null;
   return {
-    phase: String(state.phase || 'Running pipeline...'),
+    phase: String(
+      state.phase ||
+        i18nT('dashboard.sync.runningPipeline', { defaultValue: 'Running pipeline...' }),
+    ),
     progress: Math.max(0, Math.min(100, Number(state.progress) || 0)),
   };
 }
@@ -289,7 +339,10 @@ export function autoSyncCardRows(state: AutoSyncSeamState, nowMs: number): AutoS
           playlist?.custom_name ||
           playlist?.name ||
           automationName ||
-          `Playlist #${key}`,
+          i18nT('dashboard.sync.playlistFallback', {
+            defaultValue: 'Playlist #{{id}}',
+            id: key,
+          }),
       ),
       sourceKey,
       source: playlist ? sourceLabel(sourceKey) : '',
@@ -321,12 +374,13 @@ export function autoSyncCardRows(state: AutoSyncSeamState, nowMs: number): AutoS
 
   const sortStamp = (r: AutoSyncCardRow) => {
     if (r.running) return -1;
-    // Bucket by the display text — due now < minutes < hours < days < none.
-    if (r.nextRun === 'due now') return 0;
-    if (r.nextRun && r.nextRun.endsWith('m')) return 1;
-    if (r.nextRun && r.nextRun.endsWith('h')) return 2;
-    if (r.nextRun && r.nextRun.endsWith('d')) return 3;
-    return 4;
+    // Bucket by the countdown — due now < minutes < hours < days < none.
+    if (r.nextRunAt === null) return 4;
+    const diffMin = Math.floor((r.nextRunAt - nowMs) / 60000);
+    if (diffMin <= 0) return 0;
+    if (diffMin < 60) return 1;
+    if (Math.floor(diffMin / 60) < 24) return 2;
+    return 3;
   };
   rows.sort((a, b) => {
     if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;

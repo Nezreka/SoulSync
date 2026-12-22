@@ -231,6 +231,7 @@ public:
         last_good_ = 0;
         in_episode_ = false;
         clean_ = 0;
+        high_jitter_run_ = 0;
     }
 
     // a new peer: what was learnt about the last one's link (its round
@@ -238,6 +239,7 @@ public:
     void reset_link() {
         rtts_.clear();
         high_run_ = 0;
+        high_jitter_run_ = 0;
         standing_ = false;
         prev_high_ = false;
         prev_rtt_ = 0.0;
@@ -257,17 +259,20 @@ public:
     }
 
     // a receiver report: packets lost since the last one (%), the round trip
-    // (ms; 0 unknown), the video it received (kbps; 0 unknown) and what the
-    // encoder sends now (kbps; 0: the target). returns the new target, or 0
-    // if unchanged
-    int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0, double applied_kbps = 0.0) {
+    // (ms; 0 unknown), the video it received (kbps; 0 unknown), what the
+    // encoder sends now (kbps; 0: the target), and video arrival jitter (ms;
+    // 0 unknown). Reacts early to rising delay / jitter gradient before packet
+    // loss occurs. returns the new target, or 0 if unchanged
+    int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0,
+                  double applied_kbps = 0.0, double jitter_ms = 0.0) {
         if (applied_kbps <= 0) applied_kbps = target_;
-        bool high = false, rtt_trigger = false;
+        bool high = false, rtt_trigger = false, jitter_trigger = false;
         standing_ = false;
+        double base = 0.0;
         if (rtt_ms > 0) {
             rtts_.push_back(rtt_ms);
             if (rtts_.size() > 30) rtts_.pop_front();
-            double base = *std::min_element(rtts_.begin(), rtts_.end());
+            base = *std::min_element(rtts_.begin(), rtts_.end());
             high = rtt_ms > std::max(base * 1.5, base + 30.0);
             high_run_ = high ? high_run_ + 1 : 0;
             bool rising = high && prev_high_ && rtt_ms > prev_rtt_;
@@ -279,25 +284,38 @@ public:
                 high_run_ = 0;
                 high = false;
                 standing = false;
+                base = rtt_ms;
             }
             rtt_trigger = rising || standing;
             standing_ = standing;
+            // Delay-gradient / jitter-trend reaction: trim proactively before
+            // the queue fills enough to spike RTT by >30 ms or drop packets.
+            if (jitter_ms >= 20.0 && rtt_ms > base + 12.0) {
+                high_jitter_run_++;
+                if (high_jitter_run_ >= 2 || (jitter_ms >= 30.0 && prev_rtt_ > 0.0 && rtt_ms > prev_rtt_ + 5.0)) {
+                    jitter_trigger = true;
+                }
+            } else {
+                high_jitter_run_ = 0;
+            }
             prev_high_ = high;
             prev_rtt_ = rtt_ms;
         }
         bool loss_trigger = loss_pct > 10.0 || (loss_pct > 5.0 && prev_loss_ > 5.0);
         prev_loss_ = loss_pct;
 
-        if (loss_trigger || rtt_trigger) {
+        if (loss_trigger || rtt_trigger || jitter_trigger) {
             clean_ = 0;
             if (cuts_ > 0 && now_s - last_cut_ < 0.9) return 0;  // the last cut hasn't shown yet
             double factor = 1.0;
             if (loss_trigger) factor = 1.0 - 0.5 * std::min(loss_pct, 100.0) / 100.0;
             if (rtt_trigger) factor = std::min(factor, 0.85);
+            if (jitter_trigger) factor = std::min(factor, 0.88);
             int next = std::max(floor_, static_cast<int>(target_ * factor));
             // the link's real size: what got through
             if (standing_ && recv_kbps > 0) next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
             if (rtt_trigger) high_run_ = 0;
+            if (jitter_trigger) high_jitter_run_ = 0;
             if (in_episode_ && raised_in_episode_) {
                 // climbed back and failed again: the rate that just failed is
                 // the most this link takes for now
@@ -319,7 +337,7 @@ public:
             cuts_++;
             return target_;
         }
-        if (loss_pct >= 2.0 || high) {  // hold
+        if (loss_pct >= 2.0 || high || jitter_ms >= 15.0) {  // hold while jitter is elevated
             clean_ = 0;
             return 0;
         }
@@ -372,6 +390,7 @@ private:
     double prev_loss_ = 0.0;
     bool prev_high_ = false;
     int high_run_ = 0;
+    int high_jitter_run_ = 0;
     bool standing_ = false;
     double prev_rtt_ = 0.0;
     double last_cut_ = -100.0;
@@ -520,5 +539,143 @@ private:
     std::atomic<uint32_t> seq_{0};
     std::array<std::atomic<uint64_t>, kWords> words_{};
 };
+
+/* Per-peer rate controllers across the host (seat 0) and up to 4 remote player
+ * peers (seats 1..4). Because all peers share the single H.264 encode, the
+ * encoder's target is the conservative minimum across peers that reported
+ * recently (within kStaleSeconds), and Opus FEC receives the maximum reported
+ * loss across active peers. A WAN peer cold-starts at min(ceiling, kWanStartKbps)
+ * and climbs cleanly via RateController instead of bursting at full LAN rate. */
+class PeerRatePool {
+public:
+    static constexpr size_t kMaxPeers = 5;
+    static constexpr int kWanStartKbps = 6000;
+    static constexpr double kStaleSeconds = 5.0;
+
+    explicit PeerRatePool(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
+
+    void set_ceiling(int ceiling_kbps) {
+        ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
+        for (size_t i = 0; i < kMaxPeers; ++i) {
+            peers_[i].set_ceiling(ceiling_);
+            seen_at_[i] = -1e9;
+            loss_[i] = 0.0;
+        }
+    }
+
+    void reset_peer(size_t idx) {
+        if (idx >= kMaxPeers) return;
+        peers_[idx].reset_link();
+        loss_[idx] = 0.0;
+    }
+
+    void clear_peer(size_t idx) {
+        if (idx >= kMaxPeers) return;
+        peers_[idx].set_ceiling(ceiling_);
+        seen_at_[idx] = -1e9;
+        loss_[idx] = 0.0;
+    }
+
+    int start_wan_peer(size_t idx, double now_s) {
+        if (idx >= kMaxPeers) return ceiling_;
+        peers_[idx].reset_link();
+        peers_[idx].start_at(std::min(ceiling_, kWanStartKbps));
+        seen_at_[idx] = now_s;
+        loss_[idx] = 0.0;
+        return effective_target(now_s);
+    }
+
+    int on_report(size_t idx, double loss_pct, double rtt_ms, double now_s,
+                  double recv_kbps = 0.0, double applied_kbps = 0.0, double jitter_ms = 0.0) {
+        if (idx >= kMaxPeers) return 0;
+        const int prev_eff = effective_target(now_s);
+        const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps, jitter_ms);
+        seen_at_[idx] = now_s;
+        loss_[idx] = std::clamp(loss_pct, 0.0, 100.0);
+        const int next_eff = effective_target(now_s);
+        if (next_eff != prev_eff || step > 0) return next_eff;
+        return 0;
+    }
+
+    int effective_target(double now_s) const {
+        int best = ceiling_;
+        bool any = false;
+        for (size_t i = 0; i < kMaxPeers; ++i) {
+            if (now_s - seen_at_[i] <= kStaleSeconds) {
+                best = std::min(best, peers_[i].target());
+                any = true;
+            }
+        }
+        return any ? best : peers_[0].target();
+    }
+
+    int opus_fec_loss_pct(double now_s) const {
+        double worst = 0.0;
+        for (size_t i = 0; i < kMaxPeers; ++i) {
+            if (now_s - seen_at_[i] <= kStaleSeconds) {
+                worst = std::max(worst, loss_[i]);
+            }
+        }
+        if (worst <= 0.0) return 0;
+        return std::clamp(static_cast<int>(std::ceil(worst)), 1, 100);
+    }
+
+    uint64_t total_cuts() const {
+        uint64_t sum = 0;
+        for (const auto &p : peers_) sum += p.cuts();
+        return sum;
+    }
+
+    uint64_t total_raises() const {
+        uint64_t sum = 0;
+        for (const auto &p : peers_) sum += p.raises();
+        return sum;
+    }
+
+    const RateController &primary() const { return peers_[0]; }
+    int ceiling() const { return ceiling_; }
+
+private:
+    int ceiling_ = 8000;
+    std::array<RateController, kMaxPeers> peers_{};
+    std::array<double, kMaxPeers> seen_at_{-1e9, -1e9, -1e9, -1e9, -1e9};
+    std::array<double, kMaxPeers> loss_{};
+};
+
+/* Compact 24-byte little-endian binary DataChannel input packet (version 1):
+ *   [0]     magic 'S' (0x53)
+ *   [1]     type/ver  (0x01 = input snapshot)
+ *   [2]     slot      (1..4)
+ *   [3]     reserved  (0)
+ *   [4..7]  buttons_mask (uint32 LE)
+ *   [8..15] axes[0..3]   (4 x int16 LE)
+ *   [16..19] seq         (uint32 LE)
+ *   [20..23] epoch       (uint32 LE)
+ * Eliminates JSON allocation & parsing on the 250 Hz gamepad poll hot path. */
+struct BinaryInputPacket {
+    int slot = 1;
+    uint32_t buttons = 0;
+    std::array<int16_t, 4> axes{0, 0, 0, 0};
+    uint64_t seq = 0;
+    uint64_t epoch = 1;
+};
+
+inline bool parse_binary_input_packet(const uint8_t *data, size_t size, BinaryInputPacket &out) {
+    if (!data || size < 24 || data[0] != 0x53u || data[1] != 0x01u) return false;
+    auto u16 = [&](size_t off) -> uint16_t {
+        return static_cast<uint16_t>(data[off]) | (static_cast<uint16_t>(data[off + 1]) << 8);
+    };
+    auto u32 = [&](size_t off) -> uint32_t {
+        return static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+               (static_cast<uint32_t>(data[off + 2]) << 16) | (static_cast<uint32_t>(data[off + 3]) << 24);
+    };
+    out.slot = static_cast<int>(data[2]);
+    if (out.slot < 1 || out.slot > 4) out.slot = 1;
+    out.buttons = u32(4);
+    for (size_t i = 0; i < 4; ++i) out.axes[i] = static_cast<int16_t>(u16(8 + i * 2));
+    out.seq = u32(16);
+    out.epoch = u32(20);
+    return true;
+}
 
 }  // namespace soulsync

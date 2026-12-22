@@ -167,8 +167,8 @@ export function LbImportList({
               meta={`${card.count} track${card.count === 1 ? '' : 's'} · by ${card.creator}`}
               glyph={glyph}
               status={statusOf(card)}
-              onAction={() => {
-                if (target) void importer.importOrOpen(lbImportSpec(card, target));
+              onAction={(to) => {
+                if (target) void importer.importOrOpen(lbImportSpec(card, target), to);
               }}
               onCopy={target ? importer.copyAsMineFor(lbImportSpec(card, target)) : undefined}
               loadPreview={target ? importer.previewFor(lbImportSpec(card, target)) : undefined}

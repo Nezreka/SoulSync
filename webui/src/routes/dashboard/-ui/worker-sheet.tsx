@@ -17,6 +17,7 @@ import type { RefObject } from 'react';
 import { useEffect, useReducer, useState } from 'react';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import styles from './worker-sheet.module.css';
 
@@ -53,7 +54,7 @@ export function readWorker(button: HTMLElement): WorkerSnapshot {
     name:
       text(root, '.enrich-worker-tooltip-header, .tooltip-header') ||
       button.getAttribute('title') ||
-      'Worker',
+      i18nT('dashboard.workers.workerFallbackName', { defaultValue: 'Worker' }),
     status: text(root, '.tooltip-status'),
     current: text(root, '.tooltip-current'),
     progress: text(root, '.tooltip-progress'),
@@ -133,6 +134,7 @@ export function WorkerSheet({
   onClose: () => void;
   onManage: () => void;
 }) {
+  const { t } = useTranslation();
   useFollow(button);
   const worker = button ? readWorker(button) : null;
   const action = button ? describe(button) : null;
@@ -142,7 +144,14 @@ export function WorkerSheet({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      aria-label={worker ? `${worker.name} status` : 'Worker status'}
+      aria-label={
+        worker
+          ? t('dashboard.workers.sheetStatusFor', {
+              defaultValue: '{{name}} status',
+              name: worker.name,
+            })
+          : t('dashboard.workers.sheetStatus', { defaultValue: 'Worker status' })
+      }
       viewportClassName={styles.viewport}
       className={styles.sheet}
     >
@@ -158,7 +167,7 @@ export function WorkerSheet({
             ) : null}
             <DialogHeader
               title={worker.name}
-              closeLabel="Close"
+              closeLabel={t('dashboard.workers.sheetClose', { defaultValue: 'Close' })}
               compact
               className={styles.header}
             />
@@ -189,7 +198,7 @@ export function WorkerSheet({
                 onManage();
               }}
             >
-              Manage workers
+              {t('dashboard.workers.sheetManage', { defaultValue: 'Manage workers' })}
             </button>
           </div>
         </>

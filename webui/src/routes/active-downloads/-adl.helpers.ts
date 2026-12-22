@@ -174,6 +174,7 @@ const SOURCE_LABELS: Record<string, string> = {
   amazon: 'Amazon',
   lidarr: 'Lidarr',
   soundcloud: 'SoundCloud',
+  friend: "Friend's server",
 };
 
 /** Known source → display name; an unknown one shows raw, none shows 'Release'. */
@@ -374,6 +375,7 @@ const STREAMING_SOURCES = [
   'amazon',
   'torrent',
   'usenet',
+  'friend',
 ];
 
 export function quarantineSourceLabel(entry: AdlQuarantineEntry): string {

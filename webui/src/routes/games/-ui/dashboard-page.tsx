@@ -41,6 +41,7 @@ import {
 import { completenessPct, formatBytes } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleLogo, ConsoleWordmark } from './console-logos';
 import styles from './games-dashboard.module.css';
+import { RemotePlayShelf } from './remote-play-shelf';
 
 function resolveArt(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -892,6 +893,8 @@ export function GamesDashboardPage() {
             </div>
           </article>
         ) : null}
+
+        <RemotePlayShelf />
 
         {data && data.continue_playing && data.continue_playing.length > 0 ? (
           <article className="dash-card dash-card--rail" data-card="continue">

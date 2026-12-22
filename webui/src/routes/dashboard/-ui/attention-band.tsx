@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 
 import type { RequestsAttention } from '@/shell/nav-badges';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 import { REQUESTS_ATTENTION_EVENT, requestsAttention } from '@/shell/nav-badges';
 
@@ -35,7 +36,12 @@ function openVideoRequests() {
 }
 
 export function requestsAttentionLabel(n: number): string {
-  return `${n.toLocaleString()} ${n === 1 ? 'request needs' : 'requests need'} your attention`;
+  return i18nT('dashboard.requests.attention', {
+    count: n,
+    formatted: n.toLocaleString(),
+    defaultValue_one: '{{formatted}} request needs your attention',
+    defaultValue_other: '{{formatted}} requests need your attention',
+  });
 }
 
 function useRequests(): RequestsAttention {
@@ -77,13 +83,20 @@ function useAttention(enabled: boolean): AttentionPayload | null {
 }
 
 function RequestsRow({ state }: { state: RequestsAttention }) {
+  const { t } = useTranslation();
   const both = state.music > 0 && state.video > 0;
   return (
     <div className="dash-alert dash-alert--warn dash-alert--calm" data-attention="requests">
       <span className="dash-alert-dot"></span>
       <span className="dash-alert-label">{requestsAttentionLabel(state.total)}</span>
       <span className="dash-alert-detail">
-        {both ? `${state.music.toLocaleString()} music, ${state.video.toLocaleString()} video` : ''}
+        {both
+          ? t('dashboard.requests.mix', {
+              defaultValue: '{{music}} music, {{video}} video',
+              music: state.music.toLocaleString(),
+              video: state.video.toLocaleString(),
+            })
+          : ''}
       </span>
       {both ? (
         <>
@@ -92,14 +105,14 @@ function RequestsRow({ state }: { state: RequestsAttention }) {
             className="dash-alert-action dash-alert-action--primary"
             onClick={openMusicRequests}
           >
-            Review music
+            {t('dashboard.requests.reviewMusic', { defaultValue: 'Review music' })}
           </button>
           <button
             type="button"
             className="dash-alert-action dash-alert-action--primary"
             onClick={openVideoRequests}
           >
-            Review video
+            {t('dashboard.requests.reviewVideo', { defaultValue: 'Review video' })}
           </button>
         </>
       ) : (
@@ -108,7 +121,7 @@ function RequestsRow({ state }: { state: RequestsAttention }) {
           className="dash-alert-action dash-alert-action--primary"
           onClick={state.music > 0 ? openMusicRequests : openVideoRequests}
         >
-          Review requests
+          {t('dashboard.requests.reviewRequests', { defaultValue: 'Review requests' })}
         </button>
       )}
     </div>
@@ -117,6 +130,8 @@ function RequestsRow({ state }: { state: RequestsAttention }) {
 
 /** `requestsOnly`: the video dashboard. the other rows are music's pages */
 export function AttentionBand({ requestsOnly = false }: { requestsOnly?: boolean }) {
+  // the rows are worded in -dash.attention.ts: drawn again when the language changes
+  useTranslation();
   const requests = useRequests();
   const rows = attentionRows(useAttention(!requestsOnly));
   if (requests.total <= 0 && rows.length === 0) return null;

@@ -708,11 +708,19 @@ def backfill_file_roles(cursor) -> int:
     return changed
 
 
-def rank_files_by_profile(conn, track_ids=None) -> int:
+#: tracks ranked between two commits of a whole-library pass
+_RANK_CHUNK = 200
+
+
+def rank_files_by_profile(conn, track_ids=None, *, commit: bool = False) -> int:
     """Rank each file of a multi-file track under the track's quality profile;
     the primary trigger then elects the best-ranked one (a manual choice still
     wins). Only tracks with more than one live file are ranked -- one file is
-    its own primary. Returns how many file ranks changed. Does not commit."""
+    its own primary. Returns how many file ranks changed.
+
+    Does not commit, unless ``commit``: then each chunk of tracks is read
+    first, written and committed, so a whole-library pass holds the write
+    lock only for its own UPDATEs. The caller must have nothing pending."""
     from core.library2.quality_eval import (
         audio_quality_from_file, effective_track_profile, profile_targets,
     )
@@ -725,24 +733,30 @@ def rank_files_by_profile(conn, track_ids=None) -> int:
     else:
         ids = [int(t) for t in track_ids]
     targets_by_profile, changed = {}, 0
-    for track_id in ids:
-        files = conn.execute(f"SELECT * FROM lib2_track_files WHERE track_id=? AND {live}",
-                             (track_id,)).fetchall()
-        if len(files) < 2:
-            continue
-        try:
-            profile = effective_track_profile(conn, track_id)
-        except (LookupError, ValueError):
-            continue
-        key = profile.get("id")
-        if key not in targets_by_profile:
-            targets_by_profile[key] = profile_targets(profile)[0]
-        for f in files:
-            quality = audio_quality_from_file(dict(f))
-            rank = rank_candidate(quality, targets_by_profile[key])[0] if quality else None
-            if rank != f["profile_rank"]:
-                conn.execute("UPDATE lib2_track_files SET profile_rank=? WHERE id=?", (rank, f["id"]))
-                changed += 1
+    for start in range(0, len(ids), _RANK_CHUNK):
+        updates = []
+        for track_id in ids[start:start + _RANK_CHUNK]:
+            files = conn.execute(f"SELECT * FROM lib2_track_files WHERE track_id=? AND {live}",
+                                 (track_id,)).fetchall()
+            if len(files) < 2:
+                continue
+            try:
+                profile = effective_track_profile(conn, track_id)
+            except (LookupError, ValueError):
+                continue
+            key = profile.get("id")
+            if key not in targets_by_profile:
+                targets_by_profile[key] = profile_targets(profile)[0]
+            for f in files:
+                quality = audio_quality_from_file(dict(f))
+                rank = rank_candidate(quality, targets_by_profile[key])[0] if quality else None
+                if rank != f["profile_rank"]:
+                    updates.append((rank, f["id"]))
+        for update in updates:
+            conn.execute("UPDATE lib2_track_files SET profile_rank=? WHERE id=?", update)
+        changed += len(updates)
+        if commit and updates:
+            conn.commit()
     return changed
 
 

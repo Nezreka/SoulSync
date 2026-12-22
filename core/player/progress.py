@@ -406,6 +406,10 @@ def continue_list(db: Any, profile_id: int, item_types: Optional[List[str]] = No
     if types:
         sql += " AND item_type IN (%s)" % ",".join("?" for _ in types)
         params.extend(types)
+    else:
+        # a friend's server's titles (f3_movie: core/friends/place.py) are on
+        # that friend's rail, never on this server's
+        sql += " AND item_type NOT GLOB 'f[0-9]*_*'"
     sql += " ORDER BY updated_at DESC LIMIT ?"
     params.append(clamp_limit(limit))
     with db._get_connection() as conn:

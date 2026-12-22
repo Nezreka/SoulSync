@@ -1,0 +1,101 @@
+/* the server switcher at the top of the player's sidebar (place-switcher.tsx) */
+.box {
+  position: relative;
+  min-width: 0;
+}
+
+.button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.button:hover,
+.button[aria-expanded='true'] {
+  background: var(--elev-a04);
+}
+
+.word {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visiting {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.caret {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.menu {
+  position: absolute;
+  z-index: var(--z-menu);
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 240px;
+  padding: 6px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-lg);
+  background: var(--pl-panel-solid);
+  box-shadow: 0 calc(var(--u) * 1.5) calc(var(--u) * 4) var(--shadow-a60);
+}
+
+.item {
+  display: grid;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover,
+.item[aria-checked='true'] {
+  background: var(--elev-a06);
+}
+
+.dim {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  background: var(--text-secondary);
+}
+
+.dot[data-online] {
+  background: rgba(var(--success-rgb), 1);
+}

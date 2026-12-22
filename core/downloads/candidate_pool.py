@@ -19,10 +19,10 @@ REJECTED_ROW_CAP = 50
 _DISPLAY_FORMATS = ('FLAC', 'MP3', 'OPUS', 'OGG', 'M4A', 'WAV')
 # Sources whose username IS the service; Soulseek usernames are peers.
 _SERVICE_USERNAMES = frozenset({
-    'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon',
+    'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend',
 })
 # Every source whose filename is an `id||name` dispatch key rather than a
-# path — the eight above plus the two release sources, whose token is an
+# path — the ones above plus the two release sources, whose token is an
 # opaque candidate-store id that must never be displayed either.
 DECODE_USERNAMES = _SERVICE_USERNAMES | frozenset({'torrent', 'usenet'})
 

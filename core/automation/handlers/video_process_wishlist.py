@@ -339,6 +339,19 @@ def title_overrides_for_item(item: Dict[str, Any], media_type: str) -> Dict[str,
     return out
 
 
+def with_friends(chain: List[str]) -> List[str]:
+    """friends' servers after every source of your own, while one is searched
+    for the wishlist and the order doesn't already place them"""
+    if "friend" in chain:
+        return chain
+    try:
+        from core.friends import copies_in, shelf
+        return [*chain, "friend"] if shelf.searched(copies_in._db()) else chain
+    except Exception:   # noqa: BLE001 - no friends: the chain as it is
+        logger.debug("friends unreadable for the source chain", exc_info=True)
+        return chain
+
+
 def chain_for(chain: List[str], overrides: Dict[str, Any]) -> List[str]:
     """The download chain narrowed to this title's preferred sources, in the
     USER's order. An empty preference, or one naming nothing the global config
@@ -1225,6 +1238,11 @@ def _search_one_source(source: str, item: Dict[str, Any], media_type: str):
         hits, err = _extto_hits_for_context(ctx)
         if hits is None:
             return None, err
+    elif source == "friend":
+        from core.friends.copies_filing import video_hits
+        hits = video_hits(ctx, media_type)
+        if hits is None:
+            return None, "no friend's server is searched for the wishlist"
     else:
         return None, "unsupported source %r" % source
     alt = ctx_alt(ctx)
@@ -1319,7 +1337,7 @@ def _default_search(item: Dict[str, Any], media_type: str):
     chain = (cfg.get("hybrid_order") or ["soulseek"]) if mode == "hybrid" else [mode]
     # the item's library may order its own sources (#2029); the title's
     # preferred sources narrow that the way they narrow the global order
-    chain = item_source_chain(item, media_type, chain)
+    chain = with_friends(item_source_chain(item, media_type, chain))
     chain = chain_for(chain, title_overrides_for_item(item, media_type))
     skips: List[str] = []
     fallback = None      # hits that didn't pass the profile — kept so the caller can say 'rejected'
@@ -1484,6 +1502,12 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
         started = start_download(best.get("username"), best.get("filename"), best.get("size_bytes") or 0)
         if not started.get("ok"):
             return {"ok": False, "error": started.get("error") or "Soulseek refused the transfer"}
+    elif transport_source == "friend":
+        from core.friends.copies_filing import grab as copy_from_friend
+        got = copy_from_friend(item, best, media_type, target_dir)
+        if not got.get("ok"):
+            return got
+        best = {**best, "_client_ref": got["ref"]}
     else:
         # torrent / usenet — hand off to the shared client; carry the returned ref into the row.
         if source == "extto" and not best.get("download_url") and best.get("info_url"):

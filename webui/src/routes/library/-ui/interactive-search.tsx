@@ -287,6 +287,7 @@ const SOURCE_LABELS: Record<string, string> = {
   soundcloud: 'SoundCloud',
   amazon: 'Amazon',
   lidarr: 'Lidarr',
+  friend: "Friend's server",
 };
 
 /** The download source (Soulseek / Usenet / HiFi / …) for the Source column. */

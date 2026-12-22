@@ -391,6 +391,31 @@ class LyricsClient:
         return LyricsFetchResult(STATUS_ABSENT, error_kind='not_found',
                                  reason='LRCLib has no lyrics for this track')
 
+    def search_records(self, track_name: str, artist_name: str) -> tuple:
+        """``(every record LRClib finds, None)`` or ``(None, the failure)``:
+        for a caller that picks the fitting version itself."""
+        if not self.api:
+            return None, LyricsFetchResult(STATUS_UNKNOWN, error_kind='unavailable',
+                                           reason='LRCLib API not available')
+        records, failure = self._call_lrclib(
+            'Lyrics search',
+            lambda: self.api.search_lyrics(track_name=track_name, artist_name=artist_name))
+        if failure is not None and failure.status == STATUS_ABSENT:
+            return [], None
+        return records, failure
+
+    def exact_record(self, track_name: str, artist_name: str, album_name: str,
+                     duration_seconds: int) -> tuple:
+        """``(the record of exactly this release or None, the failure or None)``"""
+        record, failure = self._call_lrclib(
+            'Exact match',
+            lambda: self.api.get_lyrics(
+                track_name=track_name, artist_name=artist_name,
+                album_name=album_name, duration=duration_seconds))
+        if failure is not None and failure.status == STATUS_ABSENT:
+            return None, None
+        return record, failure
+
     def _fetch_remote_lyrics(self, track_name: str, artist_name: str,
                              album_name: str = None, duration_seconds: int = None):
         """Back-compat wrapper: the lyrics_data object or None.

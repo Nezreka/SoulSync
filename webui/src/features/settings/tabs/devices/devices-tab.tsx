@@ -65,6 +65,7 @@ import {
   type UpnpStatus,
 } from './api';
 import css from './devices.module.css';
+import { FriendServersSection } from './friend-servers';
 import { MusicAppsCard } from './music-apps';
 import { type NextStep, ReachSummary } from './reach-summary';
 import { RemoteAccessCard } from './remote-access';
@@ -361,6 +362,8 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
             </>
           ) : null}
 
+          <FriendServersSection opened={opened} active={active && here} />
+
           <SectionLabel title="Music apps" hint="Subsonic and OpenSubsonic players." />
           <MusicAppsCard opened={opened} onMade={() => void reload()} />
 
@@ -620,8 +623,8 @@ function ShownCode({
               {code.code}
             </div>
             <div className={itemClass.dim}>
-              The app should show the fingerprint{' '}
-              <span className={css.mono}>{groupFingerprint(fp)}</span>.
+              Server fingerprint <span className={css.mono}>{groupFingerprint(fp)}</span>. The app
+              shows it after the code: only go on there if the two match.
             </div>
           </div>
           <FieldLine>

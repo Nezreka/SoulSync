@@ -272,6 +272,19 @@ def _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, candida
     return abs(cand_secs - expected_secs) > tolerance
 
 
+def _youtube_length_refused(expected_duration_ms, candidate) -> bool:
+    """the import would turn this video's length away, and the search already
+    said it: over half of the YouTube downloads of one day were fetched only
+    to be quarantined for it. listed in whole seconds, so one second of doubt
+    goes to the candidate."""
+    listed = getattr(candidate, 'duration', None) or 0
+    if getattr(candidate, 'username', None) != 'youtube' or not listed or not expected_duration_ms:
+        return False
+    off = listed - expected_duration_ms
+    nearer = listed - max(-1000, min(1000, off))
+    return _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, nearer)
+
+
 # Version / alternate-recording markers — a candidate carrying one of these
 # when the expected title doesn't is a different recording, not the song.
 # Shared by the structured scoring lane AND the YouTube fallthrough lane.
@@ -1016,7 +1029,7 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         if (
             r.username in _strict_duration_sources
             and _duration_mismatch_exceeds_integrity_tolerance(expected_duration, r.duration or 0)
-        ):
+        ) or _youtube_length_refused(expected_duration, r):
             logger.info(
                 "[%s] Rejecting candidate due to duration mismatch before download: "
                 "expected %.1fs, candidate %.1fs",
@@ -1352,6 +1365,16 @@ def _match_filename_candidates(results, spotify_track, profile_id=None, why=None
                               "no artist evidence and the title has words beyond the song",
                               getattr(candidate, 'confidence', None))
                         continue
+                # a version taken on purpose is measured against its own length
+                _want_ms = (getattr(spotify_track, 'duration_ms', 0) or 0) if spotify_track else 0
+                if (not getattr(candidate, 'preferred_version_hit', False)
+                        and _youtube_length_refused(_want_ms, candidate)):
+                    logger.info("[Youtube] Fallthrough rejecting %r — %s, expected %s",
+                                candidate.title or '', _fmt_dur(candidate.duration), _fmt_dur(_want_ms))
+                    _note(why, candidate, 'duration_mismatch',
+                          f"{_fmt_dur(candidate.duration)} vs expected {_fmt_dur(_want_ms)}",
+                          getattr(candidate, 'confidence', None))
+                    continue
             verified_candidates.append(candidate)
             continue
 

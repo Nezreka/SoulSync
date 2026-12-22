@@ -379,6 +379,27 @@ def _try_source_video(task_id, batch_id, track, deps):
         return False
 
 
+def _try_friend_copy(task_id, batch_id, track, deps):
+    """a song picked at a friend's server, and they said yes: their copy first
+    (core/friends/copies_filing.py). True when it started, else search as usual"""
+    with tasks_lock:
+        task = download_tasks.get(task_id) or {}
+        track_info = task.get('track_info')
+        tried = bool(task.get('_friend_copy_tried'))
+        if task:
+            task['_friend_copy_tried'] = True
+    if tried:
+        return False
+    try:
+        from core.friends.copies_filing import pinned_candidate
+        candidate = pinned_candidate(track_info)
+        return candidate is not None and bool(deps.attempt_download_with_candidates(
+            task_id, [candidate], track, batch_id))
+    except Exception as e:  # noqa: BLE001 - the usual search still runs
+        logger.info(f"[Modal Worker] the friend's copy failed for task {task_id}: {e}")
+        return False
+
+
 def _private_album_bundle_staging_miss_reason(batch_id: Optional[str], deps: Any) -> Optional[str]:
     """Return a user-facing miss reason when per-track search should stop.
 
@@ -915,7 +936,8 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                 _seed_from_preflight_pool(task_id, batch_id, track)
             except Exception as _seed_err:  # noqa: BLE001 - a missed seed just means a fresh search
                 logger.debug("preflight pool seed failed for %s: %s", task_id, _seed_err)
-        if not cached_first and _try_source_video(task_id, batch_id, track, deps):
+        if not cached_first and (_try_friend_copy(task_id, batch_id, track, deps)
+                                 or _try_source_video(task_id, batch_id, track, deps)):
             with tasks_lock:
                 used_filename = download_tasks.get(task_id, {}).get('filename')
                 used_username = download_tasks.get(task_id, {}).get('username')

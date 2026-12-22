@@ -22,6 +22,18 @@ def _sweep_video_profile_data(profile_id: int) -> None:
             "video profile sweep failed for %s", profile_id, exc_info=True)
 
 
+def _sweep_games_profile_data(profile_id: int) -> None:
+    """Best-effort: take the deleted profile off the consoles shared with it
+    (games_library.db, a separate file)."""
+    try:
+        from api.games import get_games_library
+        get_games_library().remote_hosts.forget_profile(profile_id)
+    except Exception:   # noqa: BLE001 - sweep is additive, never fatal
+        import logging
+        logging.getLogger("api_profiles").debug(
+            "games profile sweep failed for %s", profile_id, exc_info=True)
+
+
 def _sweep_player_profile_data(profile_id: int) -> None:
     """Best-effort: clear the deleted profile's player rows (progress,
     favorite channels, home layout) from player.db, a separate file."""
@@ -175,6 +187,7 @@ def register_routes(bp):
             if ok:
                 _sweep_video_profile_data(profile_id)
                 _sweep_player_profile_data(profile_id)
+                _sweep_games_profile_data(profile_id)
                 return api_success({"message": f"Profile {profile_id} deleted."})
             return api_error("NOT_FOUND", f"Profile {profile_id} not found.", 404)
         except Exception as e:

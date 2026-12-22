@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Set
 
@@ -184,7 +185,16 @@ def _album_signatures(conn, include_missing: bool, unread: Optional[Set[int]],
 SIGNATURE_REUSE_S = 6 * 3600.0
 
 
-def shared_album_signatures(conn, *, include_missing: bool = False,
+# two jobs that start together read the library once
+_READING = threading.Lock()
+
+
+def shared_album_signatures(conn, **kw) -> Dict[int, bytes]:
+    with _READING:
+        return _shared_album_signatures(conn, **kw)
+
+
+def _shared_album_signatures(conn, *, include_missing: bool = False,
                             unread: Optional[Set[int]] = None,
                             now: Optional[float] = None,
                             reuse_s: Optional[float] = None) -> Dict[int, bytes]:
@@ -260,6 +270,26 @@ def settings_key(settings: Any) -> str:
         return repr(settings)
 
 
+def _without_defaults(settings: Any, defaults: Optional[Dict[str, Any]]) -> Any:
+    """``settings`` less the values that are the job's own defaults: saving
+    the settings form sends every field, and a field written out with the
+    value it already had is no change."""
+    if not defaults or not isinstance(settings, dict):
+        return settings
+    return {k: v for k, v in settings.items()
+            if k not in defaults or type(v) is not type(defaults[k]) or v != defaults[k]}
+
+
+def _same_settings(stored: Any, current: str, defaults: Optional[Dict[str, Any]]) -> bool:
+    if stored == current:
+        return True
+    try:
+        # a pass recorded before default values were left out
+        return settings_key(_without_defaults(json.loads(stored), defaults)) == current
+    except (TypeError, ValueError):
+        return False
+
+
 class AlbumChanges:
     """One run's view: the albums to judge, and what to remember.
 
@@ -275,16 +305,17 @@ class AlbumChanges:
 
     def __init__(self, database: Any, job_id: str, settings: Any = None, *,
                  include_missing: bool = False, full_pass_days: float = FULL_PASS_DAYS,
-                 now: Optional[float] = None):
+                 now: Optional[float] = None, defaults: Optional[Dict[str, Any]] = None):
         self.database = database
         self.job_id = job_id
         self.full = True
         self.reason = "first pass"
-        self._settings = settings_key(settings)
+        self._settings = settings_key(_without_defaults(settings, defaults))
         self._signatures: Dict[int, bytes] = {}
         self._unread: Set[int] = set()
         self._wanted: Optional[Set[int]] = None
         self._include_missing = include_missing
+        self.created = time.monotonic()
         self.total_albums = 0
         now = time.time() if now is None else now
         started = time.monotonic()
@@ -298,7 +329,7 @@ class AlbumChanges:
                 self.total_albums = len(self._signatures)
                 row = conn.execute("SELECT settings, last_full_at, pass_started_at"
                                    " FROM lib2_job_passes WHERE job_id=?", (job_id,)).fetchone()
-                same = row is not None and row[0] == self._settings
+                same = row is not None and _same_settings(row[0], self._settings, defaults)
                 last_full = float(row[1]) if same and row[1] is not None else None
                 pass_started = float(row[2]) if same and row[2] is not None else None
                 in_pass = pass_started is not None and (last_full is None or pass_started > last_full)
@@ -342,6 +373,28 @@ class AlbumChanges:
                     "all" if self._wanted is None else len(self._wanted), self.total_albums,
                     time.monotonic() - started)
 
+    # set by only(): the next turn of this pass (left()) keeps the narrowing,
+    # so a job need not work it out again
+    narrowed = False
+
+    def only(self, album_ids: Iterable[Any]) -> None:
+        """leave out of this run the albums the job has no say about now; they
+        are not remembered, so one that qualifies later is judged then"""
+        if not self._signatures:
+            return
+        keep = {int(a) for a in album_ids}
+        wanted = set(self._signatures) if self._wanted is None else self._wanted
+        self._wanted = wanted & keep
+        self.narrowed = True
+
+    def left(self) -> "AlbumChanges":
+        """this same pass without the albums it already went through: the next
+        turn of a run that stopped halfway, with no signatures to read again"""
+        if self._signatures:
+            wanted = set(self._signatures) if self._wanted is None else self._wanted
+            self._wanted = wanted - self.__dict__.get("_done", set())
+        return self
+
     def wanted(self, album_id: Any) -> bool:
         """whether this run judges the album"""
         if self._wanted is None:
@@ -370,8 +423,10 @@ class AlbumChanges:
         meanwhile keeps the first one, so that file is judged next time."""
         if not self._signatures:
             return
+        album_ids = list(album_ids)
         at = time.time() if now is None else now
         fresh, fresh_unread = self._judged_signatures(judged_files)
+        done = self.__dict__.setdefault("_done", set())
         rows, unread = [], []
         for album_id in album_ids:
             try:
@@ -381,6 +436,7 @@ class AlbumChanges:
             signature = self._signatures.get(key)
             if signature is None or not self.wanted(key):
                 continue
+            done.add(key)
             if key in fresh:
                 signature = self._signatures[key] = fresh[key]
                 if key in fresh_unread:
@@ -497,8 +553,12 @@ CHANGED_ONLY_JOBS = {
     "mbid_mismatch_detector": False,
     "library_retag": False,
     "album_completeness": True,
+    "album_edition_review": False,
     "missing_cover_art": False,
+    "missing_lyrics": False,
 }
+# these judge album by album only with this setting on
+_ONLY_WITH_SETTING = {"missing_lyrics": "save_directly"}
 
 
 PASS_NEUTRAL_SETTINGS = ("remember_empty_lookups", "recheck_after_days")
@@ -553,6 +613,8 @@ def changes_for_run(database: Any, config_manager: Any, job_id: str,
             settings = dict(raw)
     except Exception:  # noqa: BLE001
         settings = {}
+    if job_id in _ONLY_WITH_SETTING and settings.get(_ONLY_WITH_SETTING[job_id]) is not True:
+        return None
     # settings that only decide whether a source is asked again, never what
     # an album's verdict is: switching on "remember empty lookups" threw away a
     # whole pass 65k albums in (dec 11), as if every verdict had changed
@@ -566,8 +628,11 @@ def changes_for_run(database: Any, config_manager: Any, job_id: str,
         return None
     if not _big_enough(database, config_manager):
         return None
+    from core.repair_jobs import JOB_REGISTRY
+    defaults = getattr(JOB_REGISTRY.get(job_id), "default_settings", None)
     return AlbumChanges(database, job_id, settings,
-                        include_missing=CHANGED_ONLY_JOBS[job_id], full_pass_days=days)
+                        include_missing=CHANGED_ONLY_JOBS[job_id], full_pass_days=days,
+                        defaults=defaults)
 
 
 __all__ = ["AlbumChanges", "CHANGED_ONLY_JOBS", "CHANGED_ONLY_MIN_FILES", "album_signatures", "changes_for_run",

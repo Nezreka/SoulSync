@@ -120,7 +120,7 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 |---|---|
 | **Player** | Its own web player, Android / Android TV app and Roku app: rows you arrange, libraries (4K, Kids, Anime, home videos), a live guide with channels, watch parties, Chromecast, chapters with pictures and skip intro, previews on the TV home, the Soul City screensaver, downloads for offline, notifications |
 | **Remote streaming** | Free. Pair with a one-time code, then direct, certificate-pinned HTTPS between the app and your server. No subscription and no media through any cloud |
-| **Download sources** | Soulseek (slskd), Tidal, Qobuz, Deezer, HiFi, YouTube, SoundCloud, Lidarr, Torrent and Usenet (via Prowlarr). One source or a drag-ordered hybrid chain. |
+| **Download sources** | Soulseek (slskd), Tidal, Qobuz, Deezer, HiFi, YouTube, SoundCloud, Lidarr, Torrent (via Prowlarr or Jackett) and Usenet (via Prowlarr). One source or a drag-ordered hybrid chain. |
 | **Metadata** | Spotify (with or without an account), Apple Music / iTunes, Deezer, Discogs, MusicBrainz, plus 14 background enrichment workers |
 | **Media servers** | Plex, Jellyfin / Emby, Navidrome, or **SoulSync Standalone** (no server needed) |
 | **Playlist sources** | Spotify, Tidal, Qobuz, Deezer, YouTube, YouTube Music, Apple Music links, ListenBrainz, Last.fm, Beatport, SoulSync's own mixes, CSV / TSV / TXT / M3U files, and NewPipe backups |
@@ -215,6 +215,8 @@ SoulSync has its own watch-and-listen app, like a Plex or Jellyfin client, playi
 
 Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, Home videos and the Guide**, plus Watchlist, Watching now, a release calendar, Downloads, and pages for people, studios, networks, collections and keywords.
 
+- **Watchlist sync**: keep your watchlist in step with your own Plex watchlist or your Jellyfin or Emby favorites (Settings > Watchlist sync). Each person links their own account; titles match by TMDB id; bring in, send out or both ways; the first sync shows what would change first. Titles you don't own can sit on your watchlist too, and saving one never downloads or requests it.
+
 ## Setup & libraries
 
 - **First-run setup**: the first time, an admin names the server, sorts folders into libraries, and sets the sidebar order and what is hidden for everyone. Members see a "being set up" screen until then. It can be run again from the player's settings.
@@ -274,7 +276,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 ## Live guide
 
 - **Channels from your own library** that run on the server's clock, so every device shows the same thing airing. Tune in at the minute it's on, then channel up and down like a TV (page up / down, a remote's channel keys, or type a channel number).
-- **Make channels**: movies, TV or one show start to finish; genres, decades, studios, networks, a film series, a lowest score, only what's new, kids only; shuffled or in order. Admins make them for everyone, anyone can make their own, and each profile arranges its own lineup.
+- **Make channels**: hand-pick exactly what's on it (shows, only some seasons if you like, films and YouTube channels in any mix) and how often each airs, or add everything matching genres, decades, studios, networks, people, a film series, a lowest score, only what's new or kids only, with a keep-off list. Say how it airs: everything taking turns, shuffled or in order, episodes back to back, films only in the evening. A live preview shows the next hours as the guide will air them, and starters (Saturday morning cartoons, movie night, comfort TV, one show start to finish) get you going. Admins make them for everyone, anyone can make their own, and each profile arranges its own lineup.
 - **Premieres** are decided by the server, YouTube can be a channel source, and **retro commercial breaks** are an opt-in.
 - **Built on the server**: one schedule per profile, cached and the same on every screen to the minute, so a TV with hundreds of channels never builds it itself.
 - **Reads like a TV guide**: station logos, Live, New and Premiere marks, category colours, a program preview, group filters with per-profile group access, a channel number column and a column you can resize. Live TV from an HDHomeRun or M3U source plays on the guide's own timeline, with a pick of which sources show and stream stats.
@@ -340,7 +342,7 @@ To report abuse involving a `connect.ssync.net` address, email admin@ssync.net (
 ## How pairing works
 
 1. **Your server checks in.** SoulSync keeps one outgoing connection to the pairing service at `connect.ssync.net`, and gets itself a free Let's Encrypt certificate for its own name there. No port is opened for this.
-2. **Add a device.** In **Settings > Devices > Add a device**, SoulSync shows a one-time code (`XXXX-XXXX-XXXX-XXXX`, 10 minutes, used once) and a QR. A phone's camera opens the app with the code filled in.
+2. **Add a device.** In **Settings > Devices > Add a device**, SoulSync shows a one-time code (`XXXX-XXXX-XXXX-XXXX`, 10 minutes, used once) and a QR. A phone's camera opens the app with the code filled in. On a TV, or anywhere typing a long code is a chore, choose **Sign in with a code** in the app instead: it shows a short code (`ABC-123`) and you type that into **Settings > Link a device** in the player on your phone or computer. Admins can let everyone link their own devices there; the device then joins as whoever approved it.
 3. **The app finds your server.** The pairing service only ever sees a hash of the code. Your server answers with its addresses and certificate fingerprint sealed for that one app (HPKE, RFC 9180) and signed with the server's own key, so the service can't read or change them.
 4. **Check the fingerprint.** The app shows the server's 12-character fingerprint, the same one shown under **This server** in Settings > Devices. Pick a profile (with its PIN or password), and the app pins the server's certificate.
 5. **Then it's direct.** Browsing, artwork and every stream go straight between the app and your server over HTTPS, home addresses first, your public address when you're out. If the pairing service is down, playback carries on.
@@ -366,6 +368,14 @@ In Docker, publish the port as well (`- "8443:8443"` under `ports:`); the defaul
 - **Cloudflare Tunnel**: a public https address through your own free Cloudflare account and a domain you own. `cloudflared` runs next to SoulSync, and a public hostname points at SoulSync's web port (`localhost:8008`, or `soulsync:8008` in Docker). Paste the address into the card: SoulSync fetches it and only saves it once the answer is signed with this server's own key, so a typo or someone else's server can't slip in. Cloudflare's terms don't allow streaming video through a free tunnel, so use it for music, audiobooks and browsing, and Tailscale for movies and shows. The app uses the tunnel last, after home, the direct address and Tailscale.
 
 Through a tunnel, SoulSync treats every request as coming from the internet: with **Require login** off, a browser gets a short notice instead of the profile picker (paired apps and music apps work as normal), and home pairing doesn't answer there. Nothing here talks to Tailscale's or Cloudflare's servers, and nothing costs money.
+
+## Friend servers
+
+Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: one of you makes a code, the other types it, and the two servers talk straight to each other. Linking shares nothing until you tick it.
+
+- **Visit each other's libraries** from the server switcher on the web, in the app, on Android TV and on Roku: the movie, TV and music libraries you each picked, under the age, speed and stream limits you set. Your place in a movie and your play counts stay on your own server, and a friend never sees your playlists, likes, wishlists or history.
+- **Keep a copy** (off until the friend turns it on): **Copy to our server** on a friend's title asks their admin, or starts on its own if they allow that. Movies come in about as fast as they play and songs at four times that, inside daily limits and one upload cap the friend sets, then your server names, tags and files them like any download.
+- **Let the wishlist look there too.** Tick a friend and the wishlist searches what they have after all your own sources, or wherever you put them in the order.
 
 ## Remote access certificates
 
@@ -475,7 +485,7 @@ Use one, or build a **hybrid chain** in the order you prefer. If a source can't 
 | **YouTube** | yt-dlp, cookies supported |
 | **SoundCloud** | anonymous; a free account's token gets the original file when the uploader allows downloads |
 | **Lidarr** | hand an album to Lidarr's indexers: an album request is one lookup (by MusicBrainz release group when known), one add and one search, then SoulSync imports the tracks. In a hybrid chain a "Whole album via Lidarr" switch in the download dialogs and the wishlist picks Lidarr or the next source |
-| **Torrent** | Prowlarr search; qBittorrent, Transmission, Deluge or aria2; seeding goals; archive extraction; an option to start SoulSync's torrents on a qBittorrent that adds them stopped |
+| **Torrent** | Prowlarr and/or Jackett search; qBittorrent, Transmission, Deluge or aria2; seeding goals; archive extraction; an option to start SoulSync's torrents on a qBittorrent that adds them stopped |
 | **Usenet** | Prowlarr search; SABnzbd or NZBGet, sent the NZB file itself (no Prowlarr link or api key in their queue); remote path mappings |
 
 > [!NOTE]
@@ -721,8 +731,8 @@ Plus a background YouTube upload-date enricher.
 - **Wishlist**: Movies, TV and YouTube tabs, the same design as the music one. It retries with backoff and groups what's stuck by cause: found but refused by your rules, nothing found, couldn't search, or not posted yet. Open a title to see every release the last search judged and why each was refused. Each wished movie or episode gets 5 downloads, waits longer after each one and never grabs the same release twice; a finished download whose import failed is imported again instead of grabbed again, and a run of grabs too fast pauses them with a notification.
 - **Requests**: Overseerr-style. Members ask, admins and moderators approve, with the quality each person may pick, and can pick the release themselves for movies and TV (Approval settings on the Requests page). Every poster and detail page shows where a title stands (in library, partial, requested, on the way, downloading, failed), and asking twice for the same thing is refused.
 - **Import lists**: TMDB, IMDb and Plex Watchlist.
-- **Indexers**: Prowlarr (structured and text queries, a TV query ladder including anime and daily shows) and **RSS sync**.
-- **Clients**: qBittorrent, Transmission, Deluge, SABnzbd, NZBGet and slskd, with seeding goals, **season packs** and stall detection. A torrent holding a program or shortcut (malware dressed as a release) is refused before it downloads, and an optional speed floor / time limit gives up on downloads that keep crawling. **Download cleanup** recycles what's left in client download folders that no torrent claims (previewed first, off by default) and keeps an ignore list of names, trackers, categories and hashes the cleaners never touch.
+- **Indexers**: Prowlarr and Jackett, either or both (structured and text queries, a TV query ladder including anime and daily shows, its indexer priority set from SoulSync and breaking ties between equal releases) and **RSS sync**.
+- **Clients**: qBittorrent, Transmission, Deluge, SABnzbd, NZBGet and slskd, with seeding goals, **season packs** (also packs numbered by a DVD or another country's order, read onto TMDB's) and stall detection. A torrent holding a program or shortcut (malware dressed as a release) is refused before it downloads, and an optional speed floor / time limit gives up on downloads that keep crawling. **Download cleanup** recycles what's left in client download folders that no torrent claims (previewed first, off by default) and keeps an ignore list of names, trackers, categories and hashes the cleaners never touch.
 - **Failed download handling**: a release SABnzbd or the torrent client fails is blocklisted and the next one your profile ranks is grabbed right away, with a notification only when nothing else could be taken.
 - **Import folder**: drop movies, episodes or whole show folders in one folder. SoulSync works out what each is, shows the TMDB match and how sure it is, and imports on approval (or on its own for sure matches) through the same importer as downloads.
 - **Import**: sample and wrong-episode rejection, ffprobe checks, templated renames (with `$audiolangs` / `$sublangs` for `[JA+EN]` style names), NFO and artwork sidecars, subtitles, disk-space guards. Plus a **release blocklist** and a **recycle bin** (the trash icon at the top of the video Library opens it).
@@ -788,7 +798,7 @@ The Library page is your movies and shows three ways: posters, a sortable table 
 ## Making it yours
 
 - **Overlay Studio**: a Kometa-style visual poster editor. Layers, dynamic fields (resolution, HDR, codecs, ratings, awards, streaming service…) and per-scope rules. Always rendered from a clean base, so overlays never stack and can be undone.
-- **Collection Studio**: smart-filter and list collections from TMDB, IMDb, Trakt and MDBList, with presets, seasonal windows, generated artwork, and wishlisting missing members. Any collection can get its own row on the player's home and its own live channel in the Guide (Show on Home / Show in Guide, with sensible defaults by kind).
+- **Collection Studio**: smart-filter and list collections from TMDB, IMDb, Trakt and MDBList, with presets, seasonal windows, generated artwork, and wishlisting missing members. Any collection can get its own row on the player's home and its own live channel in the Guide (Show on Home / Show in Guide, with sensible defaults by kind). Filter, sort and clean up what's already on the server, and review a Kometa setup from its `config.yml`.
 - **Poster Manager** for TMDB posters, including textless ones.
 - **Maintenance jobs**: broken files, duplicates, naming, quality upgrades, watched cleanup and more, on the same Tools page as music (health score, findings inbox, fix-all in the background). Plus backups and mass rename. A name that uses an id the title has none stored for (`{imdb-$imdbid}`) is left alone rather than renamed without its tag, and the naming check says which titles wait on an id.
 - **[Server Activity](#server-activity)**: what's playing on SoulSync's player, Plex, Jellyfin and game streams in one drawer, with its own history and stats.
@@ -850,7 +860,7 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 - An admin PIN with brute-force limits, or full **username/password login** with recovery questions.
 - Each server has its own identity (`server_key` next to the database) and a **server fingerprint** under Settings > System > Security that paired apps show too. Database backups carry it, encrypted: keep backups private, and never run a restored copy next to the original.
 - Sign in with Plex (a Plex Home shows everyone in it, with their PIN when they have one, and each lands on their own profile) or with your own OIDC provider, or **OIDC only**, which turns every other sign-in off. If the provider is ever down, `SOULSYNC_OIDC_ONLY_OVERRIDE=off` and a restart let the admin back in with their password. Setup and troubleshooting: [docs/guides/OIDC.md](docs/guides/OIDC.md).
-- OIDC works with a **public client** (no secret, PKCE S256), signs you out at the provider too (its `end_session_endpoint`), and can make people in an admin group admins when their profile is made, only if you turn that on.
+- OIDC works with a **public client** (no secret, PKCE S256), signs you out at the provider too (its `end_session_endpoint`), and can make people in an admin group admins when they sign in, only if you turn that on (leaving the group doesn't take it away).
 - Or trust a forward-auth header from Authelia, Authentik or oauth2-proxy, from your proxy's address only. Link a proxy username to a profile once (you, or the person with their password or PIN) and the proxy signs them straight in. New proxy users can get their own profile on the sign-up template or a template per group, admin only through an admin groups setting you fill in, and a sign-out address so signing out doesn't sign you straight back in.
 - **Confirm it's you**: API keys, invites, backup downloads and restores, deleting a profile, making someone an admin and security changes ask for your password, PIN or a fresh OIDC sign-in again (one confirm lasts 15 minutes by default).
 - **Your own API keys**: every profile can have keys that act as it and never as more (read, playback, requests, or admin for admins), shown once and revocable in My Account. Members get them when you turn that on. Admin keys from Settings keep working as before.
@@ -883,6 +893,7 @@ Retro games, played in the browser and the apps from your own server.
 - **PS3 and Xbox 360 updates and DLC**: drop the PKG (with its .rap license) or STFS package next to the game or in an updates folder and SoulSync attaches it to the game by title ID. The game page lists them under Updates & DLC, with install, remove and a scoped search. They install once into shared storage and every profile gets them at launch, with its own saves.
 - **Play from the server**: the game runs on SoulSync and streams to the browser, the app and the TV app over WebRTC, with your controller, keyboard or, on a phone, on-screen controls laid out like that console's pad. Save states, Instant Resume where you left off, multi-disc games with a Next disc button, a friend can join for co-op, and **handoff** moves the game to another screen where you left it.
 - **Game mode**: while a game streams, heavy background work waits (network work keeps going) so the emulator keeps its CPU and GPU.
+- **Remote play**: pair your PS5, PS4 or a PC running Sunshine or Apollo and play it from the Games page, a TV or a phone. Pair a console once per PSN account and choose who plays as whom.
 - **Watch live games**: anyone on the server can watch a game someone's playing from **Watching now**, on the web, the app, the TV app and Roku, unless their age rating rules the game out. Playing needs Games access; watching doesn't.
 - **Requests and issues** work the way they do for music and video, and the admin decides who may play, request and download, per profile.
 - **Cores, BIOS and the game host** are managed from the games settings: install a core, upload or organise BIOS files, update the host built for your server.
@@ -1231,7 +1242,7 @@ To let people sign in with Pocket ID, Authentik, Authelia, Keycloak or another O
 
 1. Press **Open the player** at the top of the sidebar and run the short player setup: name the server, sort folders into libraries, choose who sees what.
 2. Install the [SoulSync Player app](https://github.com/Nezreka/soulsync-mobile-app/releases/latest) on a phone, tablet or Android TV (sideload it on a TV with a file manager or `adb install`).
-3. **Settings > Devices > Add a device**, then scan the QR with the phone's camera or type the code. Check the fingerprint and pick a profile.
+3. **Settings > Devices > Add a device**, then scan the QR with the phone's camera or type the code. Check the fingerprint and pick a profile. On a TV, pick **Sign in with a code** and type the short code it shows into the player's **Settings > Link a device**.
 4. For away from home, turn on **Automatic remote access** or forward TCP 8443 (and publish it in Docker). See [Remote streaming](#remote-streaming).
 
 ### More guides

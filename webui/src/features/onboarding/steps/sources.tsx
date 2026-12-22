@@ -150,19 +150,25 @@ function QobuzBody() {
   const preview = useOnboarding((st) => st.preview);
   const signed = useOnboarding((st) => st.draft.signedIn.qobuz);
   const update = useOnboarding((st) => st.update);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const { email = '', password = '' } = useOnboarding((st) => st.draft.qobuz) ?? {};
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (signed) return null;
 
   async function login() {
+    const { session } = useOnboarding.getState();
     setBusy(true);
     setError('');
     const r = preview ? { success: true } : await qobuzLogin(email, password);
     setBusy(false);
-    if (r.success) update((d) => void (d.signedIn.qobuz = true));
-    else setError('error' in r && r.error ? r.error : 'Qobuz sign-in failed');
+    const current = useOnboarding.getState();
+    if (!current.open || current.session !== session) return;
+    if (r.success) {
+      update((d) => {
+        d.signedIn.qobuz = true;
+        d.qobuz = undefined;
+      });
+    } else setError('error' in r && r.error ? r.error : 'Qobuz sign-in failed');
   }
 
   return (
@@ -173,14 +179,14 @@ function QobuzBody() {
           label="Qobuz email"
           type="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => update((d) => void (d.qobuz = { email: e.target.value, password }))}
         />
         <Field
           id="ob-qobuz-pass"
           label="Password"
           type="password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => update((d) => void (d.qobuz = { email, password: e.target.value }))}
         />
       </div>
       <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>

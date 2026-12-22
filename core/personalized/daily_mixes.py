@@ -680,23 +680,26 @@ def _discovery_tracks_for(database, artist_names: Sequence[str], profile_id: int
     put an owned artist's song in a mix as 'discovery' and let a 'silo'
     nobody asked for in."""
     out: Dict[str, List[dict]] = {}
-    if not artist_names:
+    names = [str(a).strip() for a in artist_names if str(a or "").strip()]
+    if not names:
         return out
     owned = owned or set()
-    with database._get_connection() as conn:
-        cur = conn.cursor()
-        placeholders = ",".join("?" * len(artist_names))
-        cur.execute(
-            f"""
-            SELECT track_name, artist_name, album_name, album_cover_url,
-                   duration_ms, popularity, artist_genres, track_data_json
-            FROM discovery_pool
-            WHERE profile_id = ? AND LOWER(artist_name) IN ({placeholders})
-            ORDER BY popularity DESC
-            """,
-            [profile_id, *[_norm(a) for a in artist_names]])
-        seen = set()
-        for row in cur.fetchall():
+    # Callers pass Python-lowered names. SQLite LOWER() folds only A-Z, so
+    # LOWER(artist_name) IN ('пилот') misses a pool row stored as ПилОт.
+    # The first probe binds SQLite's own fold and can use the index. A
+    # non-ASCII name it misses is casefolded against that profile's
+    # non-ASCII rows, and only when the first probe did not already hit.
+    from core.library2.title_match import sqlite_lower
+    probes = list(dict.fromkeys(sqlite_lower(name) for name in names))
+    select = """
+        SELECT track_name, artist_name, album_name, album_cover_url,
+               duration_ms, popularity, artist_genres, track_data_json
+        FROM discovery_pool
+    """
+    seen: Set[str] = set()
+
+    def take(rows) -> None:
+        for row in rows:
             r = dict(row)
             artist = _norm(r["artist_name"])
             if len(out.get(artist, [])) >= per_artist:
@@ -734,6 +737,24 @@ def _discovery_tracks_for(database, artist_names: Sequence[str], profile_id: int
                 genres = []
             track["_genres"] = [str(g) for g in genres] if isinstance(genres, list) else []
             out.setdefault(artist, []).append(track)
+
+    with database._get_connection() as conn:
+        cur = conn.cursor()
+        placeholders = ",".join("?" * len(probes))
+        cur.execute(
+            select + f" WHERE profile_id = ? AND LOWER(artist_name) IN ({placeholders})"
+            " ORDER BY popularity DESC",
+            [profile_id, *probes])
+        take(cur.fetchall())
+        missing = [name for name in names if not name.isascii() and _norm(name) not in out]
+        if missing:
+            wanted = {name.casefold() for name in missing}
+            cur.execute(
+                select + " WHERE profile_id = ? AND artist_name GLOB '*[^ -~]*'"
+                " ORDER BY popularity DESC",
+                (profile_id,))
+            take(row for row in cur.fetchall()
+                 if str(dict(row)["artist_name"] or "").casefold() in wanted)
     return out
 
 

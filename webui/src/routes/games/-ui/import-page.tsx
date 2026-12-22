@@ -40,9 +40,9 @@ import {
   syncGamesDat,
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
-import { ImportMatch } from './import-match';
 import { CollectionSetup } from './collection-setup';
 import styles from './games-import.module.css';
+import { ImportMatch } from './import-match';
 import { IndexJobPanel } from './index-job-panel';
 import { useActiveGamesJobs } from './use-games-jobs';
 
@@ -146,6 +146,9 @@ export function scanStatusBadge(status: GamesImportScanItem['status']): {
       return { label: 'Add-on', tone: 'success' };
     case 'verified':
       return { label: 'Verified match', tone: 'success' };
+    case 'sheet':
+      // a .cue whose tracks all verified: it files beside them
+      return { label: 'Goes with its tracks', tone: 'success' };
     case 'already_owned':
       return { label: 'Already owned', tone: 'neutral' };
     case 'bad_dump':
@@ -321,11 +324,17 @@ export function GamesImportPage() {
     const items = scanPreview?.items ?? [];
     if (filter === 'all') return items;
     if (filter === 'verified')
-      return items.filter((i) => i.status === 'verified' || i.status === 'addon');
+      return items.filter(
+        (i) => i.status === 'verified' || i.status === 'addon' || i.status === 'sheet',
+      );
     if (filter === 'already_owned') return items.filter((i) => i.status === 'already_owned');
     if (filter === 'skipped') {
       return items.filter(
-        (i) => i.status !== 'verified' && i.status !== 'addon' && i.status !== 'already_owned',
+        (i) =>
+          i.status !== 'verified' &&
+          i.status !== 'addon' &&
+          i.status !== 'sheet' &&
+          i.status !== 'already_owned',
       );
     }
     return [];

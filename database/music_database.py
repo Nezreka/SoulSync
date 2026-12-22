@@ -18,6 +18,7 @@ from pathlib import Path
 from utils.logging_config import get_logger
 from core.quality.schema import normalize_release_import_mode
 from database import connection_pool
+from database.packed_rows import packed_by_id, packed_dicts, packed_rows
 
 from core.library2.sql_util import owned_sql as _owned_sql
 
@@ -116,8 +117,13 @@ _database_initialization_lock = threading.Lock()
 _PLANNER_ANALYSIS_LIMIT = 1000
 _PLANNER_STATS_MIN_ROWS = 1000
 # between two indexes' ANALYZE: a writer that waited on one gets the lock
-# before the next starts (sqlite's busy handler sleeps up to 100 ms a try)
+# before the next starts. a waiting writer sleeps up to 100 ms between tries
+# (sqlite's busy handler), so after an index that held the lock for longer
+# than the short gap, the gap must outlast that sleep, and it grows with the
+# hold for the queue that built up meanwhile.
 _PLANNER_STATS_YIELD_SECONDS = 0.05
+_PLANNER_STATS_CONTENDED_YIELD_SECONDS = 0.25
+_PLANNER_STATS_MAX_YIELD_SECONDS = 5.0
 # the after-scan refresh (no tables named) runs at most this often per
 # database. an update runs about hourly on a big library, and under disk load
 # one index's ANALYZE held the write lock up to ~54 s; statistics barely move
@@ -163,6 +169,20 @@ def _yield_to_writers(seconds: float) -> None:
     """pause between two short write transactions of one long job, with no
     transaction open, so a writer waiting on the lock gets it first"""
     time.sleep(seconds)
+
+
+def _planner_stats_gap(held: float) -> float:
+    """seconds to leave the write lock free after an ANALYZE that held it"""
+    if held <= _PLANNER_STATS_YIELD_SECONDS:
+        return _PLANNER_STATS_YIELD_SECONDS
+    return min(max(_PLANNER_STATS_CONTENDED_YIELD_SECONDS, held / 2),
+               _PLANNER_STATS_MAX_YIELD_SECONDS)
+
+
+def _backup_running() -> bool:
+    """is a database backup (or restore) reading the disk right now"""
+    from core.db_integrity import backup_lock
+    return backup_lock.locked()
 
 
 def _env_mb(name: str, default: int) -> int:
@@ -970,6 +990,8 @@ def _refreshed_wishlist_json(existing: Any, incoming_json: str) -> str:
         merged["album"] = album
     elif _blank(new_album) and not _blank(old_album):
         merged["album"] = old_album
+    from core.wishlist.stored import slim_track
+    slim_track(merged)
     return json.dumps(merged)
 
 
@@ -5001,8 +5023,13 @@ class MusicDatabase:
         pause between them lets a waiting writer in.
 
         with no tables named (after a scan) it runs at most every
-        _PLANNER_STATS_MIN_INTERVAL per database."""
+        _PLANNER_STATS_MIN_INTERVAL per database, and not during a backup:
+        both read the whole file, and each index then holds the lock for as
+        long as the disk makes it wait. the next scan catches up."""
         if tables is None:
+            if _backup_running():
+                logger.debug("planner stats left for the next scan: a backup is running")
+                return
             key = str(self.database_path)
             now = time.monotonic()
             with _planner_stats_lock:
@@ -5017,9 +5044,11 @@ class MusicDatabase:
                 conn.execute(f"PRAGMA analysis_limit = {_PLANNER_ANALYSIS_LIMIT}")
                 for target in self._planner_stats_targets(
                         conn, tables or self._PLANNER_STATS_TABLES):
+                    started = time.perf_counter()
                     conn.execute(f'ANALYZE "{target}"')
                     conn.commit()
-                    _yield_to_writers(_PLANNER_STATS_YIELD_SECONDS)
+                    held = time.perf_counter() - started
+                    _yield_to_writers(_planner_stats_gap(held))
             finally:
                 conn.close()
         except Exception as e:
@@ -6447,6 +6476,18 @@ class MusicDatabase:
             from core.connect import device_tokens, invite_codes
             device_tokens.ensure_tables(cursor)
             invite_codes.ensure_tables(cursor)
+            from core.friends import store as friend_store
+            friend_store.ensure_tables(cursor)
+            from core.friends import sharing as friend_sharing
+            friend_sharing.ensure_tables(cursor)
+            from core.friends import place as friend_place
+            friend_place.ensure_tables(cursor)
+            from core.friends import copies_out as friend_copies_out
+            friend_copies_out.ensure_tables(cursor)
+            from core.friends import copies_in as friend_copies_in
+            friend_copies_in.ensure_tables(cursor)
+            from core.friends import shelf as friend_shelf
+            friend_shelf.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
             subsonic_store.ensure_tables(cursor)
         except Exception as e:
@@ -7344,6 +7385,21 @@ class MusicDatabase:
         except Exception as e:
             logger.error(f"Error reading sign-in methods for profile {profile_id}: {e}")
             return out
+
+    def all_profile_sign_in_methods(self) -> Dict[int, Dict[str, bool]]:
+        """profile_sign_in_methods for every profile, in one read (#2816: asked
+        one by one it opened the database once per profile)"""
+        out: Dict[int, Dict[str, bool]] = {}
+        try:
+            with self._get_connection() as conn:
+                for row in packed_dicts(conn, "SELECT * FROM profiles"):
+                    out[int(row['id'])] = {
+                        way: row.get(column) is not None
+                        for way, column in (('password', 'password_hash'), ('plex', 'plex_account_id'),
+                                            ('oidc', 'oidc_identity'))}
+        except Exception as e:
+            logger.error(f"Error reading the profiles' sign-in methods: {e}")
+        return out
 
     def get_profile_plex_home_user(self, profile_id: int) -> Optional[Dict[str, str]]:
         """{'id', 'title', 'token'} for the profile's linked plex home user,
@@ -10515,9 +10571,10 @@ class MusicDatabase:
                 cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='profiles'")
                 if not cursor.fetchone():
                     return [{'id': 1, 'name': 'Admin', 'avatar_color': '#6366f1', 'avatar_url': None, 'is_admin': True, 'has_pin': False}]
-                cursor.execute("SELECT * FROM profiles ORDER BY id")
-                rows = cursor.fetchall()
-                columns = [desc[0] for desc in cursor.description]
+                # in one step: this is read by most requests, and next to busy
+                # threads every row waits its turn (#2816)
+                rows = packed_dicts(conn, "SELECT * FROM profiles ORDER BY id")
+                columns = list(rows[0]) if rows else []
                 results = []
                 for row in rows:
                     ap_raw = row['allowed_pages'] if 'allowed_pages' in columns else None
@@ -11673,6 +11730,17 @@ class MusicDatabase:
             logger.error(f"Error getting database statistics for {server_source}: {e}")
             return {'artists': 0, 'albums': 0, 'tracks': 0}
     
+    def count_server_tracks_up_to(self, server_source: str, most: int) -> int:
+        """the owned tracks of one server, counted no further than ``most``:
+        whether there is a library at all, without counting all of it"""
+        from core.library2.sql_util import on_server_sql
+        on_sql, on_params = on_server_sql('track', 't', server_source)
+        with self._get_connection() as conn:
+            return int(conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT 1 FROM lib2_tracks t "
+                f"WHERE {on_sql} AND {_owned_track()} LIMIT ?)",
+                (*on_params, int(most))).fetchone()[0])
+
     @staticmethod
     def _is_transient_sqlite_io_error(exc: Exception) -> bool:
         return "disk i/o error" in str(exc).lower()
@@ -14929,8 +14997,10 @@ class MusicDatabase:
         ownership = owner_clause(ambient_scope(), column='f.owner_profile_id')
         with self._get_connection() as conn:
             rows = conn.cursor().execute(
-                "SELECT DISTINCT d.id, d.file_path, d.track_title, d.track_artist, d.track_album "
+                "SELECT DISTINCT d.id, d.file_path, d.track_title, d.track_artist, d.track_album, "
+                "f.id AS file_id, t.title AS now_title "
                 "FROM track_downloads d LEFT JOIN lib2_track_files f ON f.path = d.file_path "
+                "LEFT JOIN lib2_tracks t ON t.id = f.track_id "
                 "WHERE d.status = 'completed' AND d.file_path IS NOT NULL "
                 f"AND d.track_artist IS NOT NULL AND LOWER(TRIM(d.track_title)) IN ({marks}) "
                 "AND (f.id IS NULL OR COALESCE(f.file_state, 'active') <> 'deleted')"
@@ -14938,6 +15008,16 @@ class MusicDatabase:
         want = self._normalize_for_comparison(prefer_album) if prefer_album else ''
         best, best_confidence = None, 0.0
         for row in rows:
+            # the library knows this file: it's the song the library says it
+            # is now, not the one it was downloaded as. a Retag re-homes the
+            # file as another song and leaves the download row behind, and
+            # the wishlist then added and removed the displaced song every
+            # hour (#2890)
+            if row['file_id'] is not None and row['now_title'] is not None and \
+                    str(row['now_title']).strip().lower() not in variations and \
+                    self._normalize_for_comparison(row['now_title']) != \
+                    self._normalize_for_comparison(row['track_title'] or ''):
+                continue
             candidate = DatabaseTrack(
                 id=f"download:{row['id']}", album_id=None, artist_id=None,
                 title=row['track_title'] or '', file_path=row['file_path'])
@@ -16863,6 +16943,9 @@ class MusicDatabase:
             "deep_audio_verify": bool(row["deep_audio_verify"]),
             # NULL (never set) is on: the lossless check rode deep verify before #2444
             "lossless_verify": _row_value(row, "lossless_verify") is None or bool(_row_value(row, "lossless_verify")),
+            # NULL (never set) is on (#2870)
+            "reject_unconfirmed_longer": (_row_value(row, "reject_unconfirmed_longer") is None
+                                          or bool(_row_value(row, "reject_unconfirmed_longer"))),
             "replace_lower_quality": bool(row["replace_lower_quality"]),
             "lossy_copy_enabled": bool(row["lossy_copy_enabled"]),
             "lossy_copy_codec": row["lossy_copy_codec"] or "mp3",
@@ -16900,6 +16983,7 @@ class MusicDatabase:
             "deep_audio_verify": 1 if profile.get("deep_audio_verify") else 0,
             # absent keeps it on (an older page or bundle never sends it)
             "lossless_verify": 0 if profile.get("lossless_verify") is False else 1,
+            "reject_unconfirmed_longer": 0 if profile.get("reject_unconfirmed_longer") is False else 1,
             "replace_lower_quality": 1 if profile.get("replace_lower_quality") else 0,
             "lossy_copy_enabled": 1 if profile.get("lossy_copy_enabled") else 0,
             "lossy_copy_codec": str(profile.get("lossy_copy_codec") or "mp3"),
@@ -16942,6 +17026,8 @@ class MusicDatabase:
                         profile[col] = bool(profile[col])
                 # never set is on (#2444), not the falsy NULL
                 profile["lossless_verify"] = profile.get("lossless_verify") is None or bool(profile["lossless_verify"])
+                profile["reject_unconfirmed_longer"] = (profile.get("reject_unconfirmed_longer") is None
+                                                        or bool(profile["reject_unconfirmed_longer"]))
                 profiles.append(profile)
             return profiles
         finally:
@@ -16964,14 +17050,14 @@ class MusicDatabase:
                        (name, description, ranked_targets, fallback_enabled,
                         search_mode, rank_candidates_by_quality, upgrade_policy,
                         upgrade_cutoff_index, acoustid_required, downsample_enabled, deep_audio_verify,
-                        lossless_verify, replace_lower_quality, lossy_copy_enabled, lossy_copy_codec,
-                        lossy_copy_bitrate, lossy_copy_delete_original, lossy_copy_from_lossy,
+                        lossless_verify, reject_unconfirmed_longer, replace_lower_quality, lossy_copy_enabled,
+                        lossy_copy_codec, lossy_copy_bitrate, lossy_copy_delete_original, lossy_copy_from_lossy,
                         release_import_mode, upgrade_whole_albums, is_default)
                    VALUES (:name, :description, :ranked_targets, :fallback_enabled,
                            :search_mode, :rank_candidates_by_quality, :upgrade_policy,
                            :upgrade_cutoff_index, :acoustid_required, :downsample_enabled, :deep_audio_verify,
-                           :lossless_verify, :replace_lower_quality, :lossy_copy_enabled, :lossy_copy_codec,
-                           :lossy_copy_bitrate, :lossy_copy_delete_original, :lossy_copy_from_lossy,
+                           :lossless_verify, :reject_unconfirmed_longer, :replace_lower_quality, :lossy_copy_enabled,
+                           :lossy_copy_codec, :lossy_copy_bitrate, :lossy_copy_delete_original, :lossy_copy_from_lossy,
                            :release_import_mode, COALESCE(:upgrade_whole_albums, 0), 0)""",
                 {"name": name, "description": "Custom profile", **params},
             )
@@ -16997,6 +17083,7 @@ class MusicDatabase:
                           upgrade_policy=:upgrade_policy, upgrade_cutoff_index=:upgrade_cutoff_index,
                           acoustid_required=:acoustid_required, downsample_enabled=:downsample_enabled,
                           deep_audio_verify=:deep_audio_verify, lossless_verify=:lossless_verify,
+                          reject_unconfirmed_longer=:reject_unconfirmed_longer,
                           replace_lower_quality=:replace_lower_quality, lossy_copy_enabled=:lossy_copy_enabled,
                           lossy_copy_codec=:lossy_copy_codec, lossy_copy_bitrate=:lossy_copy_bitrate,
                           lossy_copy_delete_original=:lossy_copy_delete_original,
@@ -17491,7 +17578,7 @@ class MusicDatabase:
         "acoustid_required", "downsample_enabled", "deep_audio_verify",
         "replace_lower_quality", "lossy_copy_enabled", "lossy_copy_codec",
         "lossy_copy_bitrate", "lossy_copy_delete_original", "release_import_mode",
-        "upgrade_whole_albums",
+        "upgrade_whole_albums", "reject_unconfirmed_longer",
     )
 
     def _write_default_quality_profile_row(self, profile: dict) -> None:
@@ -17978,8 +18065,11 @@ class MusicDatabase:
                 allow_duplicates = config_manager.get('wishlist.allow_duplicate_tracks', True)
 
                 # Convert data once; existing rows and inserts use the same
-                # newest payload/context.
+                # newest payload/context. stored without the album's whole
+                # tracklist (core/wishlist/stored.py)
+                from core.wishlist.stored import slim_json
                 spotify_json = json.dumps(spotify_track_data)
+                spotify_json = slim_json(spotify_json) or spotify_json
                 source_json = json.dumps(source_info or {})
                 resolved_qp_id = self._resolve_quality_profile_id(
                     cursor, quality_profile_id
@@ -19277,17 +19367,15 @@ class MusicDatabase:
                 # download feeds leave it out (core/wishlist/service.py)
                 request_col = ('request_status' if 'request_status' in wl_cols
                                else 'NULL AS request_status')
+                # || '': as text, never as json inside the packed rows
                 data_col = ("CASE WHEN json_valid(spotify_data) THEN json_remove(spotify_data, "
-                            "'$.available_markets', '$.album.available_markets', '$.album.tracks') "
+                            "'$.available_markets', '$.album.available_markets', '$.album.tracks') || '' "
                             "ELSE spotify_data END AS spotify_data") if slim else "spotify_data"
-                query = f"""
-                    SELECT id, spotify_track_id, {data_col}, failure_reason, retry_count,
+                columns = f"""id, spotify_track_id, {data_col}, failure_reason, retry_count,
                            last_attempted, date_added, source_type, source_info,
                            quality_profile_id, {explicit_col}, musicbrainz_release_group_id,
-                           {request_col}
-                    FROM wishlist_tracks
-                    WHERE profile_id = ?
-                """
+                           {request_col}"""
+                query = "SELECT id FROM wishlist_tracks WHERE profile_id = ?"
 
                 params: List[Any] = [profile_id]
 
@@ -19323,8 +19411,11 @@ class MusicDatabase:
                         query += " OFFSET ?"
                         params.append(int(offset))
 
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
+                # which rows, then the rows a few hundred at a time: stepped one
+                # by one next to busy threads, 14,578 of them took 145 s and
+                # 12 s of work (#2649)
+                rows = packed_by_id(conn, columns, "wishlist_tracks",
+                                    [r[0] for r in packed_rows(conn, query, params)])
 
                 wishlist_tracks = []
                 unreadable: List[int] = []
@@ -20709,20 +20800,18 @@ class MusicDatabase:
                 columns_to_select = base_columns + [col for col in optional_columns if col in existing_columns]
 
                 if 'profile_id' in existing_columns:
-                    cursor.execute(f"""
+                    rows = packed_dicts(conn, f"""
                         SELECT {', '.join(columns_to_select)}
                         FROM watchlist_artists
                         WHERE profile_id = ?
                         ORDER BY date_added DESC
                     """, (profile_id,))
                 else:
-                    cursor.execute(f"""
+                    rows = packed_dicts(conn, f"""
                         SELECT {', '.join(columns_to_select)}
                         FROM watchlist_artists
                         ORDER BY date_added DESC
                     """)
-
-                rows = cursor.fetchall()
 
                 watchlist_artists = []
                 for row in rows:
@@ -21245,7 +21334,7 @@ class MusicDatabase:
         bridge lets existing enriched library matches show up as watchlist
         MusicBrainz matches without waiting for a separate watchlist scan.
         """
-        from core.library2.provider_ids import provider_id_sql
+        from core.library2.provider_ids import indexed_provider_id_sql
 
         # The watchlist keeps each provider's id under its own suffixed name;
         # the catalogue keeps two in columns and the rest in `external_ids`.
@@ -21256,10 +21345,13 @@ class MusicDatabase:
             'deezer': 'deezer_artist_id',
             'discogs': 'discogs_artist_id',
         }
+        # the + takes the column's own type out of the comparison: with it
+        # sqlite can't use the index on the id inside the json, and read every
+        # artist of the library for each watched one (#2649: 21 s)
         by_provider = ' '.join(
             f"""OR (watchlist_artists.{column} IS NOT NULL
                     AND watchlist_artists.{column} != ''
-                    AND {provider_id_sql(source, alias='a')} = watchlist_artists.{column})"""
+                    AND {indexed_provider_id_sql(source, alias='a')} = +watchlist_artists.{column})"""
             for source, column in watchlist_columns.items()
         )
         matches = f"""
@@ -21271,6 +21363,15 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
+                # asked on every open of the watchlist, and there is rarely
+                # anything to copy: an UPDATE takes the write lock either way
+                if cursor.execute(f"""
+                    SELECT 1 FROM watchlist_artists
+                    WHERE profile_id = ?
+                      AND (musicbrainz_artist_id IS NULL OR musicbrainz_artist_id = '')
+                      AND EXISTS (SELECT 1 FROM lib2_artists a WHERE {matches}) LIMIT 1
+                """, (profile_id,)).fetchone() is None:
+                    return 0
                 cursor.execute(f"""
                     UPDATE watchlist_artists
                     SET musicbrainz_artist_id = (
@@ -22966,6 +23067,15 @@ class MusicDatabase:
             scope_key = None
         key = (str(self.database_path), server_source, scope_key)
         hit = MusicDatabase._db_info_cache.get(key) if scope_key else None
+        if not hit and scope_key:
+            # after a restart or a scan: where counting takes minutes, the
+            # last counts are shown while the new ones are read behind them
+            from core.discovery.shelf_store import load
+            kept = load(self, "database_info", key)
+            if kept:
+                hit = (time.monotonic() - self._DB_INFO_TTL, kept)
+                with MusicDatabase._counts_lock:
+                    hit = MusicDatabase._db_info_cache.setdefault(key, hit)
         if hit:
             if time.monotonic() - hit[0] >= self._DB_INFO_TTL \
                     and key not in MusicDatabase._db_info_refreshing:
@@ -22974,7 +23084,7 @@ class MusicDatabase:
 
                 def _refresh():
                     try:
-                        fresh = self._database_info_for_server(server_source)
+                        fresh = self._counted_database_info(server_source, key)
                         # A scan landing mid-refresh bumps the generation:
                         # pre-scan counts must not be written back over the
                         # invalidation that already cleared them. The lock
@@ -23000,13 +23110,24 @@ class MusicDatabase:
                     MusicDatabase._db_info_refreshing.discard(key)
             return dict(hit[1])
         generation = MusicDatabase._db_info_generation
-        info = self._database_info_for_server(server_source)
+        info = self._counted_database_info(server_source, key if scope_key else None)
         if scope_key:
             # Same rule as the stats cache: a scan landing mid-compute
             # keeps this answer out of the cache it just cleared.
             with MusicDatabase._counts_lock:
                 if generation == MusicDatabase._db_info_generation:
                     MusicDatabase._db_info_cache[key] = (time.monotonic(), dict(info))
+        return info
+
+    # counts slower than this are kept on disk for the next start
+    _DB_INFO_KEEP_AFTER = 5.0
+
+    def _counted_database_info(self, server_source, key) -> Dict[str, Any]:
+        started = time.monotonic()
+        info = self._database_info_for_server(server_source)
+        if key and info.get("tracks") and time.monotonic() - started >= self._DB_INFO_KEEP_AFTER:
+            from core.discovery.shelf_store import save
+            save(self, "database_info", key, info)
         return info
 
     @classmethod
@@ -26543,13 +26664,19 @@ class MusicDatabase:
             if conn:
                 conn.close()
 
-    def delete_track_by_file_path(self, file_path, *, release_wish=False, profile_id=1):
+    def delete_track_by_file_path(self, file_path, *, release_wish=False, profile_id=1,
+                                  forget_length_ms=None):
         """Retire only the file row whose stored path matches. Returns count.
 
         ``release_wish``: the user threw the song away, so stop wanting it too.
         without it the track stays wanted with no file and the hourly wishlist
         reconcile queues it again, so a deleted download came back the next
         night. the review reject leaves it off on purpose, it wants a better copy.
+
+        ``forget_length_ms``: the file was the wrong song. a track length that
+        is its length (within 1 s, #2465 fills an empty one from the first
+        file) is cleared when no live file is left, so the next search and
+        import don't measure against the wrong song (#2865).
         """
         if not file_path:
             return 0
@@ -26563,6 +26690,14 @@ class MusicDatabase:
                 "AND COALESCE(file_state,'active')<>'deleted'", (file_path,)).fetchall()
             for row in rows:
                 set_file_state(conn, row[0], 'deleted')
+            if forget_length_ms and rows:
+                for _file_id, track_id, _owner in rows:
+                    cursor.execute(
+                        "UPDATE lib2_tracks SET duration=NULL, updated_at=CURRENT_TIMESTAMP "
+                        "WHERE id=? AND ABS(COALESCE(duration, 0) - ?) <= 1000 "
+                        "AND NOT EXISTS (SELECT 1 FROM lib2_track_files WHERE track_id=? "
+                        "AND COALESCE(file_state,'active') NOT IN ('deleted','missing_confirmed'))",
+                        (track_id, int(forget_length_ms), track_id))
             conn.commit()
             if release_wish and rows:
                 # the wish to release is the file's owner's (an own library's
@@ -26894,6 +27029,36 @@ class MusicDatabase:
         except Exception as e:
             logger.error("Error removing quarantine source block: %s", e)
             return False
+
+    # the checks that only doubted a copy: AcoustID couldn't confirm it, or it
+    # ran shorter than the length the track was judged by. a wrong song
+    # ('acoustid'), silence and quality stay blocked
+    SOFT_BLOCK_TRIGGERS = ('integrity', 'acoustid_unverified')
+
+    def lift_soft_quarantine_blocks(self, expected_artist: str, expected_track: str) -> int:
+        """a copy of this song was approved as the right one: the copies of it
+        blocked only for a doubt (``SOFT_BLOCK_TRIGGERS``) are let back in.
+        approving proves the doubt wrong for that song: the other copies were
+        often the same recording (a length taken from a wrong file failed
+        every right one, #2865; a small artist AcoustID doesn't know blocked
+        every source, #2848). returns how many were lifted."""
+        artist = str(expected_artist or '').strip().lower()
+        track = str(expected_track or '').strip().lower()
+        if not artist or not track:
+            return 0
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                marks = ','.join('?' * len(self.SOFT_BLOCK_TRIGGERS))
+                cursor.execute(
+                    f"DELETE FROM quarantine_source_blocks WHERE trigger IN ({marks}) "
+                    "AND LOWER(TRIM(expected_artist)) = ? AND LOWER(TRIM(expected_track)) = ?",
+                    (*self.SOFT_BLOCK_TRIGGERS, artist, track))
+                conn.commit()
+                return cursor.rowcount or 0
+        except Exception as e:
+            logger.error("Error lifting quarantine source blocks: %s", e)
+            return 0
 
     @staticmethod
     def _exclude_sources_clause(exclude_download_sources):
@@ -29106,17 +29271,8 @@ class MusicDatabase:
                     [playlist_id, *owner_params])
                 tracks = [dict(row) for row in cursor.fetchall()]
 
-                # Give each DISCOVERED track the album art its match carries.
-                #
-                # The mirror-track projections never sent an image_url, so the
-                # column is empty for essentially every source and the detail
-                # modal showed rows of blank squares. Discovery does know the
-                # artwork — it is inside the match it wrote to extra_data — so
-                # it is read back out here.
-                #
-                # Read-time decoration, not a write: this is per track and per
-                # open, where the playlist COVER is one value that earns being
-                # stored.
+                # Fall back to artwork from the discovery match for older
+                # mirrors and sources that didn't supply a track image.
                 for track in tracks:
                     if track.get('image_url'):
                         continue
@@ -29202,27 +29358,61 @@ class MusicDatabase:
                     out.setdefault(value, row)
         return out
 
+    def _api_owned_track_by_folded_name(self, conn, title: str, artist: str, *,
+                                        exact_first: bool, profile_id: Optional[int] = None):
+        """A non-ASCII title or artist in another case than stored. SQLite
+        LOWER() folds only A-Z, so СИБИРЬ never equals Сибирь in SQL. The
+        artist name_key is indexed; the title is compared here."""
+        from core.text.normalize import artist_name_key
+        key = artist_name_key(artist)
+        if not key:
+            return None
+        rows = self._api_owned_tracks(
+            conn, "a.name_key = ?", [key], profile_id=profile_id)
+        folded = title.casefold()
+        if exact_first:
+            for row in rows:
+                if str(row.get("title") or "").casefold() == folded:
+                    return row
+        for row in rows:
+            if folded in str(row.get("title") or "").casefold():
+                return row
+        return None
+
     def _api_owned_track_by_name(self, conn, title: str, artist: str = "", *,
                                  exact_first: bool, profile_id: Optional[int] = None):
         """Exact title + artist, fuzzy title + artist, then title alone."""
         title = str(title or '')
         if not title:
             return None
+        # LIKE already ignores ASCII case. The pattern is not lowered:
+        # LOWER(t.title) keeps Сибирь as stored, so '%сибирь%' missed it.
+        like = f"%{title}%"
         attempts = []
         if artist:
             if exact_first:
                 attempts.append((f"LOWER(t.title) = LOWER(?) AND LOWER({self._API_TRACK_ARTIST}) = LOWER(?)",
                                  [title, artist]))
             attempts.append((f"LOWER(t.title) LIKE ? AND LOWER({self._API_TRACK_ARTIST}) = LOWER(?)",
-                             [f"%{title.lower()}%", artist]))
+                             [like, artist]))
+            if not (title.isascii() and str(artist).isascii()):
+                # in another case than stored, a non-ASCII title or artist
+                # only matches folded in Python, through the artist name_key.
+                # Before title alone, which would take any artist's track.
+                attempts.append((None, None))
         if exact_first or not artist:
             if exact_first:
                 attempts.append(("LOWER(t.title) = LOWER(?)", [title]))
-            attempts.append(("LOWER(t.title) LIKE ?", [f"%{title.lower()}%"]))
+            attempts.append(("LOWER(t.title) LIKE ?", [like]))
         for where, params in attempts:
-            rows = self._api_owned_tracks(conn, where, params, limit=1, profile_id=profile_id)
-            if rows:
-                return rows[0]
+            if where is None:
+                row = self._api_owned_track_by_folded_name(
+                    conn, title, str(artist), exact_first=exact_first, profile_id=profile_id)
+            else:
+                rows = self._api_owned_tracks(conn, where, params, limit=1, profile_id=profile_id)
+                row = rows[0] if rows else None
+            if row:
+                return row
         return None
 
     def update_mirrored_playlist_source_ref(
@@ -30357,27 +30547,28 @@ class MusicDatabase:
         The per-track resolver runs LOWER(title) = ? per call — an unindexed
         full scan of the tracks table EACH time, which turned a 50-track
         playlist into minutes on a 300k-track library. This collects every
-        wanted title into one IN() query (one scan total) and matches the
-        artist in Python. Returns {(title_lower, artist_lower): row}; pairs
-        whose track isn't on disk are simply absent."""
+        wanted title into one IN() probe of the LOWER(title) index and matches
+        the artist in Python. SQLite LOWER() folds only A-Z, so the probe asks
+        for its fold of each title as well as Python's lower(): a stored
+        "Сибирь" or "сибирь" is found. A non-ascii title stored in yet another
+        case is read from its artist's tracks. Returns {(title_lower,
+        artist_lower): row}; pairs whose track isn't on disk are simply absent."""
+        from core.library2.title_match import sqlite_lower
+        from core.text.normalize import artist_name_key
+
         wants = set()
+        probes = set()
         for t, a in pairs or []:
-            t2 = str(t or '').strip().lower()
+            raw = str(t or '').strip()
+            t2 = raw.lower()
             a2 = str(a or '').strip().lower()
             if t2:
                 wants.add((t2, a2))
+                probes.update((t2, sqlite_lower(raw)))
         if not wants:
             return {}
-        titles = sorted({k[0] for k in wants})
         out: Dict[tuple, Dict[str, Any]] = {}
-        try:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                _CHUNK = 400   # stay far under SQLite's placeholder limit
-                for i in range(0, len(titles), _CHUNK):
-                    chunk = titles[i:i + _CHUNK]
-                    ph = ','.join('?' * len(chunk))
-                    cursor.execute(f"""
+        select = """
                         SELECT t.id, t.title, f.path AS file_path, f.bitrate, t.duration,
                                ar.name AS artist_name, al.title AS album_title,
                                al.image_url AS thumb_url, ar.id AS artist_id, t.album_id
@@ -30394,16 +30585,46 @@ class MusicDatabase:
                              LIMIT 1),
                             al.primary_artist_id
                         )
-                        WHERE LOWER(t.title) IN ({ph})
+                        WHERE {where}
                           AND f.path IS NOT NULL AND f.path != ''
                         ORDER BY f.id
-                    """, chunk)
-                    for row in cursor.fetchall():
-                        r = dict(row)
-                        key = (str(r['title'] or '').lower(),
-                               str(r['artist_name'] or '').lower())
-                        if key in wants and key not in out:
-                            out[key] = r
+        """
+
+        def _take(rows) -> None:
+            for row in rows:
+                r = dict(row)
+                key = (str(r['title'] or '').lower(),
+                       str(r['artist_name'] or '').lower())
+                if key in wants and key not in out:
+                    out[key] = r
+
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                _CHUNK = 400   # stay far under SQLite's placeholder limit
+
+                def _run(where, values, repeat=1) -> None:
+                    for i in range(0, len(values), _CHUNK):
+                        chunk = values[i:i + _CHUNK]
+                        ph = ','.join('?' * len(chunk))
+                        cursor.execute(select.format(where=where.format(ph=ph)),
+                                       chunk * repeat)
+                        _take(cursor.fetchall())
+
+                _run("LOWER(t.title) IN ({ph})", sorted(probes))
+                # what neither fold found: the artist's own tracks, reached
+                # through indexes (name_key, then album artist or credit).
+                # ar.name_key in the WHERE would scan every file instead,
+                # because the credited-artist join cannot drive the query.
+                missing = sorted({artist_name_key(a) for t, a in wants
+                                  if (t, a) not in out and not t.isascii()} - {''})
+                _run("t.id IN (SELECT t2.id FROM lib2_artists a"
+                     " JOIN lib2_albums al2 ON al2.primary_artist_id = a.id"
+                     " JOIN lib2_tracks t2 ON t2.album_id = al2.id"
+                     " WHERE a.name_key IN ({ph})"
+                     " UNION SELECT ta.track_id FROM lib2_artists a"
+                     " JOIN lib2_track_artists ta ON ta.artist_id = a.id"
+                     " WHERE a.name_key IN ({ph}))", missing, repeat=2)
             return out
         except Exception as e:
             logger.error("Error batch-resolving library tracks: %s", e)
@@ -30813,12 +31034,17 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_music_request_schema(cursor)
-                cursor.execute(
-                    "SELECT spotify_track_id, spotify_data, source_type, source_info, date_added "
+                # a request needs the album's name and picture, never its
+                # tracklist (rows from before core/wishlist/stored.py carry it)
+                rows = packed_dicts(
+                    conn,
+                    "SELECT spotify_track_id, CASE WHEN json_valid(spotify_data) THEN json_remove(spotify_data, "
+                    "'$.available_markets', '$.album.available_markets', '$.album.tracks') || '' "
+                    "ELSE spotify_data END AS spotify_data, source_type, source_info, date_added "
                     "FROM wishlist_tracks WHERE profile_id = ? AND request_status IS NULL "
                     "ORDER BY date_added DESC", (int(profile_id),))
                 out = []
-                for row in cursor.fetchall():
+                for row in rows:
                     try:
                         data = json.loads(row['spotify_data'])
                     except (ValueError, TypeError):
@@ -30863,6 +31089,18 @@ class MusicDatabase:
         except Exception as e:
             logger.error("Error approving music request rows: %s", e)
             return 0
+
+    def profiles_with_request_rows(self, status: Optional[str] = None) -> List[int]:
+        """whose wishlist holds rows with this request status (None = not
+        answered yet). the request counts ask this first, in one read: most
+        profiles have none, and each one asked on its own opened the database
+        and read its whole wishlist (#2816)"""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            self._ensure_music_request_schema(cursor)
+            return [int(row[0]) for row in cursor.execute(
+                "SELECT DISTINCT profile_id FROM wishlist_tracks WHERE request_status IS ?",
+                (status,)).fetchall() if row[0] is not None]
 
     def get_awaiting_request_rows(self, profile_id: int) -> List[Dict[str, Any]]:
         """the approved rows of one profile still waiting for a release pick
@@ -30976,10 +31214,8 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_music_request_schema(cursor)
-                cursor.execute(sql, args + [max(1, int(limit))])
                 rows = []
-                for row in cursor.fetchall():
-                    d = dict(row)
+                for d in packed_dicts(conn, sql, args + [max(1, int(limit))]):
                     try:
                         d['tracks'] = json.loads(d.get('tracks') or '[]')
                     except (ValueError, TypeError):
@@ -31138,8 +31374,7 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_music_video_request_schema(cursor)
-                cursor.execute(sql, args + [max(1, int(limit))])
-                return [dict(row) for row in cursor.fetchall()]
+                return packed_dicts(conn, sql, args + [max(1, int(limit))])
         except Exception as e:
             logger.error("Error listing music video requests: %s", e)
             return []
@@ -31340,8 +31575,7 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_media_request_schema(cursor)
-                cursor.execute(sql, args + [max(1, int(limit))])
-                return [self._media_request_row(r) for r in cursor.fetchall()]
+                return [self._media_request_row(r) for r in packed_dicts(conn, sql, args + [max(1, int(limit))])]
         except Exception as e:
             logger.error("Error listing media requests: %s", e)
             return []

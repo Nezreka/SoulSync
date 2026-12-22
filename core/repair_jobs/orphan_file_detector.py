@@ -101,7 +101,13 @@ def _scan_roots(context: JobContext) -> list:
     return _drop_nested_roots(roots)
 
 
-def known_file_suffixes(db):
+#: what ``is_tracked_path`` needs at its default depth: a path that matches at
+#: three or four folders also matches at album/filename, so the longer
+#: suffixes only cost memory (four strings a file, on a million files)
+ALBUM_AND_NAME = (2,)
+
+
+def known_file_suffixes(db, depths=(1, 2, 3, 4)):
     """Snapshot tracked paths using the detector's cross-mount matching rule.
 
     Ours: every library's catalogue files, a missing one included -- the scan
@@ -115,11 +121,110 @@ def known_file_suffixes(db):
             " AND COALESCE(file_state, 'active') <> 'deleted'"
         ):
             parts = file_path.replace('\\', '/').split('/')
-            for depth in range(1, min(5, len(parts) + 1)):
-                suffixes.add('/'.join(parts[-depth:]).lower())
+            for depth in depths:
+                if depth <= len(parts):
+                    suffixes.add('/'.join(parts[-depth:]).lower())
         return suffixes
     finally:
         conn.close()
+
+
+def _read_identity(fpath):
+    """what a file says it is: its title and artists from the tags, and the
+    title its name carries ("NN - Title [Quality].ext"), lowercase"""
+    title, artists, name_title = '', [], ''
+    try:
+        from mutagen import File as MutagenFile
+        audio = MutagenFile(fpath, easy=True)
+        if audio:
+            title = ((audio.get('title') or [None])[0] or '').lower().strip()
+            file_artist = ((audio.get('artist') or [None])[0] or '').lower().strip()
+            file_albumartist = (
+                (audio.get('albumartist') or audio.get('album_artist') or [None])[0]
+                or ''
+            ).lower().strip()
+            artists = [a for a in (file_artist, file_albumartist) if a]
+    except Exception as e:  # noqa: BLE001 - unreadable tags: the file name may still tell
+        logger.debug("tag-based orphan check: %s", e)
+    # Strip quality tags like [FLAC 16bit], [MP3-320], then the track number
+    name = os.path.splitext(os.path.basename(fpath))[0]
+    name = re.sub(r'\s*\[.*?\]\s*$', '', name).strip()
+    name_title = re.sub(r'^\d{1,3}\s*[-–.]\s*', '', name).strip().lower()
+    return title, artists, name_title
+
+
+def _strip_extras(s):
+    """Strip parentheticals/brackets for normalized comparison."""
+    return re.sub(r'\s*[\(\[][^)\]]*[\)\]]', '', s).strip()
+
+
+def _known_titles(db, wanted, wanted_clean):
+    """``(title, artist)`` of the owned tracks titled like one of the files in
+    question, exact and normalized. Every title of the library was kept here
+    for the few files whose path is not known."""
+    titles, titles_clean = set(), set()
+    conn = db._get_connection()
+    try:
+        for title_value, credit_name, primary_name in conn.execute(
+                """SELECT t.title, credit.name, primary_artist.name
+                     FROM lib2_tracks t
+                     JOIN lib2_albums al ON al.id=t.album_id
+                LEFT JOIN lib2_artists primary_artist
+                       ON primary_artist.id=al.primary_artist_id
+                LEFT JOIN lib2_track_artists ta ON ta.track_id=t.id
+                LEFT JOIN lib2_artists credit ON credit.id=ta.artist_id
+                    WHERE t.title IS NOT NULL AND t.title<>''
+                      -- tracks with a file: lib2_tracks also holds wanted
+                      -- and discography rows that have none, and a loose
+                      -- file matching one of those (a download that never
+                      -- imported) is exactly the orphan to report. 3.6.1's
+                      -- tracks table was owned files only
+                      AND EXISTS (SELECT 1 FROM lib2_track_files f
+                                   WHERE f.track_id=t.id
+                                     AND COALESCE(f.file_state,'active')<>'deleted')"""):
+            title = (title_value or '').lower().strip()
+            clean = _strip_extras(title)
+            exact, normalized = title in wanted, bool(clean) and clean in wanted_clean
+            if not (exact or normalized):
+                continue
+            for artist_value in (credit_name, primary_name):
+                artist = (artist_value or '').lower().strip()
+                if exact:
+                    titles.add((title, artist))
+                if normalized:
+                    titles_clean.add((clean, _strip_extras(artist)))
+    finally:
+        conn.close()
+    return titles, titles_clean
+
+
+def _known_by_title(fpath, identity, titles, titles_clean):
+    """whether a file whose path is not tracked is a track the library owns,
+    by its tags (exact, then without feat./quality extras) or by its name and
+    the folders it sits in"""
+    title, artists, name_title = identity
+    if title:
+        artists = artists or ['']
+        # Exact match first (fast path)
+        if any((title, artist) in titles for artist in artists):
+            return True
+        clean_title = _strip_extras(title)
+        for artist in artists if clean_title else ():
+            clean_artist = _strip_extras(artist)
+            # Also try first artist only (handles "Gorillaz, Dennis Hopper" → "Gorillaz")
+            first_artist = clean_artist.split(',')[0].strip()
+            if (clean_title, clean_artist) in titles_clean or (
+                    first_artist and (clean_title, first_artist) in titles_clean):
+                return True
+    if name_title:
+        folder = os.path.dirname(fpath)
+        clean_name = _strip_extras(name_title)
+        for parent in (folder, os.path.dirname(folder)):
+            artist = os.path.basename(parent).lower().strip()
+            if (name_title, artist) in titles or (
+                    clean_name and (clean_name, _strip_extras(artist)) in titles_clean):
+                return True
+    return False
 
 
 def tracked_suffixes_for(db, file_path):
@@ -249,189 +354,72 @@ class OrphanFileDetectorJob(RepairJob):
         if not roots:
             return result
 
-        # Build set of known file-path suffixes from DB.
         # DB may store paths with a different base prefix than the local filesystem
         # (e.g. DB has /mnt/musicBackup/Artist/Album/track.mp3, local disk is
-        # H:\Music\Artist\Album\track.mp3).  We compare using suffix fragments
-        # of depth 2-4 (album/filename, artist/album/filename) which covers
+        # H:\\Music\\Artist\\Album\\track.mp3).  We compare album/filename, which covers
         # mount-prefix mismatches without conflating common filenames.
-        known_suffixes = set()     # lowercase path suffixes, depth 1-4
-        known_titles = set()       # (title_lower, artist_lower) for exact match
-        known_titles_clean = set()  # (clean_title, clean_artist) for normalized match
-        def _strip_extras(s):
-            """Strip parentheticals/brackets for normalized comparison."""
-            return re.sub(r'\s*[\(\[][^)\]]*[\)\]]', '', s).strip()
-
         try:
-            from core.library2.maintenance_subjects import active_file_subject_chunks
-
-            # a chunk of whole albums at a time: only the paths are kept, and
-            # the whole library's subjects at once don't fit on a big library
-            for chunk in active_file_subject_chunks(
-                context.db, context.config_manager, include_missing=True,
-            ):
-                for subject in chunk:
-                    parts = str(subject["path"]).replace('\\', '/').split('/')
-                    for depth in range(1, min(5, len(parts) + 1)):
-                        known_suffixes.add('/'.join(parts[-depth:]).lower())
-
-            conn = context.db._get_connection()
-            try:
-                rows = conn.execute(
-                    """SELECT t.title, credit.name, primary_artist.name
-                         FROM lib2_tracks t
-                         JOIN lib2_albums al ON al.id=t.album_id
-                    LEFT JOIN lib2_artists primary_artist
-                           ON primary_artist.id=al.primary_artist_id
-                    LEFT JOIN lib2_track_artists ta ON ta.track_id=t.id
-                    LEFT JOIN lib2_artists credit ON credit.id=ta.artist_id
-                        WHERE t.title IS NOT NULL AND t.title<>''
-                          -- tracks with a file: lib2_tracks also holds wanted
-                          -- and discography rows that have none, and a loose
-                          -- file matching one of those (a download that never
-                          -- imported) is exactly the orphan to report. 3.6.1's
-                          -- tracks table was owned files only
-                          AND EXISTS (SELECT 1 FROM lib2_track_files f
-                                       WHERE f.track_id=t.id
-                                         AND COALESCE(f.file_state,'active')<>'deleted')"""
-                ).fetchall()
-            finally:
-                conn.close()
-            for title_value, credit_name, primary_name in rows:
-                title = (title_value or '').lower().strip()
-                if not title:
-                    continue
-                for artist_value in (credit_name, primary_name):
-                    artist = (artist_value or '').lower().strip()
-                    known_titles.add((title, artist))
-                    clean_t = _strip_extras(title)
-                    if clean_t:
-                        known_titles_clean.add((clean_t, _strip_extras(artist)))
+            known = known_file_suffixes(context.db, ALBUM_AND_NAME)
         except Exception as e:
             logger.error("Error reading known file paths from DB: %s", e, exc_info=True)
             result.errors += 1
             return result
 
-        # Walk every library root and find orphans
-        audio_files = []
+        # Walk every library root, keeping only the files whose path is not
+        # known. the walk is most of the run, so it is what reports progress;
+        # the catalogue's size stands in for the total until it ends
+        expected = len(known)
+        unknown = []
         for root_dir in roots:
             for root, _dirs, files in walk_library(root_dir):
-                if context.check_stop():
+                if context.check_stop() or context.wait_if_paused():
                     return result
                 for fname in files:
-                    ext = os.path.splitext(fname)[1].lower()
-                    if ext in AUDIO_EXTENSIONS:
-                        audio_files.append(os.path.join(root, fname))
-
-        total = len(audio_files)
-        if context.update_progress:
-            context.update_progress(0, total)
+                    if os.path.splitext(fname)[1].lower() not in AUDIO_EXTENSIONS:
+                        continue
+                    fpath = os.path.join(root, fname)
+                    result.scanned += 1
+                    if not is_tracked_path(fpath, known):
+                        unknown.append(fpath)
+                    if result.scanned % 1000 == 0:
+                        total = max(expected, result.scanned)
+                        if context.update_progress:
+                            context.update_progress(result.scanned, total)
+                        if context.report_progress:
+                            context.report_progress(scanned=result.scanned, total=total,
+                                                    phase=f'Checking {result.scanned} / {total}')
+        del known
+        total = result.scanned
         if context.report_progress:
-            context.report_progress(phase=f'Checking {total} files...', total=total)
+            context.report_progress(
+                scanned=total, total=total,
+                phase=f'Checking {len(unknown)} files with an unknown path')
 
+        # Fallback: a file tracked under a different path, by its tags or its
+        # name ("NN - Title [Quality].ext" catches files with unreadable tags)
         orphan_files = []
-
-        for i, fpath in enumerate(audio_files):
-            if context.check_stop():
+        if unknown:
+            identities = {}
+            for i, fpath in enumerate(unknown):
+                if context.check_stop() or (i % 100 == 0 and context.wait_if_paused()):
+                    return result
+                identities[fpath] = _read_identity(fpath)
+            wanted = {t for title, _artists, name in identities.values() for t in (title, name) if t}
+            try:
+                titles, titles_clean = _known_titles(
+                    context.db, wanted, {c for c in map(_strip_extras, wanted) if c})
+            except Exception as e:
+                logger.error("Error reading known titles from DB: %s", e, exc_info=True)
+                result.errors += 1
                 return result
-            if i % 100 == 0 and context.wait_if_paused():
-                return result
-
-            result.scanned += 1
-
-            if context.report_progress and i % 50 == 0:
-                context.report_progress(
-                    scanned=i + 1, total=total,
-                    phase=f'Checking {i + 1} / {total}',
-                    log_line=f'Checking: {os.path.basename(fpath)}',
-                    log_type='info'
-                )
-
-            # Check if this file matches any known DB path via suffix matching
-            is_known = is_tracked_path(fpath, known_suffixes)
-
-            # Fallback: read file tags and check if title+artist exists in DB
-            # Catches path mismatches where the file is tracked but under a different path.
-            # Uses both exact and normalized comparison to handle feat. suffixes, etc.
-            if not is_known and known_titles:
-                try:
-                    from mutagen import File as MutagenFile
-                    audio = MutagenFile(fpath, easy=True)
-                    if audio:
-                        file_title = ((audio.get('title') or [None])[0] or '').lower().strip()
-                        file_artist = ((audio.get('artist') or [None])[0] or '').lower().strip()
-                        file_albumartist = (
-                            (audio.get('albumartist') or audio.get('album_artist') or [None])[0]
-                            or ''
-                        ).lower().strip()
-                        if file_title:
-                            file_artists = [a for a in (file_artist, file_albumartist) if a]
-                            if not file_artists:
-                                file_artists = ['']
-                            # Exact match first (fast path)
-                            if any((file_title, artist) in known_titles for artist in file_artists):
-                                is_known = True
-                            else:
-                                # Normalized match: strip (feat. X), [FLAC 16bit], etc.
-                                clean_title = _strip_extras(file_title)
-                                clean_artist = _strip_extras(file_artists[0])
-                                # Also try first artist only (handles "Gorillaz, Dennis Hopper" → "Gorillaz")
-                                first_artist = clean_artist.split(',')[0].strip() if clean_artist else ''
-                                if clean_title and (
-                                    (clean_title, clean_artist) in known_titles_clean or
-                                    (first_artist and (clean_title, first_artist) in known_titles_clean)
-                                ):
-                                    is_known = True
-                                if clean_title and not is_known:
-                                    for artist in file_artists[1:]:
-                                        clean_artist = _strip_extras(artist)
-                                        first_artist = clean_artist.split(',')[0].strip() if clean_artist else ''
-                                        if (
-                                            (clean_title, clean_artist) in known_titles_clean or
-                                            (first_artist and (clean_title, first_artist) in known_titles_clean)
-                                        ):
-                                            is_known = True
-                                            break
-                except Exception as e:
-                    logger.debug("tag-based orphan check: %s", e)
-
-            # Last resort: parse title from filename pattern "NN - Title [Quality].ext"
-            # and match against known titles. Catches files with unreadable tags.
-            if not is_known and known_titles:
-                try:
-                    fname_base = os.path.splitext(os.path.basename(fpath))[0]
-                    # Strip quality tags like [FLAC 16bit], [MP3-320]
-                    fname_clean = re.sub(r'\s*\[.*?\]\s*$', '', fname_base).strip()
-                    # Strip leading track number: "01 - Title" → "Title"
-                    fname_clean = re.sub(r'^\d{1,3}\s*[-–.]\s*', '', fname_clean).strip()
-                    if fname_clean:
-                        fname_lower = fname_clean.lower()
-                        # Extract artist from parent folder
-                        parent_folder = os.path.basename(os.path.dirname(fpath)).lower().strip()
-                        # Try artist from grandparent (Artist/Album/track.flac)
-                        grandparent = os.path.basename(os.path.dirname(os.path.dirname(fpath))).lower().strip()
-                        for folder_artist in [parent_folder, grandparent]:
-                            if (fname_lower, folder_artist) in known_titles:
-                                is_known = True
-                                break
-                            clean_fn = _strip_extras(fname_lower)
-                            clean_fa = _strip_extras(folder_artist)
-                            if clean_fn and (clean_fn, clean_fa) in known_titles_clean:
-                                is_known = True
-                                break
-                except Exception as e:
-                    logger.debug("filename-pattern orphan check: %s", e)
-
-            if not is_known:
-                orphan_files.append(fpath)
-
-            if context.update_progress and (i + 1) % 50 == 0:
-                context.update_progress(i + 1, total)
+            orphan_files = [fpath for fpath in unknown
+                            if not _known_by_title(fpath, identities[fpath], titles, titles_clean)]
 
         # Imports can register tracks while this (possibly long) filesystem walk
         # is running. Re-read paths before raising findings from the old snapshot.
         try:
-            current_suffixes = known_file_suffixes(context.db)
+            current_suffixes = (known_file_suffixes(context.db, ALBUM_AND_NAME)
+                                if orphan_files else set())
         except Exception as e:
             logger.error("Error refreshing tracked paths before orphan findings: %s", e,
                          exc_info=True)

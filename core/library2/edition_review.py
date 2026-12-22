@@ -180,6 +180,10 @@ def _review_scope():
     return 'all' if scope is ANY_OWNER or scope is None else scope
 
 
+class _NothingToReview(ValueError):
+    """the review's album has nothing left to review"""
+
+
 def apply_edition_proposal(database, entity_id, proposal):
     """An approved native review uses the same manual pin as an album choice."""
     if not str(entity_id).startswith('lib2:') or not proposal.get('library_v2_native'):
@@ -214,11 +218,17 @@ def apply_edition_proposal(database, entity_id, proposal):
                 "WHERE t.album_id=? AND COALESCE(f.file_state,'active')='active' "
                 "AND COALESCE(f.import_status,'imported')='imported' "
                 f"AND TRIM(COALESCE(f.path,''))<>''{owner}", (album_id,))})
+            if not current_track_ids:
+                # no files left: no scan files this album again, so the
+                # review never retired and failed every Fix All (#2890)
+                raise _NothingToReview('The album has no files left, so there is no edition to pick')
             if current_track_ids != proposal.get('owned_track_ids'):
                 raise ValueError('Owned tracks changed; review this edition again')
             pin_album_release(conn.cursor(), album_id, source, release_id)
             conn.commit()
         return {'success': True, 'action': 'pinned_canonical',
                 'message': f'Pinned reviewed {source} release {release_id}'}
+    except _NothingToReview as exc:
+        return {'success': False, 'stale': True, 'error': str(exc)}
     except (KeyError, TypeError, ValueError) as exc:
         return {'success': False, 'error': str(exc)}

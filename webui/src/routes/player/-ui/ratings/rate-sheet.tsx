@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react';
 
 import type { RateKind, RateMeta } from './ratings-api';
 
+import { homeOnly } from '../home-only';
 import { styles as k } from '../kit';
 import { Sheet } from '../sheet';
 import { ratingQuery, starsText } from './ratings-api';
@@ -113,7 +114,9 @@ export function halfText(v: number): string {
  * your rating once there is one ("★ 4½") and opens the star sheet. the
  * guest gets no button
  */
-export function RateButton({
+export const RateButton = homeOnly(RateButtonHere);
+
+function RateButtonHere({
   kind,
   id,
   meta,

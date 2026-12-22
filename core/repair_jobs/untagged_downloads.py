@@ -7,14 +7,16 @@ still knows what each file is, so this checks every downloaded file's tags
 and offers to write the missing ones back from that record.
 
 scan only reads tags. download history is pruned, so this runs daily to
-catch a file while its record is still there.
+catch a file while its record is still there. a file found complete is
+remembered with its size and mtime and only opened again when they change:
+with 72,000 downloads on record each daily run read them all for four hours.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.library.path_resolver import resolve_library_file_path
 from core.metadata.core_tag_guard import CORE_FIELDS
@@ -42,6 +44,67 @@ def missing_core_fields(tags: Dict[str, Any]) -> List[str]:
     if not tags or tags.get('error'):
         return []
     return [f for f in CORE_FIELDS if not str(tags.get(f) or '').strip()]
+
+
+_COMPLETE_TABLE = """CREATE TABLE IF NOT EXISTS untagged_downloads_complete (
+    path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL
+) WITHOUT ROWID"""
+_REMEMBER_EVERY = 200
+
+
+def _stamp(path: str) -> Optional[Tuple[int, int]]:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_size, st.st_mtime_ns
+
+
+class _CompleteFiles:
+    """the files an earlier run read and found tagged. without the table
+    (read-only database, an error) every file is read, as before."""
+
+    def __init__(self, db: Any):
+        self._db = db
+        self._known: Dict[str, Tuple[int, int]] = {}
+        self._new: List[Tuple[str, int, int]] = []
+        try:
+            conn = db._get_connection()
+            try:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                "AND name='untagged_downloads_complete'").fetchone():
+                    self._known = {row[0]: (row[1], row[2]) for row in conn.execute(
+                        "SELECT path, size, mtime_ns FROM untagged_downloads_complete")}
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.debug("[Untagged Downloads] checked files not read: %s", e)
+
+    def unchanged(self, path: str, stamp: Optional[Tuple[int, int]]) -> bool:
+        return stamp is not None and self._known.get(path) == stamp
+
+    def add(self, path: str, stamp: Optional[Tuple[int, int]]) -> None:
+        if stamp is None:
+            return
+        self._new.append((path, *stamp))
+        if len(self._new) >= _REMEMBER_EVERY:
+            self.save()
+
+    def save(self) -> None:
+        rows, self._new = self._new, []
+        if not rows:
+            return
+        try:
+            conn = self._db._get_connection()
+            try:
+                conn.execute(_COMPLETE_TABLE)
+                conn.executemany("INSERT OR REPLACE INTO untagged_downloads_complete"
+                                 "(path, size, mtime_ns) VALUES (?,?,?)", rows)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.debug("[Untagged Downloads] checked files not kept: %s", e)
 
 
 def _resolve(file_path: str, context: JobContext) -> Optional[str]:
@@ -110,6 +173,14 @@ class UntaggedDownloadsJob(RepairJob):
             result.errors += 1
             return result
 
+        complete = _CompleteFiles(context.db)
+        try:
+            return self._check(context, result, rows, read_file_tags, complete)
+        finally:
+            complete.save()
+
+    def _check(self, context: JobContext, result: JobResult, rows, read_file_tags,
+               complete: _CompleteFiles) -> JobResult:
         total = len(rows)
         if context.update_progress:
             context.update_progress(0, total)
@@ -130,7 +201,14 @@ class UntaggedDownloadsJob(RepairJob):
                 result.skipped += 1
                 continue
 
-            missing = missing_core_fields(read_file_tags(resolved))
+            stamp = _stamp(resolved)  # before the read: a write during it is seen next time
+            if complete.unchanged(resolved, stamp):
+                missing = []
+            else:
+                tags = read_file_tags(resolved)
+                missing = missing_core_fields(tags)
+                if not missing and tags and not tags.get('error'):
+                    complete.add(resolved, stamp)
             if not missing:
                 result.skipped += 1
                 if context.update_progress and (i + 1) % 25 == 0:

@@ -247,6 +247,8 @@ def test_retag_is_refused_for_an_ambiguous_finding(fix_action):
     )
     assert out['success'] is False
     assert 'several different recordings' in out['error']
+    # it waits for a person's pick: Fix All doesn't count it as failed (#2890)
+    assert out.get('skipped_by_design') is True
 
 
 # ── the version-variant false positives (the reporter's majority case) ───────

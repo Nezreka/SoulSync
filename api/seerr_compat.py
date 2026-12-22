@@ -291,11 +291,14 @@ _status_loop = {"started": False}
 def status_tick() -> None:
     """one round of telling seerr what changed and checking what it was told
     (#2516): a decision or a landing whose event was missed is said on the
-    next round, and an "available" seerr undid is said again."""
+    next round, an "available" seerr undid is said again, and a request that
+    was never answered because its title seemed on its way is filed again
+    once it isn't (#2922)."""
     if not enabled() or seerr_remote() is None:
         return
     br = bridge()
     br.sync()
+    br.refile_stranded()
     br.verify()
 
 

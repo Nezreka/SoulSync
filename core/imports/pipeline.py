@@ -43,6 +43,7 @@ from core.imports.file_integrity import (
     duration_reference_for_context,
     expected_duration_for_check,
     probe_decoded_duration,
+    ran_longer_than_tolerance,
     resolve_duration_tolerance,
 )
 from core.imports.filename import extract_track_number_from_filename
@@ -1698,6 +1699,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 f"length={integrity.checks.get('actual_length_s', 0):.1f}s, "
                 f"drift={integrity.checks.get('length_drift_s', 'n/a')})"
             )
+            # it only got in on the longer-file allowance (#937): longer than
+            # the normal tolerance. AcoustID not knowing it on top of that
+            # points to another recording (a live take), see #2870 below
+            context['_ran_longer_than_tolerance'] = ran_longer_than_tolerance(integrity.checks)
 
         # Audio-completeness guard — runs right where the length is verified,
         # BEFORE the AcoustID/quality gates, so a truncated file (container
@@ -2023,7 +2028,28 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                             'acoustid_required',
                             config_manager.get('acoustid.require_verified', False))
                         _skip_as_fail = raw_result == 'skip' and require_verified
-                        if _skip_as_fail:
+                        # #2870: a file that only passed the length check on
+                        # the longer-file allowance AND that AcoustID can't
+                        # confirm is another version more often than not (a
+                        # live take of the album track): it tries the next
+                        # candidate, as require-verified would. each signal
+                        # alone still lets the file in
+                        _longer_unconfirmed = (
+                            raw_result == 'skip' and not _skip_as_fail
+                            and context.get('_ran_longer_than_tolerance') is True
+                            and _resolve_context_quality_profile(context).get(
+                                'reject_unconfirmed_longer', True) is not False
+                        )
+                        if _longer_unconfirmed:
+                            verification_msg = (
+                                f"runs longer than expected and AcoustID could not confirm it, "
+                                f"likely another version ({verification_msg})"
+                            )
+                            context['_acoustid_message'] = verification_msg
+                            logger.warning("[AcoustID] Longer and unconfirmed, SKIP treated as FAIL: %s",
+                                           verification_msg)
+                            _skip_as_fail = True
+                        if _skip_as_fail and not _longer_unconfirmed:
                             verification_msg = (
                                 f"AcoustID could not confirm the track and 'require verified' "
                                 f"is on — rejecting unverified file ({verification_msg})"
@@ -2038,7 +2064,9 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         if verification_failed:
                             check_status = 'failed'
                             reason_code = (
-                                'acoustid_unverified_required'
+                                'acoustid_unverified_longer'
+                                if _longer_unconfirmed
+                                else 'acoustid_unverified_required'
                                 if _skip_as_fail
                                 else 'acoustid_mismatch'
                             )

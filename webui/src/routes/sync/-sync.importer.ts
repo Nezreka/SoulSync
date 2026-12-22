@@ -21,7 +21,7 @@ import {
 import type { SourceSkipped } from './-sync.state';
 
 import { postMirrorPlaylist } from './-sync.api';
-import { buildMirrorPayload, type MirrorSourceTrack } from './-sync.import';
+import { buildMirrorPayload, type MirrorPayload, type MirrorSourceTrack } from './-sync.import';
 
 export function mirrorKey(source: string, sourceId: string | number): string {
   return `${source}:${String(sourceId)}`;
@@ -112,14 +112,21 @@ export async function copyPlaylistAsMine(spec: ImportSpec): Promise<number> {
     throw new Error(`${spec.name} can only be imported, not copied`);
   }
   const { tracks } = await spec.loadTracks();
-  const normalized = buildMirrorPayload(
-    spec.source,
-    spec.sourceId,
-    spec.name,
-    spec.toMirrorTracks(tracks) as MirrorSourceTrack[],
-  ).tracks;
+  return keepAsMine(
+    buildMirrorPayload(
+      spec.source,
+      spec.sourceId,
+      spec.name,
+      spec.toMirrorTracks(tracks) as MirrorSourceTrack[],
+      { image_url: spec.imageUrl },
+    ),
+  );
+}
+
+/** The same from what a mirror would have been saved with: a file, a search result. */
+export async function keepAsMine(payload: MirrorPayload): Promise<number> {
   const songs: UserPlaylistTrack[] = [];
-  for (const t of normalized) {
+  for (const t of payload.tracks) {
     if (!t.track_name || !t.artist_name) continue;
     const id = String(t.source_track_id ?? '');
     songs.push({
@@ -128,14 +135,14 @@ export async function copyPlaylistAsMine(spec: ImportSpec): Promise<number> {
       album_name: t.album_name,
       duration_ms: t.duration_ms,
       image_url: t.image_url ?? null,
-      ...(id ? { source: spec.source, source_id: id } : {}),
+      ...(id ? { source: payload.source, source_id: id } : {}),
     });
   }
-  if (!songs.length) throw new Error(`${spec.name} has no tracks to copy`);
-  const created = await createUserPlaylist(spec.name, songs);
-  if (spec.imageUrl) {
+  if (!songs.length) throw new Error(`${payload.name} has no tracks to copy`);
+  const created = await createUserPlaylist(payload.name, songs);
+  if (payload.image_url) {
     // the source's cover comes along when it can; a copy without one still works
-    await setPlaylistCoverUrl(created.id, spec.imageUrl).catch(() => undefined);
+    await setPlaylistCoverUrl(created.id, payload.image_url).catch(() => undefined);
   }
   return created.id;
 }

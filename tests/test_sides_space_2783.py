@@ -382,7 +382,11 @@ def test_audiobooks_restore_reaches_a_thread_that_had_the_old_file_open(tmp_path
         on_worker(lambda: write("before"))
         r = sides_space.free_up("audiobooks", ["database"], side_is_off=lambda s: True)
         assert r["errors"] == [], r
-        assert not path.exists()
+        # what was in it is gone. the file itself may be back already, empty: any
+        # thread left over from another test that asks for the database makes one
+        if path.exists():
+            with closing(sqlite3.connect(str(path))) as conn:
+                assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'marks'").fetchone() is None
         # the worker opens the (new, empty) file again and writes to it
         on_worker(lambda: write("stray"))
         name = sides_space.kept_backups("audiobooks")[0]["name"]

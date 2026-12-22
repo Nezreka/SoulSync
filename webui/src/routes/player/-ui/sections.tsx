@@ -7,9 +7,13 @@
 
 import type { ReactNode } from 'react';
 
+import { useQuery } from '@tanstack/react-query';
+
 import { useSidesOff } from '@/platform/features';
+import { currentPlace } from '@/platform/place';
 import { useHasAccess, useMyPermissions } from '@/platform/shell/my-permissions';
 
+import { sharedHereQuery } from '../-player.api';
 import {
   BookIcon,
   GamepadIcon,
@@ -36,7 +40,15 @@ export interface SectionAccess {
   audiobooks: boolean;
   games: boolean;
   isAdmin: boolean;
+  /** at a friend's place: only what they share, and nothing about you */
+  visiting: boolean;
 }
+
+/** the pages there are at a friend's place */
+const AT_A_FRIENDS = new Set(['/player', '/player/movies', '/player/tv', '/player/music']);
+
+export const navFor = (access: SectionAccess): NavEntry[] =>
+  NAV.filter((e) => e.visible(access) && (!access.visiting || AT_A_FRIENDS.has(e.to)));
 
 export function useSections(): SectionAccess {
   const music = useHasAccess('music');
@@ -49,7 +61,26 @@ export function useSections(): SectionAccess {
   const audiobooks = useHasAccess('books') && !off.includes('audiobooks');
   const games = useHasAccess('games') && !off.includes('games');
   const { isAdmin } = useMyPermissions();
-  return { music, movies, tv, video: movies || tv, podcasts, audiobooks, games, isAdmin };
+  const visiting = currentPlace() !== null;
+  // what the friend shares, already held to what this profile may see
+  const shared = useQuery({ ...sharedHereQuery(), enabled: visiting }).data;
+  if (visiting) {
+    const got = {
+      music: music && (shared?.music ?? false),
+      movies: movies && (shared?.movies ?? false),
+      tv: tv && (shared?.tv ?? false),
+    };
+    return {
+      ...got,
+      video: got.movies || got.tv,
+      podcasts: false,
+      audiobooks: false,
+      games: false,
+      isAdmin: false,
+      visiting,
+    };
+  }
+  return { visiting, music, movies, tv, video: movies || tv, podcasts, audiobooks, games, isAdmin };
 }
 
 // 'foot': drawn at the bottom of the sidebar with Users & Downloads and

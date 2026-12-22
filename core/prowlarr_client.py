@@ -292,6 +292,38 @@ class ProwlarrClient:
             _INDEXER_PRIORITY_CACHED_AT = time.monotonic()
             return priorities
 
+    def set_indexer_priority(self, indexer_id: int, priority: Any) -> int:
+        """Set one indexer's priority IN Prowlarr (#2858): Prowlarr stays the
+        one place the ranking lives, so its own searches and every app it
+        syncs to read the same order. Returns the priority written. Raises
+        ValueError for a bad value, ProwlarrSearchError when Prowlarr refuses."""
+        global _INDEXER_PRIORITY_CACHE
+        try:
+            value = int(priority)
+        except (TypeError, ValueError):
+            raise ValueError("priority must be a number from 1 to 50") from None
+        if not 1 <= value <= 50:
+            raise ValueError("priority must be a number from 1 to 50")
+        if not self.is_configured():
+            raise ProwlarrSearchError("Prowlarr is not configured")
+        entry = self._api_get(f"indexer/{int(indexer_id)}", raise_on_error=True)
+        if not isinstance(entry, dict):
+            raise ProwlarrSearchError("Prowlarr has no indexer %s" % indexer_id)
+        entry["priority"] = value
+        url = f"{self._url}/api/v1/indexer/{int(indexer_id)}"
+        try:
+            resp = http_requests.put(
+                url, json=entry, timeout=self.DEFAULT_TIMEOUT,
+                headers={'X-Api-Key': self._api_key, 'Accept': 'application/json'})
+        except Exception as exc:  # noqa: BLE001 - said to the person as a refusal
+            raise ProwlarrSearchError("Couldn't reach Prowlarr: %s" % exc) from None
+        if not getattr(resp, "ok", False):
+            raise ProwlarrSearchError("Prowlarr refused the change (HTTP %s)"
+                                      % getattr(resp, "status_code", "?"))
+        with _INDEXER_PRIORITY_LOCK:
+            _INDEXER_PRIORITY_CACHE = None   # the next search reads the new order
+        return value
+
     def stamp_indexer_priorities(
         self, results: List[ProwlarrSearchResult],
     ) -> List[ProwlarrSearchResult]:

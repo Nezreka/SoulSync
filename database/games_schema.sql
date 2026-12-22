@@ -315,6 +315,24 @@ CREATE TABLE IF NOT EXISTS game_cores (
     updated_at             TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- every installed version of a core (core/games/core_versions.py); game_cores
+-- names the one games run on unless they're held to another
+CREATE TABLE IF NOT EXISTS game_core_versions (
+    id             INTEGER PRIMARY KEY,
+    core_id        TEXT NOT NULL,
+    version_hash   TEXT NOT NULL UNIQUE,
+    source         TEXT NOT NULL DEFAULT 'latest',
+    label          TEXT NOT NULL DEFAULT '',
+    installed_path TEXT NOT NULL,
+    installed_at   TEXT NOT NULL
+);
+
+-- an admin's own settings for a core, for every game on it
+CREATE TABLE IF NOT EXISTS game_core_settings (
+    core_id       TEXT PRIMARY KEY,
+    settings_json TEXT NOT NULL DEFAULT '{}'
+);
+
 CREATE TABLE IF NOT EXISTS game_overrides (
     game_id                   INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
     core_id                   TEXT,
@@ -485,3 +503,43 @@ CREATE TABLE IF NOT EXISTS game_import_links (
 
 CREATE INDEX IF NOT EXISTS idx_game_import_links_game ON game_import_links (game_id);
 CREATE INDEX IF NOT EXISTS idx_game_art_local_path ON game_art (local_path);
+
+-- v21: Remote streaming hosts — PC/Steam (Sunshine/Apollo via Moonlight) and
+-- PlayStation 5/4 (Remote Play via Chiaki). Credentials (TLS client cert/key,
+-- PlayStation RP-Key / Regist-Key / PSN Account ID) live strictly in
+-- credentials_json and are never exposed in public API responses.
+CREATE TABLE IF NOT EXISTS game_remote_hosts (
+    id               TEXT PRIMARY KEY,
+    kind             TEXT NOT NULL CHECK (kind IN ('moonlight', 'chiaki')),
+    name             TEXT NOT NULL,
+    host             TEXT NOT NULL,
+    port             INTEGER NOT NULL DEFAULT 0,
+    mac_address      TEXT,
+    paired           INTEGER NOT NULL DEFAULT 0,
+    credentials_json TEXT NOT NULL DEFAULT '{}',
+    metadata_json    TEXT NOT NULL DEFAULT '{}',
+    last_seen_at     TEXT,
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_remote_hosts_kind ON game_remote_hosts (kind);
+
+-- v22: a console paired again for another PSN account. the first pairing stays
+-- on game_remote_hosts
+CREATE TABLE IF NOT EXISTS game_remote_accounts (
+    id               TEXT PRIMARY KEY,
+    host_id          TEXT NOT NULL REFERENCES game_remote_hosts(id) ON DELETE CASCADE,
+    name             TEXT NOT NULL,
+    credentials_json TEXT NOT NULL DEFAULT '{}',
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- v22: who plays a console or PC, and as which account ('' is the first
+-- pairing). admins always may: a row of theirs only picks the account
+CREATE TABLE IF NOT EXISTS game_remote_players (
+    host_id          TEXT NOT NULL REFERENCES game_remote_hosts(id) ON DELETE CASCADE,
+    profile_id       INTEGER NOT NULL,
+    account_id       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (host_id, profile_id)
+);

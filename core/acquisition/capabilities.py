@@ -58,6 +58,7 @@ _SOURCES: Dict[str, SourceCapabilities] = {
         "amazon", True, False, supports_quality_metadata=True),
     "youtube": SourceCapabilities("youtube", True, False),
     "soundcloud": SourceCapabilities("soundcloud", True, False),
+    "friend": SourceCapabilities("friend", True, False, supports_quality_metadata=True),
 }
 
 

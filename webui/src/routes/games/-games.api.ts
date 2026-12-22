@@ -7,9 +7,13 @@
 
 import { HTTPError } from 'ky';
 
+import type { RemotePlaySession } from '@/features/settings/tabs/remote-bridge.api';
+
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
+  CoreSettings,
+  CoreVersions,
   GamesBlockedRelease,
   GamesBiosChecklist,
   GamesBiosUploadResult,
@@ -825,9 +829,60 @@ export async function deleteGameSaveState(
 
 export async function saveGameOverride(
   gameId: number,
-  body: { core_id?: string | null; run_ahead_frames?: number | null; crt_shader?: string },
+  body: {
+    core_id?: string | null;
+    run_ahead_frames?: number | null;
+    crt_shader?: string;
+    core_version_hash?: string | null;
+    core_settings?: Record<string, string>;
+  },
 ): Promise<{ override: Record<string, unknown> }> {
   return readJson(apiClient.post(`games/overrides/${gameId}`, { json: body }));
+}
+
+// ── versions of one core, and its own settings (admins) ──────────────────
+
+const coreUrl = (coreId: string) => `games/cores/${encodeURIComponent(coreId)}`;
+
+export function fetchCoreVersions(coreId: string): Promise<CoreVersions> {
+  return readJson(apiClient.get(`${coreUrl(coreId)}/versions`));
+}
+
+export function fetchCoreReleases(coreId: string): Promise<{ releases: string[] }> {
+  return readJson(apiClient.get(`${coreUrl(coreId)}/releases`));
+}
+
+export function addCoreRelease(coreId: string, release: string): Promise<unknown> {
+  return readJson(apiClient.post(`${coreUrl(coreId)}/versions`, { json: { release } }));
+}
+
+export function uploadCoreVersion(coreId: string, file: File): Promise<CoreVersions> {
+  const body = new FormData();
+  body.append('file', file);
+  return readJson(apiClient.post(`${coreUrl(coreId)}/versions/upload`, { body, timeout: false }));
+}
+
+export function setDefaultCoreVersion(coreId: string, hash: string): Promise<CoreVersions> {
+  return readJson(apiClient.put(`${coreUrl(coreId)}/versions/${hash}/default`));
+}
+
+export function removeCoreVersion(coreId: string, hash: string): Promise<CoreVersions> {
+  return readJson(apiClient.delete(`${coreUrl(coreId)}/versions/${hash}`));
+}
+
+export function fetchCoreSettings(coreId: string, version?: string | null): Promise<CoreSettings> {
+  return readJson(
+    apiClient.get(`${coreUrl(coreId)}/settings`, {
+      searchParams: version ? { version } : {},
+    }),
+  );
+}
+
+export function saveCoreSettings(
+  coreId: string,
+  settings: Record<string, string>,
+): Promise<{ saved: Record<string, string> }> {
+  return readJson(apiClient.put(`${coreUrl(coreId)}/settings`, { json: { settings } }));
 }
 
 // ── Play Sessions, Handoff, Co-op & Spectating (§6, §8) ───────────────────
@@ -876,11 +931,50 @@ export async function startGameSession(body: {
   return readJson(apiClient.post('games/sessions/start', { json: body }));
 }
 
+export function isRemoteGameSession(sessionId: string): boolean {
+  return sessionId.startsWith('remote-');
+}
+
 export function fetchGameSession(sessionId: string): Promise<{
   current_profile_id?: number;
   session: GamesSession;
   quick_actions: Array<{ id: string; label: string }>;
 }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson<{ session: RemotePlaySession }>(
+      apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
+    ).then(({ session: r }) => ({
+      session: {
+        id: r.session_id,
+        game_id: 0,
+        game_title: r.app_title || r.host_name,
+        system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
+        core_id: r.kind,
+        state: 'playing',
+        handoff_state: 'host_driving',
+        handoff_epoch: 1,
+        host_profile_id: r.host_profile_id,
+        driver_profile_id: r.host_profile_id,
+        active_disc_index: 0,
+        disc_count: 1,
+        run_ahead_active: 0,
+        slots: {},
+        viewers: [],
+        viewer_count: 0,
+        max_players: 1,
+        coop_available: false,
+        telemetry: {},
+        hls_url: '',
+        insurance_checkpoints: [],
+        // the console's own reason the stream ended (a PS5 asking for its
+        // passcode, remote play in use), shown instead of "no video"
+        remote_quit_reason: r.upstream_connected
+          ? null
+          : (r.quit_reason ?? r.unavailable_reason ?? null),
+      } as unknown as GamesSession,
+      quick_actions: [],
+    }));
+  }
   return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
 }
 
@@ -897,6 +991,11 @@ export async function parkGameSession(sessionId: string): Promise<{ session: Gam
 }
 
 export async function endGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+    );
+  }
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
   );
@@ -963,20 +1062,57 @@ export async function completeGamePreflight(
   );
 }
 
-export async function takeGameControl(sessionId: string, controller: boolean) {
-  if (!controller) throw new Error('Connect a controller and press a button before taking control.');
+export function pingGameSession(sessionId: string): Promise<{ ok: boolean }> {
+  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/ping`));
+}
+
+/** Measure transport RTT via lightweight no-DB pings (median of 3 probes) so
+ *  handoff preflight isn't skewed by a single DB-writing POST or cold TLS setup. */
+export async function measureGameSessionRttMs(
+  sessionId: string,
+  probes = 3,
+): Promise<number | null> {
+  const samples: number[] = [];
+  for (let i = 0; i < probes; i++) {
+    const t0 = performance.now();
+    try {
+      await pingGameSession(sessionId);
+      samples.push(Math.max(1, Math.round(performance.now() - t0)));
+    } catch {
+      return null;
+    }
+  }
+  if (!samples.length) return null;
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)];
+}
+
+export async function takeGameControl(
+  sessionId: string,
+  controller: boolean,
+  observedRttMs?: number,
+) {
+  if (!controller)
+    throw new Error('Connect a controller and press a button before taking control.');
+  const pingRtt =
+    typeof observedRttMs === 'number' && Number.isFinite(observedRttMs) && observedRttMs > 0
+      ? Math.round(observedRttMs)
+      : await measureGameSessionRttMs(sessionId);
   const started = performance.now();
   await beginGamePreflight(sessionId, 'desktop');
+  const rttMs = pingRtt ?? Math.round(performance.now() - started);
   const result = await completeGamePreflight(sessionId, {
     controller_confirmed: true,
-    rtt_ms: Math.round(performance.now() - started),
+    rtt_ms: rttMs,
   });
   if (!result.accepted) throw new Error(result.reason || 'Could not take control.');
   return result;
 }
 
-export function returnGameControl(sessionId: string): Promise<{session: GamesSession}> {
-  return readJson(apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, {json: {}}));
+export function returnGameControl(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, { json: {} }),
+  );
 }
 
 export async function restoreGameInsurance(
@@ -1001,6 +1137,13 @@ export async function joinGameWatch(
   can_request_control: boolean;
   can_join_coop: boolean;
 }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
+        json: { client_kind: clientKind, prefer_rtc: preferRtc },
+      }),
+    );
+  }
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
       json: { client_kind: clientKind, prefer_rtc: preferRtc },
@@ -1011,12 +1154,19 @@ export async function joinGameWatch(
 export function signalGameWatcher(
   sessionId: string,
   token: string,
-  action: 'offer' | 'renew' | 'close',
+  action: 'offer' | 'renew' | 'close' | 'ice',
   sdp?: string,
+  ice?: { candidate: string; sdpMid?: string | null },
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/rtc`, {
-      json: { token, action, sdp },
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/watch/rtc`, {
+      json: {
+        token,
+        action,
+        ...(sdp !== undefined ? { sdp } : {}),
+        ...(ice ? { candidate: ice.candidate, sdpMid: ice.sdpMid ?? '' } : {}),
+      },
     }),
   );
 }
@@ -1048,6 +1198,8 @@ export function fetchGameChat(sessionId: string): Promise<{
   messages: GamesChatMessage[];
   quick_actions: Array<{ id: string; label: string }>;
 }> {
+  // a remote play stream has no chat of its own
+  if (isRemoteGameSession(sessionId)) return Promise.resolve({ messages: [], quick_actions: [] });
   return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/chat`));
 }
 
@@ -1083,9 +1235,10 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
     data_channel: { label: string; ordered: boolean; maxRetransmits: number };
   };
 }> {
-  return readJson(
-    apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice-config`),
-  );
+  // an empty id would ask for games/sessions//webrtc/ice-config (#2852)
+  if (!sessionId) return Promise.reject(new Error('No game session yet.'));
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
+  return readJson(apiClient.get(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice-config`));
 }
 
 /** why a session can't stream: no game host on this server, the system's
@@ -1099,17 +1252,21 @@ export interface GameWebRtcAnswer {
   simulated?: boolean;
   error?: string;
   reason?: GameHostUnavailable;
+  /** the server saw only addresses this device can't reach (Docker's bridge network, #2852) */
+  network_hint?: string;
 }
 
 export async function sendGameWebRtcOffer(
   sessionId: string,
   sdp: string,
   type = 'offer',
+  pixelScale = false,
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   try {
     return await readJson<GameWebRtcAnswer>(
-      apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
-        json: { sdp, type },
+      apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/offer`, {
+        json: { sdp, type, ...(pixelScale ? { pixel_scale: true } : {}) },
       }),
     );
   } catch (err) {
@@ -1132,8 +1289,9 @@ export async function sendGameWebRtcIce(
   candidate: string,
   sdpMid: string,
 ): Promise<{ ok: boolean }> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice`, {
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice`, {
       json: { candidate, sdpMid },
     }),
   );
@@ -1146,11 +1304,20 @@ export interface GameHostStats {
   target_fps: number | null;
   frame_ms: number | null;
   readback_ms: number | null;
+  scale_ms?: number | null;
   encode_ms: number | null;
+  emu_to_send_ms?: number | null;
   frame_budget_ms: number | null;
   frames_skipped: number | null;
+  video_codec?: string | null;
   encoder: string | null;
   renderer: string | null;
+  stream_width?: number | null;
+  stream_height?: number | null;
+  is_2d?: boolean | null;
+  zero_copy_requested?: boolean | null;
+  zero_copy_active?: boolean | null;
+  zero_copy_frames?: number | null;
   paused?: boolean;
   waiting_for_viewer?: boolean;
   webrtc_connected?: boolean;
@@ -1165,6 +1332,31 @@ export interface GameHostStats {
   intra_refresh?: boolean | null;
   /** gaps the host left in the sound so it never fell behind the picture */
   audio_gaps?: number | null;
+}
+
+export interface ControllerProfile {
+  id?: number;
+  profile_id?: number;
+  name: string;
+  system_code: string;
+  mapping: {
+    keys?: Record<string, number>;
+    gamepad?: Record<string, number>;
+  };
+  rumble_enabled: boolean;
+}
+
+export function fetchControllerProfiles(): Promise<{ profiles: ControllerProfile[] }> {
+  return readJson(apiClient.get('games/controllers'));
+}
+
+export function saveControllerProfile(body: {
+  name: string;
+  system_code?: string;
+  mapping: { keys?: Record<string, number>; gamepad?: Record<string, number> };
+  rumble_enabled?: boolean;
+}): Promise<{ profile: ControllerProfile }> {
+  return readJson(apiClient.post('games/controllers', { json: body }));
 }
 
 export async function postGameTelemetry(
@@ -1184,6 +1376,8 @@ export async function postGameTelemetry(
     video_buffer_ms?: number;
   },
 ): Promise<{ telemetry: Record<string, unknown> & { host?: GameHostStats } }> {
+  // a remote play stream has no game host of ours to report on
+  if (isRemoteGameSession(sessionId)) return Promise.resolve({ telemetry: {} });
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/telemetry`, {
       json: telemetry,

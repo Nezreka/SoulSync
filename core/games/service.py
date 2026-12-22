@@ -100,6 +100,7 @@ class GamesLibrary:
         self._cores: GamesCoreManager | None = None
         self._saves: GamesSaveManager | None = None
         self._sessions: GamesSessionManager | None = None
+        self._remote_hosts = None
         self._file_candidate_cache: dict[str, dict] = {}
         self._download_meta_attempted: set[int] = set()
         self._auto_enrich_queued: set[int] = set()
@@ -108,6 +109,15 @@ class GamesLibrary:
     @property
     def settings(self) -> GamesSettings:
         return GamesSettings(self.db)
+
+    @property
+    def remote_hosts(self):
+        """PC/Steam (Moonlight/Sunshine) and PS5/PS4 (Chiaki) remote host manager."""
+        if self._remote_hosts is None:
+            from core.games.remote_hosts import RemoteHostManager
+
+            self._remote_hosts = RemoteHostManager(self.db, self.settings)
+        return self._remote_hosts
 
     def setup_state(self) -> dict:
         """The finish-setup verdict (required IGDB + ScreenScraper setup)."""
@@ -2239,7 +2249,15 @@ class GamesLibrary:
             out.append(group)
         return out
 
-    def _queue_auto_enrich(self, game_ids: list[int], *, only_missing: bool = False) -> None:
+    def _enrich_new_imports(self, report: ImportReport) -> None:
+        """look up what an import just filed, now: a game added from the
+        Import page used to wait for the library page to list it"""
+        if report.new_game_ids and self._enrichment_available():
+            self._queue_auto_enrich(report.new_game_ids, limit=None)
+
+    def _queue_auto_enrich(
+        self, game_ids: list[int], *, only_missing: bool = False, limit: int | None = 12,
+    ) -> None:
         """Enrich a few games in the background, each at most once per run.
 
         ``only_missing`` asks only for what the record lacks and honours the
@@ -2247,7 +2265,8 @@ class GamesLibrary:
         doesn't spend a request every time it's on screen.
         """
         fresh = [g for g in dict.fromkeys(int(x) for x in game_ids) if g not in self._auto_enrich_queued]
-        fresh = fresh[:12]
+        if limit is not None:
+            fresh = fresh[:limit]
         if not fresh:
             return
         self._auto_enrich_queued.update(fresh)
@@ -2342,6 +2361,11 @@ class GamesLibrary:
             logger.warning("add-on summary unavailable for game %s", first, exc_info=True)
             addons = {"update_version": None, "dlc_count": 0}
         art = _first_of(self.db.list_art) or []
+        if (own.get("owned") and (metadata or {}).get("enrichment_state") in (None, "", "pending")
+                and self._enrichment_available()):
+            # an owned game opened before anything looked it up: look it up
+            # now, so a refresh shows its art (the library grid does the same)
+            self._queue_auto_enrich([first])
         return {
             **game,
             **own,
@@ -2400,6 +2424,8 @@ class GamesLibrary:
                         "core_id": override.get("core_id"),
                         "run_ahead_frames": override.get("run_ahead_frames"),
                         "crt_shader": override.get("crt_shader"),
+                        "core_version_hash": override.get("core_version_hash"),
+                        "core_settings": override.get("core_settings") or {},
                     }
                     if override
                     else None
@@ -2649,6 +2675,7 @@ class GamesLibrary:
             raise ValueError("Choose separate library and import folders.")
         report = import_folder(self.db, source, library_root, canonical_system,
                                exclusions=self.settings.scan_exclusions, move=move)
+        self._enrich_new_imports(report)
 
         def skipped_entry(result: ScanResult) -> dict:
             return {
@@ -2725,8 +2752,13 @@ class GamesLibrary:
             "translation": 0,
             "trained": 0,
             "unknown": 0,
+            "sheet": 0,
         }
+        from core.games.cue_sheets import attach as attach_sheets
         from core.games.import_review import review
+
+        # a .cue goes with its tracks when they all verified as one game
+        attach_sheets(results, "verified")
 
         for res in results:
             already_owned = False
@@ -2751,7 +2783,7 @@ class GamesLibrary:
                 "size": res.hashes.size if res.hashes else None,
                 "sha1": res.hashes.sha1 if res.hashes else None,
                 "crc32": res.hashes.crc32 if res.hashes else None,
-                **(review(self.db, source, res) if res.status not in ("verified", "addon") else {}),
+                **(review(self.db, source, res) if res.status not in ("verified", "addon", "sheet") else {}),
             })
         return {
             "system": system,
@@ -2975,6 +3007,7 @@ class GamesLibrary:
     ) -> ImportReport:
         """File every verified dump from a folder into the library."""
         report = import_folder(self.db, source_folder, library_root, system, exclusions=self.settings.scan_exclusions)
+        self._enrich_new_imports(report)
         from core.games import events as game_events
 
         game_events.publish("games_rom_imported", {

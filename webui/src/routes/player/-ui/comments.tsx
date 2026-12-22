@@ -16,6 +16,7 @@ import { clock } from '../-engine/timeline';
 import { remoteImage } from '../-lib/images';
 import { momentsQuery, noteEdits, notesQuery } from '../-player.api';
 import s from './comments.module.css';
+import { homeOnly } from './home-only';
 import { ReactIcon, ReplyIcon } from './icons';
 import { notifyError } from './notice';
 import { AnimatedEmoji } from './social/animated-emoji';
@@ -93,7 +94,9 @@ export function Reactions({
   );
 }
 
-export function Comments({
+export const Comments = homeOnly(CommentsHere);
+
+function CommentsHere({
   itemType,
   itemId,
   title,

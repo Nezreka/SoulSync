@@ -62,7 +62,7 @@ def _client(monkeypatch, raw):
     for name in ('WebServiceError', 'NoBackendError', 'FingerprintGenerationError'):
         setattr(fake, name, type(name, (Exception,), {}))
     fake.parse_lookup_result = lambda data: pytest.fail('pyacoustid parser drops duration')
-    fake.match = lambda api_key, path, parse=True: raw
+    fake.match = lambda api_key, path, parse=True, **_kw: raw
     monkeypatch.setitem(sys.modules, 'acoustid', fake)
     monkeypatch.setattr(acc, 'ACOUSTID_AVAILABLE', True)
     client = AcoustIDClient()

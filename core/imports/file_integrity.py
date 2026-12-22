@@ -141,6 +141,23 @@ def resolve_duration_tolerance(value: Any) -> Optional[float]:
     return parsed
 
 
+def ran_longer_than_tolerance(checks: Any) -> bool:
+    """a passed check's file runs longer than the normal tolerance allows: it
+    only got in on the longer-file allowance (#937). False when nothing was
+    measured against an expected length"""
+    if not isinstance(checks, dict):
+        return False
+    try:
+        actual = float(checks.get("actual_length_s") or 0)
+        expected = float(checks.get("expected_length_s") or 0)
+        tolerance = float(checks.get("length_tolerance_s") or 0)
+    except (TypeError, ValueError):
+        return False
+    if actual <= 0 or expected <= 0 or tolerance <= 0:
+        return False
+    return actual - expected > tolerance
+
+
 def expected_duration_for_check(expected_ms: Any, is_local_import: bool) -> Optional[int]:
     """The expected duration (ms) to run the duration-agreement leg against,
     or None to skip that leg.

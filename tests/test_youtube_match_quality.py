@@ -123,3 +123,31 @@ def test_title_words_are_expected_unit(title, ok):
     got = _title_words_are_expected(title, "We're Shameless"
                                     if 'Shameless' in title else 'I Will Be There', [])
     assert got is ok
+
+
+# ── the length the import would turn away ─────────────────────────────────────
+
+@pytest.mark.parametrize("seconds, kept", [
+    (180, True), (None, True), (0, True),       # no length listed: nothing to judge by
+    (176, True), (175, False), (151, False),    # 3 s short, and one for the rounding
+    (195, True), (196, True), (197, False), (310, False),   # 15 s longer is let in
+])
+@pytest.mark.parametrize("artist", ["Glass Harbor", "SomeUploader"])   # by score, and by the fallthrough
+def test_a_video_the_import_would_refuse_is_not_downloaded(artist, seconds, kept):
+    want = _Track(name='Window Weather', artists=('Glass Harbor',), duration_ms=180_000)
+    video = _Candidate(title='Window Weather', artist=artist, duration=seconds and seconds * 1000)
+    assert get_valid_candidates([video], want, 'Glass Harbor Window Weather') == ([video] if kept else [])
+
+
+def test_the_right_length_is_still_found_among_the_wrong_ones():
+    want = _Track(name='Window Weather', artists=('Glass Harbor',), duration_ms=243_000)
+    videos = [_Candidate(title='Window Weather', artist='Glass Harbor', duration=ms, filename=f'{ms}||x')
+              for ms in (215_000, 243_000, 227_000)]
+    assert get_valid_candidates(videos, want, 'q') == [videos[1]]
+
+
+def test_a_version_taken_on_purpose_keeps_its_own_length():
+    want = _Track(name='Window Weather', artists=('Glass Harbor',), duration_ms=180_000)
+    video = _Candidate(title='Window Weather', artist='Glass Harbor', duration=310_000)
+    video.preferred_version_hit = True
+    assert get_valid_candidates([video], want, 'q') == [video]

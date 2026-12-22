@@ -100,6 +100,17 @@ export function genrePickChoices(value: unknown): Array<{ raw: string; candidate
   return out;
 }
 
+/** the two artists an Artist Merge Review pair names, or [] when it lacks them */
+export function mergePair(details: unknown): Array<{ id: number; name: string }> {
+  const d = (details || {}) as { artist_ids?: unknown; names?: unknown };
+  const ids = list(d.artist_ids).map(Number);
+  const names = list(d.names).map((n) => plainText(n).trim());
+  if (ids.length !== 2 || names.length !== 2 || !ids.every(Boolean) || !names.every(Boolean)) {
+    return [];
+  }
+  return ids.map((id, i) => ({ id, name: names[i] }));
+}
+
 export interface FindingFixOptions {
   video: boolean;
   typeInfo: (findingType: string) => FindingTypeInfo | undefined;
@@ -173,6 +184,14 @@ export function useFindingFix({
         if (type === TYPE_DEAD) {
           fixAction = await prompts.promptDeadFile();
           if (!fixAction) return;
+        }
+        if (type === 'artist_merge_doubt') {
+          const pair = mergePair(finding.details);
+          // two rows of one spelling have nothing to choose between
+          if (pair.length && pair[0].name !== pair[1].name) {
+            fixAction = await prompts.promptKeepName(pair);
+            if (!fixAction) return;
+          }
         }
         if (type === TYPE_UNREACHABLE) {
           // the one answer the outage guards can't work out for themselves

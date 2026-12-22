@@ -328,6 +328,33 @@ Star a channel in the guide (**Add to favorites** beside its name) and home gets
 The row only shows while you have favorites and the video side is on. It is a normal home row: **Customize home** hides it, moves it or makes its cards larger. A home you arranged before it existed gets it switched on, just under the live row.
 `
         },
+        {
+            id: 'player-make-channel',
+            title: 'Make a Channel',
+            lede: 'Your own guide channel: the shows, films and YouTube channels you pick, airing the way you say.',
+            body: `
+**Make a channel** at the top of the guide starts with a few starting points: **Pick my own**, **Saturday morning cartoons**, **Movie night**, **Comfort TV**, **Just added** and **One show, start to finish**. Each one fills the form in; change anything after.
+
+**What's on it**: search for a show, a film or a YouTube channel and add it. Mix them however you like. Each one gets:
+
+- **How often**: **Less**, **Normal** or **More**. More airs about twice as often as normal, less about half as often.
+- **Choose seasons** (shows): only the seasons you pick. A picked show airs every episode you have, not a sample.
+- **×** takes it off.
+
+**Also add everything that matches** adds whole groups on top of your picks: movies, TV or YouTube by genre, decade, studio, network, people (an actor, a director), a film series, a lowest score, only what's new or only what's fine for kids. **Keep off** takes things back out of what the rules match.
+
+**How it airs**:
+
+- **Everything takes turns**: each show, the films and each YouTube channel take turns, so nothing airs twice in a row.
+- **Shuffled** or **In order**.
+- **Episodes back to back**: one, or 2 to 4 episodes of a show at a time.
+- **Films**: any time, or evenings only.
+
+**Coming up** shows the next few hours exactly as the guide will air them, and how much is on it, as you change things. **Make it** saves it. An admin can make a channel for everyone on the server; anyone can make their own.
+
+**Your channels**, next to **Make a channel**, lists every channel you made: **Edit** one to rename it or change what's on it, or **Delete** it. A channel with nothing to air right now isn't in the guide, but it's in this list. The Android and Roku apps have the same button. You can also pick the channel in the guide to change it. **Save a copy** keeps the old one and saves the changes as a new channel. Channels made before picks existed air exactly as they did until you change them.
+`
+        },
     ]
 });
 
@@ -559,6 +586,28 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 Comments sit on a title's page, newest first. Each takes reactions (yours is lit; tap one to add or take it back) and replies, one level deep. The author hears about a reply or a reaction. You can delete your own; an admin can take down anyone's. The moments you kept for yourself show under the comments as time chips.
 
 The line above the comments says how many people reacted while watching, with what they reacted most.
+`
+        },
+        {
+            id: 'player-watchlist-sync',
+            title: 'Watchlist Sync (Plex, Jellyfin, Emby)',
+            lede: 'Your watchlist kept in step with your own Plex watchlist or your Jellyfin or Emby favorites.',
+            body: `
+Open **Settings \u2192 Watchlist sync** in the player. Everyone links their own account, so each person's list stays theirs.
+
+- **Plex**: **Connect Plex** opens Plex's own page to approve SoulSync (your password stays with Plex). Admins can also pick **Use the server's Plex account**. A Plex watchlist holds any title, so titles you don't own come over too.
+- **Jellyfin or Emby**: uses the favorites of the user your profile is set to (an admin sets it in Settings \u2192 Profiles). Favorites only hold titles the server has, so a title it doesn't have waits and goes over once it does.
+- **Direction**: **Bring in** (the default) brings changes made there here, **Send out** sends changes made here there, **Both ways** does both.
+- **Sync on its own** syncs every 30 minutes and soon after you change your watchlist. **Sync now** runs it right away.
+
+How it stays safe:
+
+- Titles match by TMDB id, never by name.
+- Only changes move: a title added on one side since the last sync is added on the other, one removed is removed. A title you removed doesn't come back.
+- The first sync (and the first after you change the direction) shows what would change first, and a first sync never removes anything.
+- If Plex or the server can't be read, nothing changes. If a whole list empties at once, the removals wait for **Sync anyway**.
+- A title you don't own sits on your watchlist with a **Not in your library** tag and opens its title page. Saving it never downloads or requests it; **Request** on that page still does that. When the library gets it, it shows as a normal title and you're told it arrived.
+- An admin can turn watchlist sync off for everyone in the same section.
 `
         },
         {

@@ -2,6 +2,7 @@ import type { ResponsePromise } from 'ky';
 
 import ky, { HTTPError } from 'ky';
 
+import { placePath } from '@/platform/place';
 import { appURL } from '@/platform/url-base';
 
 const apiBaseUrl =
@@ -16,6 +17,30 @@ const shellBaseUrl =
 export const apiClient = ky.create({
   baseUrl: apiBaseUrl,
   retry: 0,
+  hooks: {
+    // visiting a friend's server in the player (platform/place.ts)
+    beforeRequest: [
+      async ({ request }) => {
+        const url = new URL(request.url);
+        const base = new URL(apiBaseUrl).pathname.replace(/\/api\/$/, '');
+        const path = url.pathname.slice(base.length);
+        const there = placePath(path);
+        if (there === path) return undefined;
+        url.pathname = base + there;
+        // a body is copied, not handed over: a stream can't move to a new request
+        const body = ['GET', 'HEAD'].includes(request.method)
+          ? undefined
+          : await request.clone().arrayBuffer();
+        return new Request(url.toString(), {
+          method: request.method,
+          headers: request.headers,
+          body,
+          credentials: request.credentials,
+          signal: request.signal,
+        });
+      },
+    ],
+  },
 });
 
 export const shellClient = ky.create({

@@ -570,3 +570,23 @@ def test_missing_release_does_not_block_a_different_version(server, monkeypatch)
     rp.locate("city.json", version=V2)
     _wait_idle()
     assert rp.read_manifest(server["data"])["version"] == V2
+
+
+def test_a_scripts_volume_from_an_older_image_doesnt_hide_the_pack_scripts_2890(tmp_path):
+    """#2890: /app/scripts is a docker volume; one made by an older image
+    had no screensaver_pack, and every pack check failed. the image's own
+    copy is read instead, and the version is the same"""
+    import shutil
+    _inputs(tmp_path)
+    v = rp.source_fingerprint(tmp_path)
+    shipped = tmp_path / rp.IMAGE_PACK_SCRIPTS
+    shutil.copytree(tmp_path / rp.PACK_SCRIPTS, shipped)
+    shutil.rmtree(tmp_path / rp.PACK_SCRIPTS)
+    assert rp.source_fingerprint(tmp_path) == v
+    assert rp._inputs_stamp(tmp_path)
+
+
+def test_the_image_copies_the_pack_scripts_outside_the_scripts_volume_2890():
+    dockerfile = (rp.ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert f"scripts/screensaver_pack/ /app/{rp.IMAGE_PACK_SCRIPTS}" in dockerfile
+    assert '"/app/scripts"' in dockerfile  # the user scripts volume stays

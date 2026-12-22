@@ -12,9 +12,10 @@ import { Card, Note, Row } from '../../ui';
 import { getIdentity, type ServerIdentity } from './api';
 import css from './devices.module.css';
 
-/** "ab12cd34ef56" as "ab12 cd34 ef56", easier to read aloud */
+/** "ab12cd34ef56" as "AB12-CD34-EF56": the same spelling the apps show,
+ * so the two can be checked by eye (mobile-app#7) */
 export function groupFingerprint(fp: string) {
-  return (fp.match(/.{1,4}/g) ?? []).join(' ');
+  return (fp.toUpperCase().match(/.{1,4}/g) ?? []).join('-');
 }
 
 export function useServerIdentity(load = true) {

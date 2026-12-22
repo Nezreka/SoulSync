@@ -80,14 +80,18 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
       duration: item.duration ?? null,
     };
   }
-  // auto quality: what this screen can do and the speed to the server
-  // (videos only; a song plays as it is)
+  // capabilities describe the screen, not the quality mode: send them on
+  // every video play so manual quality picks get the same remux/codec
+  // decisions as auto. speed, stall cap, and 4K consent stay auto-only.
   const video = item.type !== 'track' && item.type !== 'audiobook';
   const auto: Record<string, string | number> = {};
-  if (quality === 'auto' && video) {
+  if (video) {
     const caps = deviceCaps();
-    const kbps = await measuredKbps();
-    Object.assign(auto, caps, kbps ? { kbps } : {}, pick.cap ? { cap: pick.cap } : {});
+    Object.assign(auto, caps);
+    if (quality === 'auto') {
+      const kbps = await measuredKbps();
+      Object.assign(auto, kbps ? { kbps } : {}, pick.cap ? { cap: pick.cap } : {});
+    }
   }
   // this item's own answer first (a reload mid-movie), then this device's
   const carried = quality === 'auto' && video ? pick.confirm4k : undefined;

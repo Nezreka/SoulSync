@@ -1,9 +1,12 @@
-import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+
 import { Button } from '@/components/form/form';
 import { Notice } from '@/components/primitives';
-import { importReviewedGame, searchGamesCatalog } from '../-games.api';
+
 import type { GamesImportScanItem } from '../-games.types';
+
+import { importReviewedGame, searchGamesCatalog } from '../-games.api';
 import styles from './games-import.module.css';
 
 export function ImportMatch({

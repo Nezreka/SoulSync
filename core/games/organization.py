@@ -287,7 +287,13 @@ def launch_files_by_disc(db: GamesDatabase, game_id: int, *, cache_dir: Path | N
         files = list(dict.fromkeys(by_disc[disc]))
         files.sort(key=lambda p: (_LAUNCH_EXT_ORDER.index(p.suffix.lower())
                                   if p.suffix.lower() in _LAUNCH_EXT_ORDER else len(_LAUNCH_EXT_ORDER), p.name))
-        picks.append(files[0])
+        pick = files[0]
+        if pick.suffix.lower() in (".bin", ".img"):
+            # a disc owned as its tracks: the sheet beside them, when one
+            # names them, is what a core loads (core.games.cue_sheets)
+            from core.games.cue_sheets import sheet_for
+            pick = sheet_for(pick) or pick
+        picks.append(pick)
     return picks
 
 

@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _PARALLEL_QUERIES = 4
 _CANONICAL_SOURCES = frozenset({
     'soulseek', 'torrent', 'usenet', 'youtube', 'hifi', 'qobuz', 'tidal',
-    'deezer_dl', 'lidarr', 'soundcloud', 'amazon',
+    'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend',
 })
 
 

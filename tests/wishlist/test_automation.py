@@ -192,6 +192,9 @@ def test_process_wishlist_automatically_toggles_cycle_when_no_tracks_match_curre
                 "name": "Single Track",
                 "artists": [{"name": "Artist A"}],
                 "spotify_data": {"album": {"album_type": "single"}},
+                # tried before: a scheduled run on the empty half only
+                # switches for never-tried tracks of the other half
+                "retry_count": 2,
             }
         ],
         cycle_value="albums",

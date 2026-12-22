@@ -120,6 +120,10 @@ class QualityInfoBackfillJob(RepairJob):
     default_interval_hours = 24
     default_settings = {}
     auto_fix = True  # queueing IS the fix; only real measured facts get written
+    # a first run on a big library probes most of it (days). it works a turn
+    # at a time and lets the other jobs in; the next turn's query picks only
+    # the files still missing, so it goes on where it stopped
+    resumes_by_itself = True
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
@@ -155,6 +159,9 @@ class QualityInfoBackfillJob(RepairJob):
         updated = 0
         for start in range(0, total, batch):
             if context.check_stop() or context.wait_if_paused():
+                break
+            if start and context.slice_over():
+                result.end_slice()
                 break
             chunk = file_ids[start:start + batch]
             stats = rescan_files(context.db, file_ids=chunk)

@@ -285,3 +285,46 @@ def test_the_carried_quality_audit_is_switched_on_in_its_schedule_too():
     worker._migrate_legacy_job_configs(saved)
     assert worker.db.updates == [(9, {"enabled": 1,
                                       "trigger_config": json.dumps({"interval": 72.0, "unit": "hours"})})]
+
+
+def test_a_full_pass_closes_the_reviews_it_no_longer_files_2890(library, monkeypatch):
+    """#2890: a pair filed again under the other copy left the old review
+    pending, and it could never be applied"""
+    import json
+    from database.music_database import MusicDatabase
+    from core.repair_jobs.native_duplicate_detector import NativeDuplicateDetectorJob
+    from core.library2.duplicate_review import find_duplicate_candidates
+    import core.library.playlist_membership as playlists
+    monkeypatch.setattr(playlists, '_active_server_and_client', lambda: (None, None))
+
+    a, af, pa = copy(library, album="Single", fmt="mp3")
+    b, bf, pb = copy(library, album="Album", fmt="flac")
+    _c, cf, _pc = copy(library, title="Gone", album="X", isrc="GBXYZ7654321")
+    db = MusicDatabase(library[0].path)
+    now = find_duplicate_candidates(db, library[1], playlist_membership={})[0]
+    old = dict(now, recommended_file_id=af)
+    gone = dict(now, tracks=[dict(now["tracks"][0], file_id=cf), dict(now["tracks"][1], file_id=99)])
+    ids = {}
+    with closing(db._get_connection()) as conn:
+        for name, entity, details in (("now", f"lib2:{b}", now), ("old", f"lib2:{a}", old),
+                                      ("gone", f"lib2:{a}", gone)):
+            ids[name] = conn.execute(
+                "INSERT INTO repair_findings(job_id,finding_type,severity,entity_type,entity_id,file_path,"
+                "title,details_json) VALUES('native_duplicate_detector','native_duplicate_tracks','info',"
+                "'track',?,?,'Duplicate',?)", (entity, str(pb), json.dumps(details))).lastrowid
+        conn.commit()
+
+    def scan(scope=None):
+        NativeDuplicateDetectorJob().scan(JobContext(
+            db=db, config_manager=library[1], transfer_folder=str(library[3]),
+            create_finding=lambda **_: False, playlist_membership=lambda: {}, scope=scope))
+
+    def status():
+        with closing(db._get_connection()) as conn:
+            return {n: conn.execute("SELECT status FROM repair_findings WHERE id=?", (i,)).fetchone()[0]
+                    for n, i in ids.items()}
+
+    scan(scope={"file_paths": [str(pa), str(pb)]})
+    assert set(status().values()) == {"pending"}  # a scoped pass never closes
+    scan()
+    assert status() == {"now": "pending", "old": "resolved", "gone": "resolved"}

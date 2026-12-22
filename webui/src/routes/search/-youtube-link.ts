@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { BasicTrack } from './-basic.types';
 
@@ -115,9 +116,24 @@ export async function downloadYoutubeRows(rows: YoutubeLinkRow[]): Promise<numbe
       failed += 1;
     }
   }
-  const parts = [`Started ${started} of ${rows.length}`];
-  if (skipped) parts.push(`${skipped} blocklisted`);
-  if (failed) parts.push(`${failed} failed`);
+  const parts = [
+    i18nT('search.youtubeLink.startedCount', {
+      defaultValue: 'Started {{started}} of {{total}}',
+      started,
+      total: rows.length,
+    }),
+  ];
+  if (skipped)
+    parts.push(
+      i18nT('search.youtubeLink.blocklisted', {
+        defaultValue: '{{count}} blocklisted',
+        count: skipped,
+      }),
+    );
+  if (failed)
+    parts.push(
+      i18nT('search.youtubeLink.failed', { defaultValue: '{{count}} failed', count: failed }),
+    );
   window.showToast?.(parts.join(', '), started ? 'success' : 'error');
   return started;
 }
@@ -153,7 +169,11 @@ export function useYoutubeLink() {
         status: 'error',
         url,
         data: null,
-        error: (error as Error)?.message || "Couldn't read that YouTube link.",
+        error:
+          (error as Error)?.message ||
+          i18nT('search.youtubeLink.readFailed', {
+            defaultValue: "Couldn't read that YouTube link.",
+          }),
       });
     }
   }, []);

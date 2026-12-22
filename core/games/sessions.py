@@ -674,7 +674,7 @@ class GamesSessionManager:
         # probe only hosts that need a renderer decision
         import os
 
-        from core.games.core_options import declared_options, overrides_for
+        from core.games.core_options import declared_options, overrides_for, still_offered
         from core.games.emu_host import host_has_vulkan
 
         trial = core_id == "lrps2" and os.getenv("SOULSYNC_LRPS2_VULKAN") == "1"
@@ -686,14 +686,17 @@ class GamesSessionManager:
         options: dict[str, str] = {}
         if self._allow_native_host:
             try:
+                declared = declared_options(core_info["installed_path"], system_dir=staging_dir)
                 options = overrides_for(
                     core_id,
-                    declared_options(core_info["installed_path"], system_dir=staging_dir),
+                    declared,
                     stream_height=stream_height,
                     enhanced=self.settings.enhanced_graphics,
                     intro=self.settings.console_intro,
                     vulkan=vulkan, lrps2_vulkan=trial,
                 )
+                # the admin's own settings win over ours
+                options.update(still_offered(declared, core_info.get("settings") or {}))
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
 
@@ -706,6 +709,7 @@ class GamesSessionManager:
             except Exception:
                 logger.exception("Automatic Xbox sign-in unavailable, using original title settings")
 
+        target_bitrate_kbps = self.settings.stream_bitrate_for(system_code)
         session_id = uuid.uuid4().hex
         host = spawn_emu_host(
             session_id=session_id,
@@ -720,7 +724,7 @@ class GamesSessionManager:
             sram_path=sram_file,
             allow_native=self._allow_native_host,
             stream_height=stream_height,
-            bitrate_kbps=self.settings.stream_bitrate_kbps,
+            bitrate_kbps=target_bitrate_kbps,
             high_quality=self.settings.high_quality_stream,
             core_options=options,
             roster=roster,
@@ -763,6 +767,8 @@ class GamesSessionManager:
         cpu_est = 12.0 if spec.tier == "tier1" else 42.0
         if host.effective_run_ahead > 0:
             cpu_est += 6.0 * host.effective_run_ahead
+        init_bitrate_kbps = int(target_bitrate_kbps)
+        init_gpu_pct = 8.0 if host.is_native else 0.0
 
         with self._lock:
             self._hosts[session_id] = host
@@ -789,8 +795,8 @@ class GamesSessionManager:
                     disc_count,
                     host.effective_run_ahead,
                     cpu_est,
-                    8.0,
-                    18000,
+                    init_gpu_pct,
+                    init_bitrate_kbps,
                     json.dumps(slots),
                     json.dumps({"rtt_ms": 0.0, "decode_ms": 4.0, "jitter_ms": 0.5, "packet_loss_pct": 0.0}),
                 ),
@@ -803,7 +809,7 @@ class GamesSessionManager:
         with self._lock:
             return self._hosts.get(session_id)
 
-    def webrtc_config(self, session_id: str) -> dict[str, Any]:
+    def webrtc_config(self, session_id: str, *, client_is_lan: bool = False) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
@@ -816,12 +822,12 @@ class GamesSessionManager:
             **({"unavailable_reason": host.unavailable_reason or NO_HOST_REASON,
                 "reason": reason_code(host.unavailable_reason)}
                if host is not None and not host.is_native else {}),
-            "ice_servers": self.settings.ice_servers(),
+            "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
             "encode": host.encode_config() if host else None,
             "webrtc": {
                 "signaling_mode": "p2p_connect_ssync",
                 "playout_delay_hint_s": 0.0,
-                "data_channel": {"label": "input", "ordered": False, "maxRetransmits": 0},
+                "data_channel": {"label": "soulsync-input", "ordered": False, "maxRetransmits": 0},
             },
         }
 
@@ -838,7 +844,66 @@ class GamesSessionManager:
 
     def negotiate_webrtc_offer(
         self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True,
-        native_sync: bool = False, profile_id: int | None = None,
+        native_sync: bool = False, profile_id: int | None = None, client_address: str = "",
+        host_header: str = "", client_ip: str = "", via_cloudflare: bool = False,
+        pixel_scale: bool = False,
+    ) -> dict[str, Any]:
+        """the host's answer, made reachable across Docker, Tailscale, and WAN NAT (#2852):
+        ``client_address`` / ``host_header`` tell us how the device reached SoulSync."""
+        from core.games.stream_network import is_lan_client
+
+        lan = is_lan_client(client_ip, via_cloudflare=via_cloudflare) if (client_ip or via_cloudflare) else False
+        wan = bool(via_cloudflare or (client_ip and not lan))
+        res = self._negotiate_webrtc_offer(
+            session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
+            native_sync=native_sync, profile_id=profile_id, ports=self.settings.stream_udp_ports,
+            client_is_lan=lan, wan=wan, pixel_scale=pixel_scale,
+        )
+        return self.reachable_answer(
+            res, client_address, host_header=host_header, client_ip=client_ip, via_cloudflare=via_cloudflare,
+        )
+
+    def reachable_answer(
+        self,
+        res: Any,
+        client_address: str = "",
+        *,
+        host_header: str = "",
+        client_ip: str = "",
+        via_cloudflare: bool = False,
+    ) -> Any:
+        """a host's WebRTC answer with the published-port copies of its candidates,
+        and the network hint when a device can't reach it (#2852; play and watch)"""
+        if not isinstance(res, dict) or not res.get("ok") or not res.get("sdp"):
+            return res
+        from core.games.stream_network import (
+            CLOUDFLARE_GAME_HINT,
+            advertise,
+            resolve_advertise_address,
+            unreachable_hint,
+        )
+
+        ports = self.settings.stream_udp_ports
+        address = resolve_advertise_address(
+            self.settings.stream_advertise_address,
+            host_header or client_address,
+            client_ip=client_ip,
+            via_cloudflare=via_cloudflare,
+        )
+        res = dict(res)
+        res["sdp"] = advertise(str(res["sdp"]), address, ports)
+        if via_cloudflare and not self.settings.turn_urls and not ports:
+            res["network_hint"] = CLOUDFLARE_GAME_HINT
+        else:
+            hint = unreachable_hint(str(res["sdp"]), client_address or address, ports)
+            if hint:
+                res["network_hint"] = hint
+        return res
+
+    def _negotiate_webrtc_offer(
+        self, session_id: str, *, sdp: str, sdp_type: str, audio_sync: bool,
+        native_sync: bool, profile_id: int | None, ports: tuple[int, int] | None,
+        client_is_lan: bool = False, wan: bool = False, pixel_scale: bool = False,
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -846,16 +911,22 @@ class GamesSessionManager:
         host = self.get_host(session_id)
         if host is None:
             raise ValueError("session is not running")
+        ice = self.settings.ice_servers(client_is_lan=client_is_lan)
         slot = self._peer_slot(sess, profile_id) if profile_id is not None else 0
         if slot:
             if not host.player_rtc:
                 raise ValueError("Update the game host to support remote controllers.")
             return host.send_rpc("webrtc_offer", peer_slot=slot, peer_profile=profile_id,
-                                 sdp=sdp, type=sdp_type, ice_servers=self.settings.ice_servers(),
-                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync)
+                                 sdp=sdp, type=sdp_type, ice_servers=ice,
+                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync,
+                                 **({"port_range": list(ports)} if ports else {}),
+                                 **({"wan": True} if wan else {}),
+                                 **({"pixel_scale": True} if pixel_scale else {}))
         return host.negotiate_webrtc_offer(
-            sdp, sdp_type, ice_servers=self.settings.ice_servers(), audio_sync=audio_sync,
-            native_sync=native_sync,
+            sdp, sdp_type, ice_servers=ice, audio_sync=audio_sync,
+            native_sync=native_sync, port_range=ports,
+            **({"wan": True} if wan else {}),
+            **({"pixel_scale": True} if pixel_scale else {}),
         )
 
     def add_webrtc_ice(
@@ -912,8 +983,11 @@ class GamesSessionManager:
         telemetry = json.loads(row.pop("telemetry_json") or "{}")
         max_slots = self.max_coop_slots(int(row["game_id"]))
         boxart = self.db.art_for(int(row["game_id"]), "boxart")
+        from core.games.settings import SYSTEMS_3D
+
         return {
             **row,
+            "is_2d": str(row.get("system_code") or "").strip().lower() not in SYSTEMS_3D,
             "slots": slots,
             "viewers": viewers,
             "viewer_count": len(viewers),
@@ -1439,7 +1513,8 @@ class GamesSessionManager:
 
     # ── Spectating (Watching Now + LL-HLS) & Chat (§8, §10) ─────────────
     def join_watcher(
-        self, session_id: str, *, profile_id: int, client_kind: str = "desktop", prefer_rtc: bool = False
+        self, session_id: str, *, profile_id: int, client_kind: str = "desktop",
+        prefer_rtc: bool = False, client_is_lan: bool = False,
     ) -> dict[str, Any]:
         perms = self.get_permissions(profile_id)
         if not perms["can_watch"]:
@@ -1453,7 +1528,7 @@ class GamesSessionManager:
         })
         return {
             "session": updated,
-            "watch_ice": self.settings.ice_servers() if rtc else None,
+            "watch_ice": self.settings.ice_servers(client_is_lan=client_is_lan) if rtc else None,
             "hls_url": f"/api/games/sessions/{session_id}/hls/index.m3u8",
             "can_request_control": perms["can_request_control"] and kind != "roku",
             "can_join_coop": perms["can_join_coop"] and bool(updated and updated["coop_available"]) and kind != "roku",
@@ -1538,11 +1613,20 @@ class GamesSessionManager:
             "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
             "frame_ms": st.get("frame_ms"),
             "readback_ms": st.get("readback_ms"),
+            "scale_ms": st.get("scale_ms"),
             "encode_ms": st.get("encode_ms"),
+            "emu_to_send_ms": st.get("emu_to_send_ms"),
             "frame_budget_ms": st.get("frame_budget_ms"),
             "frames_skipped": st.get("frames_skipped"),
+            "video_codec": st.get("video_codec"),
             "encoder": st.get("encoder"),
             "renderer": st.get("renderer"),
+            "stream_width": st.get("stream_width"),
+            "stream_height": st.get("stream_height"),
+            "is_2d": st.get("is_2d"),
+            "zero_copy_requested": st.get("zero_copy_requested"),
+            "zero_copy_active": st.get("zero_copy_active"),
+            "zero_copy_frames": st.get("zero_copy_frames"),
             "paused": st.get("paused"),
             "waiting_for_viewer": st.get("waiting_for_viewer"),
             "webrtc_connected": st.get("webrtc_connected"),
@@ -1646,12 +1730,33 @@ class GamesSessionManager:
                     host.get("audio_lag_ms"), host.get("audio_gaps"), host.get("audio_drops"),
                     host.get("audio_expired_packets"),
                 )
+        live_bitrate = None
+        live_gpu_pct = None
+        if host is not None:
+            if isinstance(host.get("bitrate_kbps"), (int, float)) and host["bitrate_kbps"] > 0:
+                live_bitrate = int(host["bitrate_kbps"])
+            enc_name = str(host.get("encoder") or "").lower()
+            if enc_name:
+                live_gpu_pct = 0.0 if enc_name in ("libx264", "none", "cpu") else 8.0
         with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "
-                "WHERE id = ?",
-                (json.dumps(merged), session_id),
-            )
+            if live_bitrate is not None and live_gpu_pct is not None:
+                conn.execute(
+                    "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = ?, "
+                    "gpu_encode_pct = ?, last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (json.dumps(merged), live_bitrate, live_gpu_pct, session_id),
+                )
+            elif live_bitrate is not None:
+                conn.execute(
+                    "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = ?, "
+                    "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (json.dumps(merged), live_bitrate, session_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ?",
+                    (json.dumps(merged), session_id),
+                )
             conn.commit()
         return merged
 

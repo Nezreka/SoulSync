@@ -298,6 +298,54 @@ def test_a_flag_off_takes_a_christmas_song_out(db):
     assert [r["id"] for r in H.library_tracks(db, use_cache=False)] == [keep]
 
 
+def test_the_walk_over_the_library_goes_in_batches(db, monkeypatch):
+    """by title, by the album's name, by its genres and by a flagged artist,
+    with the batches ending anywhere"""
+    conn = db._get_connection()
+    ids = [seed.track(conn, "Bobby Helms", "Rock Hits", "Jingle Bell Rock"),
+           seed.track(conn, "Bing Crosby", "Merry Christmas", "Faith of Our Fathers"),
+           seed.track(conn, "ABBA", "Arrival", "Dancing Queen")]
+    seed.track(conn, "Queen", "Jazz", "Mustapha")
+    seed.track(conn, "Wham!", "Last Christmas", "Last Christmas", owned=False)
+    tagged = seed.track(conn, "Enya", "Evening Songs", "Amid the Falling")
+    conn.execute("UPDATE lib2_albums SET genres = '[\"Christmas\"]' WHERE title = 'Evening Songs'")
+    conn.commit()
+    conn.close()
+    H.set_override(db, "artist", True, artist="ABBA")
+    for size in (1, 2, 5000):
+        monkeypatch.setattr(H, "_LIBRARY_BATCH", size, raising=False)
+        assert {r["id"] for r in H.library_tracks(db, use_cache=False)} == {*ids, tagged}
+
+
+def test_a_slow_walk_is_kept_longer(db, monkeypatch):
+    """the discover warmer asks every 25 minutes"""
+    clock = [1000.0]
+    monkeypatch.setattr(H, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
+    monkeypatch.setattr(H, "load_overrides", lambda database=None: {})   # only the walk is timed
+    walks = []
+
+    class Slow:
+        def _get_connection(self):
+            walks.append(clock[0])
+            clock[0] += cost[0]
+            return db._get_connection()
+
+    def walked(after):
+        before = len(walks)
+        clock[0] += after
+        H.library_tracks(library)
+        return len(walks) > before
+
+    for seconds, kept, gone in ((0.0, 1700, 200), (15.0, 3400, 300), (600.0, 7000, 300)):
+        H.forget_cache()
+        library, cost = Slow(), [seconds]
+        H.library_tracks(library)
+        assert not walked(kept)
+        assert walked(gone)
+    H.forget_cache()                     # a hand flag is seen at once
+    assert walked(0)
+
+
 def test_set_override_needs_names(db):
     with pytest.raises(ValueError):
         H.set_override(db, "track", True, artist="ABBA", title="")

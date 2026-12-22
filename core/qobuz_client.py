@@ -1342,7 +1342,8 @@ class QobuzClient(DownloadSourcePlugin):
             # Build output filename
             safe_name = re.sub(r'[<>:"/\\|?*]', '_', display_name)
             out_filename = f"{safe_name}.{extension}"
-            out_path = self.download_path / out_filename
+            from core.downloads.own_path import own_download_path
+            out_path = own_download_path(self.download_path / out_filename, download_id)
 
             # Check for shutdown
             if self.shutdown_check and self.shutdown_check():

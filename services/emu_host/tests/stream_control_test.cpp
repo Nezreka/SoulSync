@@ -373,8 +373,84 @@ static void seqlock_never_tears() {
 
 static void vbv_is_one_frame() {
     CHECK(vbv_bits(8000, 60.0) == 133333);
+    CHECK(vbv_bits(8000, 30.0) == 266667);
     CHECK(vbv_bits(8000, 0) == 133333);
     CHECK(vbv_bits(20000, 50.0) == 400000);
+}
+
+static void peer_rate_pool_wan_and_multi_peer() {
+    PeerRatePool pool(18000);
+    double now = 10.0;
+    // Host reports clean LAN link
+    pool.on_report(0, 0.0, 4.0, now);
+    CHECK(pool.effective_target(now) == 18000);
+    CHECK(pool.opus_fec_loss_pct(now) == 0);
+
+    // Remote WAN handoff/co-op guest connects: cold-starts at <= 6000 kbps
+    int wan_start = pool.start_wan_peer(1, now += 1.0);
+    CHECK(wan_start == 6000);
+    CHECK(pool.effective_target(now) == 6000);
+
+    // Remote guest reports heavy loss -> pulls shared stream below 6000 and enables Opus FEC
+    int cut = pool.on_report(1, 20.0, 55.0, now += 1.0);
+    CHECK(cut > 0 && cut < 6000);
+    CHECK(pool.effective_target(now) == cut);
+    CHECK(pool.opus_fec_loss_pct(now) == 20);
+
+    // Host reporting clean LAN does NOT override the active remote peer's lower target
+    pool.on_report(0, 0.0, 4.0, now += 0.5);
+    CHECK(pool.effective_target(now) == cut);
+    CHECK(pool.opus_fec_loss_pct(now) == 20);
+
+    // Remote guest disconnects -> clearing peer 1 immediately restores host target and 0% FEC
+    pool.clear_peer(1);
+    CHECK(pool.effective_target(now) == 18000);
+    CHECK(pool.opus_fec_loss_pct(now) == 0);
+}
+
+// Delay-gradient / jitter-trend reaction on a slow link with 0% packet loss:
+// cuts bitrate proactively before RTT hits +30 ms or packets drop.
+static void rate_delay_gradient_cuts_before_packet_loss() {
+    RateController r(15000);
+    double now = 0.0;
+    for (int i = 0; i < 3; ++i) r.on_report(0.0, 12.0, now += 1.0, 15000.0, 15000.0, 2.0);
+    CHECK(r.target() == 15000);
+    // Slow link begins queuing: 0% loss, RTT only +16 ms over base (<30 ms),
+    // but jitter jumps to 24 ms for two reports -> proactive 0.88x trim.
+    CHECK(r.on_report(0.0, 26.0, now += 1.0, 13000.0, 15000.0, 24.0) == 0);
+    int cut = r.on_report(0.0, 28.0, now += 1.0, 12500.0, 15000.0, 25.0);
+    CHECK(cut > 0 && cut < 15000);
+    CHECK(r.cuts() == 1);
+}
+
+static void binary_input_packet_roundtrip() {
+    uint8_t pkt[24] = {};
+    pkt[0] = 0x53;  // 'S'
+    pkt[1] = 0x01;  // v1 input snapshot
+    pkt[2] = 2;     // slot P2
+    // buttons = 0x00000105 (LE)
+    pkt[4] = 0x05; pkt[5] = 0x01;
+    // axes[0] = -12345 (0xCFC7 LE), axes[1] = 32767 (0x7FFF LE)
+    int16_t lx = -12345, ly = 32767;
+    std::memcpy(pkt + 8, &lx, 2);
+    std::memcpy(pkt + 10, &ly, 2);
+    // seq = 42, epoch = 7
+    pkt[16] = 42;
+    pkt[20] = 7;
+
+    BinaryInputPacket out{};
+    CHECK(parse_binary_input_packet(pkt, sizeof(pkt), out));
+    CHECK(out.slot == 2);
+    CHECK(out.buttons == 0x0105u);
+    CHECK(out.axes[0] == -12345);
+    CHECK(out.axes[1] == 32767);
+    CHECK(out.axes[2] == 0);
+    CHECK(out.seq == 42u);
+    CHECK(out.epoch == 7u);
+    // Bad magic or short packet rejected.
+    pkt[0] = 0x00;
+    CHECK(!parse_binary_input_packet(pkt, sizeof(pkt), out));
+    CHECK(!parse_binary_input_packet(pkt, 12, out));
 }
 
 static void opus_pacing() {
@@ -416,6 +492,9 @@ int main() {
     quality_steps_down_on_a_thin_link_and_back();
     seqlock_never_tears();
     vbv_is_one_frame();
+    peer_rate_pool_wan_and_multi_peer();
+    rate_delay_gradient_cuts_before_packet_loss();
+    binary_input_packet_roundtrip();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

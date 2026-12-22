@@ -110,7 +110,9 @@ function MoreButton({
 function MusicBrowse() {
   const sections = useSections();
   const [view, setView] = useViewMode('music');
-  const { tab = 'foryou' } = Route.useSearch();
+  const { tab: picked = 'foryou' } = Route.useSearch();
+  // a friend shares music, not playlists
+  const tab = sections.visiting && picked === 'playlists' ? 'foryou' : picked;
   const navigate = useNavigate({ from: '/player/music/' });
   const [albumSort, setAlbumSort] = useState<'added' | 'title' | 'year'>('added');
 
@@ -123,11 +125,11 @@ function MusicBrowse() {
   const songs = usePaged<LibSong>('songs', 'title', needSongs);
   const discover = useQuery({
     ...discoverPlaylistsQuery(),
-    enabled: sections.music && (tab === 'foryou' || tab === 'playlists'),
+    enabled: sections.music && !sections.visiting && (tab === 'foryou' || tab === 'playlists'),
   });
   const musicStations = useQuery({
     ...musicChannelsQuery(),
-    enabled: sections.music && tab === 'foryou',
+    enabled: sections.music && !sections.visiting && tab === 'foryou',
   });
   // the newest albums off the added index: the album list sorted by added
   // counts the whole catalogue first (5s+ on a big library), so the row came
@@ -138,7 +140,7 @@ function MusicBrowse() {
   });
   const playlists = useQuery({
     ...playlistsQuery(),
-    enabled: sections.music && (tab === 'foryou' || tab === 'playlists'),
+    enabled: sections.music && !sections.visiting && (tab === 'foryou' || tab === 'playlists'),
   });
 
   const { rows, editor, customize } = usePageRows({
@@ -153,7 +155,7 @@ function MusicBrowse() {
   );
   const listening = useQuery({
     ...musicListeningQuery(),
-    enabled: sections.music && tab === 'foryou' && listensOn,
+    enabled: sections.music && !sections.visiting && tab === 'foryou' && listensOn,
   });
   // a different handful of artists each day, from the ones loaded
   const dailyArtists = useMemo(
@@ -304,7 +306,7 @@ function MusicBrowse() {
         });
       else if (r.id === 'artists')
         row(
-          'Artists in your library',
+          sections.visiting ? 'Artists' : 'Artists in your library',
           dailyArtists.slice(0, 20).map((a) => ({
             key: `ar${a.id}`,
             title: a.name,
@@ -350,7 +352,9 @@ function MusicBrowse() {
                 <div className={m.mixSub}>
                   {songs.data?.total
                     ? `${songs.data.total.toLocaleString()} songs · all vibes`
-                    : 'Shuffle your whole library'}
+                    : sections.visiting
+                      ? 'Shuffle their music'
+                      : 'Shuffle your whole library'}
                 </div>
               </button>
               {(musicStations.data ?? []).slice(0, 12).map((st) => {
@@ -451,17 +455,17 @@ function MusicBrowse() {
   return (
     <>
       <PageTitle>Music</PageTitle>
-      {tab === 'foryou' && sections.music ? <ContinueElsewhere /> : null}
+      {tab === 'foryou' && sections.music && !sections.visiting ? <ContinueElsewhere /> : null}
       <div className={s.toolbar}>
         <Tabs
           label="Browse music"
           value={tab}
           options={[
-            { value: 'foryou', label: 'For you' },
+            { value: 'foryou', label: sections.visiting ? 'Music' : 'For you' },
             { value: 'artists', label: 'Artists' },
             { value: 'albums', label: 'Albums' },
             { value: 'songs', label: 'Songs' },
-            { value: 'playlists', label: 'Playlists' },
+            ...(sections.visiting ? [] : [{ value: 'playlists' as const, label: 'Playlists' }]),
           ]}
           onChange={(next) => void navigate({ search: { tab: next }, replace: true })}
         />

@@ -9,6 +9,7 @@
 import type { VideoCatalog } from '../-player.types';
 import type {
   Channel,
+  FullShow,
   MusicTrackLike,
   PeopleTitles,
   SavedChannel,
@@ -52,7 +53,8 @@ export interface GuideChannelParts {
   playlists: readonly GuidePlaylist[];
   musicChannels: readonly ServerMusicChannel[];
   made: readonly SavedChannel[];
-  marathons: ReadonlyMap<number, { title: string; episodes: GuideItem[] }>;
+  /** every episode of the marathon shows and the picked shows */
+  marathons: ReadonlyMap<number, FullShow>;
   peopleFor: (spec: SavedChannel['spec']) => PeopleTitles | null;
   /** utc midnight of today: what "added in the last n days" counts from */
   today: number;
@@ -91,6 +93,7 @@ export function guideChannelList(parts: GuideChannelParts): Channel[] {
       parts.today,
       saved.spec.show ? parts.marathons.get(saved.spec.show) : null,
       parts.peopleFor(saved.spec),
+      parts.marathons,
     );
     if (channel) out.push(channel);
   }
@@ -120,7 +123,11 @@ export function scheduledChannels(
       ...c,
       // Shared broadcast schedule across all devices (Desktop, Android, TV):
       // deterministic from (channelId, day, pool, sharedCommercials)
-      schedule: guideScheduleOptions(today, commercials, homes.get(c.id)),
+      schedule: {
+        ...guideScheduleOptions(today, commercials, homes.get(c.id)),
+        // a made channel's own say in how it airs (picks, how often, blocks)
+        ...(c.air ?? {}),
+      },
     };
   });
 }

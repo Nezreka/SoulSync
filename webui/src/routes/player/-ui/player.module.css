@@ -150,6 +150,7 @@
 }
 
 .brandWord {
+  min-width: 0;
   white-space: nowrap;
 }
 
