@@ -154,9 +154,9 @@ DEFAULT_PREFERENCES: Dict[str, Any] = {
     "artist_page": {
         "header": "rich",
         "header_elsewhere": "rich",
-        "library_sections": {"your_plays": True, "most_played": True,
+        "library_sections": {"your_plays": True, "most_played": True, "connections": True,
                              "similar_artists": True, "concerts": True},
-        "discovery_sections": {"your_plays": True, "most_played": True,
+        "discovery_sections": {"your_plays": True, "most_played": True, "connections": True,
                                "similar_artists": True, "concerts": True},
         "add_to_playlist": True,
     },

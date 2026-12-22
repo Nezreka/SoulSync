@@ -1909,13 +1909,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except (TypeError, ValueError):
                 return default
 
+        from core.profile_visibility import current_rules
+
         q = (request.args.get("q") or "").strip()[:200]
+        want = {"artists": _n("artists", 12), "albums": _n("albums", 12), "songs": _n("songs", 20)}
+        # a profile that hides explicit music has rows taken out below: read
+        # past them, or the clean ones behind them never show
+        spare = 3 if current_rules().is_music_restricted else 1
         with closing(_conn()) as conn:
-            result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
-                                  songs=_n("songs", 20))
-            result["artists"] = _hidden_out(conn, result["artists"], "artist")
-            result["songs"] = _hidden_out(conn, result["songs"], "song")
-            result["albums"] = _hidden_out(conn, result["albums"], "album")
+            result = quick_search(conn, q, **{k: n * spare for k, n in want.items()})
+            for key, kind in (("artists", "artist"), ("songs", "song"), ("albums", "album")):
+                result[key] = _hidden_out(conn, result[key], kind)[:want[key]]
         for a in result["artists"]:
             _apply_artwork_urls(a, "artist")
         for a in result["albums"]:
@@ -2980,6 +2984,31 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             data["tracklist_sync"] = {**sync, "status": "pending"}
         _apply_artwork_urls(data, "album")
         return jsonify({"success": True, "album": data})
+
+    @_route("/api/library/v2/albums/<int:album_id>/credits")
+    def lib2_album_credits(album_id):
+        """Who made this album, from MusicBrainz: asked by the album page after
+        it has drawn, and kept for weeks (core/metadata/connections.py).
+        ``success`` is false when MusicBrainz didn't answer."""
+        from core.metadata.connections import add_library_ids, album_credits
+        from core.musicbrainz_service import get_musicbrainz_service
+        with closing(_conn()) as conn:
+            row = conn.execute(
+                """SELECT a.musicbrainz_id, a.musicbrainz_release_group_id,
+                          COALESCE(NULLIF(a.expected_track_count, 0),
+                                   (SELECT COUNT(*) FROM lib2_tracks t WHERE t.album_id=a.id)) AS tracks
+                     FROM lib2_albums a WHERE a.id=?""", (album_id,)).fetchone()
+        if row is None:
+            return _fail("Album not found", 404)
+        # the connection is closed: MusicBrainz can take its time
+        found = album_credits(
+            get_musicbrainz_service(), release_id=row["musicbrainz_id"],
+            release_group_id=row["musicbrainz_release_group_id"], track_count=int(row["tracks"] or 0))
+        if found is None:
+            return jsonify({"success": False, "error": "MusicBrainz didn't answer", "release": None, "groups": []})
+        with closing(_conn()) as conn:
+            add_library_ids(conn, [p for group in found["groups"] for p in group["people"]])
+        return jsonify({"success": True, **found})
 
     @_route("/api/library/v2/tracks/<int:track_id>")
     def lib2_get_track(track_id):

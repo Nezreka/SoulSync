@@ -23,6 +23,22 @@ def _owned(track_alias: str) -> str:
     return f"EXISTS (SELECT 1 FROM lib2_track_files owned_f WHERE {_live_file_sql(track_alias)})"
 
 
+def _words(fq: str) -> List[str]:
+    """the query's words when there are several: "radiohead ok computer" names
+    an artist and an album, so no one field holds the whole of it"""
+    words = list(dict.fromkeys(fq.split()))[:8]
+    return words if len(words) > 1 else []
+
+
+def _rank(title: str, words: List[str]) -> str:
+    """the title itself, then one that starts with the query or is named inside
+    it ("creep radiohead"), then one that holds it, then an artist-only match"""
+    named = f" OR (LENGTH({title}) > 2 AND INSTR(:q, {title}) > 0)" if words else ""
+    return (f"CASE WHEN {title} = :q THEN 0"
+            f" WHEN {title} LIKE :prefix ESCAPE '\\'{named} THEN 1"
+            f" WHEN {title} LIKE :like ESCAPE '\\' THEN 2 ELSE 3 END")
+
+
 def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
                  songs: int = 20) -> Dict[str, List[Dict[str, Any]]]:
     fq = fold(str(query or "").strip())
@@ -35,6 +51,7 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
     params = {"q": fq, "like": like, "prefix": prefix}
     name = _fold_sql("ar.name")
     title = _fold_sql("al.title")
+    words = _words(fq)
 
     if artists:
         rows = conn.execute(
@@ -72,23 +89,31 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
     if albums:
         # candidates first: albums whose title matches, and the albums of
         # artists whose name does (a join tested every album's artist name)
+        both, wp = "", {}
+        if words:
+            wp = {f"w{i}": like_pattern(w) for i, w in enumerate(words)}
+            each = " AND ".join(f"({title} LIKE :{k} ESCAPE '\\' OR {name} LIKE :{k} ESCAPE '\\')"
+                                for k in wp)
+            both = f"""
+                    UNION
+                    SELECT al.id FROM lib2_albums al
+                      JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+                     WHERE {each}"""
         rows = conn.execute(
             f"""WITH cand AS (
                     SELECT al.id FROM lib2_albums al WHERE {title} LIKE :like ESCAPE '\\'
                     UNION
                     SELECT al.id FROM lib2_albums al
                      WHERE al.primary_artist_id IN (
-                        SELECT ar.id FROM lib2_artists ar WHERE {name} LIKE :like ESCAPE '\\'))
+                        SELECT ar.id FROM lib2_artists ar WHERE {name} LIKE :like ESCAPE '\\'){both})
                 SELECT al.id, al.title, al.album_type, al.year, al.image_url,
                        al.primary_artist_id, ar.name, al.track_count
                   FROM cand JOIN lib2_albums al ON al.id = cand.id
                   LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
                  WHERE EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id AND {_owned('t')})
-                 ORDER BY CASE WHEN {title} = :q THEN 0
-                               WHEN {title} LIKE :prefix ESCAPE '\\' THEN 1
-                               WHEN {title} LIKE :like ESCAPE '\\' THEN 2 ELSE 3 END,
+                 ORDER BY {_rank(title, words)},
                           al.year DESC, al.title COLLATE NOCASE
-                 LIMIT :n""", {**params, "n": int(albums)}).fetchall()
+                 LIMIT :n""", {**params, **wp, "n": int(albums)}).fetchall()
         present = {}
         ids = [int(r[0]) for r in rows]
         if ids:
@@ -116,10 +141,8 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
         ids = [int(r[0]) for r in conn.execute(
             f"""SELECT t.id FROM lib2_tracks t
                  WHERE {where} AND {_owned('t')}
-                 ORDER BY CASE WHEN {t_title} = :q THEN 0
-                               WHEN {t_title} LIKE :prefix ESCAPE '\\' THEN 1
-                               WHEN {t_title} LIKE :like ESCAPE '\\' THEN 2 ELSE 3 END,
-                          t.album_id, t.disc_number, t.track_number
+                 ORDER BY {_rank(t_title, words)},
+                          t.play_count DESC, t.album_id, t.disc_number, t.track_number
                  LIMIT :n""", {**sp, "n": int(songs)})]
         out["songs"] = song_rows(conn, ids)
     return out

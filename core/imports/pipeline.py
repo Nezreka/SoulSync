@@ -1635,8 +1635,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     file_path,
                     _expected_duration_ms,
                     length_tolerance_s=_duration_tolerance_override,
-                    verify_flac_decode=bool(
-                        config_manager.get('post_processing.verify_flac_decode', False)),
+                    # not for the person's own files: there's no next
+                    # candidate for them, and it may be the only copy
+                    verify_decode=not _is_local_import and bool(
+                        config_manager.get('post_processing.verify_decode', True)),
                 )
             except Exception as integrity_error:
                 logger.error(f"[Integrity] Check raised unexpectedly (continuing): {integrity_error}")

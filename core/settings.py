@@ -724,10 +724,11 @@ class ConfigManager:
                 "usenet_path_mappings": [],
             },
             "post_processing": {
-                # Tier-2 integrity: fully decode each downloaded FLAC with
-                # `flac -t` (frames + MD5). Off by default: a full decode per
-                # file. See core/imports/file_integrity.py.
-                "verify_flac_decode": False,
+                # play each download once from start to end (a decode, well
+                # under a second for a song) and quarantine a damaged one. a
+                # new key: verify_flac_decode was off for everyone and saved
+                # as off, so it can't say who wanted that.
+                "verify_decode": True,
                 # When a download is quarantined (AcoustID mismatch, integrity /
                 # duration failure), retry the next-best candidate instead of
                 # failing outright. Default ON (PR #801's documented default —

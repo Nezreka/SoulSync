@@ -2904,8 +2904,8 @@
       "asked": false,
       "showsEndpoint": "/api/quality-profile/custom"
     },
-    "#verify-flac-decode": {
-      "sel": "#verify-flac-decode",
+    "#verify-decode": {
+      "sel": "#verify-decode",
       "kind": "checkbox",
       "sides": ["music", "video"],
       "scenario": "music",
@@ -2914,12 +2914,12 @@
       "saves": {
         "settings": {
           "post_processing": {
-            "verify_flac_decode": false
+            "verify_decode": false
           }
         }
       },
       "asked": false,
-      "shows": ["post_processing.verify_flac_decode"]
+      "shows": ["post_processing.verify_decode"]
     },
     "#import-replace-lower-quality": {
       "sel": "#import-replace-lower-quality",
@@ -19147,7 +19147,6 @@
       "lossy-copy-delete-original",
       "acoustid-require-verified",
       "audio-completeness-check",
-      "verify-flac-decode",
       "m3u-export-enabled",
       "library-m3u-enabled",
       "library-m3u-path",
@@ -19305,6 +19304,7 @@
       "experimental-bandcamp-enabled"
     ],
     "auditOnly": {
+      "verify-flac-decode": "it became #verify-decode, a check of every format that is on by default",
       "library-discography-source-group": "not a form control: a <div> on the page",
       "service-tile-grid": "not a form control: a <div> on the page",
       "spotify-disconnect-btn": "a button, held in `buttons`",

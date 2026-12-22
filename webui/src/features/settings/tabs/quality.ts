@@ -8,7 +8,7 @@
  * profile shown is the save target: the active default unless a profile was
  * picked in the side panel. The server copies the default profile's values
  * into config itself (api/quality_profiles.py), so this tab never posts them
- * to /api/settings. The one plain setting here is verify_flac_decode.
+ * to /api/settings. The one plain setting here is verify_decode.
  */
 
 import type { SettingsPayload } from '../settings-store';

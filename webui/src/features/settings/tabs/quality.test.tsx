@@ -210,7 +210,7 @@ describe('the page', () => {
       'acoustid-require-verified',
       'acoustid-reject-longer-unconfirmed',
       'audio-completeness-check',
-      'verify-flac-decode',
+      'verify-decode',
       'qp-profile-list',
       'qp-profile-new-btn',
     ])
@@ -224,7 +224,7 @@ describe('the page', () => {
     // the rare checks are behind More, which says how many and which
     const more = screen.getByRole('button', { name: /Checks and imports/ });
     expect(more.textContent).toContain('· 6');
-    expect(box('verify-flac-decode').closest('[data-more-body]')).not.toBeNull();
+    expect(box('verify-decode').closest('[data-more-body]')).not.toBeNull();
   });
 
   it('the targets are the order list, the cutoff drawn in it and offered by place', async () => {
@@ -418,11 +418,13 @@ describe('saving', () => {
     expect(shell.invalidatePlaylistQualityProfiles).toHaveBeenCalled();
   });
 
-  it('Verify FLAC decode is a plain setting', async () => {
+  it('Check every download for damage is a plain setting, on until it is turned off', async () => {
     await loaded({ post_processing: { verify_flac_decode: false } });
-    fireEvent.click(box('verify-flac-decode'));
+    expect(box('verify-decode').checked).toBe(true);
+    fireEvent.click(box('verify-decode'));
     await waitFor(() => expect(store.hasPending()).toBe(false));
-    expect(posted).toEqual([{ post_processing: { verify_flac_decode: true } }]);
+    expect(posted).toEqual([{ post_processing: { verify_decode: false } }]);
+    expect(box('verify-decode').checked).toBe(false);
     expect(saves('/api/quality-profile/custom/1/update')).toEqual([]);
   });
 

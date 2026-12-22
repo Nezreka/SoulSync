@@ -4,6 +4,7 @@ import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
+import { SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { server } from '@/test/msw';
 import { createTestQueryClient } from '@/test/query-client';
 import { createShellBridge } from '@/test/shell-bridge';
@@ -762,6 +763,85 @@ describe('where a result card points', () => {
 
     const label = await screen.findByText('Warp', undefined, { timeout: 3000 });
     expect(label.closest('a')?.getAttribute('href')).toBe('/label-detail/l1?name=Warp');
+  });
+
+  describe('your own albums and songs', () => {
+    const bootleg = {
+      id: 31,
+      title: 'Live at the Garage',
+      album_type: 'live',
+      year: 1995,
+      artist_id: 7,
+      artist_name: 'Radiohead',
+      track_count: 9,
+      tracks_present: 9,
+    };
+    const asked: string[] = [];
+    beforeEach(() => {
+      asked.length = 0;
+      server.use(
+        http.get('/api/library/v2/quick-search', ({ request }) => {
+          const params = new URL(request.url).searchParams;
+          asked.push(`${params.get('q')} ${params.get('artists')}`);
+          return HttpResponse.json({ success: true, albums: [bootleg], songs: [] });
+        }),
+        http.post('/api/labels/search', () => HttpResponse.json({ labels: [] })),
+        http.post('/api/enhanced-search/library-check', () => HttpResponse.json({})),
+      );
+    });
+    const search = async () => {
+      renderRoute('/search');
+      await settled();
+      type('garage');
+    };
+
+    it('shows while the source is still looking', async () => {
+      server.use(http.post('/api/enhanced-search', () => new Promise<Response>(() => {})));
+      await search();
+      expect(await screen.findByRole('link', { name: 'Live at the Garage' })).toBeInTheDocument();
+      expect(screen.getByText('Searching Spotify…')).toBeInTheDocument();
+      expect(asked).toEqual(['garage 0']);
+    });
+
+    it('shows when the source has nothing, which then says "nothing else"', async () => {
+      server.use(
+        http.post('/api/enhanced-search', () => HttpResponse.json({ spotify_albums: [] })),
+      );
+      await search();
+      expect(await screen.findByText('Nothing else for “garage”')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Live at the Garage' })).toBeInTheDocument();
+    });
+
+    it('sits on its own pill once the source answered, and is read again after a library switch', async () => {
+      server.use(
+        http.post('/api/enhanced-search', () =>
+          HttpResponse.json({
+            spotify_albums: [{ id: 'a1', name: 'Garage Inc.', artist: 'Metallica' }],
+          }),
+        ),
+      );
+      await search();
+      expect(await screen.findByRole('button', { name: 'In your library1' })).toBeInTheDocument();
+      expect(screen.getAllByRole('link', { name: 'Live at the Garage' })).toHaveLength(1);
+      act(() => void window.dispatchEvent(new Event(SHELL_LIBRARY_SCOPE_CHANGED_EVENT)));
+      await waitFor(() => expect(asked).toEqual(['garage 0', 'garage 0']));
+    });
+
+    it('is not asked for on a profile without the library', async () => {
+      window.SoulSyncWebShellBridge = createShellBridge({
+        isPageAllowed: vi.fn((page) => page !== 'library'),
+      });
+      server.use(
+        http.post('/api/enhanced-search', () =>
+          HttpResponse.json({
+            spotify_albums: [{ id: 'a1', name: 'Garage Inc.', artist: 'Metallica' }],
+          }),
+        ),
+      );
+      await search();
+      expect((await screen.findAllByText('Garage Inc.')).length).toBeGreaterThan(0);
+      expect(asked).toEqual([]);
+    });
   });
 
   it('names the files source it is searching, not always soulseek (#1313)', async () => {

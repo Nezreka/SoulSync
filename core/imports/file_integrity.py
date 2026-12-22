@@ -26,12 +26,11 @@ Three checks, in order from cheapest to most expensive:
 This is the "tier 1" integrity layer — universal across formats, no
 external binary dep.
 
-Tier 2, opt-in (``verify_flac_decode``, setting
-post_processing.verify_flac_decode): a FLAC that passes tier 1 is fully
-decoded with ``flac -t``, which also checks the STREAMINFO MD5. That is
-the only check that sees damaged frames in the middle of a file whose
-header, size and length are all fine. It costs a full decode per FLAC,
-hence off by default. It is what makes the Corrupt File Detector's
+Tier 2 (``verify_decode``, setting post_processing.verify_decode, on unless
+someone switches it off): a file that passes tier 1 is decoded once from start
+to end (core/imports/decode_check.py). That is the only check that sees damage
+in the middle of a file whose header, size and length are all fine. It costs
+well under a second for a song. It is what makes the Corrupt File Detector's
 re-download safe: a replacement that is itself damaged is quarantined and
 retried instead of landing in the library.
 """
@@ -368,7 +367,8 @@ def flac_decode_test(file_path: str) -> Tuple[bool, str]:
 
     Returns ``(ok, reason)``. Fails OPEN — no ``flac`` binary, a timeout or an
     OS error is ``(True, "")`` — because a false failure here quarantines a good
-    download. Same test as the Corrupt File Detector's library scan.
+    download. Same test as the Corrupt File Detector's library scan. A download
+    is only tested this way on an install without ffmpeg.
     """
     flac_bin = shutil.which("flac")
     if not flac_bin:
@@ -391,25 +391,22 @@ def check_audio_integrity(
     *,
     length_tolerance_s: Optional[float] = None,
     min_file_size_bytes: int = _MIN_FILE_SIZE_BYTES,
-    verify_flac_decode: bool = False,
+    verify_decode: bool = False,
 ) -> IntegrityResult:
-    """Tier 1 (see ``_check_audio_integrity_tier1``), then tier 2 for a FLAC
-    when ``verify_flac_decode`` is on: a full ``flac -t`` decode."""
+    """Tier 1 (see ``_check_audio_integrity_tier1``), then tier 2 when
+    ``verify_decode`` is on: does the whole file play?"""
     result = _check_audio_integrity_tier1(
         file_path, expected_duration_ms,
         length_tolerance_s=length_tolerance_s,
         min_file_size_bytes=min_file_size_bytes)
-    if not (result.ok and verify_flac_decode and str(file_path).lower().endswith(".flac")):
+    if not (result.ok and verify_decode):
         return result
-    ok, reason = flac_decode_test(str(file_path))
-    checks = {**result.checks, "flac_decode": "passed" if ok else "failed"}
-    if ok:
+    from core.imports.decode_check import decode_fault
+    fault = decode_fault(str(file_path), tolerance_s=length_tolerance_s)
+    checks = {**result.checks, "decode": "failed" if fault else "passed"}
+    if not fault:
         return IntegrityResult(ok=True, reason=result.reason, checks=checks)
-    return IntegrityResult(
-        ok=False,
-        reason=f"FLAC decode test failed ({reason}) — damaged audio frames",
-        checks=checks,
-    )
+    return IntegrityResult(ok=False, reason=f"The file is damaged: {fault}", checks=checks)
 
 
 def _check_audio_integrity_tier1(

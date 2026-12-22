@@ -255,6 +255,114 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
     await waitFor(() => expect(window.loadSimilarArtists).toHaveBeenCalledWith('Portishead'));
   });
 
+  /** who is in the band, asked with the MusicBrainz id the library has */
+  function portisheadMembers() {
+    const asked: string[] = [];
+    server.use(
+      http.get('/api/library/v2/artists/1', () =>
+        HttpResponse.json({
+          success: true,
+          artist: portishead({
+            provider_ids: { musicbrainz: 'mb-1' },
+            singles: [album(OWNED_SINGLE)],
+          }),
+        }),
+      ),
+      http.get('/api/artist/:name/connections', ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json({
+          success: true,
+          mbid: 'mb-1',
+          members: [
+            {
+              mbid: 'mb-2',
+              name: 'Beth Gibbons',
+              library_id: null,
+              roles: [],
+              years: [],
+              current: true,
+            },
+          ],
+          member_of: [],
+          related: [],
+        });
+      }),
+    );
+    return asked;
+  }
+
+  it('says who is in the band', async () => {
+    const asked = portisheadMembers();
+    renderArtist('/library?artist=1&releases=library');
+    expect(await screen.findByText('Beth Gibbons')).toBeInTheDocument();
+    expect(asked).toEqual(['?name=Portishead&mbid=mb-1']);
+  });
+
+  it("doesn't ask who is in the band when View Settings leaves it out", async () => {
+    const asked = portisheadMembers();
+    server.use(
+      http.get('/api/library/v2/ui-preferences', () =>
+        HttpResponse.json({
+          success: true,
+          preferences: {
+            track_table: {},
+            artist_page: { library_sections: { connections: false } },
+          },
+        }),
+      ),
+    );
+    renderArtist('/library?artist=1&releases=library');
+    expect(await screen.findByText('Similar Artists')).toBeInTheDocument();
+    expect(screen.queryByText('Beth Gibbons')).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+
+  it("ends an album's page on its credits", async () => {
+    server.use(
+      http.get('/api/library/v2/albums/1', () =>
+        HttpResponse.json({
+          success: true,
+          album: {
+            ...album({ id: 1, title: 'Dummy' }),
+            genres: [],
+            quality_profile: null,
+            primary_artist: { id: 1, name: 'Portishead' },
+            tracks: [],
+          },
+        }),
+      ),
+      http.get('/api/library/v2/albums/1/credits', () =>
+        HttpResponse.json({
+          success: true,
+          release: 'r1',
+          groups: [
+            {
+              group: 'engineering',
+              people: [
+                {
+                  mbid: 'mb-9',
+                  name: 'Dave McDonald',
+                  library_id: null,
+                  roles: ['engineer'],
+                  tracks: null,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+      http.get('/api/library/v2/albums/1/match-status', () =>
+        HttpResponse.json({ success: true, album: [], tracks: {} }),
+      ),
+      http.get('/api/library/v2/albums/1/queue-status', () =>
+        HttpResponse.json({ success: true, tracks: {}, albums: {} }),
+      ),
+    );
+    renderArtist('/library?album=1');
+    expect(await screen.findByRole('heading', { name: 'Credits' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Dave McDonald' })).toBeInTheDocument();
+  });
+
   it('leaves similar artists out of My Library when View Settings says so', async () => {
     window.loadSimilarArtists = vi.fn();
     window.cancelSimilarArtistsLoad = vi.fn();
