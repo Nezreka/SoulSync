@@ -450,6 +450,11 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 - **Add playlist**: paste any link and SoulSync works out the service and imports it. Or open a connected account and press **Import** (or **Import all**), drop a CSV / TSV / TXT / M3U file and map its columns, or bring over a NewPipe backup. You land on the imported playlist under Mirrored, already identifying itself in the background.
 - **Mirrored library**: every playlist as a card whose artwork carries its state (a coverage ring, a pulse while syncing, desaturated when something's wrong). Filter by *Needs attention / Working / Discovered / Scheduled*, search, sort, bulk delete.
 - **Smart playlists**: rules over your library (genre, year, plays, last played, rating, BPM, key, file type and more, all or any, with groups, plus up to five songs it should sound like) that keep a playlist filled by themselves, with the songs shown as you write them.
+- **Several songs at once**: tick songs to play, queue, move, copy or remove them together, with one **Undo** for all of it.
+- **Get another copy** of a song right from the playlist when the file is bad or the wrong version. It keeps its place everywhere.
+- **Pins and your own order**: keep playlists at the top and drag the rest where you want them, per person, the same in the player.
+- **Says when a playlist is gone**: deleted, private or signed out at its service, in words on the card. The songs stay.
+- **Delete a playlist with the songs it downloaded**, when nothing else wants them. They go to the deleted files, not for good.
 - **Suggested songs** for each of your playlists, by sound and by artist, each saying why, and an order **By sound** that lets every song lead into the next.
 - **Discovery**: matches each source track to real metadata with live progress. Fix any match by hand (including by MusicBrainz ID), retry the failures, or let **Wing It** make best-effort guesses that you can review later in the **Wing It Pool**.
 - **Sync modes**: *Replace*, *Reconcile* (edit in place, keep the server playlist's image and description) or *Append*.

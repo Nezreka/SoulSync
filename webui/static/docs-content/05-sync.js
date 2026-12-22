@@ -256,6 +256,28 @@ One of **My Playlists** can be shared with other profiles on this server. Open i
 
 A switch in any playlist's **Settings** (yours or mirrored). Songs you play from that playlist in SoulSync's player stay out of your listening history, so they never reach your stats, Daily Mixes, recommendations, blends or Last.fm and ListenBrainz scrobbles. Good for a sleep playlist or the kids' songs. It works like a **Private session**, only for the one playlist, and it counts for everyone the playlist is shared with. Plays from a music app or the phone and TV app still count, because those don't say which playlist they came from
 
+## Several songs at once
+
+**Select** in an open playlist (on the Playlists page and in the player) puts a tick box on every song. Hold **Shift** to tick everything in between. Then play them, queue them, or, on a playlist you can edit, remove them, move them to the top or the end, or copy or move them to another playlist. A song that's already on the other playlist is pointed out before it goes in twice.
+
+Every change says what it did with an **Undo** beside it, and one press puts all of it back, order included. If the playlist was changed by someone else in the meantime, it says so instead of overwriting that.
+
+## A better copy of a song
+
+**Get another copy** on a song's row (admins) is for a bad file or the wrong version. **Find one for me** looks the way any download does and never takes a file this song came from before. **Choose the file** shows everything that's out there, with the one you had marked. The new file takes the old one's place, so the song keeps its spot in every playlist, and the old file goes to the deleted files. When nothing turns up you still have the file you had.
+
+## Pins and your own order
+
+**Pin** a playlist from its **⋯** menu, on the Playlists page or in the player, and it stays at the top whatever you sort by. **Your order** is a sort of its own: drag the covers where you want them, or move them from the menu on a phone or with a remote. A new playlist comes right after the pinned ones, so it never gets lost at the end. Both are yours alone, also for a playlist you share, and the player follows the same order. **Reset your order** goes back to the usual one and keeps the pins.
+
+## When a playlist is gone at its source
+
+When a service won't hand a playlist over any more, its card says why: **Deleted on YouTube**, **Private on Tidal now**, **Sign in to Spotify again**. Its songs stay. You're told once, and SoulSync looks again after a day, then after 2, 4 and 7 days, instead of failing on every run. **Refresh** always looks right away, and a playlist that's back carries on as before. An account that's signed out is one message for all its playlists.
+
+## Deleting a playlist and its files
+
+Deleting a playlist keeps your music. An admin can tick **Also delete the songs it downloaded**, which says how many go, how much space that frees, and how many stay and why. A song only goes when this playlist brought it in and nothing else wants it. It stays when it's in another playlist, liked or rated, also added another way, on a wishlist or downloading, or when SoulSync can't be sure it came from this playlist. What goes lands in the deleted files, where you can get it back.
+
 ## Suggested songs
 
 Open **Add songs** on one of your playlists and, before you search, **Suggested for this playlist** lists songs that sound like the ones on it, and songs by its artists and the artists like them. Each says why: **Sounds like Teardrop**, **Similar to Massive Attack**. Songs you own say **In your library**; the rest are ones SoulSync already found for Discover, so nothing is fetched while you look. A song the playlist already has never shows, nor anyone you blocked. Add one with one tap, and ask for more as often as you like
