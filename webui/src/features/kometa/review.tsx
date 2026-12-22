@@ -255,7 +255,10 @@ function Preview({ report, open }: { report: Report; open: number }) {
             </div>
           )}
           <details className={styles.box} open={libraries.some((l) => !sections.includes(l))}>
-            <summary>Library mapping · {libraries.length} libraries</summary>
+            <summary>
+              Library mapping · {libraries.length}{' '}
+              {libraries.length === 1 ? 'library' : 'libraries'}
+            </summary>
             {libraries.map((l) => (
               <label key={l} className={styles.actions}>
                 {l}
@@ -365,16 +368,16 @@ function Definition({
       <summary>
         <b>{r.name}</b> <Badge>{label(r.kind)}</Badge> <Badge>{r.state}</Badge>{' '}
         {r.status !== 'Inventory only' && (
-          <Badge tone={r.group === 'in' ? 'success' : hit ? 'info' : 'neutral'}>
+          <Badge tone={r.group === 'in' ? 'success' : hit ? 'warning' : 'neutral'}>
             {r.status}
             {hit ? ' · #' + hit.server_id : ''}
           </Badge>
-        )}
+        )}{' '}
         {r.move !== 'none' && (
           <Badge tone={r.move === 'ready' ? 'success' : 'neutral'}>
             {[MOVE[r.move], r.twin].filter(Boolean).join(' · ')}
           </Badge>
-        )}
+        )}{' '}
         {r.notes.length > 0 && <Badge tone="warning">Review</Badge>}
         <small>{[r.library, r.file].filter(Boolean).join(' · ')}</small>
       </summary>
