@@ -22,6 +22,7 @@ export type DiscoverSectionId =
   | 'cache-genre-explorer'
   | 'your-mixes-section'
   | 'mood-mixes-section'
+  | 'sound-mixes-section'
   | 'year-mixes-section'
   | 'adv-wave'
   | 'listening-recs-section'
@@ -73,6 +74,7 @@ const pair = (a: DiscoverSectionId, b: DiscoverSectionId): DiscoverLayoutEntry =
 export const DISCOVER_LAYOUT: DiscoverLayoutEntry[] = [
   single('your-mixes-section'), //                                    made for you
   single('mood-mixes-section'), //                                    moods, from your own albums
+  single('sound-mixes-section'), //                                   songs that belong together
   single('adv-wave'), //                                              the dial
   pair('listening-recs-section', 'recommended-artists-section'), //   its two targets
   single('further-out'), //                                           a step past them, the dial's reach
@@ -125,6 +127,7 @@ export const SECTION_EMPTY_POLICY: Partial<Record<DiscoverSectionId, EmptyPolicy
   // hideWhenEmpty: true — these vanish.
   // no tagged albums, no moods: nothing to show and nothing to do about it here
   'mood-mixes-section': HIDE,
+  'sound-mixes-section': HIDE,
   'recommended-artists-section': HIDE,
   'listening-recs-section': HIDE,
   'your-albums-section': HIDE,
@@ -240,6 +243,7 @@ export const DISCOVER_ZONES: { id: DiscoverZoneId; label: string }[] = [
 export const DEFAULT_SECTION_ZONE: Record<DiscoverSectionId, DiscoverZoneId> = {
   'your-mixes-section': 'for-you',
   'mood-mixes-section': 'for-you',
+  'sound-mixes-section': 'for-you',
   'adv-wave': 'for-you',
   'listening-recs-section': 'for-you',
   'recommended-artists-section': 'for-you',

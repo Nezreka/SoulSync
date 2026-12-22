@@ -2326,6 +2326,23 @@ def get_mood_mixes():
         logger.error(f"Error building mood mixes: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
+@bp.route('/api/discover/sound-mixes', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'mixes[].tracks': WORKS})
+def get_sound_mixes():
+    """this week's mixes of songs that belong together by sound and style,
+    from your own library: the ones nearest what you play first, the rest take
+    turns. empty while too little is analysed (``analysed`` of ``needed``) or
+    the first sorting runs (``building``). ?refresh=1 draws them again"""
+    try:
+        from core.personalized.sound_mixes import get_or_build
+        force = request.args.get('refresh') in ('1', 'true')
+        return jsonify({"success": True, **get_or_build(get_database(), get_current_profile_id(), force=force)})
+    except Exception as e:
+        logger.error(f"Error building sound mixes: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @bp.route('/api/discover/discovery-shuffle', methods=['GET'])
 @bp.route('/api/discover/personalized/discovery-shuffle', methods=['GET'])
 @requires("music.discover")

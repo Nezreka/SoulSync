@@ -82,7 +82,7 @@ _ROW_SQL = """
            t.album_id, al.primary_artist_id AS artist_id, t.play_count,
            json_extract(t.enrichment, '$.lastfm.playcount') AS lastfm_playcount,
            al.title AS album, al.genres AS album_genres, ar.genres AS artist_genres,
-           COALESCE(al.image_url, ar.image_url) AS image_url, ar.name AS artist
+           COALESCE(al.image_url, ar.image_url) AS image_url, ar.name AS artist, t.track_artist
       FROM lib2_tracks t
       JOIN lib2_albums al ON al.id = t.album_id
       JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -97,38 +97,52 @@ def rows_for(conn, ids: Sequence[int]) -> Dict[int, Dict[str, Any]]:
     out: Dict[int, Dict[str, Any]] = {}
     for chunk in _chunks(list(ids)):
         for r in conn.execute(f"{_ROW_SQL} WHERE t.id IN ({','.join('?' * len(chunk))})", list(chunk)):
-            out[int(r["id"])] = dict(r)
+            row = dict(r)
+            # a compilation's songs go by who sings them
+            own = row.pop("track_artist", None)
+            if own and str(row["artist"] or "").casefold() in ("various artists", "various", "va"):
+                row["artist"] = own
+            out[int(row["id"])] = row
     return out
 
 
-def _similar_to(conn, artists: Dict[int, float], profile_id: int) -> Dict[int, float]:
-    """library artist id -> how similar (0..1) to these artists, the best of
-    them, each source counting by its weight"""
+def similar_names(conn, artists: Dict[int, float], profile_id: int) -> Dict[str, Tuple[float, int]]:
+    """artist name key -> (how similar 0..1, the one of ``artists`` it's
+    similar to), in the library or not. each source counts by its weight"""
     from core.text.normalize import artist_name_key
     if not artists:
         return {}
-    ids = list(artists)
-    source: Dict[str, float] = {}
-    for r in conn.execute(
-            "SELECT id, spotify_id, json_extract(external_ids, '$.deezer'), json_extract(external_ids, '$.itunes'), "
-            f"musicbrainz_id FROM lib2_artists WHERE id IN ({','.join('?' * len(ids))})", ids):
-        for x in tuple(r)[1:]:
-            if x:
-                source[str(x)] = max(source.get(str(x), 0.0), artists[int(r[0])])
-    best: Dict[str, float] = {}
+    source: Dict[str, Tuple[float, int]] = {}
+    for chunk in _chunks(list(artists)):
+        for r in conn.execute(
+                "SELECT id, spotify_id, json_extract(external_ids, '$.deezer'), "
+                "json_extract(external_ids, '$.itunes'), musicbrainz_id FROM lib2_artists "
+                f"WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+            mine = (artists[int(r[0])], int(r[0]))
+            for x in tuple(r)[1:]:
+                if x and mine > source.get(str(x), (0.0, 0)):
+                    source[str(x)] = mine
+    best: Dict[str, Tuple[float, int]] = {}
     for chunk in _chunks(sorted(source)):
         for src, name, rank in conn.execute(
                 "SELECT source_artist_id, similar_artist_name, similarity_rank FROM similar_artists "
                 f"WHERE profile_id IN (?, 1) AND source_artist_id IN ({','.join('?' * len(chunk))})",
                 [int(profile_id), *chunk]):
+            weight, seed = source[str(src)]
             # rank 1 is the closest; 20 down the list still counts for half
-            near = source[str(src)] / (1.0 + max(0, int(rank or 1) - 1) / 20.0)
+            near = (weight / (1.0 + max(0, int(rank or 1) - 1) / 20.0), seed)
             key = artist_name_key(name or "")
-            if key and near > best.get(key, 0.0):
+            if key and near > best.get(key, (0.0, 0)):
                 best[key] = near
+    return best
+
+
+def _similar_to(conn, artists: Dict[int, float], profile_id: int) -> Dict[int, float]:
+    """the same, for the library's own artists, by id"""
+    best = similar_names(conn, artists, profile_id)
     out: Dict[int, float] = {}
     for chunk in _chunks(sorted(best)):
-        out.update((int(r[0]), best[r[1]]) for r in conn.execute(
+        out.update((int(r[0]), best[r[1]][0]) for r in conn.execute(
             f"SELECT id, name_key FROM lib2_artists WHERE name_key IN ({','.join('?' * len(chunk))})", chunk))
     return out
 
@@ -504,4 +518,4 @@ def radio_tracks(database, seeds: Sequence[Any], *, limit: int = 20, exclude: It
     return {"success": True, "tracks": tracks + extra}
 
 
-__all__ = ["pick", "radio_tracks", "analyse_missing", "visible_to_me", "flow", "draw", "listening_factor", "sound_factor"]
+__all__ = ["pick", "radio_tracks", "similar_names", "analyse_missing", "visible_to_me", "flow", "draw", "listening_factor", "sound_factor"]

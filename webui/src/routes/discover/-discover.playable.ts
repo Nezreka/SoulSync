@@ -18,16 +18,24 @@ export interface PlayableResolution {
   total: number;
 }
 
-export function toPlayablePairs(tracks: unknown[]): { artist: string; title: string }[] {
+export interface PlayablePair {
+  artist: string;
+  title: string;
+  /** the exact library song, when the mix was built from the library */
+  library_track_id?: string;
+}
+
+export function toPlayablePairs(tracks: unknown[]): PlayablePair[] {
   return (tracks || []).map((t) => {
     const n = normalizeTrack(t as never);
     // normalizeTrack speaks the pool/spotify shapes (name/artists/track_name);
     // some rows (lastfm radio, plain lists) carry bare title/artist instead -
     // fall back to those before settling for Unknown
-    const raw = (t ?? {}) as { title?: string; artist?: string };
+    const raw = (t ?? {}) as { title?: string; artist?: string; lib2_track_id?: number | string };
     return {
       artist: n.artist !== 'Unknown Artist' ? n.artist : raw.artist || n.artist,
       title: n.name !== 'Unknown Track' ? n.name : raw.title || n.name,
+      ...(raw.lib2_track_id ? { library_track_id: String(raw.lib2_track_id) } : {}),
     };
   });
 }

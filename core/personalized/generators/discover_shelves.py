@@ -136,6 +136,41 @@ def mood_label(variant: str) -> str:
     return _mood_names().get(variant) or variant
 
 
+# ── sound mixes ─────────────────────────────────────────────────────────────
+
+SOUND = 'sound_mix'
+# group id -> its name, filled when listed
+_sound_names: Dict[str, str] = {}
+
+
+def generate_sound(deps: Any, variant: str, config: PlaylistConfig) -> List[Track]:
+    if not variant:
+        raise ValueError("A sound mix needs a group")
+    from core.personalized.sound_mixes import one
+    # by its group, not off this week's shelf: a synced one keeps renewing
+    # after the shelf has moved on
+    card = one(_database(deps), _profile_id(deps), variant)
+    if not card:
+        return []
+    _sound_names[variant] = card['name']
+    return [_mix_track(t) for t in card.get('tracks') or [] if isinstance(t, dict)][:config.limit]
+
+
+def sound_variants(deps: Any) -> List[str]:
+    try:
+        from core.personalized.sound_mixes import get_or_build
+        cards = get_or_build(_database(deps), _profile_id(deps)).get('mixes') or []
+    except Exception:  # noqa: BLE001 - the picker must still render
+        return []
+    for c in cards:
+        _sound_names[str(c['key'])[len('sound_'):]] = c['name']
+    return [str(c['key'])[len('sound_'):] for c in cards]
+
+
+def sound_label(variant: str) -> str:
+    return _sound_names.get(variant) or 'Sound mix'
+
+
 # ── Because You Listen To ───────────────────────────────────────────────────
 
 BYLT = 'because_you_listen'
@@ -220,6 +255,18 @@ SPECS = (
         tags=['personalized', 'mood'],
         variant_label=mood_label,
         family='Moods',
+    ),
+    PlaylistKindSpec(
+        kind=SOUND,
+        name_template='{variant}',
+        description='The sound mixes from Discover: songs you own that belong together, new ones every week.',
+        default_config=PlaylistConfig(limit=50, max_per_album=2, max_per_artist=3),
+        generator=generate_sound,
+        variant_resolver=sound_variants,
+        requires_variant=True,
+        tags=['personalized', 'sound'],
+        variant_label=sound_label,
+        family='Sound mixes',
     ),
     PlaylistKindSpec(
         kind=BYLT,

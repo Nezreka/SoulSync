@@ -1034,6 +1034,7 @@ export function DiscoverPage() {
       if (id === 'your-mixes-section') return true;
       if (id === 'year-mixes-section') return mixes.decadeMixes.length > 0;
       if (id === 'mood-mixes-section') return mixes.moodMixes.length > 0;
+      if (id === 'sound-mixes-section') return mixes.soundMixes.length > 0;
       if (id === 'discover-bylt-sections') return byltRows.length > 0;
       return page.hasContent(id);
     },
@@ -1096,6 +1097,20 @@ export function DiscoverPage() {
             mixes={mixes.moodMixes}
             loaded={true}
             gridId="mood-mixes-grid"
+            onOpenMix={modal.open}
+            onPlayMix={playMixFromCard}
+            playingKey={playingMixKey}
+          />
+        );
+      case 'sound-mixes-section':
+        return (
+          <MixShelf
+            id={id}
+            title="Sounds of your library"
+            subtitle="Songs that belong together, picked by how they sound. A new set every week."
+            mixes={mixes.soundMixes}
+            loaded={true}
+            gridId="sound-mixes-grid"
             onOpenMix={modal.open}
             onPlayMix={playMixFromCard}
             playingKey={playingMixKey}

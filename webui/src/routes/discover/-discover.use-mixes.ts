@@ -17,6 +17,7 @@ import {
   fetchReleaseRadar,
   fetchSeasonalCurrent,
   fetchSeasonalPlaylist,
+  fetchSoundMixes,
 } from './-discover.api';
 import { decadeMix, type AvailableDecade } from './-discover.decade-shelf';
 import { type Explanation, explanationLine } from './-discover.explanation';
@@ -82,6 +83,8 @@ export interface DiscoverMixesController {
   recipes: RecipeMixCard[];
   /** the moods shelf: chill, focus, energy... built from your own albums' tags. */
   moodMixes: DiscoverMix[];
+  /** songs that belong together by sound and style, a new set every week. */
+  soundMixes: DiscoverMix[];
 }
 
 /**
@@ -105,7 +108,13 @@ export function mixCardsFrom(payload: Record<string, unknown> | undefined): Disc
     out.push({
       key: raw.key,
       title: typeof raw.name === 'string' && raw.name ? raw.name : raw.key,
-      subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : undefined,
+      // why it's here (a sound mix near what you play), else who's in it
+      subtitle:
+        typeof raw.reason === 'string' && raw.reason
+          ? raw.reason
+          : typeof raw.subtitle === 'string'
+            ? raw.subtitle
+            : undefined,
       blurb: typeof raw.subtitle === 'string' ? raw.subtitle : undefined,
       tracks,
     });
@@ -148,6 +157,7 @@ export function useDiscoverMixes(belowFoldReady = true): DiscoverMixesController
   const forYou = useQuery(mixQuery('for-you', fetchForYouMixes));
   // below the fold, and built once a day server side
   const moodsQuery = useQuery(mixQuery('moods', fetchMoodMixes, belowFoldReady));
+  const soundQuery = useQuery(mixQuery('sound-mixes', fetchSoundMixes, belowFoldReady));
   // your recipes: server-built, renewed on their own schedule
   const recipeQuery = useQuery(mixQuery('recipes', fetchRecipes));
   const weekly = useQuery(mixQuery('discovery-weekly', fetchDiscoveryWeekly));
@@ -279,8 +289,11 @@ export function useDiscoverMixes(belowFoldReady = true): DiscoverMixesController
   const moodOutcome = moodsQuery.data as SectionOutcome<Record<string, unknown>> | undefined;
   const moodMixes = mixCardsFrom(moodOutcome?.kind === 'ok' ? moodOutcome.data : undefined);
 
-  const registry: Record<string, DiscoverMix> = {};
-  for (const m of [...mixes, ...decadeMixes, ...moodMixes]) registry[m.key] = m;
+  const soundOutcome = soundQuery.data as SectionOutcome<Record<string, unknown>> | undefined;
+  const soundMixes = mixCardsFrom(soundOutcome?.kind === 'ok' ? soundOutcome.data : undefined);
 
-  return { mixes, decadeMixes, registry, recipes, moodMixes };
+  const registry: Record<string, DiscoverMix> = {};
+  for (const m of [...mixes, ...decadeMixes, ...moodMixes, ...soundMixes]) registry[m.key] = m;
+
+  return { mixes, decadeMixes, registry, recipes, moodMixes, soundMixes };
 }

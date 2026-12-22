@@ -24774,6 +24774,8 @@ _DISCOVER_WARM_PATHS = [
     '/api/discover/seasonal/current',
     '/api/discover/decades/available',
     '/api/discover/moods',
+    # asking also sorts the library again when that's due
+    '/api/discover/sound-mixes',
     '/api/discover/for-you',
     # the made-for-you draws: as the discover page asks for them (the shuffle
     # with its limit), so the warmed answer is the one it reads

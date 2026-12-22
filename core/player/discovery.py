@@ -28,6 +28,7 @@ logger = get_logger("player.discovery")
 
 SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("made", "Made for you"),
+    ("sounds", "Sounds of your library"),
     ("fresh", "New for you"),
     ("picks", "Picks"),
     ("listenbrainz", "ListenBrainz"),
@@ -332,6 +333,20 @@ def _moods(db: Any, pid: int) -> List[Dict[str, Any]]:
             out.append(_card("mood-" + m.group(1).replace("_", "-"), mix.get("name") or m.group(1).title(),
                              mix.get("subtitle") or "", "made", tracks, owned=True,
                              updated_at=payload.get("generated_at")))
+    return out
+
+
+def _sounds(db: Any, pid: int) -> List[Dict[str, Any]]:
+    """the sound mixes, as the discover side last drew them"""
+    from core.personalized.sound_mixes import CURATED_KEY
+    payload = _stored_payload(db, pid, CURATED_KEY) or {}
+    out = []
+    for mix in payload.get("mixes") or []:
+        m = re.match(r"^sound_([a-z0-9]+)$", str(mix.get("key") or ""))
+        tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
+        if m and tracks:
+            out.append(_card(f"sound-{m.group(1)}", mix.get("name") or "Sound mix", mix.get("subtitle") or "",
+                             "sounds", tracks, owned=True, updated_at=payload.get("generated_at")))
     return out
 
 
@@ -662,6 +677,7 @@ _FAMILIES: Tuple[Tuple[str, Callable[[Any, int], List[Dict[str, Any]]]], ...] = 
     ("daily-", _daily),
     ("for-you", _for_you_shelf),
     ("mood-", _moods),
+    ("sound-", _sounds),
     ("curated-", _curated),
     ("listening-mix", _listening_mix),
     ("seasonal-", _seasonal),
