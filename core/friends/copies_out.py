@@ -480,7 +480,7 @@ def waiting_count(db) -> int:
             "WHEN 'track' THEN subtitle ELSE id END) FROM friend_copies WHERE state = ?", (ASKED,)).fetchone()[0])
 
 
-def listing(db, *, history: int = 50, now: Optional[float] = None) -> Dict[str, Any]:
+def listing(db, *, history: int = 50) -> Dict[str, Any]:
     """the Requests page: what waits for an answer, what is going out, what was"""
     from core.friends import store as S
     names = {r["lookup_id"]: (r["id"], r["name"]) for r in S.every(db)}
@@ -491,14 +491,16 @@ def listing(db, *, history: int = 50, now: Optional[float] = None) -> Dict[str, 
         asked = rows("state = ? ORDER BY asked_at", (ASKED,), 500)
         going = rows("state = ? ORDER BY COALESCE(started_at, asked_at) DESC", (ALLOWED,), 200)
         past = rows("state IN (?, ?) ORDER BY COALESCE(done_at, decided_at) DESC", (DONE, REFUSED), history)
-    live = running(now=now)
+    live = _others("")
 
     def seen(r):
         fid, name = names.get(r["lookup_id"], (None, "A friend"))
         out = {k: r[k] for k in ("id", "kind", "item_id", "title", "subtitle", "quality", "size", "state", "asked_at",
                                  "decided_at", "started_at", "done_at", "sent")}
-        out.update(friend={"id": fid, "name": name}, art=_art(r), sending=r["id"] in live,
-                   kbps=live.get(r["id"]))
+        on = live.get(r["id"])
+        out.update(friend={"id": fid, "name": name}, art=_art(r), sending=on is not None,
+                   kbps=int(on["kbps"]) if on else None,
+                   sent=max(int(r["sent"] or 0), int(on["pos"]) if on else 0))
         return out
     return {"asked": [seen(r) for r in asked], "going": [seen(r) for r in going], "past": [seen(r) for r in past]}
 
@@ -581,11 +583,6 @@ def _others(copy_id: str) -> Dict[str, Dict[str, Any]]:
         return {k: dict(v) for k, v in _live.items() if k != copy_id}
 
 
-def running(*, now: Optional[float] = None) -> Dict[str, int]:
-    """{copy id: kbps right now}"""
-    return {k: int(v["kbps"]) for k, v in _others("").items()}
-
-
 def play_kbps(kind: str, size: int, seconds: Optional[float]) -> int:
     """the speed someone would watch it at; four times that for a song"""
     base = size * 8 / 1000.0 / seconds if size and seconds else UNKNOWN_KBPS[kind]
@@ -626,7 +623,7 @@ def send(db, copy: Mapping[str, Any], path: str, start: int, end: int, want_kbps
     cid = copy["id"]
     with _lock:
         _live[cid] = {"lookup_id": copy["lookup_id"], "song": copy["kind"] == "track", "want": want_kbps,
-                      "kbps": 0, "at": time.monotonic()}
+                      "kbps": 0, "at": time.monotonic(), "pos": start}
     if copy["started_at"] is None:
         _write(db, "UPDATE friend_copies SET started_at = ? WHERE id = ? AND started_at IS NULL", (time.time(), cid))
     total = limits()["total_kbps"]
@@ -653,7 +650,7 @@ def send(db, copy: Mapping[str, Any], path: str, start: int, end: int, want_kbps
                 pos += len(piece)
                 with _lock:
                     if cid in _live:
-                        _live[cid].update(kbps=kbps, at=time.monotonic())
+                        _live[cid].update(kbps=kbps, at=time.monotonic(), pos=pos)
                 due = max(due, clock() - 1.0) + len(piece) * 8 / 1000.0 / kbps
                 if clock() - saved > 15:
                     saved = clock()
@@ -684,5 +681,5 @@ def _reset_for_tests() -> None:
 
 __all__ = ["OFF", "ASK", "AUTO", "MODES", "KINDS", "DAY_DEFAULT", "ASKED", "ALLOWED", "REFUSED", "DONE", "Busy",
            "ensure_tables", "clean", "mode_of", "limits", "set_limits", "shelf", "one", "want", "states", "finished",
-           "decide", "stop", "waiting_count", "listing", "forget", "get", "admit", "running", "play_kbps", "rate",
+           "decide", "stop", "waiting_count", "listing", "forget", "get", "admit", "play_kbps", "rate",
            "send"]

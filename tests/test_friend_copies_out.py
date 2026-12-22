@@ -246,11 +246,15 @@ def test_the_bytes_are_paced(friend, movies, monkeypatch):
     copy = OUT.get(db, _want(movies[0][0])["copy"])
     clock = {"t": 0.0}
     monkeypatch.setattr(OUT, "limits", lambda: {"total_kbps": 0, "at_once": 3})
-    out = b"".join(OUT.send(db, copy, str(movies[0][1]), 0, len(BYTES) - 1, 800, clock=lambda: clock["t"],
-                            sleep=lambda s: clock.__setitem__("t", clock["t"] + s)))
+    out, seen = b"", []
+    for piece in OUT.send(db, copy, str(movies[0][1]), 0, len(BYTES) - 1, 800, clock=lambda: clock["t"],
+                          sleep=lambda s: clock.__setitem__("t", clock["t"] + s)):
+        seen.append((OUT.listing(db)["going"][0]["sent"], len(out)))
+        out += piece
     assert out == BYTES
+    assert len(seen) > 2 and all(sent == before for sent, before in seen)     # the page follows it
     assert clock["t"] == pytest.approx(len(BYTES) * 8 / 800_000, abs=0.05)
-    assert OUT.running() == {}
+    assert OUT.listing(db)["going"][0]["sending"] is False
 
 
 def test_songs_can_be_copied_too(friend, tmp_path, monkeypatch):

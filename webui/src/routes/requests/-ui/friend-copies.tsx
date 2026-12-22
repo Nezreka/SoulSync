@@ -158,7 +158,8 @@ const mbps = (kbps: number) => `${(kbps / 1000).toFixed(kbps < 10_000 ? 1 : 0)} 
 
 function outWords(rows: OutCopy[]): string {
   const [r] = rows;
-  if (r.state === 'asked') return 'Waiting for your answer';
+  // the line says who asks, and the buttons that it waits
+  if (r.state === 'asked') return '';
   if (r.state === 'refused') return 'You said no';
   if (r.state === 'done') return 'They have it';
   const live = rows.find((x) => x.sending);
@@ -225,7 +226,7 @@ export function FriendCopies({ tab, data }: { tab: RequestTab; data: FriendCopie
           <div className={styles.who}>{who}</div>
         </div>
         <div className={styles.side}>
-          <span className={styles.status}>{words}</span>
+          {words ? <span className={styles.status}>{words}</span> : null}
           {side}
         </div>
       </div>
@@ -247,7 +248,7 @@ export function FriendCopies({ tab, data }: { tab: RequestTab; data: FriendCopie
             g,
             state === 'asked'
               ? `${friend.name} would like to keep a copy`
-              : `For ${friend.name}’s server`,
+              : `Going to ${friend.name}`,
             outWords(g.rows),
             art,
             state === 'asked' ? (
