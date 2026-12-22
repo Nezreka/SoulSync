@@ -1575,11 +1575,15 @@ The manager shows you what's *missing* from a collection — and lets you **wish
 
 Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are. **Delete** names what goes first, and never touches the movies and shows inside.
 
+Adopting and deleting run in the background. The bar at the bottom shows how many are done and which one it's on, and you can leave the page: it keeps going, shows in **Activity**, and the bar is there again when you come back. When it's done you get a list of anything it left alone or couldn't read, with the reason.
+
 ## Reviewing a Kometa setup
 
 **More, Review Kometa configuration** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
 
-The result shows which lists Collection Studio could take over whole, which would lose settings, and which only Kometa can run. It's a review: nothing in Plex, Kometa or SoulSync changes.
+The result shows which lists Collection Studio could take over whole, which would lose settings, which only Kometa can run, and which to check because a template decides what they're made of. Templates are filled in the way Kometa does it, so a builder a template offers and a collection doesn't use isn't counted.
+
+**Compare with Plex** sorts the collections into in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: open the row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing. It's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 

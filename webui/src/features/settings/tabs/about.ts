@@ -3,7 +3,7 @@
  * call on the hero sentences: a plain description, not the settings read
  * back). Keyed `tab/view`, or `tab/view/kind` where a pill's kinds differ
  * (Library). What needs a look is said on the row or card it is about, not
- * here. A tab with one view (People, Devices, Appearance) has no line: its
+ * here. A tab with one view (People, Appearance) has no line: its
  * subtitle already says what it is for. A pill's line never repeats its
  * tab's subtitle (about.test.ts holds both).
  */
@@ -55,6 +55,11 @@ export const ABOUT: Record<string, string> = {
   'discovery/recommendations': 'How new music is picked for you, and what it learns from.',
   'discovery/playlists': 'How playlists sync to your server, and the M3U files.',
   'discovery/import-lists': 'Lists SoulSync watches for new movies and shows to add.',
+
+  'devices/paired': 'What plays from here, whose it is, and when it last did.',
+  'devices/outside': 'How devices get in when they are away from home.',
+  'devices/apps': 'Listen in a player you already like, with its own password.',
+  'devices/friends': "Another person's SoulSync, linked with yours.",
 
   'advanced/general': 'How settings save, database workers and the server log level.',
   'advanced/security': 'Who can get into SoulSync, and how they sign in.',

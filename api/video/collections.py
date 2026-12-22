@@ -16,7 +16,8 @@ SoulSync-managed movie/show collections. Admin-only (gated in __init__.py).
     GET    /api/video/collections/server          -> {collections:[...]}    (all ON the server)
     POST   /api/video/collections/server/delete   -> {ok,total}             (start bulk cleanup job)
     GET    /api/video/collections/server/delete/status -> job state         (polling fallback)
-    POST   /api/video/collections/server/adopt    -> {ok,adopted,skipped}   (manage existing collections)
+    POST   /api/video/collections/server/adopt    -> {ok,total}             (manage existing collections, in the background)
+    GET    /api/video/collections/server/adopt/status -> the adopt job's state
     POST   /api/video/collections/kometa/folder   -> {ok,files}             (YAML of a Kometa folder, for the review)
     GET    /api/video/collections/artwork/default -> {default}              (adopted collections' art source)
     PUT    /api/video/collections/artwork/default -> {ok,default}
@@ -639,28 +640,29 @@ def register_routes(bp):
 
     @bp.route("/collections/server/adopt", methods=["POST"])
     def collections_server_adopt():
-        """Bring existing server collections under SoulSync management (the
-        Kometa migration path): membership snapshot + ledger binding. Append
-        sync mode + the server's own poster are kept — adoption changes who
-        manages the collection, not what it looks like."""
+        """START bringing existing server collections under SoulSync management
+        (the Kometa migration path): membership snapshot + ledger binding.
+        Append sync mode + the server's own poster are kept — adoption changes
+        who manages the collection, not what it looks like.
+
+        A background job like the delete above (#2939): {ok, total} at once,
+        progress on 'collections:adopt' and at .../adopt/status, which keeps
+        what was left alone and why when it's done. 409 while one is running."""
         from . import get_video_db
-        from core.video.collections.server_cleanup import adopt_collections
+        from core.video.collections.server_cleanup import start_adopt
         d = request.get_json(silent=True) or {}
         items = d.get("items") or []
         if not isinstance(items, list) or not items:
             return jsonify({"ok": False, "error": "items are required"}), 400
-        db = get_video_db()
-        r = adopt_collections(db, items)
+        r = start_adopt(get_video_db(), items)
         if not r.get("ok"):
-            return jsonify(r), 400
-        # the adopted cards show the server's own poster (#2790): cache them in
-        # the background (one listing + one download each, nothing written to
-        # the server). busy → the next sync's art pass picks them up.
-        ids = [a["definition_id"] for a in r.get("adopted") or []]
-        if ids:
-            from core.video.collections.server_art import start_refresh
-            r["artwork"] = start_refresh(db, ids=ids)
+            return jsonify(r), (409 if "already being" in (r.get("error") or "") else 400)
         return jsonify(r)
+
+    @bp.route("/collections/server/adopt/status", methods=["GET"])
+    def collections_server_adopt_status():
+        from core.video.collections.server_cleanup import adopt_status
+        return jsonify(adopt_status())
 
     # ── artwork from the server (#2791) + the art source default (#2792) ─────
     def _art_opts(d):

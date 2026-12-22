@@ -2189,14 +2189,15 @@ class WatchlistScanner:
                             continue
                         from core.metadata.release_type import release_type_from_shape, tracklist_runtime_ms
                         _runtime = tracklist_runtime_ms(list(tracks or []))
+                        # what the type filter goes by, and what a note calls it (#2941)
+                        release_kind = release_type_from_shape(len(tracks), _runtime)
                         if not self._should_include_release(len(tracks), artist, _runtime):
                             # Make the type-filter skip visible — otherwise a user
                             # with "Albums" toggled off just sees missing tracks
                             # with no explanation (Sokhi #815-adjacent: 14 singles,
                             # 0 albums because include_albums was off).
                             _n = len(tracks)
-                            _kind = release_type_from_shape(_n, _runtime)
-                            _kind = 'EP' if _kind == 'ep' else _kind
+                            _kind = 'EP' if release_kind == 'ep' else release_kind
                             logger.info(
                                 "Skipping %s '%s' (%d tracks) — release type filter "
                                 "(albums=%s, eps=%s, singles=%s) excludes it",
@@ -2283,7 +2284,7 @@ class WatchlistScanner:
                                     added = False
 
                                 artist_found.append({'track': track_name, 'album': album_name,
-                                                     'image_url': album_image_url})
+                                                     'type': release_kind, 'image_url': album_image_url})
 
                                 track_artists = track.get('artists', [])
                                 track_artist_name = track_artists[0].get('name', 'Unknown Artist') if track_artists else 'Unknown Artist'

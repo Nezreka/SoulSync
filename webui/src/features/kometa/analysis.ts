@@ -4,11 +4,8 @@ import type { Source } from './files';
 
 import { isBuiltin, similarPack } from './builtins';
 import { ReviewError } from './errors';
+import { Budget, fields, fill, list, type Fields, type Template } from './template';
 
-type Fields = Map<string, unknown>;
-const fields = (value: unknown): Fields => (value instanceof Map ? value : new Map());
-const list = (value: unknown): unknown[] =>
-  value == null ? [] : Array.isArray(value) ? value : [value];
 const kinds = [
   'collections',
   'dynamic_collections',
@@ -96,21 +93,32 @@ const TWINS: Record<string, string> = {
 };
 /** settings a Studio collection has too. any other one would be lost */
 const CARRIED = new Set(['name', 'summary', 'sync_mode', 'collection_order', 'url_poster']);
+/** how a definition gets its settings. it isn't one of them */
+const HOW = new Set(['template', 'variables']);
 
 export interface Entry {
   file: string;
   library: string;
   name: string;
   kind: Kind;
+  /** its title can be told from here */
   matchable: boolean;
+  /** a template or a variable is behind it, so a match on its title is
+   *  something to confirm */
+  confirm: boolean;
   state: 'Referenced' | 'Disabled' | 'Archived' | 'Unreferenced';
   schedules: string[];
   keys: string[];
   unknown: string[];
+  /** template settings it leaves alone: their variable is optional and not given */
+  unused: string[];
+  /** settings only a Kometa run decides */
+  unsure: string[];
   notes: string[];
   /** what Collection Studio could make of it. ready: all of it. partly: the
-   *  list, without the settings in `lost`. none: Kometa's to run */
-  move: 'ready' | 'partly' | 'none';
+   *  list, without the settings in `lost`. check: which lists it's made of
+   *  can't be told from here. none: Kometa's to run */
+  move: 'ready' | 'partly' | 'check' | 'none';
   twin?: string;
   lost: string[];
 }
@@ -172,12 +180,16 @@ export interface PlexCollection {
   server_id: string;
   managed: boolean;
   smart?: boolean;
+  /** Kometa's own label is on it */
+  kometa?: boolean;
   count: number;
 }
 
 function safeLabel(value: string) {
   // Never serialize URLs, substitution expressions or credential-bearing labels.
-  return /:\/\/|[?&=]|token|password|api[_-]?key|secret|<<|\$\{|\p{Cc}/iu.test(value)
+  // "&" and a closing "?" are ordinary in a title (War & Politics, What If...?):
+  // what carries a key is the "=" of a query, or a "?" with something behind it
+  return /:\/\/|=|\?[\p{L}\p{N}_[%]|token|password|api[_-]?key|secret|<<|\$\{|\p{Cc}/iu.test(value)
     ? '[redacted]'
     : value.length > 512
       ? '[redacted]'
@@ -270,6 +282,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     issues: [],
   };
   const wanted: Wanted[] = [];
+  const budget = new Budget();
   const asked = new Map<string, SourceNeed>();
   let work = 0;
   function step() {
@@ -442,12 +455,21 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     }
     const id = JSON.stringify([file, kind]);
     if (reference) used.add(id);
-    const templates = [fields(data.get('templates'))];
+    // null: two of them share the name
+    const templates = new Map<string, Template | null>();
+    const offer = (from: unknown, given: Fields) => {
+      for (const [name, body] of fields(from))
+        templates.set(
+          String(name),
+          templates.has(String(name)) ? null : { body: fields(body), given },
+        );
+    };
+    offer(data.get('templates'), new Map());
     if (reference && data.has('external_templates')) {
       for (const ext of list(data.get('external_templates'))) {
         step();
         for (const path of resolve(fields(ext), file, 'external_templates')) {
-          templates.push(fields(docs.get(path)?.get('templates')));
+          offer(docs.get(path)?.get('templates'), fields(fields(ext).get('template_variables')));
           used.add(JSON.stringify([path, 'templates']));
         }
       }
@@ -466,35 +488,33 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
       }
       indexed.add(record);
       const explicit = fields(body);
-      const merged: Fields = new Map();
       const notes: string[] = [];
       if (!(body instanceof Map)) notes.push('Invalid or empty definition');
-      for (const call of list(explicit.get('template'))) {
-        step();
-        const template = typeof call === 'string' ? call : fields(call).get('name');
-        const found = templates.filter((t) => typeof template === 'string' && t.has(template));
-        if (found.length !== 1) {
-          notes.push('Missing or ambiguous template');
-          continue;
-        }
-        const source = fields(found[0].get(String(template)));
-        for (const [k, v] of source) {
-          step();
-          if (!merged.has(k)) merged.set(k, v);
-        }
-        notes.push('Template keys only · verify variables and conditions');
-      }
+      const own: Fields = new Map();
       for (const [k, v] of explicit) {
         step();
-        if (typeof k === 'string') merged.set(k, v);
+        if (typeof k === 'string') own.set(k, v);
         else notes.push('Invalid property name');
       }
-      const title = merged.get('name') ?? name;
-      const display = typeof title === 'string' ? safeLabel(title) : '[redacted]';
+      const variables = reference?.has('template_variables') ?? false;
+      const filled = fill(name, own, templates, fields(reference?.get('template_variables')), {
+        library,
+        budget,
+        loose: kind === 'dynamic_collections',
+      });
+      const merged: Fields = new Map([...filled.set, ...filled.unsure]);
+      if (filled.missing) notes.push('Missing or ambiguous template');
+      const templated = own.has('template');
+      const named = merged.get('name') ?? name;
+      const title = typeof named === 'string' ? named : typeof named === 'number' ? `${named}` : '';
+      const literal = !filled.unsure.has('name') && title !== '' && !/<<|\$\{/.test(title);
+      const display = safeLabel(literal ? title : name);
+      if (!literal) notes.push('Kometa puts its title together when it runs');
       const keys = [...merged.keys()].map(String);
       const unknown = keys.filter((k) => !known.has(k)).map(safeLabel);
-      if (reference?.has('template_variables')) notes.push('File variables need review');
-      if (merged.has('template') && merged.has('name')) notes.push('Verify the rendered title');
+      const unsure = [...filled.unsure.keys()].map(safeLabel);
+      if (variables && !templated) notes.push('File variables need review');
+      if (unsure.length || filled.blind) notes.push('Some of it is only settled when Kometa runs');
       const disabled =
         inherited.some((s) => s.endsWith('· never')) ||
         merged.get('schedule') === 'never' ||
@@ -517,31 +537,47 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
         ...schedule(merged.get('schedule')).map((s) => 'Definition · ' + s),
       ];
       const activeKeys = keys.filter((k) => known.has(k));
-      if (kind === 'collections' && !activeKeys.some((k) => builders.has(k)))
+      if (kind === 'collections' && !filled.blind && !activeKeys.some((k) => builders.has(k)))
         notes.push('No recognized builder');
       if (unknown.length) notes.push('Unrecognized settings');
-      const made = keys.filter((k) => builders.has(k));
-      const twin = kind === 'collections' && made.length === 1 ? TWINS[made[0]] : undefined;
-      const lost = twin ? keys.filter((k) => k !== made[0] && !CARRIED.has(k)).map(safeLabel) : [];
-      const variables = Boolean(reference?.has('template_variables'));
-      const movable = twin && state === 'Referenced';
+      // the lists it's certainly made of, and the ones a run adds or doesn't
+      const made = [...filled.set.keys()].filter((k) => builders.has(k));
+      const maybe = [...filled.unsure.keys()].filter((k) => builders.has(k));
+      const source = made[0] ?? maybe.find((k) => TWINS[k]);
+      const twin = source ? TWINS[source] : undefined;
+      const lost = twin
+        ? keys.filter((k) => !builders.has(k) && !CARRIED.has(k) && !HOW.has(k)).map(safeLabel)
+        : [];
+      const open = maybe.length > 0 || filled.blind;
+      // two lists, or one only Kometa has, are Kometa's whatever else is in it
+      const movable =
+        kind === 'collections' &&
+        state === 'Referenced' &&
+        made.length < 2 &&
+        (made.length ? Boolean(twin) : open && (Boolean(twin) || filled.blind));
+      const move = !movable
+        ? 'none'
+        : open
+          ? 'check'
+          : lost.length || unsure.length || (variables && !templated)
+            ? 'partly'
+            : 'ready';
       report.entries.push({
         file: safeLabel(file),
         library: safeLabel(library),
         name: display,
-        matchable:
-          !!display &&
-          body instanceof Map &&
-          !merged.has('template') &&
-          !reference?.has('template_variables'),
+        matchable: literal && !!display && body instanceof Map,
+        confirm: templated || variables,
         kind,
         state,
         schedules,
         keys: activeKeys,
         unknown,
+        unused: filled.unused.map(safeLabel),
+        unsure,
         notes,
-        move: !movable ? 'none' : lost.length || variables ? 'partly' : 'ready',
-        ...(movable ? { twin } : {}),
+        move,
+        ...(movable && twin ? { twin } : {}),
         lost: movable ? lost : [],
       });
     }

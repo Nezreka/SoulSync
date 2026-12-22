@@ -467,19 +467,29 @@ def mirror_projected_tracks_wishlist(
     profile_id: int = 1,
     user_initiated: bool = False,
 ) -> int:
-    """Mirror current wanted projection states for the requested tracks."""
+    """Mirror current wanted projection states for the requested tracks.
+
+    In batches, each committed before it is drained: a profile edit or an
+    upgrade search asks for every wanted track, and other writers get their
+    turn between batches (#2937). Commits ``conn``, like
+    :func:`mirror_tracks_wishlist`."""
     from core.library2.mirror_outbox import drain, enqueue_projected_tracks
-    outbox_ids = enqueue_projected_tracks(
-        conn,
-        track_ids,
-        profile_id=profile_id,
-        user_initiated=user_initiated,
-    )
-    if not outbox_ids:
-        return 0
-    conn.commit()
-    drain(db, ids=outbox_ids)
-    return _done_count(conn, outbox_ids)
+    done = 0
+    ids = list(track_ids)
+    for start in range(0, len(ids), _MIRROR_BATCH):
+        outbox_ids = enqueue_projected_tracks(
+            conn,
+            ids[start:start + _MIRROR_BATCH],
+            profile_id=profile_id,
+            user_initiated=user_initiated,
+        )
+        # also when nothing was queued: building a payload can store a
+        # track's stable id, and that write would wait for the next batch
+        conn.commit()
+        if outbox_ids:
+            drain(db, ids=outbox_ids)
+            done += _done_count(conn, outbox_ids)
+    return done
 
 
 _UPGRADE_CANDIDATE_CHUNK = 5000
@@ -673,6 +683,8 @@ def _done_count(conn, outbox_ids: List[int]) -> int:
 # a full projection walk, committed per chunk so the write lock is held a
 # chunk at a time instead of for the whole library (iss32-M05)
 _REFRESH_BATCH = 2000
+# tracks whose wishlist rows are built, committed and written out together
+_MIRROR_BATCH = 200
 # the Quality page's routes hand the refresh to a thread (RUN_INLINE: tests)
 RUN_INLINE = False
 _refresh_lock = threading.Lock()

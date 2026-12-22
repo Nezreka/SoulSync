@@ -145,8 +145,13 @@ export const TABS: TabDef[] = [
     label: 'Devices',
     icon: 'phone',
     title: 'Devices',
-    sub: 'Pair music apps, the addresses they use and whether outside can reach this server',
-    views: ONE,
+    sub: 'Phones, TVs and music apps paired with this server, and how they reach it',
+    views: [
+      { key: 'paired', label: 'Paired devices' },
+      { key: 'outside', label: 'Reach from outside' },
+      { key: 'apps', label: 'Music apps' },
+      { key: 'friends', label: 'Friend servers' },
+    ],
   },
   {
     key: 'appearance',

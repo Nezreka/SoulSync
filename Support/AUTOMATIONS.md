@@ -50,7 +50,7 @@ Action blocks have an optional **Delay** field (in minutes). The action waits th
 | **App Started** | SoulSync starts up | — | — |
 | **Track Downloaded** | A track finishes downloading | artist, title, album, quality | artist, title, album, quality |
 | **Batch Complete** | An album/playlist download finishes | playlist_name | playlist_name, artist, title, album, total_tracks, completed_tracks, failed_tracks |
-| **New Release Found** | Watchlist detects new music | artist | artist, new_tracks, added_to_wishlist |
+| **New Release Found** | Watchlist detects new music | artist, release_type | artist, releases, releases_typed, release_type, tracks, image_url, new_tracks, added_to_wishlist |
 | **Playlist Synced** | A playlist sync completes | playlist_name | playlist_name, total_tracks, matched_tracks, synced_tracks, failed_tracks |
 | **Playlist Changed** | A mirrored playlist detects track changes | playlist_name | playlist_name, old_count, new_count, added, removed |
 | **Discovery Complete** | Playlist track discovery finishes | playlist_name | playlist_name, total_tracks, discovered_count, failed_count, skipped_count |
@@ -98,7 +98,7 @@ Add a notification block to get alerted when an automation runs.
 |--------|---------------|-------|
 | **Discord Webhook** | Webhook URL + message template | Posts to a Discord channel |
 | **Pushbullet** | Access token + title + message | Push to phone/desktop |
-| **Telegram** | Bot token + chat ID + message | Sends via Telegram Bot API |
+| **Telegram** | Bot token + chat ID + message, and whether to send the cover as a photo | Sends via Telegram Bot API. With the photo on, a note that has an `{image_url}` arrives as a picture with the message as its caption |
 
 ### Variable Substitution
 

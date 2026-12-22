@@ -465,7 +465,7 @@ def test_scan_watchlist_artists_scans_tracks_and_updates_state(monkeypatch):
     # the "New Release Found" note says what it was (#2932)
     done = [payload for kind, payload in told if kind == "artist_completed"]
     assert done[0]["found"] == [{"track": "Track One", "album": "Album One",
-                                 "image_url": "https://example.com/album.jpg"}]
+                                 "type": "single", "image_url": "https://example.com/album.jpg"}]
 
 
 def test_follow_only_artist_discovers_but_skips_wishlist_add(monkeypatch):

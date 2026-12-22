@@ -123,9 +123,54 @@ it('only contacts Plex on request and preserves the report after a failed refres
   expect(fetcher.mock.calls[0][0]).toBe('/api/video/collections/server');
   expect(Object.keys(fetcher.mock.calls[0][1])).toEqual(['signal']);
   fireEvent.change(select, { target: { value: 'Films' } });
-  expect(screen.getByText(/Possible match.*#42/)).toBeTruthy();
+  expect(screen.getByText(/Exact match.*#42/)).toBeTruthy();
   fireEvent.click(screen.getByText('Refresh Plex comparison'));
   expect(await screen.findByText(/Could not read Plex/)).toBeTruthy();
-  await waitFor(() => expect(screen.queryByText(/Possible match.*#42/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/Exact match.*#42/)).toBeNull());
   expect(screen.getByText('Action')).toBeTruthy();
+});
+
+it('says what was compared, and lets a possible match be confirmed or chosen (#2943)', async () => {
+  yaml['films.yml'] =
+    'templates: {T: {name: <<x>>, tmdb_list: 1}, P: {tmdb_list: 1}}\ncollections: {Action: {template: {name: P}}, War & Politics: {template: {name: P}}, Odd: {template: {name: T}}, Gone: {tmdb_list: 2}}';
+  const c = (name: string, server_id: string) => ({ section: 'Movies', name, server_id, count: 3 });
+  fetcher.mockResolvedValue({
+    ok: true,
+    json: () => ({
+      ok: true,
+      server: 'plex',
+      collections: [c('Action', '1'), c('War & Politics', '2'), c('Oddities', '3')],
+    }),
+  });
+  render(<Review close={() => {}} />);
+  give('config.yml', 'films.yml');
+  fireEvent.click(await screen.findByText('Continue review'));
+  fireEvent.click(await screen.findByText('Compare with Plex'));
+  const found = within(await screen.findByRole('group', { name: 'Compared with Plex' }));
+  const totals = () => found.getAllByRole('button').map((b) => b.textContent);
+  // the one that couldn't be compared isn't counted as missing
+  expect(totals()).toEqual(['0 In Plex', '2 Possible', '1 Not in Plex', '1 Title not known']);
+
+  const open = (name: string) => {
+    const row = screen.getByText(name, { selector: 'b' }).closest('details')!;
+    row.open = true;
+    fireEvent(row, new Event('toggle'));
+    return within(row);
+  };
+  fireEvent.click(await open('War & Politics').findByRole('button', { name: 'Confirm' }));
+  expect(totals()).toEqual(['1 In Plex', '1 Possible', '1 Not in Plex', '1 Title not known']);
+  const odd = open('Odd');
+  fireEvent.change(await odd.findByLabelText('Plex collection for Odd'), {
+    target: { value: '3' },
+  });
+  expect(odd.getByText(/Confirmed match.*#3/)).toBeTruthy();
+  expect(totals()).toEqual(['2 In Plex', '1 Possible', '1 Not in Plex']);
+  // and back again
+  fireEvent.change(odd.getByLabelText('Plex collection for Odd'), { target: { value: '' } });
+  expect(totals()).toEqual(['1 In Plex', '1 Possible', '1 Not in Plex', '1 Title not known']);
+  fireEvent.click(found.getByRole('button', { name: '1 Not in Plex' }));
+  expect(screen.getByText('Gone')).toBeTruthy();
+  expect(screen.queryByText('Action')).toBeNull();
+  // looking is all it ever does
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

@@ -435,43 +435,41 @@ def extto_search(query: Any, *, limit: int = 20, timeout: int = 30,
         return {"configured": False, "hits": []}
     if not q:
         return {"configured": True, "hits": []}
+    # the browser stays open for the next search (FlareSolverrClient closes an idle one)
     client = FlareSolverrClient(url, timeout=timeout)
-    try:
-        search_html, search_url = None, None
-        errors = []
-        candidates = _candidate_urls(q)
-        if max_candidates is not None:
-            candidates = candidates[:max(1, int(max_candidates))]
-        for candidate in candidates:
-            try:
-                search_html = _fetch(client, candidate)
-                search_url = candidate
-                break
-            except Exception as exc:  # noqa: BLE001 - try the mirror/alternate sort before surfacing
-                errors.append(str(exc))
-        if search_html is None or search_url is None:
-            return {"configured": True, "error": errors[-1] if errors else "EXT.to search failed", "hits": []}
-        hits = parse_results(search_html, search_url, limit=limit)
-        out: list[dict] = []
-        for hit in hits:
-            if not resolve_magnets:
+    search_html, search_url = None, None
+    errors = []
+    candidates = _candidate_urls(q)
+    if max_candidates is not None:
+        candidates = candidates[:max(1, int(max_candidates))]
+    for candidate in candidates:
+        try:
+            search_html = _fetch(client, candidate)
+            search_url = candidate
+            break
+        except Exception as exc:  # noqa: BLE001 - try the mirror/alternate sort before surfacing
+            errors.append(str(exc))
+    if search_html is None or search_url is None:
+        return {"configured": True, "error": errors[-1] if errors else "EXT.to search failed", "hits": []}
+    hits = parse_results(search_html, search_url, limit=limit)
+    out: list[dict] = []
+    for hit in hits:
+        if not resolve_magnets:
+            out.append(_project(hit))
+            continue
+        try:
+            detail_html = _fetch(client, hit.url)
+            ids = extract_magnet_ids(detail_html)
+            hit.magnet_id = ids[0] if ids else None
+            if hit.magnet_id:
+                hit.magnet = fetch_magnet(client, hit.url, detail_html, hit.magnet_id)
+            else:
+                hit.magnet = _direct_magnet(detail_html)
+            if hit.magnet:
                 out.append(_project(hit))
-                continue
-            try:
-                detail_html = _fetch(client, hit.url)
-                ids = extract_magnet_ids(detail_html)
-                hit.magnet_id = ids[0] if ids else None
-                if hit.magnet_id:
-                    hit.magnet = fetch_magnet(client, hit.url, detail_html, hit.magnet_id)
-                else:
-                    hit.magnet = _direct_magnet(detail_html)
-                if hit.magnet:
-                    out.append(_project(hit))
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("EXT.to detail probe failed for %s: %s", hit.url, exc)
-        return {"configured": True, "live": True, "hits": out}
-    finally:
-        client.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("EXT.to detail probe failed for %s: %s", hit.url, exc)
+    return {"configured": True, "live": True, "hits": out}
 
 
 __all__ = [

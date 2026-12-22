@@ -203,7 +203,10 @@ def recompute_wanted(conn: Any, *, profile_id: int = 1,
                    COALESCE(art.quality_profile_explicit, 0) AS art_prof_expl,
                    tr.monitored AS trk_mon, tr.provenance AS trk_prov,
                    ab.monitored AS alb_mon, ab.provenance AS alb_prov,
-                   aa.monitored AS art_mon, aa.provenance AS art_prov
+                   aa.monitored AS art_mon, aa.provenance AS art_prov,
+                   was.wanted AS was_wanted, was.reason AS was_reason,
+                   was.effective_profile_id AS was_profile,
+                   was.projection_version AS was_version
               FROM lib2_tracks t
               JOIN lib2_albums al ON al.id = t.album_id
               LEFT JOIN lib2_artists art ON art.id = al.primary_artist_id
@@ -216,7 +219,9 @@ def recompute_wanted(conn: Any, *, profile_id: int = 1,
               LEFT JOIN lib2_monitor_rules aa
                      ON aa.entity_type='artist'
                     AND aa.entity_id=al.primary_artist_id
-                    AND aa.profile_id=?{scope_sql}""")
+                    AND aa.profile_id=?
+              LEFT JOIN lib2_wanted_tracks was
+                     ON was.track_id=t.id AND was.profile_id=?{scope_sql}""")
 
     from core.library2.profile_lookup import (
         default_quality_profile_id,
@@ -225,6 +230,10 @@ def recompute_wanted(conn: Any, *, profile_id: int = 1,
     default_profile_id = default_quality_profile_id(conn)
 
     def _project(rows: Any) -> None:
+        # decided for the whole batch first, then only the rows that differ
+        # are written: even an upsert that changes nothing takes the write
+        # lock, and the first of 2,000 kept it through the other 1,999 (#2937)
+        changed = []
         for r in rows:
             wanted, reason = _decide(r["trk_mon"], r["trk_prov"],
                                      r["alb_mon"], r["alb_prov"],
@@ -239,6 +248,15 @@ def recompute_wanted(conn: Any, *, profile_id: int = 1,
                 ),
                 default_profile_id,
             )["id"]
+            stats["projected"] += 1
+            if wanted:
+                stats["wanted"] += 1
+            if wanted != bool(r["flag"]):
+                stats["flag_mismatches"] += 1
+            now = (1 if wanted else 0, reason, effective_profile_id, PROJECTION_VERSION)
+            if now != (r["was_wanted"], r["was_reason"], r["was_profile"], r["was_version"]):
+                changed.append((r["track_id"], now))
+        for track_id, now in changed:
             # The WHERE on the upsert skips the write (and its updated_at bump)
             # when nothing changed — a full hourly recompute otherwise re-writes
             # every unchanged row, churning indexes for no reason (review Teil B).
@@ -259,22 +277,16 @@ def recompute_wanted(conn: Any, *, profile_id: int = 1,
                          IS NOT excluded.effective_profile_id
                       OR lib2_wanted_tracks.projection_version
                          IS NOT excluded.projection_version""",
-                (int(profile_id), r["track_id"], 1 if wanted else 0, reason,
-                 effective_profile_id, PROJECTION_VERSION))
+                (int(profile_id), track_id, *now))
             # rowcount is 0 when the upsert's WHERE found nothing to change (a
             # genuine no-op row) — callers (e.g. the wishlist reconcile) use this
             # to re-mirror a track whose wanted/profile state just changed even
             # when it's already wishlisted, without re-touching every unchanged
             # row (review Teil B's original efficiency goal).
             if cur.rowcount:
-                changed_track_ids.append(int(r["track_id"]))
-            stats["projected"] += 1
-            if wanted:
-                stats["wanted"] += 1
-            if wanted != bool(r["flag"]):
-                stats["flag_mismatches"] += 1
+                changed_track_ids.append(int(track_id))
 
-    base_args = (int(profile_id), int(profile_id), int(profile_id))
+    base_args = (int(profile_id),) * 4
     if batched:
         total = int(conn.execute("SELECT COUNT(*) FROM lib2_tracks").fetchone()[0])
         after_id = 0

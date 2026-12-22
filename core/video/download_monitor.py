@@ -2383,11 +2383,14 @@ def _event_payload(dl, upd=None) -> dict:
         ctx = json.loads(dl.get("search_ctx") or "{}") or {}
     except (ValueError, TypeError):
         ctx = {}
+    poster = str(dl.get("poster_url") or "")
     return {"kind": dl.get("kind") or "", "title": dl.get("title") or "",
             "year": dl.get("year") or "", "season": ctx.get("season") or "",
             "episode": ctx.get("episode") or "", "channel": ctx.get("channel") or "",
             "quality": upd.get("quality_label") or dl.get("quality_label") or "",
-            "source": dl.get("source") or "", "dest_path": upd.get("dest_path") or ""}
+            "source": dl.get("source") or "", "dest_path": upd.get("dest_path") or "",
+            # a library row's poster is a path of ours, nobody else can open it
+            **({"image_url": poster} if poster.startswith(("http://", "https://")) else {})}
 
 
 def _publish_terminal(dl, upd, owners=None) -> None:

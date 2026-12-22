@@ -246,6 +246,8 @@ def channel_note(conn: Dict[str, Any], event_type: str,
     the raw event."""
     msg = format_message(event_type, data)
     variables = {"message": msg}
+    if (data or {}).get("image_url"):
+        variables["image_url"] = str(data["image_url"])     # telegram shows the poster
     t = conn["type"]
     prio = conn.get("priority")
     if t == "discord":
@@ -253,7 +255,7 @@ def channel_note(conn: Dict[str, Any], event_type: str,
                                     "username": "SoulSync"}, variables, None)
     if t == "telegram":
         return ("telegram", {"bot_token": conn["token"], "chat_id": conn["chat_id"],
-                             "message": "{message}", "parse_mode": ""}, variables, None)
+                             "message": "{message}", "parse_mode": "", "send_photo": True}, variables, None)
     if t == "ntfy":
         cfg = {"topic": conn["topic"], "server": conn.get("server") or "",
                "token": conn.get("token") or "", "title": "SoulSync", "message": "{message}"}

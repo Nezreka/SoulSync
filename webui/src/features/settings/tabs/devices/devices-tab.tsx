@@ -1,23 +1,23 @@
 /**
- * Settings > Devices (PAIRING_SPEC.md 7): listen anywhere. One page, built
- * from the settings ui kit like every other tab: "Add a device" (a code and
- * its QR), the paired devices (one that hasn't picked its profile yet shown
- * apart), the codes still waiting, this server's fingerprint, addresses and
- * reachability check, and the person invites (the same list as People >
- * Invites).
+ * Settings > Devices (PAIRING_SPEC.md 7): listen anywhere. Four pills, one
+ * job each: Paired devices ("Add a device" with its code and QR, what is
+ * still waiting, and the list), Reach from outside (whether devices get in,
+ * the router, addresses, this server's technical details), Music apps, and
+ * Friend servers. Inviting a person is People > Invites; a line under the
+ * list goes there.
  *
  * Admins only: for anyone else, and when the API says no, nothing is drawn.
  * Each thing saves with its own button, so the page's save status hides here.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { QrImage } from '@/platform/qr/qr-image';
 
 import type { SettingsTabProps } from '../../host';
 import type { RemoteAccess } from './remote-access-api';
 
-import { useNav } from '../../nav';
+import { nav, useNav } from '../../nav';
 import {
   Btn,
   Card,
@@ -30,18 +30,16 @@ import {
   Note,
   Row,
   Say,
-  SectionLabel,
   StatusWords,
   Switch,
-  Tag,
   TextArea,
   TextField,
 } from '../../ui';
+import { Icon } from '../../ui/icons';
 import s from '../../ui/settings.module.css';
 import { ViewPanel } from '../downloads/downloads-page';
 import { useViewer } from '../people/data';
-import { InvitesScreen } from '../people/invites-activity';
-import { ago } from '../people/model';
+import { openPeopleSettings } from '../people/people-tab';
 import {
   type Address,
   cancelCode,
@@ -57,21 +55,23 @@ import {
   type NewCode,
   type PairingStatus,
   type Probe,
-  renameDevice,
-  revokeDevice,
   saveAddresses,
   setUpnpEnabled,
   type ServerInfo,
   type UpnpStatus,
 } from './api';
+import { DeviceList, WaitingDevice } from './device-list';
 import css from './devices.module.css';
 import { FriendServersSection } from './friend-servers';
 import { MusicAppsCard } from './music-apps';
-import { type NextStep, ReachSummary } from './reach-summary';
+import { type NextStep, reachSummary, ReachSummary } from './reach-summary';
 import { RemoteAccessCard } from './remote-access';
 import { groupFingerprint } from './server-fingerprint';
 
 export const DEVICES_TAB = 'devices';
+
+/** its pills (nav.ts) */
+type DevicesView = 'paired' | 'outside' | 'apps' | 'friends';
 
 // where the player app is downloaded, for a phone that doesn't have it yet
 const APP_RELEASES = 'https://github.com/Nezreka/soulsync-mobile-app/releases';
@@ -79,31 +79,10 @@ const APP_RELEASES = 'https://github.com/Nezreka/soulsync-mobile-app/releases';
 const toast = (message: string, type = 'info') =>
   (window as Window & { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
 
-async function confirm(opts: {
-  title: string;
-  message: string;
-  confirmText: string;
-}): Promise<boolean> {
-  const dialog = (
-    window as Window & {
-      showConfirmDialog?: (o: Record<string, unknown>) => Promise<boolean>;
-    }
-  ).showConfirmDialog;
-  return dialog ? dialog({ ...opts, destructive: true }) : true;
-}
-
 /** seconds as "9:41" */
 export function clock(seconds: number) {
   const n = Math.max(0, Math.floor(seconds));
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
-}
-
-/** what a device row says about itself */
-export function deviceLine(d: Device, now = Date.now()) {
-  const what = [d.app, d.platform].filter(Boolean).join(' on ');
-  const seen = d.last_seen_at ? `seen ${ago(d.last_seen_at, now)}` : '';
-  const where = d.last_ip ? `from ${d.last_ip}` : '';
-  return [what, [seen, where].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
 }
 
 function useTick(on: boolean) {
@@ -129,7 +108,8 @@ interface Data {
 
 export function DevicesPage({ opened, active }: SettingsTabProps) {
   const me = useViewer();
-  const here = useNav().tab === DEVICES_TAB;
+  const place = useNav();
+  const here = place.tab === DEVICES_TAB;
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -235,44 +215,47 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
 
   const server = data?.server ?? null;
   const upnp = server?.upnp ?? server?.connect?.upnp;
-  const live = data?.devices.filter((d) => d.state !== 'unprofiled').length ?? 0;
+  const reach = reachSummary(server?.connect, upnp, ra);
+  const paired = data?.devices.filter((d) => d.state !== 'unprofiled') ?? [];
+  const picking = data?.devices.filter((d) => d.state === 'unprofiled') ?? [];
+  const panel = (view: DevicesView, children: ReactNode) => (
+    <ViewPanel tab={DEVICES_TAB} view={view} open={here && place.view === view}>
+      <div className={s.cards}>{children}</div>
+    </ViewPanel>
+  );
 
   return (
     <div data-stg-new={DEVICES_TAB} hidden={!here}>
-      <ViewPanel tab={DEVICES_TAB} view="all" open={here}>
-        <div className={s.cards} aria-label="Devices">
+      {error ? <Note>{error}</Note> : null}
+      {panel(
+        'paired',
+        <>
           {data ? (
-            <ReachSummary
-              connect={server?.connect}
-              upnp={upnp}
-              ra={ra}
-              busy={stepBusy}
-              checking={checking}
-              onStep={(next) => void step(next)}
-              onCheck={lookAgain}
-              onPhoneTest={(next) => {
-                setRa(next);
-                setPoke((n) => n + 1);
-              }}
-            />
+            <button
+              type="button"
+              className={css.reach}
+              data-testid="devices-reach-line"
+              onClick={() => nav.view('outside')}
+            >
+              <StatusWords tone={reach.tone} className={s.stWrap}>
+                {reach.title}
+              </StatusWords>
+              <span className={css.reachGo}>
+                Reach from outside <Icon name="chev" size={14} />
+              </span>
+            </button>
           ) : null}
-
-          {error ? <Note>{error}</Note> : null}
-          {!data && !error ? <StatusWords tone="busy">Loading devices…</StatusWords> : null}
-
-          <SectionLabel
-            title="Your devices"
-            hint={
-              data
-                ? `${live} paired${data.codes.length ? `, ${data.codes.length} code${data.codes.length === 1 ? '' : 's'} waiting` : ''}`
-                : undefined
-            }
-          />
           <Card
-            title="Pair a device"
-            hint="The SoulSync app on a phone, tablet, TV or car, paired with a one-time code. It plays movies, shows, music, podcasts and audiobooks as one profile, and can never touch settings, downloads or people."
+            title="Paired devices"
+            hint="The SoulSync app on a phone, tablet, TV or car, and your music apps. Each plays as one profile, and can never touch settings, downloads or people."
             actions={
-              <Btn kind="primary" id="devices-add" busy={busy} onClick={() => void add()}>
+              <Btn
+                kind="primary"
+                id="devices-add"
+                icon="plus"
+                busy={busy}
+                onClick={() => void add()}
+              >
                 Add a device
               </Btn>
             }
@@ -287,195 +270,92 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
                 onDone={() => setShown(null)}
               />
             ) : null}
-            {data ? (
-              <div className={css.pad}>
-                {!data.devices.length ? (
-                  <div className={css.empty}>
-                    <b>No devices paired yet.</b> Press Add a device, then type the code into the
-                    app or scan the square.
-                  </div>
-                ) : (
-                  <>
-                    <div className={css.subhead}>
-                      <span>Paired devices</span>
-                      <span className={itemClass.dim}>
-                        Unpair one and it stops working right away.
+            <div className={css.pad}>
+              {!data && !error ? <StatusWords tone="busy">Loading devices…</StatusWords> : null}
+              {data && (picking.length || data.codes.length) ? (
+                <Items aria-label="Waiting to be paired">
+                  {picking.map((d) => (
+                    <Item key={d.id} data-device={d.id}>
+                      <WaitingDevice
+                        d={d}
+                        left={clock(left(d.pick_seconds_left ?? 0, data.at))}
+                        onChanged={() => void reload()}
+                      />
+                    </Item>
+                  ))}
+                  {data.codes.map((c) => (
+                    <Item key={`code-${c.id}`}>
+                      <span className={`${itemClass.main} ${css.deviceMain}`}>
+                        {c.note || 'A code waiting to be used'}{' '}
+                        <span className={itemClass.dim}>
+                          runs out in {clock(left(c.seconds_left, data.at))}
+                          {c.wrong_tries ? ` · ${c.wrong_tries} wrong tries` : ''}
+                        </span>
                       </span>
-                    </div>
-                    <Items aria-label="Paired devices">
-                      {data.devices.map((d) => (
-                        <DeviceItem
-                          key={d.id}
-                          d={d}
-                          since={data.at}
-                          onChanged={() => void reload()}
-                        />
-                      ))}
-                    </Items>
-                  </>
-                )}
-                {data.codes.length ? (
-                  <>
-                    <div className={css.subhead}>
-                      <span>Codes waiting to be used</span>
-                      <span className={itemClass.dim}>Each works once, then runs out.</span>
-                    </div>
-                    <Items aria-label="Codes waiting to be used">
-                      {data.codes.map((c) => (
-                        <Item key={c.id}>
-                          <span className={itemClass.main}>
-                            {c.note || 'Device code'}{' '}
-                            <span className={itemClass.dim}>
-                              runs out in {clock(left(c.seconds_left, data.at))}
-                              {c.wrong_tries ? ` · ${c.wrong_tries} wrong tries` : ''}
-                            </span>
-                          </span>
-                          <span className={itemClass.cells}>
-                            <Btn small kind="ghost" onClick={() => void cancel(c.id)}>
-                              Cancel
-                            </Btn>
-                          </span>
-                        </Item>
-                      ))}
-                    </Items>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-          </Card>
-
-          {data ? (
-            <>
-              <SectionLabel
-                title="Reach from outside"
-                hint="How your devices get in when they're away from home."
-              />
-              <RouterCard server={server} onSaved={lookAgain} />
-              <RemoteAccessCard
-                active={active}
-                embedded
-                refresh={fresh}
-                poke={poke}
-                onState={gotRa}
-              />
-              <AddressCard server={server} active={active} onSaved={() => void reload()} />
-            </>
-          ) : null}
-
-          <FriendServersSection opened={opened} active={active && here} />
-
-          <SectionLabel title="Music apps" hint="Subsonic and OpenSubsonic players." />
-          <MusicAppsCard opened={opened} onMade={() => void reload()} />
-
-          {data ? (
-            <>
-              <SectionLabel title="People" />
-              <Card
-                title="Invite a person"
-                hint="A link that makes someone their own profile on this server."
-              >
-                <div className={css.pad}>
-                  <InvitesScreen people={[]} />
+                      <span className={itemClass.cells}>
+                        <Btn small kind="ghost" onClick={() => void cancel(c.id)}>
+                          Cancel
+                        </Btn>
+                      </span>
+                    </Item>
+                  ))}
+                </Items>
+              ) : null}
+              {data && paired.length ? (
+                <DeviceList devices={paired} onChanged={() => void reload()} />
+              ) : null}
+              {data && !data.devices.length ? (
+                <div className={css.empty}>
+                  <b>No devices paired yet.</b> Press Add a device, then type the code into the app
+                  or scan the square.
                 </div>
-              </Card>
+              ) : null}
+            </div>
+          </Card>
+          <p className={css.people}>
+            Someone new?{' '}
+            <button type="button" onClick={() => openPeopleSettings('invites')}>
+              Send them an invite link
+            </button>{' '}
+            and they make their own profile first.
+          </p>
+        </>,
+      )}
 
-              <TechDetails server={server} ra={ra} />
-            </>
-          ) : null}
-        </div>
-      </ViewPanel>
-    </div>
-  );
-}
-
-function DeviceItem({ d, since, onChanged }: { d: Device; since: number; onChanged: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(d.name);
-  const [saving, setSaving] = useState(false);
-
-  const unpair = async () => {
-    const ok = await confirm({
-      title: `Unpair ${d.name}?`,
-      message: 'It stops working right away. To use it again, pair it with a new code.',
-      confirmText: 'Unpair',
-    });
-    if (!ok) return;
-    const r = await revokeDevice(d.id);
-    toast(r.ok ? `${d.name} unpaired` : r.message, r.ok ? 'info' : 'error');
-    onChanged();
-  };
-
-  const stop = () => {
-    setEditing(false);
-    setName(d.name);
-  };
-
-  const rename = async () => {
-    const next = name.trim();
-    if (!next || next === d.name) {
-      stop();
-      return;
-    }
-    setSaving(true);
-    const r = await renameDevice(d.id, next);
-    setSaving(false);
-    if (!r.ok) {
-      toast(r.message, 'error');
-      return;
-    }
-    setEditing(false);
-    onChanged();
-  };
-
-  return (
-    <Item data-device={d.id}>
-      <span className={`${itemClass.main} ${css.deviceMain}`}>
-        {editing ? (
-          <FieldLine wrap>
-            <TextField
-              id={`devices-name-${d.id}`}
-              aria-label={`New name for ${d.name}`}
-              value={name}
-              maxLength={80}
-              autoFocus
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void rename();
-                if (e.key === 'Escape') stop();
+      {panel(
+        'outside',
+        data ? (
+          <>
+            <ReachSummary
+              connect={server?.connect}
+              upnp={upnp}
+              ra={ra}
+              busy={stepBusy}
+              checking={checking}
+              onStep={(next) => void step(next)}
+              onCheck={lookAgain}
+              onPhoneTest={(next) => {
+                setRa(next);
+                setPoke((n) => n + 1);
               }}
             />
-            <Btn small kind="primary" busy={saving} onClick={() => void rename()}>
-              Save
-            </Btn>
-            <Btn small kind="ghost" onClick={stop}>
-              Cancel
-            </Btn>
-          </FieldLine>
-        ) : (
-          <>
-            {d.name}
-            <span className={itemClass.dim}> {deviceLine(d)}</span>
+            <RouterCard server={server} onSaved={lookAgain} />
+            <RemoteAccessCard
+              active={active}
+              embedded
+              refresh={fresh}
+              poke={poke}
+              onState={gotRa}
+            />
+            <AddressCard server={server} active={active} onSaved={() => void reload()} />
+            <TechDetails server={server} ra={ra} />
           </>
-        )}
-      </span>
-      <span className={itemClass.cells}>
-        {d.state === 'unprofiled' ? (
-          <StatusWords tone="warn">
-            {`No profile picked yet · ${clock(left(d.pick_seconds_left ?? 0, since))} left`}
-          </StatusWords>
-        ) : (
-          <Tag accent>{d.profile_name}</Tag>
-        )}
-        {editing ? null : (
-          <Btn small kind="ghost" onClick={() => setEditing(true)}>
-            Rename
-          </Btn>
-        )}
-        <Btn small kind="danger" onClick={() => void unpair()}>
-          Unpair
-        </Btn>
-      </span>
-    </Item>
+        ) : null,
+      )}
+
+      {panel('apps', <MusicAppsCard opened={opened} onMade={() => void reload()} />)}
+      {panel('friends', <FriendServersSection opened={opened} active={active && here} />)}
+    </div>
   );
 }
 
@@ -974,7 +854,6 @@ function TechDetails({ server, ra }: { server: ServerInfo | null; ra: RemoteAcce
   const port = connectPort(server);
   return (
     <>
-      <SectionLabel title="Technical details" />
       <Card
         title="This server"
         hint="Its fingerprint, every address a device tries, and the ports. For checking by eye, or for support."

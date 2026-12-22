@@ -29,10 +29,30 @@ def register_event_forwarder(cb: Callable[[str, dict], None]) -> None:
         _forwarders.append(cb)
 
 
+_KINDS = {"movie": "Movie", "youtube": "Video", "video": "Video", "person": "Person", "studio": "Studio",
+          "channel": "Channel", "playlist": "Playlist"}
+
+
+def release_type(data: dict) -> str:
+    """what an event is about, for a note to say: Movie, Episode, Season,
+    Show, Video... '' when the event has no kind"""
+    kind = str(data.get("kind") or "").strip().lower()
+    if kind in _KINDS:
+        return _KINDS[kind]
+    if kind not in ("show", "tv", "season", "episode"):
+        return ""
+    if kind == "episode" or data.get("episode") not in (None, ""):
+        return "Episodes" if str(data.get("count") or 1) not in ("1", "") else "Episode"
+    return "Season" if kind == "season" or data.get("season") not in (None, "") else "Show"
+
+
 def publish(event_type: str, data: dict | None = None) -> None:
     """Fire every registered forwarder (best-effort; one failing subscriber
     never blocks the others or the publishing seam)."""
     payload = data or {}
+    said = release_type(payload)
+    if said and "release_type" not in payload:
+        payload = {**payload, "release_type": said}
     for cb in list(_forwarders):
         try:
             cb(event_type, payload)

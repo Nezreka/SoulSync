@@ -12,7 +12,7 @@ import type { Extended } from './place';
 import type { Job } from './review.worker';
 
 import { KOMETA_VERSION } from './builtins';
-import { match } from './match';
+import { match, NONE, type Group, type Match } from './match';
 import styles from './review.module.css';
 
 const pageSize = 40;
@@ -21,8 +21,23 @@ const label = (s: string) => s.replaceAll('_', ' ');
 const MOVES: [Entry['move'], string, string][] = [
   ['ready', 'Ready', 'Collection Studio has the same list, and nothing would be lost'],
   ['partly', 'Partly', 'The list would come over, some of its settings wouldn’t'],
+  ['check', 'To check', 'Its templates decide what it’s made of, and that takes a Kometa run'],
   ['none', 'Kometa only', 'Rules, dynamic sets, overlays and playlists. Listed here, not moved'],
 ];
+/** what the comparison found, and what each one does and doesn't say */
+const GROUPS: [Group, string, string][] = [
+  ['in', 'In Plex', 'The same title in the same section, or one you confirmed'],
+  [
+    'check',
+    'Possible',
+    'The title fits, but a template or a variable is behind it. Yours to confirm',
+  ],
+  ['absent', 'Not in Plex', 'Compared, and no collection there has the title'],
+  ['several', 'More than one', 'Several collections, or several definitions, share the title'],
+  ['title', 'Title not known', 'Not compared: Kometa puts the title together when it runs'],
+  ['unmapped', 'No section', 'Not compared: its library has no Plex section here'],
+];
+type Row = Entry & Match & { key: string; section: string; picked?: string };
 const STATUS: Record<SourceStatus, [string, 'success' | 'warning' | 'info' | 'neutral']> = {
   found: ['Found', 'success'],
   builtin: ['Built in', 'success'],
@@ -61,33 +76,56 @@ function Preview({ report, open }: { report: Report; open: number }) {
     () => [...new Set(plex?.map((c) => c.section).filter(Boolean))].sort(),
     [plex],
   );
+  // answers are kept by definition, so another uploaded file doesn't shift them
+  const [answers, setAnswers] = useState(new Map<string, string>());
+  const answer = (given: [string, string | undefined][]) => {
+    const next = new Map(answers);
+    for (const [key, id] of given)
+      if (id === undefined) next.delete(key);
+      else next.set(key, id);
+    setAnswers(next);
+  };
   const rows = useMemo(() => {
     const claims = new Map<string, number>();
-    const results = report.entries.map((entry, index) => {
+    const seen = new Map<string, number>();
+    const results = report.entries.map((entry): Row => {
       const section =
         mapping.get(entry.library) ??
         (plex && !sections.includes(entry.library) ? '' : entry.library);
-      return { ...entry, index, section, ...match(entry, plex, section) };
+      const name = JSON.stringify([entry.file, entry.library, entry.kind, entry.name]);
+      const nth = (seen.get(name) ?? 0) + 1;
+      seen.set(name, nth);
+      const key = name + nth;
+      const picked = answers.get(key);
+      return { ...entry, key, section, picked, ...match(entry, plex, section, picked) };
     });
-    for (const row of results) if (row.id) claims.set(row.id, (claims.get(row.id) ?? 0) + 1);
+    for (const { hit } of results)
+      if (hit) claims.set(hit.server_id, (claims.get(hit.server_id) ?? 0) + 1);
     return results.map((row) =>
-      row.id && claims.get(row.id)! > 1
-        ? { ...row, status: 'Multiple definitions', id: undefined, count: undefined }
+      row.hit && claims.get(row.hit.server_id)! > 1
+        ? { ...row, status: 'Multiple definitions', group: 'several' as const, hit: undefined }
         : row,
     );
-  }, [mapping, plex, report, sections]);
+  }, [answers, mapping, plex, report, sections]);
+  const bySection = useMemo(() => {
+    const out = new Map<string, PlexCollection[]>();
+    for (const c of plex ?? []) out.set(c.section, [...(out.get(c.section) ?? []), c]);
+    for (const all of out.values()) all.sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  }, [plex]);
   const referenced = rows.filter((r) => r.state === 'Referenced');
-  const inPlex = rows.filter((r) => r.id).length;
+  const compared = rows.filter((r) => r.group);
   const visible = rows.filter(
     (r) =>
       (!kind || r.kind === kind) &&
       (!move || (r.move === move && r.state === 'Referenced')) &&
-      (!filter || r.status === filter || r.state === filter) &&
+      (!filter || r.group === filter || r.status === filter || r.state === filter) &&
       [r.name, r.library, r.file, ...r.keys, ...r.unknown]
         .join(' ')
         .toLowerCase()
         .includes(search.toLowerCase().trim()),
   );
+  const toConfirm = visible.filter((r) => r.group === 'check');
 
   async function compare() {
     setLoading(true);
@@ -114,9 +152,22 @@ function Preview({ report, open }: { report: Report; open: number }) {
   function download() {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(
-      new Blob([JSON.stringify({ ...report, entries: rows }, null, 2)], {
-        type: 'application/json',
-      }),
+      new Blob(
+        [
+          JSON.stringify(
+            {
+              ...report,
+              entries: rows.map(({ key: _key, hit, ...row }) => ({
+                ...row,
+                ...(hit ? { id: hit.server_id, count: hit.count, managed: hit.managed } : {}),
+              })),
+            },
+            null,
+            2,
+          ),
+        ],
+        { type: 'application/json' },
+      ),
     );
     link.download = 'kometa-review.json';
     link.click();
@@ -167,13 +218,47 @@ function Preview({ report, open }: { report: Report; open: number }) {
       )}
       {plex && (
         <>
+          <div className={styles.found} role="group" aria-label="Compared with Plex">
+            {GROUPS.map(([key, title, text]) => {
+              const n = compared.filter((r) => r.group === key).length;
+              return n || key === 'in' ? (
+                <button
+                  key={key}
+                  type="button"
+                  title={text}
+                  aria-pressed={filter === key}
+                  onClick={() => {
+                    setFilter(filter === key ? '' : key);
+                    setLimit(pageSize);
+                  }}
+                >
+                  <b>{n}</b> {title}
+                </button>
+              ) : null;
+            })}
+          </div>
           <p className={styles.note}>
-            {inPlex} of these {inPlex === 1 ? 'is' : 'are'} in Plex already, out of {plex.length}{' '}
-            collections there. Only identical titles in the same section qualify. Verify IDs before
-            adoption. Missing results can also mean a section was unavailable.
+            {compared.length} {compared.length === 1 ? 'collection' : 'collections'} in this
+            configuration against {plex.length} in Plex. Titles have to be the same, in the same
+            section.{' '}
+            {GROUPS.find(([key]) => key === filter)?.[2] ??
+              'Open a row to confirm a match or choose it yourself. It stays in this review: nothing is adopted or changed.'}
           </p>
+          {toConfirm.length > 1 && filter === 'check' && (
+            <div className={styles.actions}>
+              <button
+                type="button"
+                onClick={() => answer(toConfirm.map((r) => [r.key, r.hit!.server_id]))}
+              >
+                Confirm these {toConfirm.length}
+              </button>
+            </div>
+          )}
           <details className={styles.box} open={libraries.some((l) => !sections.includes(l))}>
-            <summary>Library mapping · {libraries.length} libraries</summary>
+            <summary>
+              Library mapping · {libraries.length}{' '}
+              {libraries.length === 1 ? 'library' : 'libraries'}
+            </summary>
             {libraries.map((l) => (
               <label key={l} className={styles.actions}>
                 {l}
@@ -230,6 +315,11 @@ function Preview({ report, open }: { report: Report; open: number }) {
           }}
         >
           <option value="">All statuses</option>
+          {GROUPS.filter(([key]) => compared.some((r) => r.group === key)).map(([key, title]) => (
+            <option value={key} key={key}>
+              {title}
+            </option>
+          ))}
           {[...new Set(rows.flatMap((r) => [r.state, r.status]))].map((s) => (
             <option key={s}>{s}</option>
           ))}
@@ -240,38 +330,12 @@ function Preview({ report, open }: { report: Report; open: number }) {
       </p>
       <div>
         {visible.slice(0, limit).map((r) => (
-          <details className={styles.row} key={r.index}>
-            <summary>
-              <b>{r.name}</b> <Badge>{label(r.kind)}</Badge> <Badge>{r.state}</Badge>{' '}
-              {r.status !== 'Inventory only' && (
-                <Badge tone={r.id ? 'info' : 'neutral'}>
-                  {r.status}
-                  {r.id ? ' · #' + r.id : ''}
-                </Badge>
-              )}
-              {r.move !== 'none' && (
-                <Badge tone={r.move === 'ready' ? 'success' : 'neutral'}>
-                  {r.move === 'ready' ? 'Ready' : 'Partly'} · {r.twin}
-                </Badge>
-              )}
-              {r.notes.length > 0 && <Badge tone="warning">Review</Badge>}
-              <small>{[r.library, r.file].filter(Boolean).join(' · ')}</small>
-            </summary>
-            {r.id && (
-              <p>
-                Plex · {r.section} · {r.count} members
-              </p>
-            )}
-            {r.lost.length > 0 && <p>Wouldn’t carry over · {r.lost.join(', ')}</p>}
-            <p>Recognized keys · {r.keys.join(', ') || 'None'}</p>
-            {r.unknown.length > 0 && <p>Unrecognized keys · {r.unknown.join(', ')}</p>}
-            {r.schedules.map((s, i) => (
-              <p key={i}>{s}</p>
-            ))}
-            {r.notes.map((s, i) => (
-              <p key={i}>{s}</p>
-            ))}
-          </details>
+          <Definition
+            row={r}
+            key={r.key}
+            choices={bySection.get(r.section)}
+            answer={(id) => answer([[r.key, id]])}
+          />
         ))}
       </div>
       {visible.length > limit && (
@@ -280,6 +344,91 @@ function Preview({ report, open }: { report: Report; open: number }) {
         </button>
       )}
     </>
+  );
+}
+
+const MOVE = { ready: 'Ready', partly: 'Partly', check: 'To check' };
+
+/** one definition, and once compared, which Plex collection it is */
+function Definition({
+  row: r,
+  choices,
+  answer,
+}: {
+  row: Row;
+  /** what the section holds. none: not compared yet */
+  choices?: PlexCollection[];
+  answer: (id?: string) => void;
+}) {
+  // a section can hold hundreds, and so can the page: only an open row lists them
+  const [open, setOpen] = useState(false);
+  const { hit } = r;
+  return (
+    <details className={styles.row} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <b>{r.name}</b> <Badge>{label(r.kind)}</Badge> <Badge>{r.state}</Badge>{' '}
+        {r.status !== 'Inventory only' && (
+          <Badge tone={r.group === 'in' ? 'success' : hit ? 'warning' : 'neutral'}>
+            {r.status}
+            {hit ? ' · #' + hit.server_id : ''}
+          </Badge>
+        )}{' '}
+        {r.move !== 'none' && (
+          <Badge tone={r.move === 'ready' ? 'success' : 'neutral'}>
+            {[MOVE[r.move], r.twin].filter(Boolean).join(' · ')}
+          </Badge>
+        )}{' '}
+        {r.notes.length > 0 && <Badge tone="warning">Review</Badge>}
+        <small>{[r.library, r.file].filter(Boolean).join(' · ')}</small>
+      </summary>
+      {hit && (
+        <p>
+          Plex · {r.section} · {hit.name} · #{hit.server_id} · {hit.count}{' '}
+          {hit.count === 1 ? 'member' : 'members'} ·{' '}
+          {hit.managed
+            ? 'managed by SoulSync'
+            : hit.kometa
+              ? 'made by Kometa'
+              : 'not managed by SoulSync'}
+          {hit.smart ? ' · smart collection' : ''}
+        </p>
+      )}
+      {open && r.group && r.group !== 'unmapped' && choices && (
+        <div className={styles.actions}>
+          {r.group === 'check' && hit && (
+            <button type="button" onClick={() => answer(hit.server_id)}>
+              Confirm
+            </button>
+          )}
+          <select
+            aria-label={'Plex collection for ' + r.name}
+            value={r.picked ?? ''}
+            onChange={(e) => answer(e.target.value || undefined)}
+          >
+            <option value="">
+              {r.picked ? 'Go by its title again' : 'Choose the Plex collection yourself'}
+            </option>
+            <option value={NONE}>It isn’t in Plex</option>
+            {choices.map((c) => (
+              <option key={c.server_id} value={c.server_id}>
+                {c.name} ({c.count}) #{c.server_id}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {r.lost.length > 0 && <p>Wouldn’t carry over · {r.lost.join(', ')}</p>}
+      <p>Recognized keys · {r.keys.join(', ') || 'None'}</p>
+      {r.unsure.length > 0 && <p>Settled when Kometa runs · {r.unsure.join(', ')}</p>}
+      {r.unused.length > 0 && <p>In its template but not used here · {r.unused.join(', ')}</p>}
+      {r.unknown.length > 0 && <p>Unrecognized keys · {r.unknown.join(', ')}</p>}
+      {r.schedules.map((s, i) => (
+        <p key={i}>{s}</p>
+      ))}
+      {r.notes.map((s, i) => (
+        <p key={i}>{s}</p>
+      ))}
+    </details>
   );
 }
 
