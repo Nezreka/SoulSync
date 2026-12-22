@@ -393,6 +393,33 @@ def test_copying_a_show_leaves_out_what_is_here(friend, library, monkeypatch):
     assert _admin("get", "/api/friend-copies/in").get_json()["waiting"] == []
 
 
+def test_only_an_admin_copies_from_a_phone_too(friend, library, monkeypatch):
+    from core.connect import device_tokens as T
+    _share()
+    monkeypatch.setattr(FL, "already_here", lambda kind, rows: set())
+    kid = db().create_profile("copy kid", "#123456", None, is_admin=False)
+    path = f"/api/friend-servers/{friend['id']}/copies"
+    made = []
+
+    def ask(profile):
+        token, tid = T.create(db(), name="copy phone")
+        made.append(tid)
+        assert T.pick_profile(db(), tid, profile)
+        c = web_server.app.test_client()
+        head = {"X-Device-Token": token}
+        return (c.get(path, headers=head).status_code,
+                c.post(path, headers=head, json={"kind": "movie", "id": library["movie"]}).status_code)
+    try:
+        assert ask(kid) == (403, 403)
+        assert IN.listing(db())["going"] == []
+        assert ask(1) == (200, 200)
+        assert [x["title"] for x in IN.listing(db())["going"]] == ["The Wild Robot"]
+    finally:
+        for tid in made:
+            T.revoke(db(), tid)
+        db().delete_profile(kid)
+
+
 def test_what_is_here_is_known_by_its_ids(friend, library):
     rows = [{"id": 1, "tmdb_id": 991001}, {"id": 2, "tmdb_id": 5}]
     assert FL.already_here("movie", rows) == {1}

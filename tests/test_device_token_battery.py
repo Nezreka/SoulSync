@@ -28,6 +28,9 @@ OPTED_IN = {
     # between two servers: 404 to everyone but a linked friend's (api/friend_copies.py)
     "friend_copies.copy_shelf": A.PLAYBACK,
     "friend_copies.copy_file": A.PLAYBACK,
+    # an admin's phone or tv copies a friend's title here (admin checked inside)
+    "friend_copies.friend_copying": A.PLAYBACK,
+    "friend_copies.friend_copy": A.PLAYBACK,
     "friend_place.my_friends": A.PLAYBACK,
     "friend_place.visit": A.PLAYBACK,
     "friend_place.shared_here": A.PLAYBACK,

@@ -249,11 +249,21 @@ def _turned(exc):
 _about: dict = {}
 
 
+def _admin_here() -> bool:
+    """an admin's browser, or a phone or tv paired to an admin's profile"""
+    from api.player import _is_player_admin
+    return _is_player_admin()
+
+
 @bp.route("/api/friend-servers/<int:friend_id>/copies", methods=["GET"])
-@admin_only
+@signed_in
+@device_playback
 def friend_copying(friend_id):
     """may titles be copied from this friend: {copies: off|ask|auto, kinds},
-    and does our wishlist search it. asked of the friend, kept ten minutes"""
+    and does our wishlist search it. asked of the friend, kept ten minutes.
+    an admin's, on their phone and tv too: the button on a friend's titles"""
+    if not _admin_here():
+        return _no(403, "admin_only", "Only an admin can copy from a friend.")
     row = _friend_or_none(friend_id)
     if row is None:
         return _no(404, "not_found")
@@ -286,10 +296,14 @@ def friend_search(friend_id):
 
 
 @bp.route("/api/friend-servers/<int:friend_id>/copies", methods=["POST"])
-@admin_only
+@signed_in
+@device_playback
 def friend_copy(friend_id):
     """{kind: movie|episode|track|show|album, id, season?}: copy it to this
-    library. what is here already is left out. {asked, started, have}"""
+    library. what is here already is left out. {asked, started, have}. an
+    admin's, like the route above"""
+    if not _admin_here():
+        return _no(403, "admin_only", "Only an admin can copy from a friend.")
     row, body = _friend_or_none(friend_id), request.get_json(silent=True) or {}
     if row is None:
         return _no(404, "not_found")
