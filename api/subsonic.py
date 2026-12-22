@@ -208,8 +208,17 @@ class Ctx:
             self._lib = L.Library(
                 self.conn, db_key=str(getattr(self.db, "database_path", id(self.db))), scope=self.scope,
                 hide_explicit=self.hide_explicit, starred=_starred_map(self), ratings=_ratings_map(self),
-                bridge=(lambda src, path: B.marker(_cfg, readable, src, path)) if readable else None)
+                bridge=(lambda src, path: B.marker(_cfg, readable, src, path)) if readable else None,
+                own_plays=_own_plays(self))
         return self._lib
+
+
+def _own_plays(ctx) -> Optional[int]:
+    """the pile a profile's play counts come from, None for the server's own
+    counts (the admin, and every profile without listening of its own)"""
+    from core.listening_scope import SHARED_OWNER, listening_owner
+    owner = listening_owner(ctx.db, ctx.profile_id)
+    return None if owner == SHARED_OWNER else owner
 
 
 def _hide_explicit() -> bool:
@@ -416,7 +425,9 @@ def get_license(ctx):
 
 @method("getScanStatus")
 def get_scan_status(ctx):
-    return {"scanStatus": {"scanning": False, "count": len(ctx.lib.snap().albums)}}
+    from api import database_admin
+    running = (database_admin.db_update_state or {}).get("status") == "running"
+    return {"scanStatus": {"scanning": running, "count": sum(a.songs for a in ctx.lib.snap().albums)}}
 
 
 @method("startScan")
