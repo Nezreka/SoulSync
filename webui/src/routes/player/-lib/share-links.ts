@@ -1,0 +1,92 @@
+/** one-time share links: making, listing and ending them (api/share_links.py) */
+
+import { queryOptions } from '@tanstack/react-query';
+
+import { apiClient } from '@/app/api-client';
+
+export const SHARE_LINKS_PERMISSION = 'share.links';
+
+export type ShareLinkKind = 'movie' | 'show' | 'season' | 'episode' | 'album' | 'track';
+
+/** what a link is to: a season is its show's id and its number */
+export interface ShareLinkAsk {
+  kind: ShareLinkKind;
+  id: string;
+  season?: number;
+  title: string;
+  subtitle?: string | null;
+  artwork?: string | null;
+}
+
+export interface ShareLink {
+  id: number;
+  kind: ShareLinkKind;
+  title: string;
+  subtitle: string;
+  count: number;
+  state: 'waiting' | 'open' | 'ended';
+  created_at: number;
+  /** seconds since 1970, like every time here */
+  open_by: number;
+  opened_at: number | null;
+  watch_until: number | null;
+  art: string | null;
+  /** what's on over there right now */
+  playing: string | null;
+  /** whose it is: an admin sees everyone's */
+  by?: string;
+}
+
+export interface NewShareLink {
+  link: ShareLink;
+  url: string;
+  /** who can open it: anywhere, anywhere but never tried, or this network only */
+  reach: 'anywhere' | 'maybe' | 'home';
+  /** the address leads to a server that asks nobody to sign in */
+  no_login: boolean;
+}
+
+const KEY = ['player', 'share-links'] as const;
+
+export const shareLinksQuery = () =>
+  queryOptions({
+    queryKey: KEY,
+    queryFn: async () => (await apiClient.get('share-links').json<{ links: ShareLink[] }>()).links,
+    // it says what's playing over there
+    refetchInterval: 20_000,
+  });
+
+export const createShareLink = async (ask: ShareLinkAsk) =>
+  apiClient
+    .post('share-links', { json: { kind: ask.kind, id: ask.id, season: ask.season } })
+    .json<NewShareLink>();
+
+export const endShareLink = async (id: number) => apiClient.delete(`share-links/${id}`).json();
+
+const KINDS = new Set<string>(['movie', 'show', 'season', 'episode', 'album', 'track']);
+
+/** what a menu's title is as a link, or null when it can't be one */
+export function shareLinkFor(target: {
+  kind: string;
+  id?: string | null;
+  href?: string | null;
+  title: string;
+  subtitle?: string | null;
+  artwork?: string | null;
+  owned?: boolean;
+}): ShareLinkAsk | null {
+  if (target.owned === false || !KINDS.has(target.kind)) return null;
+  const kind = target.kind as ShareLinkKind;
+  const about = { title: target.title, subtitle: target.subtitle, artwork: target.artwork };
+  if (kind === 'season') {
+    const at = (target.href ?? '').match(/\/player\/tv\/(\d+)\?season=(\d+)/);
+    return at ? { kind, id: at[1], season: Number(at[2]), ...about } : null;
+  }
+  return target.id && /^\d+$/.test(target.id) ? { kind, id: target.id, ...about } : null;
+}
+
+/** "2 h", "35 min": what's left until then */
+export function leftWords(until: number, now = Date.now() / 1000): string {
+  const minutes = Math.max(1, Math.round((until - now) / 60));
+  return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+}

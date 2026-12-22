@@ -12,6 +12,8 @@ import type { CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 
 import { nextIndex } from '../../-engine/queue';
@@ -37,7 +39,7 @@ const WORDS: Record<string, string> = {
 };
 
 export function SkipButton({ state }: { state: PlayerState }) {
-  const settingsQuery = useQuery(playerSettingsQuery());
+  const settingsQuery = useQuery({ ...playerSettingsQuery(), enabled: !visiting() });
   const prefs = skipPrefs(settingsQuery.data?.settings);
   const item = state.item;
   const itemKey = item ? `${item.type}:${item.id}` : '';

@@ -83,6 +83,12 @@ def is_open_profile_path(path: str, method: str) -> bool:
     method = (method or 'GET').upper()
     if path.startswith('/api/invite/') and method in ('GET', 'POST'):
         return True
+    # a one-time share link: its page, and what its token opens
+    # (core/player/share_links.py checks it)
+    if re.match(r'^/share/[\w-]+$', path) and method in ('GET', 'HEAD'):
+        return True
+    if path.startswith('/api/shared/') and method in ('GET', 'HEAD', 'POST'):
+        return True
     # the signed stream routes (chromecast's cast-stream/cast-hls and the
     # header-less player's token-stream): the HMAC ?ct= token in the url is
     # the credential, scoped to one profile, one item and one part. a player

@@ -20,6 +20,13 @@ export function Icon({ children, ...props }: SVGProps<SVGSVGElement> & { childre
   );
 }
 
+export const LinkIcon = () => (
+  <Icon>
+    <path d="M10 14a4.5 4.5 0 0 0 6.6.4l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.4 1.4" />
+    <path d="M14 10a4.5 4.5 0 0 0-6.6-.4l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4" />
+  </Icon>
+);
+
 export const HomeIcon = () => (
   <Icon>
     <path d="M3 10.5 12 3l9 7.5" />
