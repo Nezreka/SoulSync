@@ -11922,6 +11922,30 @@
       "asked": "guard-probe",
       "noSave": "a filter box over a list on the page: saves nothing (Enter in the genre box adds a genre, pinned by the genreWhitelist composite)"
     },
+    "input[type=\"checkbox\"][aria-label=\"Tick every device on this page\"]": {
+      "sel": "input[type=\"checkbox\"][aria-label=\"Tick every device on this page\"]",
+      "weak": "context",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": null,
+      "asked": true,
+      "noSave": "ticks devices in the paired list for Unpair, which is its own request: saves nothing"
+    },
+    "input[type=\"checkbox\"][aria-label=\"Tick Car stereo\"]": {
+      "sel": "input[type=\"checkbox\"][aria-label=\"Tick Car stereo\"]",
+      "weak": "context",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": null,
+      "asked": true,
+      "noSave": "ticks devices in the paired list for Unpair, which is its own request: saves nothing"
+    },
     "#devices-upnp-toggle": {
       "sel": "#devices-upnp-toggle",
       "kind": "checkbox",
@@ -14929,6 +14953,13 @@
       "sides": ["music"],
       "scenario": "music"
     },
+    "#dlchain-panel \"Use Friend servers\"": {
+      "label": "Use Friend servers",
+      "anchor": "dlchain-panel",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-view-downloads-sources \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-downloads-sources",
@@ -16736,6 +16767,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#video-libraries-list \"Friend servers\"": {
+      "label": "Friend servers",
+      "anchor": "video-libraries-list",
+      "count": 3,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#video-libraries-list \"Save\"": {
       "label": "Save",
       "anchor": "video-libraries-list",
@@ -18400,16 +18438,9 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#stg-view-devices-all \"See the free ways around it\"": {
-      "label": "See the free ways around it",
-      "anchor": "stg-view-devices-all",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#stg-view-devices-all \"Check again\"": {
-      "label": "Check again",
-      "anchor": "stg-view-devices-all",
+    "#stg-view-devices-paired \"Only at home right now: your internet provider shares its addressReach from outs\"": {
+      "label": "Only at home right now: your internet provider shares its addressReach from outs",
+      "anchor": "stg-view-devices-paired",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -18420,24 +18451,38 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#stg-view-devices-all \"Rename\"": {
-      "label": "Rename",
-      "anchor": "stg-view-devices-all",
+    "#stg-view-devices-paired \"Car stereo\"": {
+      "label": "Car stereo",
+      "anchor": "stg-view-devices-paired",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#stg-view-devices-all \"Unpair\"": {
-      "label": "Unpair",
-      "anchor": "stg-view-devices-all",
+    "#stg-view-devices-paired \"Send them an invite link\"": {
+      "label": "Send them an invite link",
+      "anchor": "stg-view-devices-paired",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#stg-view-devices-all \"More about this setting\"": {
+    "#stg-view-devices-outside \"See the free ways around it\"": {
+      "label": "See the free ways around it",
+      "anchor": "stg-view-devices-outside",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-outside \"Check again\"": {
+      "label": "Check again",
+      "anchor": "stg-view-devices-outside",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-outside \"More about this setting\"": {
       "label": "More about this setting",
-      "anchor": "stg-view-devices-all",
-      "count": 5,
+      "anchor": "stg-view-devices-outside",
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -18472,36 +18517,41 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-view-devices-outside \"Show the details· fingerprint, addresses, ports, pairing service\"": {
+      "label": "Show the details· fingerprint, addresses, ports, pairing service",
+      "anchor": "stg-view-devices-outside",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#music-app-set-up": {
       "id": "music-app-set-up",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#stg-view-devices-all \"How music apps are served· converting, media servers, Daily Mixes, on the fly\"": {
+    "#stg-view-devices-apps \"How music apps are served· converting, media servers, Daily Mixes, on the fly\"": {
       "label": "How music apps are served· converting, media servers, Daily Mixes, on the fly",
-      "anchor": "stg-view-devices-all",
+      "anchor": "stg-view-devices-apps",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#stg-view-devices-all \"Create invite link\"": {
-      "label": "Create invite link",
-      "anchor": "stg-view-devices-all",
+    "#stg-view-devices-apps \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-devices-apps",
+      "count": 4,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#friends-join": {
+      "id": "friends-join",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#stg-view-devices-all \"Revoke\"": {
-      "label": "Revoke",
-      "anchor": "stg-view-devices-all",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#stg-view-devices-all \"Show the details· fingerprint, addresses, ports, pairing service\"": {
-      "label": "Show the details· fingerprint, addresses, ports, pairing service",
-      "anchor": "stg-view-devices-all",
+    "#friends-make": {
+      "id": "friends-make",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

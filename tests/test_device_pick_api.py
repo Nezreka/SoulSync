@@ -308,6 +308,32 @@ def test_revoking_a_profiles_devices(db, people):
     assert _anon().get("/api/devices/me", headers=_dev(b)).status_code == 401
 
 
+def test_unpairing_several_at_once(db, people):
+    tokens, ids = zip(*(_new_device(db) for _ in range(3)), strict=True)
+    for token in tokens:
+        assert _pick(token, people["adult"]).status_code == 200
+    admin = _as(1)
+    # one twice and one that never was: only what it unpaired is counted
+    r = admin.post("/api/devices/unpair", json={"ids": [ids[0], ids[1], ids[1], 987654]})
+    assert r.status_code == 200 and r.get_json()["revoked"] == 2
+    assert _anon().get("/api/devices/me", headers=_dev(tokens[0])).status_code == 401
+    assert _anon().get("/api/devices/me", headers=_dev(tokens[1])).status_code == 401
+    assert _anon().get("/api/devices/me", headers=_dev(tokens[2])).status_code == 200
+    # another admin clearing the same list still gets an answer
+    assert admin.post("/api/devices/unpair", json={"ids": [ids[0]]}).get_json()["revoked"] == 0
+
+
+def test_unpairing_several_takes_a_list_of_ids_from_an_admin(db, people):
+    token, did = _new_device(db)
+    assert _pick(token, people["adult"]).status_code == 200
+    for bad in ({}, {"ids": []}, {"ids": "1"}, {"ids": [str(did)]}, {"ids": [True]}, {"ids": [1] * 2001}):
+        assert _as(1).post("/api/devices/unpair", json=bad).status_code == 400, str(bad)[:40]
+    assert _as(people["adult"]).post("/api/devices/unpair", json={"ids": [did]}).status_code == 403
+    # a device's own token is no way in either
+    assert _anon().post("/api/devices/unpair", json={"ids": [did]}, headers=_dev(token)).status_code in (401, 403)
+    assert _anon().get("/api/devices/me", headers=_dev(token)).status_code == 200
+
+
 def test_sign_out_everywhere_unpairs_the_profiles_devices(db, people):
     token, _ = _new_device(db)
     assert _pick(token, people["adult"]).status_code == 200

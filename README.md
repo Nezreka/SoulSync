@@ -357,25 +357,25 @@ To report abuse involving a `connect.ssync.net` address, email admin@ssync.net (
 1. **Your server checks in.** SoulSync keeps one outgoing connection to the pairing service at `connect.ssync.net`, and gets itself a free Let's Encrypt certificate for its own name there. No port is opened for this.
 2. **Add a device.** In **Settings > Devices > Add a device**, SoulSync shows a one-time code (`XXXX-XXXX-XXXX-XXXX`, 10 minutes, used once) and a QR. A phone's camera opens the app with the code filled in. On a TV, or anywhere typing a long code is a chore, choose **Sign in with a code** in the app instead: it shows a short code (`ABC-123`) and you type that into **Settings > Link a device** in the player on your phone or computer. Admins can let everyone link their own devices there; the device then joins as whoever approved it.
 3. **The app finds your server.** The pairing service only ever sees a hash of the code. Your server answers with its addresses and certificate fingerprint sealed for that one app (HPKE, RFC 9180) and signed with the server's own key, so the service can't read or change them.
-4. **Check the fingerprint.** The app shows the server's 12-character fingerprint, the same one shown under **This server** in Settings > Devices. Pick a profile (with its PIN or password), and the app pins the server's certificate.
+4. **Check the fingerprint.** The app shows the server's 12-character fingerprint, the same one shown under **This server** in Settings > Devices > Reach from outside. Pick a profile (with its PIN or password), and the app pins the server's certificate.
 5. **Then it's direct.** Browsing, artwork and every stream go straight between the app and your server over HTTPS, home addresses first, your public address when you're out. If the pairing service is down, playback carries on.
 
 ## What you need away from home
 
 At home, nothing: the app uses your home network address. Outside, your router has to let the app reach SoulSync's streaming port (TCP `8443`). Pick one:
 
-- **Automatic remote access (UPnP / NAT-PMP)** in Settings > Devices. Off by default. When your router answers, SoulSync opens the port, renews it and says which one is active (it steps to another port if the router's own admin page sits on 8443).
+- **Automatic remote access (UPnP / NAT-PMP)** in Settings > Devices > Reach from outside. Off by default. When your router answers, SoulSync opens the port, renews it and says which one is active (it steps to another port if the router's own admin page sits on 8443).
 - **Forward TCP 8443** on your router to the SoulSync machine yourself.
 
 In Docker, publish the port as well (`- "8443:8443"` under `ports:`); the default compose file only publishes 8008. Publishing it on another host port (`- "28443:8443"`)? Tell SoulSync with `SOULSYNC_CONNECT_PUBLISHED_PORT=28443` under `environment:`, so the app is told to dial 28443, not 8443.
 
-**Check reachability** in Settings > Devices fetches a one-time link through your remote address, and shows the same link as a QR to open on your phone with Wi-Fi off, so you see it reach the server from outside. If your internet provider gives you no public address of your own (CGNAT), no port forward will work; Tailscale or a Cloudflare Tunnel (below) still does, for the app too.
+**Check reachability** in Settings > Devices > Reach from outside fetches a one-time link through your remote address, and shows the same link as a QR to open on your phone with Wi-Fi off, so you see it reach the server from outside. If your internet provider gives you no public address of your own (CGNAT), no port forward will work; Tailscale or a Cloudflare Tunnel (below) still does, for the app too.
 
 <a id="remote-access-blocked"></a>
 
 ## When your internet provider blocks incoming connections
 
-**Reach from anywhere** in Settings > Devices says whether the outside can get to your server, and if not, why, in plain words: your provider shares one public address between many homes (CGNAT), a second router sits in front of yours, or no port is open yet. SoulSync works this out on its own: it asks your router for its internet address (read only, nothing is opened) and compares it with the address the pairing service sees. Then it offers two free ways around it, each a short guide with live checks:
+**Settings > Devices > Reach from outside** says whether the outside can get to your server, and if not, why, in plain words: your provider shares one public address between many homes (CGNAT), a second router sits in front of yours, or no port is open yet. SoulSync works this out on its own: it asks your router for its internet address (read only, nothing is opened) and compares it with the address the pairing service sees. Then it offers two free ways around it, each a short guide with live checks:
 
 - **Tailscale** (best for most people, video included): a private network between your own devices. SoulSync spots Tailscale on the server by itself (its `100.x` address, and the MagicDNS name when the `tailscale` command is there), checks your phone or TV shows up on the same account, and gives you a test link to open on your phone with Wi-Fi off. The SoulSync app then tries the server's Tailscale address whenever home doesn't answer, under the same pinned certificate as at home, so nothing else changes. In Docker, install Tailscale on the host (simplest), or run it as a sidecar with SoulSync on `network_mode: service:tailscale`.
 - **Cloudflare Tunnel**: a public https address through your own free Cloudflare account and a domain you own. `cloudflared` runs next to SoulSync, and a public hostname points at SoulSync's web port (`localhost:8008`, or `soulsync:8008` in Docker). Paste the address into the card: SoulSync fetches it and only saves it once the answer is signed with this server's own key, so a typo or someone else's server can't slip in. Cloudflare's terms don't allow streaming video through a free tunnel, so use it for music, audiobooks and browsing, and Tailscale for movies and shows. The app uses the tunnel last, after home, the direct address and Tailscale.
@@ -405,11 +405,11 @@ Later each server will count on its own, once ssync.net is on the Public Suffix 
 The web player and the manager are ordinary web pages, so outside your home they need an address you give them:
 
 - Your own domain with a reverse proxy (Caddy, nginx, Traefik) and a certificate, a forwarded port behind https, a **Cloudflare Tunnel**, or **Tailscale** (see [above](#remote-access-blocked); Tailscale addresses are listed by themselves).
-- Put it in **Settings > Devices** as the **Remote address**, and any others (a Tailscale name, say) as **Extra addresses**. A plain `http://` remote address gets a loud warning.
+- Put it in **Settings > Devices > Reach from outside** as the **Remote address**, and any others (a Tailscale name, say) as **Extra addresses**. A plain `http://` remote address gets a loud warning.
 
 <a id="music-apps-subsonic"></a>
 
-**Music apps** (Subsonic / OpenSubsonic API at `/rest`): **Set up a music app** in Settings > Devices gives one profile its own app password and API key (shown once, with a QR). Browsing, search, album lists, streaming with on-the-fly MP3, Opus or AAC conversion (and FLAC from ALAC, WAV or AIFF files), top songs ranked by your own plays, offline downloads, lyrics, cover art, stars (they are Liked Songs), ratings, playlists (yours editable, mirrored ones and Daily Mixes read-only, Daily Mixes can be switched off), the play queue, and plays recorded like the web player's. Each app sees only its own profile, hidden explicit music stays hidden, and files SoulSync can't read can be played through your media server if you turn that on.
+**Music apps** (Subsonic / OpenSubsonic API at `/rest`): **Settings > Devices > Music apps** gives one profile its own app password and API key (shown once, with a QR). Browsing, search, album lists, streaming with on-the-fly MP3, Opus or AAC conversion (and FLAC from ALAC, WAV or AIFF files), top songs ranked by your own plays, offline downloads, lyrics, cover art, stars (they are Liked Songs), ratings, playlists (yours editable, mirrored ones and Daily Mixes read-only, Daily Mixes can be switched off), the play queue, and plays recorded like the web player's. Each app sees only its own profile, hidden explicit music stays hidden, and files SoulSync can't read can be played through your media server if you turn that on.
 
 ## What a paired device can do
 
@@ -866,7 +866,7 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 - **A personal library on the shared pool**: a profile set to personal sees only its own music (what it asked for, liked, keeps in playlists or played lately) in the player, music apps and mixes, while the files stay one pool on disk.
 - **Own library per profile** (Plex / Jellyfin / Navidrome 0.58+): a profile can have its own folder and server library. On Navidrome the profile picks its library under its own Navidrome login; its scans read only that library and its playlists are written as that user.
 - **Content caps**: G / PG / PG-13 / R per profile for movies, with TV following it or set on its own, and hide explicit music.
-- **Devices and music apps** (Settings > Devices): pair the SoulSync Player app or a Subsonic music app to one profile, play only. See [Remote streaming](#remote-streaming).
+- **Devices and music apps** (Settings > Devices): pair the SoulSync Player app or a Subsonic music app to one profile, play only. Search and filter a long list, and unpair the ones nobody uses any more together. See [Remote streaming](#remote-streaming).
 
 ### Security
 
