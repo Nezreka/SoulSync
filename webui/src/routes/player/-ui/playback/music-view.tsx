@@ -34,6 +34,7 @@ import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
 import { RetryImg } from '../retry-img';
 import { inPlayer } from '../trailer';
+import { useSpacePressesButton } from './clicked-button';
 import { SleepMenu, SpeedMenu, VolumeControl } from './controls';
 import { EqPanel } from './eq-panel';
 import {
@@ -232,6 +233,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const playing = state.status === 'playing' || state.status === 'buffering';
   const resting = useScreenSaver(music && playing);
   useWakeLock(playing);
+  const spacePresses = useSpacePressesButton();
   const chapterIndex = long ? chapterAt(state.chapters, state.position) : -1;
   const chapter = chapterIndex >= 0 ? state.chapters[chapterIndex] : null;
 
@@ -261,14 +263,14 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
       };
       const fn = act[e.key];
       if (!fn) return;
-      if (e.key === ' ' && (e.target as HTMLElement | null)?.closest('button')) return;
+      if (e.key === ' ' && spacePresses(e.target)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       fn();
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [engine, music, onClose]);
+  }, [engine, music, onClose, spacePresses]);
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     ...(music ? [{ id: 'lyrics' as const, label: 'Lyrics', icon: <LyricsIcon /> }] : []),

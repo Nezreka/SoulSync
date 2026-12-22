@@ -1,0 +1,95 @@
+/**
+ * space in now playing. it pauses, also right after clicking next: the clicked
+ * button keeps the focus and space used to press it again. a button someone
+ * tabbed to is still pressed with it.
+ */
+
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const engine = vi.hoisted(() => ({
+  toggle: vi.fn(),
+  next: vi.fn(),
+  previous: vi.fn(),
+  getState: () => ({ volume: 1, muted: false }),
+}));
+const state = {
+  kind: 'audio',
+  status: 'playing',
+  item: { type: 'track', id: '1', title: 'Nightcall' },
+  chapters: [],
+  position: 0,
+  duration: 200,
+  queue: { items: [], index: 0, repeat: 'off', shuffle: false },
+};
+vi.mock('./use-player', () => ({
+  getEngine: () => engine,
+  usePlayer: () => state,
+  useVideoOpen: () => [true, () => undefined],
+}));
+vi.mock('../trailer', () => ({ inPlayer: (node: React.ReactNode) => node }));
+vi.mock('./visuals', () => ({
+  Visuals: () => null,
+  VisualsMenu: () => null,
+  cycleVisual: () => undefined,
+}));
+vi.mock('./seek-bar', () => ({ SeekBar: () => null }));
+vi.mock('./lyrics-panel', () => ({ LyricsPanel: () => null }));
+vi.mock('./play-on-menu', () => ({ PlayOnMenu: () => null }));
+vi.mock('./tuner', () => ({ ChannelButtons: () => null }));
+vi.mock('./marks', () => ({ MarkButton: () => null, useMarks: () => [] }));
+vi.mock('./controls', () => ({
+  SleepMenu: () => null,
+  SpeedMenu: () => null,
+  VolumeControl: () => null,
+}));
+vi.mock('../music/song-actions', () => ({ SongActions: () => null }));
+
+import { MusicView } from './music-view';
+
+const next = () => screen.getByRole('button', { name: 'Next' });
+
+/** what a browser does on a mouse click: the focus moves, then the click */
+function mouseClick(el: HTMLElement) {
+  el.focus();
+  fireEvent.click(el, { detail: 1 });
+}
+
+afterEach(() => vi.clearAllMocks());
+
+describe('space in now playing', () => {
+  it('pauses after a click on next, instead of skipping again', () => {
+    render(<MusicView />);
+    mouseClick(next());
+    expect(engine.next).toHaveBeenCalledTimes(1);
+    // false: the button doesn't get it
+    expect(fireEvent.keyDown(next(), { key: ' ' })).toBe(false);
+    expect(engine.toggle).toHaveBeenCalledTimes(1);
+    expect(engine.next).toHaveBeenCalledTimes(1);
+  });
+
+  it('presses a button someone tabbed to', () => {
+    render(<MusicView />);
+    next().focus();
+    expect(fireEvent.keyDown(next(), { key: ' ' })).toBe(true);
+    expect(engine.toggle).not.toHaveBeenCalled();
+  });
+
+  it('and one they clicked once, left, and tabbed back to', () => {
+    render(<MusicView />);
+    mouseClick(next());
+    screen.getByRole('button', { name: 'Previous' }).focus();
+    next().focus();
+    expect(fireEvent.keyDown(next(), { key: ' ' })).toBe(true);
+    expect(engine.toggle).not.toHaveBeenCalled();
+  });
+
+  it('pressing with the keyboard is not a click', () => {
+    render(<MusicView />);
+    next().focus();
+    // enter or space on a focused button arrives as a click with detail 0
+    fireEvent.click(next(), { detail: 0 });
+    expect(fireEvent.keyDown(next(), { key: ' ' })).toBe(true);
+    expect(engine.toggle).not.toHaveBeenCalled();
+  });
+});
