@@ -166,18 +166,22 @@ An \`[offset:]\` line in LRC lyrics is honoured, so lyrics that run early or lat
             title: 'Queue & Smart Radio',
             lede: 'Manage the queue, or let Smart Radio keep the music going.',
             body: `
-Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, or clear all.
+Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, clear what was played, or clear all.
+
+**Play when it's ready.** While a song or an album downloads, its download window has a button: **Play when it's ready**, or **Add to queue when it's ready** while something plays. An album starts with its first song and the rest follow in order as they come in, with the songs you had already in their places. It never cuts off what's playing. Close the window and a note offers it once more; press the button again to take it back.
 
 **Smart Radio** mode (toggle in the queue header) adds songs when the queue runs out: ones that sound like what just played, by artists like it, weighed by what you play. It follows where you've gone, so skipping about changes where it heads.
 
 It's the same radio everywhere: the sidebar player, \`/player\`, stations and music apps. The songs come in an order that flows, one artist never twice in a row, nobody you blocked, and no Christmas songs in July.
 
-In the player (\`/player\`), the music keeps going: when your queue is about to run out, songs like the last few you heard are added. Turn that off with **Keep the music going** in the player's settings. Every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways:
+In the player (\`/player\`), the music keeps going: when your queue is about to run out, songs like the last few you heard are added. Turn that off with **Keep the music going** in the player's settings. An album, an artist and a playlist have **Start radio** too, on their page and in their menu: a few of its songs set the direction. Every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways:
 
 - **Start radio** plays the songs that sound like this one, by artists like its own, and never ends. A song the analysis hasn't reached is analysed on the spot. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
 - **Sonic adventure** asks for a song to end on and shows the way there first: the songs between sound like the way from one to the other. Pick how long it is, ask for **Another way**, then play it or keep it as a playlist. If one of the two songs can't be analysed, or isn't yours to play, it says so instead.
 
-**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** randomizes the next track from the remaining queue.
+**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
+
+**Shuffling the library** plays everything that matches, not the first few hundred: the whole library, a search, a letter, one artist or only your lossless songs. More songs are added as you go, and none comes back until all of them have played.
 
 ![The queue list inside Now Playing](player-queue.jpg)
 `
@@ -207,6 +211,12 @@ To stop the background measuring, turn off **Measure loudness in the background*
 **Level video loudness** does the same for films and videos: the video Loudness maintenance job measures each file's main audio in the background, and very quiet or very loud videos play at one level.
 
 Opus files get their gain as R128 tags (RFC 7845), which Opus players read; older REPLAYGAIN tags in Opus files are still read. Subsonic apps (Symfonium, Feishin and others) get the same gains. Stats for nerds shows the level applied to what's playing. Levelling is off while casting: the TV plays the file as it is.
+
+**The sidebar player levels too.** **Volume levelling** in its settings plays every song at the gain your library measured, with the target you set above. **Compression** beside it is a different thing: it evens out the quiet and loud parts inside a song, handy late at night, and it's off until you turn it on.
+
+## Headphones or speakers
+
+**The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer in \`/player\` remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
 `
         },
         {
@@ -298,6 +308,8 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 | \`↓\` | Volume down |
 | \`M\` | Mute / Unmute |
 | \`Escape\` | Close Now Playing modal |
+
+With Ctrl, Cmd or Alt held a key is your browser's: Ctrl+F still searches the page.
 
 **Media Session API** — SoulSync integrates with your OS media controls (lock screen, system tray) for play/pause, next/previous, and seek.
 `
