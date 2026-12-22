@@ -170,6 +170,8 @@ Add tracks to the queue from the Enhanced Library Manager or download results. M
 
 **Play when it's ready.** While a song or an album downloads, its download window has a button: **Play when it's ready**, or **Add to queue when it's ready** while something plays. An album starts with its first song and the rest follow in order as they come in, with the songs you had already in their places. It never cuts off what's playing. Close the window and a note offers it once more; press the button again to take it back.
 
+**Songs you don't have play too.** A playlist or a mix plays all its songs: one that isn't in your library is found online when its turn comes, in full when title, artist and length fit, else as a 30 second clip. It says **Not in your library** (or **30 s clip**), and **Get it** downloads it. The next one is looked for while the song before it plays; one nobody has is skipped. Nothing is saved to your library by playing it. It's for profiles that may search music, and a profile that hides explicit songs only hears clips that aren't explicit. **Play songs you don't have** in either player's settings turns it off.
+
 **Smart Radio** mode (toggle in the queue header) adds songs when the queue runs out: ones that sound like what just played, by artists like it, weighed by what you play. It follows where you've gone, so skipping about changes where it heads.
 
 It's the same radio everywhere: the sidebar player, \`/player\`, stations and music apps. The songs come in an order that flows, one artist never twice in a row, nobody you blocked, and no Christmas songs in July.
