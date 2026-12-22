@@ -200,6 +200,7 @@ Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your pla
             body: `
 Every playlist you import is **mirrored**. The Mirrored tab is where playlists are managed: source-branded cards, live identification status, and download progress. A freshly imported playlist opens here, already identifying itself in the background.
 
+- Before a playlist comes in, its preview plays any of its songs: your own file when you have it, otherwise the way a search result plays
 - Re-parsing the same playlist URL updates the existing mirror — no duplicates
 - Cards show live state: Discovering, Discovered, Downloading, Downloaded
 - Download progress survives page refresh
@@ -272,7 +273,7 @@ Every change says what it did with an **Undo** beside it, and one press puts all
 
 ## When a playlist is gone at its source
 
-When a service won't hand a playlist over any more, its card says why: **Deleted on YouTube**, **Private on Tidal now**, **Sign in to Spotify again**. Its songs stay. You're told once, and SoulSync looks again after a day, then after 2, 4 and 7 days, instead of failing on every run. **Refresh** always looks right away, and a playlist that's back carries on as before. An account that's signed out is one message for all its playlists.
+When a service won't hand a playlist over any more, its card says why: **Deleted on YouTube**, **Private on Tidal now**, **Sign in to Spotify again**. Its songs stay. You're told once, and SoulSync looks again after a day, then after 2, 4 and 7 days, instead of failing on every run. When only half of a playlist loads, the refresh is dropped and your songs stay as they were. **Refresh** always looks right away, and a playlist that's back carries on as before. An account that's signed out is one message for all its playlists.
 
 ## Deleting a playlist and its files
 

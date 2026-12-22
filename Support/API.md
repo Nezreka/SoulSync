@@ -419,6 +419,21 @@ Rules over the library that keep a playlist filled. A smart playlist is a mirror
 
 Automation action `refresh_smart_playlists` (`{all_profiles?}`, admins) checks them, and renews the mixes kept as playlists that are due. A built-in automation runs it hourly.
 
+### Changing playlists (web UI routes)
+
+Several songs of a playlist at once, and everything about a playlist that isn't its songs.
+
+- `POST /api/user-playlists/<id>/tracks/batch` `{action: "remove" | "top" | "bottom" | "copy" | "move", songs: [{position, key}], to?, allow_duplicates?}`: up to 20,000 songs in one change. `key` is the song's own (`key` on `GET /api/player/playlists/<id>`), so a list that changed meanwhile never loses the wrong one. `copy` and `move` need `to`, the other playlist's id; a song that's already there is left out unless `allow_duplicates`. Answers `{songs: [{position, outcome}], counts: {<outcome>: n}, track_count, undo, to?: {id, name, track_count}}` with the outcomes `removed`, `moved`, `copied`, `already_there`, `gone` and `hidden`. Copying needs any role on the playlist, the rest needs `editor`.
+- `POST /api/user-playlists/undo` `{undo: <token>}`: puts all of that change back, `{playlists: [ids]}`. A token works for half an hour, once, for the profile that made the change; `409` when the playlist changed since.
+- `POST /api/player/playlists/<id>/pin` `{pinned: true | false}`: keep one at the top of this profile's lists. `{pinned, position}`.
+- `PUT /api/player/playlists/order` `{ids: [...]}`: this profile's own order. Part of a list is fine, the others keep their places. `DELETE` (with `ids`, or without for all) goes back to the usual order and keeps the pins. Paired devices may use these three.
+- `pinned` and `position` are on every playlist of `GET /api/mirrored-playlists` and `GET /api/player/playlists`; the order they arrive in doesn't change. To show a person's own order: `liked` first, then the pinned ones by `position`, then the ones without a `position` as they come, then the rest by `position`.
+- `source_problem` on the same rows (and on one playlist) is `null`, or why its service won't hand it over: `{kind: "gone" | "private" | "hidden" | "refused" | "signed_out", text, detail, since, next_look}`.
+- `POST /api/mirrored-playlists/delete-preview` `{ids: [...]}` (up to 500): what deleting these with their files would take. `{allowed: true, songs, bytes, kept, reasons: {other_playlist, liked, library, busy, unsure, likes_unknown}, checking, token}` for an admin, `{allowed: false}` for anyone else. `checking` means the media server is still being asked what people like: ask again.
+- `DELETE /api/mirrored-playlists/<id>?files=<token>` and `files` on `POST /api/mirrored-playlists/batch-delete`: delete the files of that preview too, `files: {deleted, bytes, failed, running}` in the answer. `409` when the list is out of date, and nothing is deleted then. Without `files` they work as they always did.
+- `POST /api/library/v2/playlists-holding` `{track_ids | album_ids | artist_ids: [...]}` (admins): which playlists would lose a song with these. `{playlists: [{id, name, songs}] (this profile's, up to 50), total, others, partial}`.
+- `POST /api/library/track/<id>/redownload/start` with `auto: true` instead of a `candidate` finds another copy by itself, never one the song already came from. One at a time for a song (`409`), and replacing a file of the shared library is an admin's (`403`).
+
 ### Blocked genres (web UI routes)
 
 Genres a profile never wants recommended. Discover's shelves, mixes, recipes, stations and generated playlists skip music of a blocked genre or its sub-genres (whole words: `metal` takes `black metal`, never `metalcore`). Music you own is never hidden, and playlists made from your own listening keep theirs. An artist's genres come from the library, else from the discovery pool and the similar-artist cache. Needs **Discover** (`music.discover`).
