@@ -3150,6 +3150,7 @@ function renderNpQueue() {
         const art = document.createElement('img');
         art.className = 'np-queue-item-art';
         art.alt = '';
+        art.loading = 'lazy';   // a queue can be thousands of songs
         if (track.image_url) {
             art.src = track.image_url;
             art.onerror = () => { art.style.visibility = 'hidden'; };

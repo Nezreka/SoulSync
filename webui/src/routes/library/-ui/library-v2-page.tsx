@@ -6385,7 +6385,7 @@ function SongIndexView() {
           query={q}
           context={q ? `Songs matching "${q}"` : 'Your songs'}
           stale={songsQuery.isPlaceholderData}
-          search={search}
+          search={asked}
           totalCount={pagination?.total_count ?? songs.length}
           onChanged={() => void songsQuery.refetch()}
         />

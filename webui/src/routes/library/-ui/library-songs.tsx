@@ -18,9 +18,11 @@ import {
   bulkDeleteSongsRequest,
   deleteLibraryTrackRequest,
   fetchMatchingSongIds,
+  fetchSelectedSongs,
   librarySongsQueryOptions,
   matchParts,
   readSongsResponse,
+  SELECTED_LIMIT,
   songMeta,
   songPlaylistTrack,
   songQueueTrack,
@@ -448,6 +450,40 @@ export function LibrarySongList({
     return out;
   }, [pageById, selected]);
   const isLiked = (song: LibrarySong) => likes.get(String(song.id)) ?? Boolean(song.liked);
+  // "select all matching" ticks songs the list never loaded
+  const rowsMissing = picked.length < selected.size;
+  const allLiked = Array.from(selected).every(
+    (id) => likes.get(id) ?? Boolean(pageById.get(id)?.liked),
+  );
+  const [gathering, setGathering] = useState(false);
+
+  /** do something with every ticked song, the ones the list never loaded too */
+  const withPicked = async (act: (songs: LibrarySong[]) => unknown) => {
+    if (!search || !rowsMissing) {
+      act(picked);
+      return;
+    }
+    setGathering(true);
+    try {
+      const found = await fetchSelectedSongs(search, selected);
+      const have = new Set(found.map((s) => String(s.id)));
+      const all = [...found, ...picked.filter((s) => !have.has(String(s.id)))];
+      if (selected.size > SELECTED_LIMIT) {
+        window.showToast?.(
+          `${selected.size.toLocaleString()} songs selected, using the first ${SELECTED_LIMIT.toLocaleString()}`,
+          'info',
+        );
+      }
+      act(all.slice(0, SELECTED_LIMIT));
+    } catch (error) {
+      window.showToast?.(
+        `Couldn't load the selected songs: ${error instanceof Error ? error.message : 'unknown error'}`,
+        'error',
+      );
+    } finally {
+      setGathering(false);
+    }
+  };
 
   const toggle = (index: number, shiftKey: boolean) => {
     setKnownById((prev) => {
@@ -591,7 +627,8 @@ export function LibrarySongList({
   };
 
   const clear = () => setSelected(new Set());
-  const playable = picked.filter((s) => s.file_path);
+  const playable = (list: LibrarySong[]) => list.filter((s) => s.file_path);
+  const nothingToPlay = gathering || (!rowsMissing && !playable(picked).length);
 
   return (
     <>
@@ -626,7 +663,9 @@ export function LibrarySongList({
 
       {selected.size > 0 ? (
         <div className={styles.selectionBar} role="toolbar" aria-label="Selected songs">
-          <span className={styles.selectionCount}>{selected.size.toLocaleString()} selected</span>
+          <span className={styles.selectionCount}>
+            {gathering ? 'Loading songs…' : `${selected.size.toLocaleString()} selected`}
+          </span>
           <button type="button" className={styles.barBtn} onClick={togglePage}>
             {allOnPageSelected ? 'Deselect shown' : 'Select shown'}
           </button>
@@ -643,41 +682,50 @@ export function LibrarySongList({
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!playable.length}
-            onClick={() => {
-              void window.playTrackList?.(playable.map(songQueueTrack), context);
-            }}
+            disabled={nothingToPlay}
+            onClick={() =>
+              void withPicked((list) =>
+                window.playTrackList?.(playable(list).map(songQueueTrack), context),
+              )
+            }
           >
             ▶ Play
           </button>
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!playable.length}
-            onClick={() => window.addTracksToQueue?.(playable.map(songQueueTrack))}
+            disabled={nothingToPlay}
+            onClick={() =>
+              void withPicked((list) =>
+                window.addTracksToQueue?.(playable(list).map(songQueueTrack)),
+              )
+            }
           >
             Add to queue
           </button>
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!picked.length}
-            onClick={(e) =>
-              openAddToPlaylist(
-                picked.map(songPlaylistTrack).filter((t): t is UserPlaylistTrack => t !== null),
-                e.currentTarget,
-              )
-            }
+            disabled={gathering}
+            onClick={(e) => {
+              const button = e.currentTarget;
+              void withPicked((list) =>
+                openAddToPlaylist(
+                  list.map(songPlaylistTrack).filter((t): t is UserPlaylistTrack => t !== null),
+                  button,
+                ),
+              );
+            }}
           >
             Add to playlist
           </button>
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!picked.length}
-            onClick={() => void setLiked(picked, !picked.every(isLiked))}
+            disabled={gathering}
+            onClick={() => void withPicked((list) => setLiked(list, !allLiked))}
           >
-            {picked.length > 0 && picked.every(isLiked) ? 'Unlike' : '♥ Like'}
+            {allLiked ? 'Unlike' : '♥ Like'}
           </button>
           {isAdmin ? (
             <button

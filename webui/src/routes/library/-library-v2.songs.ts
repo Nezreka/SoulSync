@@ -96,6 +96,8 @@ export interface LibrarySearch {
 export const LIBRARY_PAGE_SIZE = 75;
 /** Most songs Play all / Shuffle queue at once. */
 export const PLAY_ALL_LIMIT = 500;
+/** Most ticked songs Play, Add to queue, Add to playlist and Like act on. */
+export const SELECTED_LIMIT = 5000;
 
 function songsParams(search: LibrarySearch, limit: number, page = search.page) {
   // the library page's lists show wishlisted and enriched tracks a search
@@ -164,6 +166,29 @@ export async function fetchSongsToPlay(search: LibrarySearch): Promise<LibrarySo
   );
   if (payload.success === false) throw new Error(payload.error || 'Failed to load songs');
   return payload.songs ?? [];
+}
+
+/** The songs with these ids out of what the view shows, in its order, up to
+ *  SELECTED_LIMIT. "Select all matching" ticks songs by id whose rows the
+ *  list never loaded. */
+export async function fetchSelectedSongs(
+  search: LibrarySearch,
+  ids: ReadonlySet<string>,
+): Promise<LibrarySong[]> {
+  const wanted = Math.min(ids.size, SELECTED_LIMIT);
+  const found = new Map<string, LibrarySong>();
+  for (let page = 1; ; page += 1) {
+    const payload = await readJson<LibrarySongsResponse>(
+      apiClient.get('library/v2/songs', {
+        searchParams: { ...songsParams(search, PLAY_ALL_LIMIT, page), owned_only: '1' },
+      }),
+    );
+    if (payload.success === false) throw new Error(payload.error || 'Failed to load songs');
+    for (const song of payload.songs ?? []) {
+      if (ids.has(String(song.id))) found.set(String(song.id), song);
+    }
+    if (found.size >= wanted || !payload.pagination?.has_next) return [...found.values()];
+  }
 }
 
 /** PLAY_ALL_LIMIT songs drawn from the whole library at random (the server's
