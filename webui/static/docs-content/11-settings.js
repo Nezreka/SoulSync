@@ -333,6 +333,8 @@ Over time the database accumulates unused space from deleted rows. **Settings â†
 
 Tuning for big libraries can be changed with environment variables: \`SOULSYNC_DB_CACHE_MB\` (page cache per connection, 8 by default), \`SOULSYNC_DB_WAL_LIMIT_MB\` (64), \`SOULSYNC_DB_MMAP_MB\` (0, off) and \`SOULSYNC_DB_CHECKPOINT_MINUTES\` (10, 0 turns it off).
 
+On Linux and in Docker SoulSync hands freed memory back to the system, so a page that read a big library doesn't leave the container at its peak. \`SOULSYNC_MALLOC_ARENAS\` (2) is how many heaps it keeps to; 0 leaves memory to the system's own defaults.
+
 ## Cache management
 
 The **Metadata Cache Browser** on the Tools page shows the cached API responses from metadata searches. Clear them when they grow too large or go stale â€” SoulSync rebuilds caches on demand.
