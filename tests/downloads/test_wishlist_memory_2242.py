@@ -116,6 +116,12 @@ def test_a_13k_wishlist_run_waits_in_a_fraction_of_the_memory():
     the jobs used to hold each track as dicts (~128 MB on a real wishlist)"""
     executor = _HoldingExecutor()
     runtime = _runtime(executor)
+    # tracemalloc counts every thread, and a worker another test left running can
+    # allocate during a measurement (the nightly saw 14.7 MB on Dec 17 and 10.0 MB
+    # on Dec 22 against a 9.9 MB limit, for a run that holds 7.8): count what this
+    # test and the download code allocated, not the whole process
+    ours = [tracemalloc.Filter(True, __file__), tracemalloc.Filter(True, '*wishlist*'),
+            tracemalloc.Filter(True, '*downloads*')]
 
     def waiting_bytes(pack):
         gc.collect()
@@ -132,22 +138,14 @@ def test_a_13k_wishlist_run_waits_in_a_fraction_of_the_memory():
                 wp.pack_tracks = original
         del tracks
         gc.collect()
-        held = tracemalloc.get_traced_memory()[0]
+        held = sum(s.size for s in tracemalloc.take_snapshot().filter_traces(ours).statistics('filename'))
         tracemalloc.stop()
         executor.jobs.clear()
         download_batches.clear()
         return held
 
-    # tracemalloc counts every thread: a worker another test left running can
-    # allocate during a measurement (the nightly saw packed at 14.7 MB against
-    # a 9.9 MB limit, Dec 17). a real regression is over on every run, so the
-    # packed side gets its best of up to three
     as_dicts = waiting_bytes(pack=False)
     packed = waiting_bytes(pack=True)
-    for _ in range(2):
-        if packed < as_dicts / 5:
-            break
-        packed = min(packed, waiting_bytes(pack=True))
     print(f"\n#2242 waiting run, 13608 tracks: dicts {as_dicts / 1e6:.1f} MB, "
           f"packed {packed / 1e6:.1f} MB")
     assert packed < as_dicts / 5
