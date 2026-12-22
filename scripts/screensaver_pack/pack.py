@@ -530,6 +530,7 @@ def main(argv):
         'sprites': {**pack_sprites(checkout, out), **pack_actors(bake, out, meta['actors'])},
         'seasons': meta['seasons'],
         'visitors': meta.get('visitors', {}),
+        'motion': meta.get('motion', []),
         'chimneys': meta['chimneys'],
         'audio': pad(checkout, out),
     }

@@ -93,7 +93,7 @@ const patches = {
     ['      if (chosen && Math.abs(age) < 14) {', '      if ((globalThis as any).BAKE && chosen) continue;\n      if (chosen && Math.abs(age) < 14) {'],
   ],
 };
-for (const f of ['journey.ts', 'city-life.ts', 'expeditions.ts', 'holidays.ts', 'weather.ts', 'city-seasons.ts', 'festive.ts', 'seasonal-paint.ts', 'street-secrets.ts']) {
+for (const f of ['city-motion.ts', 'journey.ts', 'city-life.ts', 'expeditions.ts', 'holidays.ts', 'weather.ts', 'city-seasons.ts', 'festive.ts', 'seasonal-paint.ts', 'street-secrets.ts']) {
   let text = fs.readFileSync(path.join(saver, f), 'utf8').replace(/\r\n/g, '\n');
   text = text.replaceAll('../../../../../static/screensaver/journey.json', './journey.json');
   text = text.replaceAll('../../../../../static/screensaver/festive.json', './festive.json');
@@ -113,7 +113,7 @@ fs.copyFileSync(path.join(art, 'festive.json'), path.join(work, 'festive.json'))
 fs.copyFileSync(path.join(art, 'journey.json'), path.join(work, 'journey.json'));
 fs.writeFileSync(
   path.join(work, 'entry.ts'),
-  "import * as seasons from './city-seasons';\nimport * as secrets from './street-secrets';\nimport * as journey from './journey';\nimport * as life from './city-life';\nimport plan from './journey.json';\nimport atlas from './festive.json';\n(window as any).SS = { journey, life, plan, seasons, secrets, atlas };\n",
+  "import * as motion from './city-motion';import * as seasons from './city-seasons';\nimport * as secrets from './street-secrets';\nimport * as journey from './journey';\nimport * as life from './city-life';\nimport plan from './journey.json';\nimport atlas from './festive.json';\n(window as any).SS = { journey, life, plan, seasons, secrets, atlas, motion };\n",
 );
 
 // ── bundle it ─────────────────────────────────────────────────────────
@@ -158,6 +158,19 @@ await page.evaluate(async ({ base, files, seed }) => {
 // Export the same moving artwork for SceneGraph and Canvas. The anchor
 // stays in scene pixels after transparent margins are cropped by pack.py.
 const actors = {};
+// Keep the transparent bounds. Every client anchors the same texture at
+// its centre and interpolates the sampled paths at its own display rate.
+const motion = await page.evaluate(() => {
+  const {tracks,motionTexture} = window.SS.motion;
+  const plates = {};
+  for(const {ink} of tracks) plates[ink] ??= motionTexture(ink).toDataURL();
+  return {plates,tracks};
+});
+for(const [ink,url] of Object.entries(motion.plates)){
+  const key = 'emit-motion-'+ink;
+  fs.writeFileSync(path.join(raw,key+'.png'),Buffer.from(url.split(',')[1],'base64'));
+  actors[key]={ax:0,ay:0};
+}
 const cuts = [];
 for (const [li, lane] of plan.lanes.entries()) {
   for (const name of ['locals','parade','fleet','commuters','workday']) {
@@ -523,6 +536,6 @@ for (let k = 0; k < tiles; k++) {
 await browser.close();
 fs.writeFileSync(
   path.join(raw, 'bake.json'),
-  JSON.stringify({ tile: TILE, tiles, frozen: FROZEN, seed: SEED, lap, made, seasons, chimneys, actors, visitors }, null, 1),
+  JSON.stringify({ tile: TILE, tiles, frozen: FROZEN, seed: SEED, lap, made, seasons, chimneys, actors, visitors, motion: motion.tracks }, null, 1),
 );
 console.log('baked', made.length, 'images into', raw);
