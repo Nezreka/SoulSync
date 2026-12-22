@@ -137,6 +137,17 @@ describe('library route (live)', () => {
     }
   }, 30_000);
 
+  it('has no Wanted tab beside the Wishlist, and shows where you are on the missing list', async () => {
+    const plain = renderRoute(['/library']);
+    await screen.findByRole('button', { name: 'Songs' }, { timeout: 10_000 });
+    expect(screen.queryByRole('button', { name: 'Wanted' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Missing tracks' })).toBeNull();
+    plain.unmount();
+    renderRoute(['/library?section=wanted']);
+    const here = await screen.findByRole('button', { name: 'Missing tracks' }, { timeout: 10_000 });
+    expect(here.getAttribute('aria-current')).toBe('page');
+  }, 30_000);
+
   it('is owned by React', () => {
     expect(getShellRouteByPageId('library')?.kind).toBe('react');
   });

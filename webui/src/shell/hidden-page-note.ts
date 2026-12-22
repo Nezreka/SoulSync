@@ -24,7 +24,7 @@ export function forgetDismissed(): void {
 export function currentNavPage(doc: Document = document): string {
   const video = doc.body?.getAttribute('data-side') === 'video';
   const nav = doc.querySelector(video ? '.sidebar-nav.video-nav' : '.sidebar-nav:not(.video-nav)');
-  const active = nav?.querySelector('.nav-button.active');
+  const active = nav?.querySelector('.nav-button.active:not(.nav-hub)');
   // charts and news light discover's item and say which one is open
   return (
     active?.getAttribute('data-active-page') ||

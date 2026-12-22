@@ -22,6 +22,17 @@ import styles from './enriched-modal.module.css';
 
 /** at or above this the file→track match needs no second look */
 const SURE = 0.8;
+const isSure = (a: Assignment) => a.track_index != null && a.confidence >= SURE;
+
+/** every file has a track of its own and none is a guess: nothing to check */
+function allSure(mapped: Assignment[], fileCount: number): boolean {
+  return (
+    mapped.length > 0 &&
+    mapped.length === fileCount &&
+    mapped.every(isSure) &&
+    new Set(mapped.map((a) => a.track_index)).size === mapped.length
+  );
+}
 
 interface Candidate {
   id: string;
@@ -198,8 +209,13 @@ export function EnrichedModal({
         setError(result.error || 'Could not load that release.');
         return;
       }
+      const mapped = result.assignments ?? [];
       setMatch(result);
-      setAssignments(result.assignments ?? []);
+      setAssignments(mapped);
+      if (allSure(mapped, files.length)) {
+        await start(false, mapped);
+        return;
+      }
       setStep('tracks');
     } catch {
       setError('Could not load that release.');
@@ -208,7 +224,7 @@ export function EnrichedModal({
     }
   }
 
-  async function start(ignoreBlocklist = false): Promise<void> {
+  async function start(ignoreBlocklist = false, mapped = assignments): Promise<void> {
     if (!picked || !info) return;
     setBusy(true);
     setError('');
@@ -219,7 +235,7 @@ export function EnrichedModal({
           album_name: picked.name,
           artist: info.artist,
           files,
-          assignments: assignments.map((a) => ({
+          assignments: mapped.map((a) => ({
             file_key: a.file_key,
             track_index: a.track_index,
           })),
@@ -236,7 +252,7 @@ export function EnrichedModal({
           confirmText: 'Download anyway',
           cancelText: 'Skip',
         });
-        if (ok) return start(true);
+        if (ok) return start(true, mapped);
         setBusy(false);
         return;
       }
@@ -253,7 +269,7 @@ export function EnrichedModal({
     }
   }
 
-  const sure = assignments.filter((a) => a.track_index != null && a.confidence >= SURE).length;
+  const sure = assignments.filter(isSure).length;
   const unsure = assignments.filter((a) => a.track_index != null && a.confidence < SURE).length;
 
   return (
@@ -273,10 +289,10 @@ export function EnrichedModal({
             {info.isAlbum ? `${files.length} files` : null}
           </div>
         </div>
-        {info.isAlbum ? (
+        {step === 'tracks' ? (
           <ol className={styles.steps} aria-label="Steps">
-            <li data-on={step === 'release' || undefined}>Release</li>
-            <li data-on={step === 'tracks' || undefined}>Tracks</li>
+            <li>Release</li>
+            <li data-on>Tracks</li>
           </ol>
         ) : null}
         <Dialog.Close className={styles.close} aria-label="Close">
@@ -461,9 +477,10 @@ export function EnrichedModal({
             type="button"
             className={`${styles.button} ${styles.primary}`}
             disabled={!picked || busy}
+            title="You're only asked about tracks that don't match for sure"
             onClick={() => void toTracks()}
           >
-            {busy ? 'Loading…' : 'Next'}
+            {busy ? 'Matching…' : 'Download'}
           </button>
         ) : (
           <button

@@ -108,12 +108,14 @@ def test_api_admin_gate_and_flow(env_db, monkeypatch):
         videoapi._video_db = None
 
 
-def test_tools_card_exists():
+def test_settings_card_exists():
     root = Path(__file__).resolve().parent.parent
-    tools = root / "webui" / "src" / "routes" / "tools"
-    cards = (tools / "-ui" / "video-tool-cards.tsx").read_text(encoding="utf-8")
-    page = (tools / "-ui" / "tools-page.tsx").read_text(encoding="utf-8")
-    api_ts = (tools / "-video-tools.api.ts").read_text(encoding="utf-8")
-    assert "<VideoBackupsCard />" in page and "export function VideoBackupsCard" in cards
-    assert "showConfirmDialog" in cards            # restore is confirm-gated (house rule)
+    src = root / "webui" / "src"
+    # Settings > System > Backups is the one place; Tools only points to it
+    view = (src / "features" / "settings" / "tabs" / "system" / "backups-view.tsx").read_text(encoding="utf-8")
+    page = (src / "routes" / "tools" / "-ui" / "tools-page.tsx").read_text(encoding="utf-8")
+    api_ts = (src / "routes" / "tools" / "-video-tools.api.ts").read_text(encoding="utf-8")
+    assert "stageVideoRestore(" in view and "createVideoBackup" in view
+    assert "/settings?tab=system&view=backups" in page
+    assert "showConfirmDialog" in view            # restore is confirm-gated (house rule)
     assert "'/api/video/backups/restore'" in api_ts

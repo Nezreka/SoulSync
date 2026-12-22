@@ -27,7 +27,6 @@ import type { RefObject } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getShellBridge } from '@/platform/shell/bridge';
-import { fetchReviewQueueSummary } from '@/routes/active-downloads/-adl.api';
 
 import type { ServiceStatusPayload } from '../-dash.api';
 import type { DbStats, LibraryCardView, ScanHistory } from '../-dash.library';
@@ -269,39 +268,6 @@ const CHECKING: LibraryCardView = {
   message: null,
 };
 
-/** How often the dashboard re-checks the review queue. */
-const REVIEW_POLL_MS = 30000;
-
-/**
- * How many downloads are sitting waiting on a human.
- *
- * There was no way to know without opening the downloads page and clicking
- * into the tab, so people had files waiting for days. TheHomeGuy asked for
- * exactly this. Slower poll than the downloads page uses, nothing here moves
- * fast and the dashboard is already busy.
- */
-function useReviewCount(): number | null {
-  const [count, setCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    const pull = async () => {
-      const summary = await fetchReviewQueueSummary();
-      // null means the fetch failed. leave the last number up rather than
-      // claiming there is nothing to review.
-      if (live && summary) setCount(summary.total);
-    };
-    void pull();
-    const timer = setInterval(() => void pull(), REVIEW_POLL_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, []);
-
-  return count;
-}
-
 function SettingsLink() {
   return (
     <span className="link" onClick={() => void window.navigateToPage?.('settings')}>
@@ -310,14 +276,14 @@ function SettingsLink() {
   );
 }
 
-/** One-click db backup — the same POST the Tools backup manager makes, with
+/** One-click db backup — the same POST Settings > System > Backups makes, with
  *  the strip's own confirm + toasts. Never window.confirm (house rule). */
 async function backupNow(): Promise<void> {
   const confirmed = await window.showConfirmDialog?.({
     title: 'Back Up Database',
     message:
       'Creates a snapshot of the SoulSync database (library, wishlist, history, enrichment).\n\n' +
-      'Backups are managed on the Tools page. Continue?',
+      'Backups are managed in Settings, under System. Continue?',
   });
   if (!confirmed) return;
   window.showToast?.('Backup started...', 'info');
@@ -468,13 +434,11 @@ function ScanHistoryList({ history }: { history: ScanHistory | null | undefined 
  */
 function AdminLibraryCard() {
   const { dbStats, dbStatsSeen, status, scanning, progress, scan, deepScan } = useLibraryCard();
-  const reviewCount = useReviewCount();
   const view = dbStatsSeen ? libraryCardView(dbStats, status, scanning, new Date()) : CHECKING;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   useDismiss(menuOpen, closeMenu, menuRef);
-  const reviewWaiting = reviewCount !== null && reviewCount > 0;
 
   const pick = (action: () => void) => () => {
     setMenuOpen(false);
@@ -516,11 +480,7 @@ function AdminLibraryCard() {
             </button>
             <button
               type="button"
-              className={
-                reviewWaiting
-                  ? 'library-status-more library-status-more--attention'
-                  : 'library-status-more'
-              }
+              className="library-status-more"
               aria-label="More library actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
@@ -574,26 +534,6 @@ function AdminLibraryCard() {
               >
                 Back up now
               </button>
-              <button
-                role="menuitem"
-                className={
-                  reviewWaiting
-                    ? 'library-status-menu-item library-status-btn-attention'
-                    : 'library-status-menu-item'
-                }
-                id="library-status-review-btn"
-                title={
-                  reviewWaiting
-                    ? `${reviewCount} downloads waiting for you to look at them`
-                    : 'Downloads waiting for review'
-                }
-                onClick={pick(() => void window.navigateToPage?.('active-downloads'))}
-              >
-                Review downloads
-                {reviewWaiting ? (
-                  <span className="library-status-btn-badge">{reviewCount}</span>
-                ) : null}
-              </button>
               <ScanHistoryList history={dbStats?.scan_history} />
             </div>
           </div>
@@ -622,12 +562,7 @@ function AdminLibraryCard() {
           id="library-status-message"
           style={view.message ? undefined : { display: 'none' }}
         >
-          {view.message?.kind === 'no-server' ? (
-            <>
-              SoulSync needs a media server to manage your library. Go to <SettingsLink /> to
-              connect Plex, Jellyfin, or Navidrome.
-            </>
-          ) : view.message?.kind === 'disconnected' ? (
+          {view.message?.kind === 'disconnected' ? (
             <>
               Your {view.message.serverName} server is configured but not responding. Check that
               it&apos;s running and the connection details are correct in <SettingsLink />.

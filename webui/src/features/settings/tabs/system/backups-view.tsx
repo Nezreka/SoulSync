@@ -1,8 +1,8 @@
 /**
  * Settings > System > Backups: every database SoulSync keeps, in one place.
  *
- * Music and video each had a card on the Tools page and nothing else did.
- * This is the whole picture: the music database, the player's and the
+ * The only one: Tools had a card for music and one for video, which did half
+ * of this. Here is the whole picture: the music database, the player's and the
  * audiobooks' (which ride along with every music backup), the video
  * database, and the key every saved credential is encrypted with. Each can
  * be backed up, downloaded and restored from here, and all of it at once
@@ -29,6 +29,7 @@ import {
   fetchVideoBackups,
   stageVideoRestore,
   videoBackupDownloadUrl,
+  type VideoBackup,
   type VideoBackupList,
 } from '@/routes/tools/-video-tools.api';
 
@@ -72,6 +73,13 @@ export function stampOf(filename: string): string {
 }
 
 export { sizeOf };
+
+/** a backup that is kept for good says what it was kept for ("Before Free up
+ *  space, Dec 15 2026"), any other when it was made */
+export function videoBackupLabel(b: VideoBackup): string {
+  if (!b.pinned || !b.label) return stampOf(b.name);
+  return `${b.label[0].toUpperCase()}${b.label.slice(1)} (always kept)`;
+}
 
 async function confirm(title: string, message: string, confirmText: string) {
   return (await window.showConfirmDialog?.({ title, message, confirmText })) ?? false;
@@ -640,7 +648,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
         ) : null}
         {video?.backups.length ? (
           video.backups.map((b) => (
-            <Row key={b.name} label={stampOf(b.name)} help={sizeOf(b.size_bytes)}>
+            <Row key={b.name} label={videoBackupLabel(b)} help={sizeOf(b.size_bytes)}>
               <a
                 className={`${s.btn} ${s.btnSm}`}
                 href={videoBackupDownloadUrl(b.name)}
@@ -660,6 +668,20 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
         ) : (
           <div className={s.listEmpty}>No backups yet.</div>
         )}
+      </Card>
+
+      <Card
+        title="Settings only"
+        hint="Every setting of every side as one JSON file, to set up a new install the same way. It has no library, playlists or history in it."
+      >
+        <Row
+          label="Move your settings"
+          help="Copy or save them here, or bring in a file from another install."
+        >
+          <Btn small onClick={() => window.openConfigExportModal?.()}>
+            Export or import settings
+          </Btn>
+        </Row>
       </Card>
 
       <Card

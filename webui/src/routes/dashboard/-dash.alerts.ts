@@ -23,6 +23,22 @@ export interface DashAlert {
   detail: string;
   /** 'error' renders red, everything else amber. */
   severity: 'warn' | 'error';
+  /** where it is fixed: the setting itself, not the front of Settings */
+  href: string;
+  action: string;
+}
+
+const SERVICES = '/settings?tab=connections&view=services';
+const SOURCES = '/settings?tab=downloads&view=sources';
+
+/** `open` is the card's id there; one Settings doesn't know opens the list */
+function openCard(base: string, id: unknown): string {
+  return typeof id === 'string' && /^[\w-]{1,40}$/.test(id) ? `${base}&open=${id}` : base;
+}
+
+/** Settings has one Spotify card, signed in or not */
+function metadataCard(source: unknown): unknown {
+  return source === 'spotify_free' ? 'spotify' : source;
 }
 
 function severityOf(indicatorClass: string): 'warn' | 'error' {
@@ -42,6 +58,8 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
       label: meta.title || 'Metadata Source',
       detail: meta.statusText,
       severity: severityOf(meta.indicatorClass),
+      href: openCard(SERVICES, metadataCard(payload.metadata_source?.source)),
+      action: meta.title ? `${meta.title} settings` : 'Pick a source',
     });
   }
 
@@ -52,6 +70,9 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
       label: 'Media Server',
       detail: server.statusText,
       severity: severityOf(server.indicatorClass),
+      // the servers are the first thing on this page
+      href: SERVICES,
+      action: 'Server settings',
     });
   }
 
@@ -64,6 +85,8 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
       label: login.title,
       detail: login.detail,
       severity: 'warn',
+      href: openCard(SOURCES, 'soulseek'),
+      action: 'Soulseek settings',
     });
     return alerts;
   }
@@ -75,6 +98,12 @@ export function serviceAlerts(payload: ServiceStatusPayload | null): DashAlert[]
       label: dl.title || 'Download Source',
       detail: dl.statusText,
       severity: severityOf(dl.indicatorClass),
+      // "hybrid" is an order of sources, not a card
+      href:
+        payload.soulseek?.source === 'hybrid'
+          ? SOURCES
+          : openCard(SOURCES, payload.soulseek?.source),
+      action: dl.title ? `${dl.title} settings` : 'Download settings',
     });
   }
 

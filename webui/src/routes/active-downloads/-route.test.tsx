@@ -238,6 +238,24 @@ describe('the active-downloads route', () => {
     await waitFor(() => expect(router.state.location.search).toEqual({ media: 'music' }));
   });
 
+  it.each([
+    ['review', 'Unverified'],
+    ['quarantine', 'Quarantine'],
+  ])("?open=%s, from the dashboard's row, lands on that review list", async (open, label) => {
+    const queryClient = createTestQueryClient();
+    const history = createMemoryHistory({
+      initialEntries: [`/active-downloads?media=music&open=${open}`],
+    });
+    const router = createAppRouter({ history, queryClient });
+    const { container } = render(<AppRouterProvider router={router} queryClient={queryClient} />);
+    await settled();
+    await waitFor(() => {
+      const on = container.querySelector('#verif-subview-banner [aria-selected="true"]');
+      expect(on?.textContent).toContain(label);
+    });
+    await waitFor(() => expect(router.state.location.search).toEqual({ media: 'music' }));
+  });
+
   it('collapses to quarantine-only when require_verified is on', async () => {
     // Not just when AcoustID is off — with require_verified the unverified
     // queue can never have anything in it.

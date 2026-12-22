@@ -7,6 +7,7 @@
  * resolve null/[] rather than throwing.
  */
 
+import type { AttentionPayload } from './-dash.attention';
 import type { ProviderStatusPayload } from './-dash.types';
 
 // Two dashboard endpoints already have faithful clients in the tools route
@@ -164,6 +165,18 @@ export async function fetchServiceStatus(): Promise<ServiceStatusPayload | null>
     const response = await fetch('/status');
     if (!response.ok) return null;
     return (await response.json()) as ServiceStatusPayload;
+  } catch {
+    return null;
+  }
+}
+
+/** what waits on this profile, null when it couldn't be read */
+export async function fetchAttention(): Promise<AttentionPayload | null> {
+  try {
+    const response = await fetch('/api/attention');
+    if (!response.ok) return null;
+    const body = (await response.json()) as AttentionPayload & { success?: boolean };
+    return body?.success ? body : null;
   } catch {
     return null;
   }

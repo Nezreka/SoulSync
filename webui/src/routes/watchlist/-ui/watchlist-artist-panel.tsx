@@ -13,6 +13,7 @@ import {
 import { AudiobookRouteToggle } from '@/features/audiobook-routes/audiobook-route-toggle';
 import { playTrackByMetadata } from '@/features/playback/play-track';
 import { getShellBridge } from '@/platform/shell/bridge';
+import { removeWithUndo } from '@/platform/undo';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
 import type {
@@ -25,6 +26,7 @@ import type {
 import {
   removeWatchlistArtist,
   saveWatchlistArtistConfig,
+  WATCHED_ARTISTS,
   WATCHLIST_QUERY_KEY,
   watchlistArtistConfigQueryOptions,
   type WatchlistArtistConfigUpdate,
@@ -278,21 +280,6 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
       window.showToast?.(`Error saving preferences: ${error.message}`, 'error'),
   });
 
-  const remove = useMutation({
-    mutationFn: () => removeWatchlistArtist(artistId),
-    onSuccess: async () => {
-      onClose();
-      await queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY });
-      try {
-        window.updateWatchlistButtonCount?.();
-      } catch {
-        /* non-fatal */
-      }
-    },
-    onError: (error: Error) =>
-      window.showToast?.(`Error removing from watchlist: ${error.message}`, 'error'),
-  });
-
   const artist = payload?.artist;
   const config = payload?.config;
   const name = artist?.name ?? '';
@@ -306,16 +293,22 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
     save.mutate(updateFromDraft(draft));
   };
 
-  const onRemove = async () => {
-    // the old detail view removed on one click with no way back
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove Artist',
-      message: `Remove ${name || 'this artist'} from your watchlist?`,
-      confirmText: 'Remove',
-      destructive: true,
+  const onRemove = () => {
+    removeWithUndo({
+      scope: WATCHED_ARTISTS,
+      ids: [artistId],
+      message: `Removed ${name || 'the artist'} from your watchlist`,
+      commit: async () => {
+        await removeWatchlistArtist(artistId);
+        await queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY });
+        try {
+          window.updateWatchlistButtonCount?.();
+        } catch {
+          /* non-fatal */
+        }
+      },
     });
-    if (confirmed === false) return;
-    remove.mutate();
+    onClose();
   };
 
   // changing a rule on an artist that follows the defaults gives it its own
@@ -436,7 +429,6 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             key: 'remove',
             label: 'Remove from watchlist',
             danger: true,
-            disabled: remove.isPending,
             onSelect: () => void onRemove(),
           },
         ]}

@@ -6495,17 +6495,14 @@ function LibrarySectionTabs() {
       >
         Songs
       </button>
-      <button
-        type="button"
-        className={search.section === 'wanted' ? styles.viewActive : ''}
-        onClick={() =>
-          void navigate({
-            search: (previous) => librarySectionSearch(previous, 'wanted'),
-          })
-        }
-      >
-        Wanted
-      </button>
+      {/* what's missing is worked through on the Wishlist, so it isn't a fourth
+          way to browse here. the list still opens from a missing count (an
+          artist's, or the one on top), and shows its tab while you're on it. */}
+      {search.section === 'wanted' ? (
+        <button type="button" className={styles.viewActive} aria-current="page">
+          Missing tracks
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -6581,7 +6578,7 @@ function WantedIndexView() {
           <p className={styles.subtitle}>
             {pagination
               ? `${pagination.total_count} ${WANTED_KIND_LABELS[search.wantedKind].toLowerCase()} track${pagination.total_count === 1 ? '' : 's'}`
-              : 'Wanted tracks across the whole library'}
+              : 'Missing tracks across the whole library'}
           </p>
         </div>
       </header>

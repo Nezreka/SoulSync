@@ -1,5 +1,5 @@
 /**
- * The two server-conditional cards and the backup manager.
+ * The two server-conditional cards.
  *
  * Media Server Scan shows for Plex only; the Metadata Updater shows for Plex
  * AND Jellyfin (Navidrome supports neither image upload nor a manual scan
@@ -40,24 +40,16 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { confirmThenFollow } from '@/platform/step-up';
-
-import type { BackupEntry, BackupListResponse, MetadataUpdateState } from '../-tools.types';
+import type { MetadataUpdateState } from '../-tools.types';
 
 import {
-  createBackup,
-  deleteBackup as deleteBackupRequest,
   fetchActiveMediaServer,
-  fetchBackups,
   fetchMediaScanStatus,
   fetchMetadataUpdateStatus,
-  backupDownloadUrl,
   requestMediaScan,
-  restoreBackup as restoreBackupRequest,
   startMetadataUpdate,
   stopMetadataUpdate,
 } from '../-tools.api';
-import { backupSummary, backupTimestamp } from '../-tools.core';
 import { isMediaScanCompletion, mediaScanStatusKey, useMediaScanEvent } from '../-tools.events';
 import { usePolledStatus } from '../-tools.polling';
 import { ToolCard, ToolProgress } from './tool-card';
@@ -460,179 +452,5 @@ export function MetadataUpdaterCard() {
         />
       }
     />
-  );
-}
-
-// ── Backup Manager ───────────────────────────────────────────────────────────
-
-export function BackupManagerCard() {
-  const [data, setData] = useState<BackupListResponse | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    const next = await fetchBackups();
-    if (next) setData(next);
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onBackupNow = useCallback(async () => {
-    setBusy(true);
-    try {
-      const result = await createBackup();
-      if (result.success) {
-        toast(`Database backed up (${result.size_mb} MB)`, 'success');
-        await load();
-      } else {
-        toast(`Backup failed: ${result.error}`, 'error');
-      }
-    } catch {
-      toast('Backup request failed', 'error');
-    }
-    setBusy(false);
-  }, [load]);
-
-  /** `restoreBackup` — recurses once with force after a version mismatch. */
-  const onRestore = useCallback(
-    async (filename: string, force = false) => {
-      if (!force) {
-        const ok = await window.showConfirmDialog?.({
-          title: 'Restore Backup',
-          message: `Restore database from "${filename}"?\n\nA safety backup of the current database will be created first.`,
-          confirmText: 'Restore',
-        });
-        if (!ok) return;
-      }
-      try {
-        const result = await restoreBackupRequest(filename, force);
-        if (result.success) {
-          let message = `Database restored from ${result.restored_from} (${result.artist_count} artists). Safety backup: ${result.safety_backup}`;
-          if (result.version_warning) message += `\n⚠️ ${result.version_warning}`;
-          toast(message, 'success');
-          await load();
-        } else if (result.version_mismatch) {
-          const confirmed = await window.showConfirmDialog?.({
-            title: 'Version Mismatch',
-            message: `This backup was created on SoulSync v${result.backup_version}, but you're running v${result.current_version}.\n\nRestoring an older backup may cause issues if the database schema has changed. A safety backup will be created first.\n\nProceed anyway?`,
-            confirmText: 'Restore Anyway',
-            destructive: true,
-          });
-          if (confirmed) await onRestore(filename, true);
-        } else {
-          toast(`Restore failed: ${result.error}`, 'error');
-        }
-      } catch {
-        toast('Restore request failed', 'error');
-      }
-    },
-    [load],
-  );
-
-  const onDelete = useCallback(
-    async (filename: string) => {
-      const ok = await window.showConfirmDialog?.({
-        title: 'Delete Backup',
-        message: `Delete backup "${filename}"? This cannot be undone.`,
-        confirmText: 'Delete',
-        destructive: true,
-      });
-      if (!ok) return;
-      try {
-        const result = await deleteBackupRequest(filename);
-        if (result.success) {
-          toast(`Backup deleted: ${result.deleted}`, 'success');
-          await load();
-        } else {
-          toast(`Delete failed: ${result.error}`, 'error');
-        }
-      } catch {
-        toast('Delete request failed', 'error');
-      }
-    },
-    [load],
-  );
-
-  const backups: BackupEntry[] = data?.backups || [];
-  const summary = backupSummary(backups);
-
-  return (
-    <ToolCard
-      id="backup-manager-card"
-      icon="backup"
-      title="Backup Manager"
-      helpTool="backup-manager"
-      info="Create, download, restore and manage database backups"
-      stats={[
-        { label: 'Last Backup:', valueId: 'backup-stat-last', value: summary.lastBackup },
-        { label: 'Backups:', valueId: 'backup-stat-count', value: data?.count ?? 0 },
-        { label: 'Latest Size:', valueId: 'backup-stat-latest-size', value: summary.latestSize },
-        {
-          label: 'DB Size:',
-          valueId: 'backup-stat-db-size',
-          value: data ? `${data.db_size_mb} MB` : '—',
-        },
-      ]}
-      controls={
-        <button
-          type="button"
-          id="backup-now-button"
-          disabled={busy}
-          onClick={() => void onBackupNow()}
-        >
-          {busy ? 'Backing up...' : 'Backup Now'}
-        </button>
-      }
-    >
-      <div id="backup-list-container" className="backup-list-container">
-        {backups.map((backup) => {
-          const date = backupTimestamp(backup.created);
-          const dateStr = `${date.toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })} ${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
-          return (
-            <div className="backup-list-item" key={backup.filename}>
-              <div className="backup-list-info">
-                <span className="backup-list-date">{dateStr}</span>
-                <span className="backup-list-size">{backup.size_mb} MB</span>
-                {backup.version ? (
-                  <span className="backup-list-version">v{backup.version}</span>
-                ) : null}
-              </div>
-              <div className="backup-list-actions">
-                <a
-                  className="backup-dl-btn"
-                  href={backupDownloadUrl(backup.filename)}
-                  download={backup.filename}
-                  onClick={confirmThenFollow}
-                  title="Download this backup"
-                >
-                  Download
-                </a>
-                <button
-                  type="button"
-                  className="backup-restore-btn"
-                  title="Restore"
-                  onClick={() => void onRestore(backup.filename)}
-                >
-                  Restore
-                </button>
-                <button
-                  type="button"
-                  className="backup-delete-btn"
-                  title="Delete this backup"
-                  onClick={() => void onDelete(backup.filename)}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </ToolCard>
   );
 }

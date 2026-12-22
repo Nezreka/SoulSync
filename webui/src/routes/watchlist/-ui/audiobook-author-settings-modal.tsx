@@ -2,11 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { AudiobookFollowedAuthor } from '@/routes/audiobooks/-audiobooks.types';
 
-import {
-  followRole,
-  unfollowAuthor,
-  updateFollowedAuthor,
-} from '@/routes/audiobooks/-audiobooks.api';
+import { followRole, updateFollowedAuthor } from '@/routes/audiobooks/-audiobooks.api';
 
 import styles from './watchlist-page.module.css';
 
@@ -15,6 +11,8 @@ interface AudiobookAuthorSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSaved: () => void;
+  /** takes the author off the list and closes this, the same as its card menu */
+  onRemove: () => void;
 }
 
 /**
@@ -31,12 +29,12 @@ export function AudiobookAuthorSettingsModal({
   isOpen,
   onClose,
   onSaved,
+  onRemove,
 }: AudiobookAuthorSettingsModalProps) {
   const [autoWishlist, setAutoWishlist] = useState(author.auto_wishlist !== 0);
   const [narratorMode, setNarratorMode] = useState(author.narrator_mode || 'exact');
   const [sinceDate, setSinceDate] = useState(author.since_date || '');
   const [saving, setSaving] = useState(false);
-  const [removing, setRemoving] = useState(false);
 
   useEffect(() => {
     setAutoWishlist(author.auto_wishlist !== 0);
@@ -56,22 +54,6 @@ export function AudiobookAuthorSettingsModal({
       followRole(author),
     );
     setSaving(false);
-    onSaved();
-    onClose();
-  };
-
-  const remove = async () => {
-    // The app's own confirm, never window.confirm.
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove from Watchlist',
-      message: `Stop watching ${author.name} for new releases?`,
-      confirmText: 'Remove',
-      destructive: true,
-    });
-    if (confirmed === false) return;
-    setRemoving(true);
-    await unfollowAuthor(author.name, followRole(author));
-    setRemoving(false);
     onSaved();
     onClose();
   };
@@ -193,13 +175,8 @@ export function AudiobookAuthorSettingsModal({
                     downloaded or wishlisted is untouched.
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn--danger"
-                  onClick={() => void remove()}
-                  disabled={removing}
-                >
-                  {removing ? 'Removing...' : 'Remove'}
+                <button type="button" className="btn btn--danger" onClick={onRemove}>
+                  Remove
                 </button>
               </div>
             </div>

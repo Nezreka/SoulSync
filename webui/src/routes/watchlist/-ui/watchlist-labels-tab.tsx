@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 
 import { useShellBridge } from '@/platform/shell/route-controllers';
+import { removeWithUndo, useRemoved } from '@/platform/undo';
 
 import type { WatchlistLabel } from '../-watchlist.types';
 
@@ -14,12 +15,15 @@ import { formatRelativeScanTime } from '../-watchlist.helpers';
 import home from './watchlist-home.module.css';
 import styles from './watchlist-page.module.css';
 
+const WATCHED_LABELS = 'watchlist-labels';
+
 export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
   const queryClient = useQueryClient();
   const bridge = useShellBridge();
   const navigate = useNavigate();
   const labelsQuery = useQuery(watchlistLabelsQueryOptions(profileId));
-  const labels = labelsQuery.data ?? [];
+  const removed = useRemoved(WATCHED_LABELS);
+  const labels = (labelsQuery.data ?? []).filter((l) => !removed.has(l.musicbrainz_label_id));
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: watchlistLabelsQueryOptions(profileId).queryKey });
@@ -31,31 +35,23 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
     onError: () => window.showToast?.('Could not update label setting', 'error'),
   });
 
-  const unfollowMutation = useMutation({
-    mutationFn: (mbid: string) => removeWatchlistLabel(mbid),
-    onSuccess: () => {
-      void invalidate();
-      // The nav badge and hero button count labels too; the vanilla flow
-      // refreshed them here and swallowed any failure as non-fatal.
-      try {
-        window.updateWatchlistButtonCount?.();
-      } catch {
-        /* non-fatal */
-      }
-    },
-    onError: () => window.showToast?.('Could not unfollow label', 'error'),
-  });
-
-  const onUnfollow = async (label: WatchlistLabel) => {
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Unfollow Label',
-      message: `Stop monitoring ${label.label_name || 'this label'} for new releases?`,
-      confirmText: 'Unfollow',
-      destructive: true,
+  const onUnfollow = (label: WatchlistLabel) =>
+    removeWithUndo({
+      scope: WATCHED_LABELS,
+      ids: [label.musicbrainz_label_id],
+      message: `Unfollowed ${label.label_name || 'the label'}`,
+      commit: async () => {
+        await removeWatchlistLabel(label.musicbrainz_label_id);
+        await invalidate();
+        // The nav badge and hero button count labels too; the vanilla flow
+        // refreshed them here and swallowed any failure as non-fatal.
+        try {
+          window.updateWatchlistButtonCount?.();
+        } catch {
+          /* non-fatal */
+        }
+      },
     });
-    if (confirmed === false) return;
-    unfollowMutation.mutate(label.musicbrainz_label_id);
-  };
 
   if (labels.length === 0) {
     return (
