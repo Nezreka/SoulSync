@@ -229,7 +229,7 @@ def test_refresh_mirrored_every_profile_reads_as_each_owner(monkeypatch, house):
     monkeypatch.setattr(refresh_mod, '_fetch_detail', _fake_fetch)
     result = auto_refresh_mirrored(
         {'all': True, 'all_profiles': True, '_automation_id': refresh_run},
-        _build_deps(get_database=lambda: db))
+        _build_deps(get_database=lambda: db, playlist_source_registry=None))
     assert seen == [('Admin Mix', 1), ('Sam Daily', ids['sam']), ('Boss Mix', ids['boss'])]
     assert 'Kid: skipped, profile disabled' in result['profiles']
     assert 'Sam: 0 refreshed, 1 failed, 2 left out' in result['profiles']
@@ -245,7 +245,7 @@ def test_refresh_mirrored_member_flag_is_ignored(monkeypatch, house):
                         lambda source, sid, pl, deps, aid: seen.append(pl['name']))
     result = auto_refresh_mirrored(
         {'all': True, 'all_profiles': True, '_automation_id': member_run, 'profile_id': ids['sam']},
-        _build_deps(get_database=lambda: db))
+        _build_deps(get_database=lambda: db, playlist_source_registry=None))
     assert 'profiles' not in result
     assert sorted(seen) == ['Sam Daily', 'Sam Manual', 'Sam Monthly']
 

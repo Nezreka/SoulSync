@@ -487,7 +487,7 @@ class TestRefreshMirrored:
         assert result['errors'] == '0'  # skip, not error
         assert db.mirror_calls == []
         assert any(
-            p.get('log_type') == 'skip' and 'Tidal not authenticated' in p.get('log_line', '')
+            p.get('log_type') == 'skip' and 'Sign in to Tidal again' in p.get('log_line', '')
             for p in progress
         )
 

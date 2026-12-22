@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import type { FilesDeleted } from '@/features/playlists/files-too';
+import type { SourceProblem } from '@/features/playlists/source-problem';
 
 import { apiClient, readJson, refusalText } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
@@ -324,6 +325,8 @@ export interface PlaylistSummary {
   role?: 'owner' | 'editor' | 'viewer';
   /** shared with you: whose it is */
   shared_by?: string | null;
+  /** why its service won't hand it over any more */
+  source_problem?: SourceProblem | null;
 }
 
 export interface PlaylistSong {

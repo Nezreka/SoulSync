@@ -340,6 +340,7 @@ def get_mirrored_playlists_endpoint():
     if profile_err:
         return profile_err
     try:
+        from core.playlists import source_state
         from core.playlists.source_refs import describe_mirrored_source_ref, spotify_twin_ref
         from core.playlists.naming import effective_mirrored_name
         database = get_database()
@@ -396,6 +397,8 @@ def get_mirrored_playlists_endpoint():
             pl['display_name'] = effective_mirrored_name(pl)
             pl['sync_name'] = sync_names.get(pl['id']) or pl['display_name']
             pl['pipeline_state'] = _snapshot_playlist_pipeline_state(pl['id'])
+            # deleted, private or signed out at its service, in words for the card
+            pl['source_problem'] = source_state.shown(pl, ask=profile_id == get_current_profile_id())
         return jsonify(playlists + shared)
     except Exception as e:
         logger.error(f"Error getting mirrored playlists: {e}")
@@ -554,7 +557,7 @@ def get_mirrored_playlist_endpoint(playlist_id):
     try:
         from core.playlists.source_refs import describe_mirrored_source_ref
         from core.playlists.naming import effective_mirrored_name
-        from core.playlists import collab
+        from core.playlists import collab, source_state
         database = get_database()
         me = get_current_profile_id()
         playlist = _owned_mirrored_playlist(database, playlist_id)
@@ -576,6 +579,8 @@ def get_mirrored_playlist_endpoint(playlist_id):
         playlist['source_ref_error'] = source_ref.source_ref_error
         playlist['display_name'] = effective_mirrored_name(playlist)
         playlist['pipeline_state'] = _snapshot_playlist_pipeline_state(playlist_id)
+        playlist['source_problem'] = source_state.shown(
+            playlist, ask=int(playlist.get('profile_id') or 1) == int(me or 1))
         playlist['tracks'] = database.get_mirrored_playlist_tracks(playlist_id)
         playlist['my_role'] = role
         if member:

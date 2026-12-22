@@ -2146,6 +2146,7 @@ class MusicDatabase:
             self._add_curated_mirror_columns(cursor)
             self._add_mirrored_playlist_uncatalogued_column(cursor)
             self._add_mirrored_playlist_source_skipped_column(cursor)
+            self._add_mirrored_playlist_source_problem_column(cursor)
             self._add_mirrored_playlist_track_added_at_column(cursor)
             self._add_mirrored_playlist_request_list_columns(cursor)
             self._add_mirrored_playlist_custom_cover_columns(cursor)
@@ -3576,6 +3577,18 @@ class MusicDatabase:
                 logger.info("Added source_skipped column to mirrored_playlists table")
         except Exception as e:
             logger.error(f"Error adding source_skipped column to mirrored_playlists: {e}")
+
+    def _add_mirrored_playlist_source_problem_column(self, cursor):
+        """add source_problem: why the service won't hand the playlist over any
+        more (core/playlists/source_state), json, NULL while it reads fine."""
+        try:
+            cursor.execute("PRAGMA table_info(mirrored_playlists)")
+            cols = {c[1] for c in cursor.fetchall()}
+            if cols and 'source_problem' not in cols:
+                cursor.execute("ALTER TABLE mirrored_playlists ADD COLUMN source_problem TEXT DEFAULT NULL")
+                logger.info("Added source_problem column to mirrored_playlists table")
+        except Exception as e:
+            logger.error(f"Error adding source_problem column to mirrored_playlists: {e}")
 
     @staticmethod
     def _source_skipped_json(skipped) -> Optional[str]:
@@ -28282,6 +28295,11 @@ class MusicDatabase:
                             WHEN ? THEN excluded.source_skipped
                             ELSE mirrored_playlists.source_skipped
                         END,
+                        -- it was read just now. an edit of yours is no read
+                        source_problem = CASE
+                            WHEN ? THEN mirrored_playlists.source_problem
+                            ELSE NULL
+                        END,
                         is_request_list = CASE
                             WHEN ? THEN excluded.is_request_list
                             ELSE mirrored_playlists.is_request_list
@@ -28310,6 +28328,7 @@ class MusicDatabase:
                     0 if kwargs.get('auto_sync') is False else 1,
                     1 if quality_profile_id is not None else 0,
                     1 if 'source_skipped' in kwargs else 0,
+                    1 if edit else 0,
                     1 if 'is_request_list' in kwargs else 0,
                     1 if 'auto_remove_fulfilled' in kwargs else 0,
                     1 if 'upstream_playlist_id' in kwargs else 0,
@@ -28788,6 +28807,10 @@ class MusicDatabase:
             pl['source_skipped'] = json.loads(pl['source_skipped']) if pl.get('source_skipped') else None
         except (TypeError, ValueError):
             pl['source_skipped'] = None
+        try:
+            pl['source_problem'] = json.loads(pl['source_problem']) if pl.get('source_problem') else None
+        except (TypeError, ValueError):
+            pl['source_problem'] = None
         return pl
 
     def set_mirrored_playlist_auto_remove(
@@ -28875,6 +28898,13 @@ class MusicDatabase:
             auto_remove_fulfilled=0,
             upstream_playlist_id=upstream_id,
         )
+
+    def set_mirrored_playlist_source_problem(self, playlist_id: int, state: Optional[Dict[str, Any]]) -> None:
+        """keep why this mirror can't be read any more, None when it can."""
+        with self._get_connection() as conn:
+            conn.execute("UPDATE mirrored_playlists SET source_problem = ? WHERE id = ?",
+                         (json.dumps(state) if state else None, int(playlist_id)))
+            conn.commit()
 
     def set_mirrored_playlist_source_skipped(
         self,
@@ -29461,13 +29491,14 @@ class MusicDatabase:
                 if description is None:
                     cursor.execute("""
                         UPDATE mirrored_playlists
-                        SET source_playlist_id = ?, updated_at = CURRENT_TIMESTAMP
+                        SET source_playlist_id = ?, source_problem = NULL, updated_at = CURRENT_TIMESTAMP
                         WHERE id = ?
                     """.rstrip() + owner_sql, [source_playlist_id, playlist_id, *owner_params])
                 else:
                     cursor.execute("""
                         UPDATE mirrored_playlists
-                        SET source_playlist_id = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+                        SET source_playlist_id = ?, description = ?, source_problem = NULL,
+                            updated_at = CURRENT_TIMESTAMP
                         WHERE id = ?
                     """.rstrip() + owner_sql,
                         [source_playlist_id, description, playlist_id, *owner_params])

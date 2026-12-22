@@ -35,6 +35,7 @@ import { AddSongsPanel } from '../../../features/playlists/add-songs-panel';
 import { restoreOriginalCover } from '../../../features/playlists/cover-art';
 import { FaceStack } from '../../../features/playlists/faces';
 import { playPlaylist, type PlaylistPlayMode } from '../../../features/playlists/play-playlist';
+import { SourceProblemNote } from '../../../features/playlists/source-problem';
 import {
   isLikedPlaylist,
   clearPlaylistCover,
@@ -1026,6 +1027,7 @@ export function MirroredDetailModal({
                 </div>
               ) : null}
               {skippedNote ? <div className="mm-skipped-note">{skippedNote}</div> : null}
+              <SourceProblemNote problem={data.source_problem} onRefresh={onRefreshFromSource} />
               {segments.length > 0 ? (
                 <div className="mm-status" role="group" aria-label="Where the tracks stand">
                   {segments.map((seg) => (

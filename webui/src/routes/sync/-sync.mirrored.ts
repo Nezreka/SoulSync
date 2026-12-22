@@ -12,6 +12,7 @@
  * ONLY when no live per-hash state exists (534-542).
  */
 
+import type { SourceProblem } from '../../features/playlists/source-problem';
 import type { ProfileFace } from '../../features/playlists/user-playlists';
 import type { MirroredPipelineState } from './-sync.pipeline';
 import type { SourceVertical } from './-sync.use-vertical';
@@ -30,6 +31,8 @@ export interface MirroredPlaylistRow {
   source?: string;
   source_playlist_id?: string;
   source_ref?: string;
+  /** deleted, private or signed out at its service, in words */
+  source_problem?: SourceProblem | null;
   description?: string;
   /** The cover shown: the source's poster, or one the user picked. */
   image_url?: string;

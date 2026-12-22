@@ -9,6 +9,7 @@
  */
 
 import type { FilesDeleted } from '../../features/playlists/files-too';
+import type { SourceProblem } from '../../features/playlists/source-problem';
 import type { PlaylistSharing } from '../../features/playlists/user-playlists';
 import type { ExportJob, ExportMode, ExportStartResponse } from './-sync.export';
 import type { SyncHistoryEntry, SyncHistoryResyncTrack } from './-sync.history';
@@ -547,6 +548,8 @@ export interface MirroredPlaylistDetail {
   mirrored_at?: string;
   /** what the source never handed over when it was mirrored (#1613). */
   source_skipped?: SourceSkipped | null;
+  /** why its service won't hand it over any more */
+  source_problem?: SourceProblem | null;
   tracks?: {
     id?: number;
     position?: number;

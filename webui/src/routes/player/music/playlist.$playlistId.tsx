@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 import { editSongs, type BatchAction } from '@/features/playlists/batch-edit';
 import { FilesToo, filesText, useFilesPreview } from '@/features/playlists/files-too';
 import { SelectionBar } from '@/features/playlists/selection-bar';
+import { SourceProblemNote } from '@/features/playlists/source-problem';
 import { songIds, useSongSelection } from '@/features/playlists/use-song-selection';
 import { addedLabel } from '@/features/playlists/user-playlists';
 import { currentPlace } from '@/platform/place';
@@ -367,6 +368,7 @@ function PlaylistPage() {
           </span>
           <h1 className={m.plTitle}>{p.name}</h1>
           {p.description ? <p className={m.plAbout}>{p.description}</p> : null}
+          {visiting ? null : <SourceProblemNote problem={p.source_problem} />}
           <div className={m.plMeta}>
             <span>{songCount(p.songs.length)}</span>
             {p.duration_ms ? <span>{runtime(p.duration_ms / 1000)}</span> : null}

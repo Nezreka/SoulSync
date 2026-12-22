@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Any
 from functools import wraps
 from dataclasses import dataclass
 from core.http_error_status import http_error_status
+from core.playlists import source_state
 from utils.logging_config import get_logger
 from core.settings import config_manager
 import json
@@ -185,6 +186,7 @@ class TidalClient:
         self.access_token = None
         self.refresh_token = None
         self.token_expires_at = 0
+        self._login_refused = False
         self.base_url = "https://openapi.tidal.com/v2"
         self.alt_base_url = "https://api.tidal.com/v1"  # Alternative API base
         self.auth_url = "https://login.tidal.com/authorize"
@@ -461,6 +463,7 @@ class TidalClient:
                 token_data = response.json()
                 self.access_token = token_data.get('access_token')
                 self.refresh_token = token_data.get('refresh_token')
+                self._login_refused = False
                 expires_in = token_data.get('expires_in', 3600)
                 self.token_expires_at = time.time() + expires_in - 60
                 
@@ -516,6 +519,7 @@ class TidalClient:
             if response.status_code == 200:
                 token_data = response.json()
                 self.access_token = token_data.get('access_token')
+                self._login_refused = False
                 expires_in = token_data.get('expires_in', 3600)
                 self.token_expires_at = time.time() + expires_in - 60
                 
@@ -532,6 +536,7 @@ class TidalClient:
                 logger.info("Successfully refreshed Tidal access token")
                 return True
             else:
+                self._login_refused = response.status_code in (400, 401)
                 logger.error(f"Failed to refresh Tidal token: {response.status_code} - {response.text}")
                 return False
                 
@@ -606,6 +611,13 @@ class TidalClient:
             return result
 
         return False
+
+    def needs_sign_in(self) -> bool:
+        """no account, or tidal refused its login. asks nobody: is_authenticated
+        is also False when tidal couldn't be reached to renew the token."""
+        if not self.access_token or getattr(self, '_login_refused', False):
+            return True
+        return time.time() >= self.token_expires_at and not self.refresh_token
 
     def disconnect(self):
         """Clear all saved Tidal auth state so the next OAuth flow
@@ -1706,11 +1718,18 @@ class TidalClient:
             except Exception as _e:
                 logger.debug("tidal playlist image_url extract: %s", _e)
 
+            self._login_refused = False
             logger.info(f"Retrieved Tidal playlist '{playlist.name}' with {len(tracks)} tracks"
                         f" ({skipped_videos} videos skipped, {unavailable_tracks} tracks unavailable)")
             return playlist
 
         except Exception as e:
+            status = http_error_status(e)
+            if status == 401:
+                self._login_refused = True
+                source_state.note(source_state.SIGNED_OUT)
+            else:
+                source_state.note_status(status)
             logger.error(f"Error getting Tidal playlist {playlist_id}: {e}")
             return None
 

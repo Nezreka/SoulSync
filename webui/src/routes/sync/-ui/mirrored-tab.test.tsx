@@ -401,6 +401,29 @@ describe('MirroredTab — the three actions', () => {
     expect(calls.filter((c) => c.url === '/api/mirrored-playlists').length).toBeGreaterThan(1);
   });
 
+  it('a signed out account offers Sign in, a gone playlist still syncs', async () => {
+    stubFetch();
+    const problem = (kind: string, text: string) => ({ kind, text, detail: 'Your songs stay.' });
+    responder = (url, method) =>
+      url === '/api/mirrored-playlists' && method === 'GET'
+        ? [
+            { ...ROW, source_problem: problem('signed_out', 'Sign in to Tidal again') },
+            { ...ROW, id: 4, source_problem: problem('gone', 'Deleted on Tidal') },
+          ]
+        : { states: [] };
+    const accounts = vi.fn();
+    window.openMyAccountsModal = accounts;
+    render(<Harness />);
+    await screen.findByText('Sign in to Tidal again');
+    expect(screen.getByText('Deleted on Tidal')).toBeInTheDocument();
+    const buttons = [...document.querySelectorAll('.plc-primary')].map((b) => b.textContent);
+    expect(buttons).toEqual(['Sign in', 'Sync & download']);
+    fireEvent.click(screen.getByText('Sign in'));
+    expect(accounts).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('pipeline'))).toBe(false);
+    delete (window as { openMyAccountsModal?: unknown }).openMyAccountsModal;
+  });
+
   describe('an admin can take the files too', () => {
     const LOOK = {
       success: true,

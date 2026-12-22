@@ -138,6 +138,25 @@ const titles = () =>
     .getAllByRole('checkbox')
     .map((b) => b.getAttribute('aria-label'));
 
+describe('a playlist whose service will not hand it over', () => {
+  const source_problem = {
+    kind: 'gone',
+    text: 'Deleted on YouTube',
+    detail: 'Your songs stay.',
+  };
+
+  it('says so on its page', async () => {
+    await open({ source_problem });
+    expect(screen.getByRole('note')).toHaveTextContent('Deleted on YouTubeYour songs stay.');
+  });
+
+  it("not on a friend's server, that is theirs to fix", async () => {
+    place.now = { id: 'f' };
+    await open({ source_problem });
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+});
+
 describe('ticking songs in the player', () => {
   it('Select makes a click tick instead of play', async () => {
     await open();

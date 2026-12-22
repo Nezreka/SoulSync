@@ -255,8 +255,10 @@ export function PlaylistCard({
   // of the card beats a 16px box you have to aim for forty times over.
   const activate = selecting && onToggleSelect ? onToggleSelect : onOpen;
   const working = live ?? state === 'working';
-  const failing = !working && (state === 'error' || health?.level === 'failing');
-  const warning = !working && !failing && health?.level === 'warning';
+  // says more than "last runs failed": nothing is broken here, it's over there
+  const problem = working ? null : (row.source_problem ?? null);
+  const failing = !working && !problem && (state === 'error' || health?.level === 'failing');
+  const warning = !working && !problem && !failing && health?.level === 'warning';
   // where it comes from, and the two quiet facts that change how it behaves.
   // each a span so the marks keep the tooltips that explain them
   const metaParts: ReactNode[] = [];
@@ -308,7 +310,7 @@ export function PlaylistCard({
   let statusClass = styles.status;
   if (working) statusClass += ` ${styles.statusRun}`;
   else if (failing) statusClass += ` ${styles.statusFail}`;
-  else if (warning || state === 'short') statusClass += ` ${styles.statusAttn}`;
+  else if (warning || problem || state === 'short') statusClass += ` ${styles.statusAttn}`;
 
   return (
     <div
@@ -451,10 +453,11 @@ export function PlaylistCard({
           <span className={`plc-ok ${styles.okIcon}`}>{CHECK_ICON}</span>
         ) : null}
         <span
-          className={health && health.level !== 'ok' ? 'plc-health' : undefined}
-          title={health && health.level !== 'ok' ? health.tooltip : undefined}
+          className={problem || (health && health.level !== 'ok') ? 'plc-health' : undefined}
+          title={problem?.detail ?? (health && health.level !== 'ok' ? health.tooltip : undefined)}
         >
-          {status ??
+          {problem?.text ??
+            status ??
             (failing
               ? health?.level === 'failing'
                 ? 'Last runs failed'

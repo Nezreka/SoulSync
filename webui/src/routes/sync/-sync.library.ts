@@ -143,8 +143,9 @@ export function libraryIsRunning(row: MirroredPlaylistRow): boolean {
 /**
  * Something here would benefit from a human.
  *
- * Two ways in: the pipeline failed outright, or discovery finished short —
- * tracks the playlist claims to have that we could not find. A playlist nothing
+ * Three ways in: the pipeline failed outright, its source is gone or signed
+ * out, or discovery finished short — tracks the playlist claims to have that we
+ * could not find. A playlist nothing
  * has ever been attempted on is NOT "attention": it is untouched, and calling
  * every new mirror a problem would make the filter useless on day one.
  */
@@ -156,6 +157,8 @@ export function libraryNeedsAttention(row: MirroredPlaylistRow): boolean {
   // error above still wins, because a failed run needs a human whether or not
   // the poller has caught up.
   if (libraryIsRunning(row)) return false;
+  // its service won't hand it over: only a person can sign in or let it go
+  if (row.source_problem) return true;
   return libraryGap(row) !== 'none';
 }
 

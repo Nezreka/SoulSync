@@ -28,6 +28,7 @@ from core.settings import config_manager
 from core.async_utils import run_blocking
 
 # Import Soulseek data structures for drop-in replacement compatibility
+from core.playlists import source_state
 from core.download_plugins.types import TrackResult, AlbumResult, DownloadStatus
 from core.quality.source_map import quality_from_qobuz, quality_tier_for_source
 
@@ -626,6 +627,8 @@ class QobuzClient(DownloadSourcePlugin):
                 return None
             elif resp.status_code != 200:
                 self._last_refused_status = resp.status_code
+                if endpoint == 'playlist/get':
+                    source_state.note_status(resp.status_code)
                 # which id was refused: "album/get returned 400" alone can't
                 # be chased. ids only, never the signature or tokens
                 asked = {k: v for k, v in (params or {}).items()

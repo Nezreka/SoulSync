@@ -42,6 +42,7 @@ def _tiles(raw: Any) -> List[str]:
 
 def summary(p: Dict[str, Any]) -> Dict[str, Any]:
     """a playlist on a shelf"""
+    from core.playlists import source_state
     from core.playlists.naming import effective_mirrored_name
     from core.playlists.smart import is_smart
     from core.playlists.user_playlists import is_liked_playlist, is_user_playlist
@@ -63,6 +64,8 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
         # shared with you by someone else: your role on it and whose it is
         "role": p.get("shared_role") or "owner",
         "shared_by": p.get("shared_by") or None,
+        # why its service won't hand it over any more, None when it reads fine
+        "source_problem": source_state.shown(p),
     }
 
 

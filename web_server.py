@@ -2741,6 +2741,8 @@ def _register_automation_handlers():
         profile_id_getter=get_current_profile_id,
         discover_callable=_discover_callable_for_registry,
     )
+    from core.playlists import source_state
+    source_state.use_registry(_playlist_source_registry)
 
     _automation_deps = AutomationDeps(
         engine=automation_engine,
@@ -16198,6 +16200,8 @@ def parse_youtube_playlist(url):
             return playlist_data
 
     except Exception as e:
+        from core.playlists import source_state
+        source_state.note(source_state.youtube_kind(str(e)))
         logger.error(f"Error parsing YouTube playlist: {e}")
         return None
 

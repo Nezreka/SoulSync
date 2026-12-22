@@ -101,6 +101,7 @@ import { useExportJobs } from '../-sync.use-export';
 import { restoreOriginalCover } from '../../../features/playlists/cover-art';
 import { filesText } from '../../../features/playlists/files-too';
 import { playPlaylist } from '../../../features/playlists/play-playlist';
+import { signInAgain } from '../../../features/playlists/source-problem';
 import {
   copyMirrorToUserPlaylist,
   createUserPlaylist,
@@ -1431,17 +1432,19 @@ export function MirroredTab({
           // the board uses. someone else's playlist syncs on their side.
           !autoSyncCanSchedulePlaylist(row) || isSharedWithMe(row)
             ? null
-            : {
-                label: playlistCardPrimaryLabel(row),
-                danger: state === 'error',
-                onClick: () => {
-                  // "View progress" opens the card; everything else runs the
-                  // pipeline, which IS refresh + discover + sync + queue the
-                  // missing tracks.
-                  if (state === 'working') onViewProgress(row);
-                  else void pipeline.run(row.id, row.name ?? '');
-                },
-              }
+            : row.source_problem?.kind === 'signed_out' && !running
+              ? { label: 'Sign in', onClick: signInAgain }
+              : {
+                  label: playlistCardPrimaryLabel(row),
+                  danger: state === 'error' && !row.source_problem,
+                  onClick: () => {
+                    // "View progress" opens the card; everything else runs the
+                    // pipeline, which IS refresh + discover + sync + queue the
+                    // missing tracks.
+                    if (state === 'working') onViewProgress(row);
+                    else void pipeline.run(row.id, row.name ?? '');
+                  },
+                }
         }
         onSchedule={
           autoSyncCanSchedulePlaylist(row) && !isSharedWithMe(row)
@@ -1682,8 +1685,8 @@ export function MirroredTab({
             <div className={styles.sectHeadText}>
               <h3 className={styles.sectTitle}>Needs attention</h3>
               <p className={styles.sectSub}>
-                {counts.attention} playlist{counts.attention === 1 ? '' : 's'} with tracks not found
-                or a failed run
+                {counts.attention} playlist{counts.attention === 1 ? '' : 's'} with tracks not
+                found, a failed run or a missing source
               </p>
             </div>
             <button type="button" className={styles.txt} onClick={() => setFilter('attention')}>
