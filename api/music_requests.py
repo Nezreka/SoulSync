@@ -71,12 +71,29 @@ def _music_mode(db, profile):
     return music_rights(db, profile)["mode"]
 
 
+def _with_rows(db, status=None):
+    """the profiles that have wishlist rows with this request status, or None
+    when the database can't say (a bare test double): then each is asked"""
+    read = getattr(db, "profiles_with_request_rows", None)
+    if not callable(read):
+        return None
+    try:
+        return set(read(status))
+    except Exception:  # noqa: BLE001 - asked one by one, as before
+        logger.debug("request rows not listed", exc_info=True)
+        return None
+
+
 def _requesting_profiles(db, only_pid=None):
     """profiles whose wishlist rows are requests (they don't get music right
-    away: ask first, or no longer allowed to get it at all)."""
+    away: ask first, or no longer allowed to get it at all), the ones that
+    have any."""
     out = []
+    asked = _with_rows(db)
     for p in db.get_all_profiles() or []:
         if only_pid is not None and int(p["id"]) != int(only_pid):
+            continue
+        if asked is not None and int(p["id"]) not in asked:
             continue
         if _music_mode(db, p) != "download":
             out.append(p)
@@ -1024,8 +1041,13 @@ def _awaiting_groups(db, only_pid=None):
     """music asks held for a pick, every profile's (a profile's rights may
     have changed since the approval, the hold stays)."""
     groups = []
+    held = _with_rows(db, AWAITING)
+    if held is not None and not held:
+        return groups
     for p in db.get_all_profiles() or []:
         if only_pid is not None and int(p["id"]) != int(only_pid):
+            continue
+        if held is not None and int(p["id"]) not in held:
             continue
         rows = db.get_awaiting_request_rows(p["id"])
         if not rows:

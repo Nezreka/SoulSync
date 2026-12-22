@@ -76,6 +76,10 @@ _idle: "OrderedDict[str, List[_Slot]]" = OrderedDict()
 # next one: insert_or_update_media_track drops busy_timeout to 10s, the planner
 # stats refresh sets analysis_limit
 _RESET_PRAGMAS = ("busy_timeout", "analysis_limit")
+# what a connection was left with: temp objects, foreign keys, then _RESET_PRAGMAS
+_STATE_SQL = (
+    "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view', 'trigger')), "
+    + ", ".join(f"(SELECT * FROM pragma_{name})" for name in ("foreign_keys", *_RESET_PRAGMAS)))
 
 # every proxy handed out and not yet given back, so the lock watchdog can name
 # the thread sitting on an open write transaction instead of dumping every stack
@@ -427,28 +431,33 @@ def _return_slot(slot: "_Slot", path: str) -> None:
         raw.set_authorizer(None)
         raw.set_progress_handler(None, 0)
         raw.set_trace_callback(None)
-        # TEMP tables, views and triggers live as long as their connection; callers
-        # such as MusicDatabase._temp_key_set rely on them going away with it
-        temp = raw.execute(
-            "SELECT type, name FROM sqlite_temp_master WHERE type IN ('table', 'view', 'trigger')"
-        ).fetchall()
-        for kind, name in temp:
-            if kind == "trigger":
-                raw.execute('DROP TRIGGER IF EXISTS temp."%s"' % name.replace('"', '""'))
-        for kind, name in temp:
-            if kind != "trigger":
-                raw.execute('DROP %s IF EXISTS temp."%s"' % (kind.upper(), name.replace('"', '""')))
         if raw.isolation_level != slot.isolation_level:
             raise sqlite3.ProgrammingError("isolation_level changed")
         if raw.row_factory is not slot.row_factory:
             raw.row_factory = slot.row_factory
         if raw.text_factory is not slot.text_factory:
             raw.text_factory = slot.text_factory
-        if raw.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+        # TEMP tables, views and triggers live as long as their connection; callers
+        # such as MusicDatabase._temp_key_set rely on them going away with it
+        #
+        # everything there is to undo, asked in one statement: with other threads
+        # busy each statement waits its turn again, and a page that opens the
+        # database once per profile spent most of 40 s in these checks (#2816)
+        state = raw.execute(_STATE_SQL).fetchone()
+        temp = raw.execute(
+            "SELECT type, name FROM sqlite_temp_master WHERE type IN ('table', 'view', 'trigger')"
+        ).fetchall() if state[0] else ()
+        for kind, name in temp:
+            if kind == "trigger":
+                raw.execute('DROP TRIGGER IF EXISTS temp."%s"' % name.replace('"', '""'))
+        for kind, name in temp:
+            if kind != "trigger":
+                raw.execute('DROP %s IF EXISTS temp."%s"' % (kind.upper(), name.replace('"', '""')))
+        if state[1] != 1:
             raw.execute("PRAGMA foreign_keys = ON")
-        for name, value in slot.pragmas.items():
-            if raw.execute(f"PRAGMA {name}").fetchone()[0] != value:
-                raw.execute(f"PRAGMA {name} = {int(value)}")
+        for name, now in zip(_RESET_PRAGMAS, state[2:], strict=True):
+            if now != slot.pragmas[name]:
+                raw.execute(f"PRAGMA {name} = {int(slot.pragmas[name])}")
     except sqlite3.Error:
         stats["discarded"] += 1
         _close_quietly(raw)

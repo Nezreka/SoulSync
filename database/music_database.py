@@ -18,6 +18,7 @@ from pathlib import Path
 from utils.logging_config import get_logger
 from core.quality.schema import normalize_release_import_mode
 from database import connection_pool
+from database.packed_rows import packed_by_id, packed_dicts, packed_rows
 
 from core.library2.sql_util import owned_sql as _owned_sql
 
@@ -989,6 +990,8 @@ def _refreshed_wishlist_json(existing: Any, incoming_json: str) -> str:
         merged["album"] = album
     elif _blank(new_album) and not _blank(old_album):
         merged["album"] = old_album
+    from core.wishlist.stored import slim_track
+    slim_track(merged)
     return json.dumps(merged)
 
 
@@ -7383,6 +7386,21 @@ class MusicDatabase:
             logger.error(f"Error reading sign-in methods for profile {profile_id}: {e}")
             return out
 
+    def all_profile_sign_in_methods(self) -> Dict[int, Dict[str, bool]]:
+        """profile_sign_in_methods for every profile, in one read (#2816: asked
+        one by one it opened the database once per profile)"""
+        out: Dict[int, Dict[str, bool]] = {}
+        try:
+            with self._get_connection() as conn:
+                for row in packed_dicts(conn, "SELECT * FROM profiles"):
+                    out[int(row['id'])] = {
+                        way: row.get(column) is not None
+                        for way, column in (('password', 'password_hash'), ('plex', 'plex_account_id'),
+                                            ('oidc', 'oidc_identity'))}
+        except Exception as e:
+            logger.error(f"Error reading the profiles' sign-in methods: {e}")
+        return out
+
     def get_profile_plex_home_user(self, profile_id: int) -> Optional[Dict[str, str]]:
         """{'id', 'title', 'token'} for the profile's linked plex home user,
         or None when it has none (act as the app account, as always)."""
@@ -10553,9 +10571,10 @@ class MusicDatabase:
                 cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='profiles'")
                 if not cursor.fetchone():
                     return [{'id': 1, 'name': 'Admin', 'avatar_color': '#6366f1', 'avatar_url': None, 'is_admin': True, 'has_pin': False}]
-                cursor.execute("SELECT * FROM profiles ORDER BY id")
-                rows = cursor.fetchall()
-                columns = [desc[0] for desc in cursor.description]
+                # in one step: this is read by most requests, and next to busy
+                # threads every row waits its turn (#2816)
+                rows = packed_dicts(conn, "SELECT * FROM profiles ORDER BY id")
+                columns = list(rows[0]) if rows else []
                 results = []
                 for row in rows:
                     ap_raw = row['allowed_pages'] if 'allowed_pages' in columns else None
@@ -18046,8 +18065,11 @@ class MusicDatabase:
                 allow_duplicates = config_manager.get('wishlist.allow_duplicate_tracks', True)
 
                 # Convert data once; existing rows and inserts use the same
-                # newest payload/context.
+                # newest payload/context. stored without the album's whole
+                # tracklist (core/wishlist/stored.py)
+                from core.wishlist.stored import slim_json
                 spotify_json = json.dumps(spotify_track_data)
+                spotify_json = slim_json(spotify_json) or spotify_json
                 source_json = json.dumps(source_info or {})
                 resolved_qp_id = self._resolve_quality_profile_id(
                     cursor, quality_profile_id
@@ -19345,17 +19367,15 @@ class MusicDatabase:
                 # download feeds leave it out (core/wishlist/service.py)
                 request_col = ('request_status' if 'request_status' in wl_cols
                                else 'NULL AS request_status')
+                # || '': as text, never as json inside the packed rows
                 data_col = ("CASE WHEN json_valid(spotify_data) THEN json_remove(spotify_data, "
-                            "'$.available_markets', '$.album.available_markets', '$.album.tracks') "
+                            "'$.available_markets', '$.album.available_markets', '$.album.tracks') || '' "
                             "ELSE spotify_data END AS spotify_data") if slim else "spotify_data"
-                query = f"""
-                    SELECT id, spotify_track_id, {data_col}, failure_reason, retry_count,
+                columns = f"""id, spotify_track_id, {data_col}, failure_reason, retry_count,
                            last_attempted, date_added, source_type, source_info,
                            quality_profile_id, {explicit_col}, musicbrainz_release_group_id,
-                           {request_col}
-                    FROM wishlist_tracks
-                    WHERE profile_id = ?
-                """
+                           {request_col}"""
+                query = "SELECT id FROM wishlist_tracks WHERE profile_id = ?"
 
                 params: List[Any] = [profile_id]
 
@@ -19391,8 +19411,11 @@ class MusicDatabase:
                         query += " OFFSET ?"
                         params.append(int(offset))
 
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
+                # which rows, then the rows a few hundred at a time: stepped one
+                # by one next to busy threads, 14,578 of them took 145 s and
+                # 12 s of work (#2649)
+                rows = packed_by_id(conn, columns, "wishlist_tracks",
+                                    [r[0] for r in packed_rows(conn, query, params)])
 
                 wishlist_tracks = []
                 unreadable: List[int] = []
@@ -20777,20 +20800,18 @@ class MusicDatabase:
                 columns_to_select = base_columns + [col for col in optional_columns if col in existing_columns]
 
                 if 'profile_id' in existing_columns:
-                    cursor.execute(f"""
+                    rows = packed_dicts(conn, f"""
                         SELECT {', '.join(columns_to_select)}
                         FROM watchlist_artists
                         WHERE profile_id = ?
                         ORDER BY date_added DESC
                     """, (profile_id,))
                 else:
-                    cursor.execute(f"""
+                    rows = packed_dicts(conn, f"""
                         SELECT {', '.join(columns_to_select)}
                         FROM watchlist_artists
                         ORDER BY date_added DESC
                     """)
-
-                rows = cursor.fetchall()
 
                 watchlist_artists = []
                 for row in rows:
@@ -21313,7 +21334,7 @@ class MusicDatabase:
         bridge lets existing enriched library matches show up as watchlist
         MusicBrainz matches without waiting for a separate watchlist scan.
         """
-        from core.library2.provider_ids import provider_id_sql
+        from core.library2.provider_ids import indexed_provider_id_sql
 
         # The watchlist keeps each provider's id under its own suffixed name;
         # the catalogue keeps two in columns and the rest in `external_ids`.
@@ -21324,10 +21345,13 @@ class MusicDatabase:
             'deezer': 'deezer_artist_id',
             'discogs': 'discogs_artist_id',
         }
+        # the + takes the column's own type out of the comparison: with it
+        # sqlite can't use the index on the id inside the json, and read every
+        # artist of the library for each watched one (#2649: 21 s)
         by_provider = ' '.join(
             f"""OR (watchlist_artists.{column} IS NOT NULL
                     AND watchlist_artists.{column} != ''
-                    AND {provider_id_sql(source, alias='a')} = watchlist_artists.{column})"""
+                    AND {indexed_provider_id_sql(source, alias='a')} = +watchlist_artists.{column})"""
             for source, column in watchlist_columns.items()
         )
         matches = f"""
@@ -21339,6 +21363,15 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
+                # asked on every open of the watchlist, and there is rarely
+                # anything to copy: an UPDATE takes the write lock either way
+                if cursor.execute(f"""
+                    SELECT 1 FROM watchlist_artists
+                    WHERE profile_id = ?
+                      AND (musicbrainz_artist_id IS NULL OR musicbrainz_artist_id = '')
+                      AND EXISTS (SELECT 1 FROM lib2_artists a WHERE {matches}) LIMIT 1
+                """, (profile_id,)).fetchone() is None:
+                    return 0
                 cursor.execute(f"""
                     UPDATE watchlist_artists
                     SET musicbrainz_artist_id = (
@@ -31001,12 +31034,17 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_music_request_schema(cursor)
-                cursor.execute(
-                    "SELECT spotify_track_id, spotify_data, source_type, source_info, date_added "
+                # a request needs the album's name and picture, never its
+                # tracklist (rows from before core/wishlist/stored.py carry it)
+                rows = packed_dicts(
+                    conn,
+                    "SELECT spotify_track_id, CASE WHEN json_valid(spotify_data) THEN json_remove(spotify_data, "
+                    "'$.available_markets', '$.album.available_markets', '$.album.tracks') || '' "
+                    "ELSE spotify_data END AS spotify_data, source_type, source_info, date_added "
                     "FROM wishlist_tracks WHERE profile_id = ? AND request_status IS NULL "
                     "ORDER BY date_added DESC", (int(profile_id),))
                 out = []
-                for row in cursor.fetchall():
+                for row in rows:
                     try:
                         data = json.loads(row['spotify_data'])
                     except (ValueError, TypeError):
@@ -31051,6 +31089,18 @@ class MusicDatabase:
         except Exception as e:
             logger.error("Error approving music request rows: %s", e)
             return 0
+
+    def profiles_with_request_rows(self, status: Optional[str] = None) -> List[int]:
+        """whose wishlist holds rows with this request status (None = not
+        answered yet). the request counts ask this first, in one read: most
+        profiles have none, and each one asked on its own opened the database
+        and read its whole wishlist (#2816)"""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            self._ensure_music_request_schema(cursor)
+            return [int(row[0]) for row in cursor.execute(
+                "SELECT DISTINCT profile_id FROM wishlist_tracks WHERE request_status IS ?",
+                (status,)).fetchall() if row[0] is not None]
 
     def get_awaiting_request_rows(self, profile_id: int) -> List[Dict[str, Any]]:
         """the approved rows of one profile still waiting for a release pick
@@ -31164,10 +31214,8 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_music_request_schema(cursor)
-                cursor.execute(sql, args + [max(1, int(limit))])
                 rows = []
-                for row in cursor.fetchall():
-                    d = dict(row)
+                for d in packed_dicts(conn, sql, args + [max(1, int(limit))]):
                     try:
                         d['tracks'] = json.loads(d.get('tracks') or '[]')
                     except (ValueError, TypeError):
@@ -31326,8 +31374,7 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_music_video_request_schema(cursor)
-                cursor.execute(sql, args + [max(1, int(limit))])
-                return [dict(row) for row in cursor.fetchall()]
+                return packed_dicts(conn, sql, args + [max(1, int(limit))])
         except Exception as e:
             logger.error("Error listing music video requests: %s", e)
             return []
@@ -31528,8 +31575,7 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._ensure_media_request_schema(cursor)
-                cursor.execute(sql, args + [max(1, int(limit))])
-                return [self._media_request_row(r) for r in cursor.fetchall()]
+                return [self._media_request_row(r) for r in packed_dicts(conn, sql, args + [max(1, int(limit))])]
         except Exception as e:
             logger.error("Error listing media requests: %s", e)
             return []
