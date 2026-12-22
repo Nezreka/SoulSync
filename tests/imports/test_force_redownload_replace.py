@@ -17,8 +17,12 @@ for a preview clip).
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from core.imports import pipeline
+from tests.imports.test_quality_upgrade_replace_1270 import import_case  # noqa: F401 - the fixture
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -96,3 +100,20 @@ def test_a_same_path_replacement_retires_the_old_file_first():
     retire = src.index("if _replace_reason in ('force', 'enhance') and os.path.exists(final_path):")
     assert "_retire_replaced_library_file(final_path, _replace_reason, context)" in src[retire:retire + 600]
     assert retire < src.index("safe_move_file(file_path, final_path)")
+
+
+@pytest.mark.parametrize("replace, left", [(True, b"better audio"), (False, b"old audio")])
+def test_the_new_file_takes_the_old_ones_place(import_case, monkeypatch, replace, left):  # noqa: F811
+    """through the wrapper every download goes through. it pops the batch id, so
+    the replace the batch asked for was never seen and the new file thrown away"""
+    case = import_case
+    case.context["track_info"].pop("source_info")
+    case.context["batch_id"] = "b-copy"
+    retired = []
+    monkeypatch.setattr(pipeline, "_retire_replaced_library_file", lambda path, why, _ctx: retired.append((path, why)))
+    monkeypatch.setitem(pipeline.download_batches, "b-copy", {"force_replace": replace})
+    pipeline.post_process_matched_download_with_verification(
+        "copy", case.context, str(case.incoming), "t-copy", "b-copy", SimpleNamespace())
+    assert case.existing.read_bytes() == left
+    # the old one can be brought back
+    assert retired == ([(str(case.existing), "force")] if replace else [])
