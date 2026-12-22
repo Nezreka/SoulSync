@@ -158,8 +158,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   path_mismatch: 'Files stored outside your file-organization template.',
   missing_lossy_copy: 'Lossless tracks with no lossy copy for portable use.',
   unwanted_content: 'Live takes, interviews or spoken word you filter out.',
-  unknown_artist:
-    "Tracks filed under an unidentified or blank artist, or under an album folder's name.",
+  unknown_artist: "Tracks filed under an unknown artist, or under an album folder's name.",
   acoustid_mismatch: 'The audio fingerprint says this is a different track.',
   quality_upgrade: 'Files below the bitrate or format your profile asks for.',
   quality_upgrade_review: 'Below the quality target. Applying wishlists and queues the track.',
