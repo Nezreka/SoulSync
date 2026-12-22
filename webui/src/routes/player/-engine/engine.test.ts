@@ -71,6 +71,8 @@ function setup(opts: {
   level?: EngineDeps['level'];
   moreLike?: EngineDeps['moreLike'];
   moreShuffled?: EngineDeps['moreShuffled'];
+  prepare?: EngineDeps['prepare'];
+  passedOver?: EngineDeps['passedOver'];
 }) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const saves: { id: string; position: number; finished: boolean }[] = [];
@@ -93,6 +95,8 @@ function setup(opts: {
     level: opts.level,
     moreLike: opts.moreLike,
     moreShuffled: opts.moreShuffled,
+    prepare: opts.prepare,
+    passedOver: opts.passedOver,
     store: { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v) },
     now: () => now,
     mediaSession: null,
@@ -1764,5 +1768,95 @@ describe('a shuffle over more than the queue holds', () => {
     t.engine.jump(3);
     await t.flush();
     expect(ids(t)).toHaveLength(8);
+  });
+});
+
+describe("songs that aren't in the library", () => {
+  const gone = (id: string): PlayItem => ({ ...track(id), missing: true });
+  const world = (dead: string[]) => {
+    const passed: [string, boolean][] = [];
+    const prepared: string[] = [];
+    const t = setup({
+      playable: (item) => {
+        if (dead.includes(item.id)) throw new Error(`${item.id} isn't in your library`);
+        return { url: `/s/${item.id}`, duration: 100 };
+      },
+      passedOver: (item, sound) => passed.push([item.id, sound]),
+      prepare: (item) => prepared.push(item.id),
+    });
+    return { ...t, passed, prepared };
+  };
+  const now = (t: ReturnType<typeof world>) => [
+    t.engine.getState().item?.id,
+    t.engine.getState().status,
+  ];
+
+  it('one nobody has is passed over', async () => {
+    const t = world(['a', 'b']);
+    t.engine.playItems([gone('a'), gone('b'), track('c')]);
+    await t.flush();
+    await t.flush();
+    expect(now(t)).toEqual(['c', 'playing']);
+    expect(t.passed).toEqual([
+      ['a', false],
+      ['b', false],
+    ]);
+  });
+
+  it('one whose sound does not play is passed over too', async () => {
+    const t = world([]);
+    t.engine.playItems([gone('a'), track('b')]);
+    await t.flush();
+    t.media.audio!.emit('error');
+    await t.flush();
+    expect(now(t)).toEqual(['b', 'playing']);
+    expect(t.passed).toEqual([['a', true]]);
+  });
+
+  it('a queue where nothing can be had says so and stops, on repeat too', async () => {
+    const t = world(['a', 'b']);
+    t.engine.setRepeat('all');
+    t.engine.playItems([gone('a'), gone('b')]);
+    for (let i = 0; i < 10; i++) await t.flush();
+    expect(t.passed.map(([id]) => id)).toEqual(['a', 'b']);
+    expect(t.engine.getState()).toMatchObject({
+      status: 'error',
+      error: "b isn't in your library",
+    });
+  });
+
+  it('a song of yours that fails still says so instead of being passed over', async () => {
+    const t = world(['a']);
+    t.engine.playItems([track('a'), track('b')]);
+    await t.flush();
+    expect(now(t)).toEqual(['a', 'error']);
+    expect(t.passed).toEqual([]);
+  });
+
+  it('the next one is got ready while this one plays, and again when it changes', async () => {
+    const t = world([]);
+    t.engine.playItems([track('a'), gone('b'), gone('c')]);
+    await t.flush();
+    t.media.audio!.tick(5);
+    t.media.audio!.tick(6);
+    expect(t.prepared).toEqual(['b']);
+    t.engine.move(2, 1);
+    t.media.audio!.tick(7);
+    expect(t.prepared).toEqual(['b', 'c']);
+  });
+
+  it('a clip is no play of the song', async () => {
+    const heard: string[] = [];
+    for (const clip of [true, false]) {
+      const t = setup({
+        playable: () => ({ url: '/clip', duration: 30, clip }),
+        listened: async (item) => (heard.push(`${item.id} ${clip}`), 1),
+      });
+      t.engine.playItems([gone('a')]);
+      await t.flush();
+      expect(t.engine.getState().source?.clip).toBe(clip);
+      t.media.audio!.tick(12);
+    }
+    expect(heard).toEqual(['a false']);
   });
 });

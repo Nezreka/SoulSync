@@ -6,7 +6,7 @@ import type { SourceProblem } from '@/features/playlists/source-problem';
 import { apiClient, readJson, refusalText } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
-import type { Chapter } from './-engine/types';
+import type { Chapter, PlayItem } from './-engine/types';
 import type { HomeLayout, LayoutCatalog } from './-lib/home-layout';
 import type { ServerPremiere } from './-lib/premieres';
 import type { ServerResume } from './-lib/rails';
@@ -525,6 +525,8 @@ export interface PlayerSettings {
   still_watching_after: number;
   /** music goes on with songs like it when the queue runs out */
   keep_music_going?: boolean;
+  /** songs in a playlist or mix that aren't in the library are found online */
+  play_missing_songs?: boolean;
   skip_intro?: SkipMode;
   skip_credits?: SkipMode;
   skip_recap?: SkipMode;
@@ -1316,14 +1318,23 @@ export interface LyricsTranslateResponse {
   error?: string;
 }
 
-export const lyricsQuery = (trackId: string) =>
+/** a song's lyrics. ``byName``: it isn't in the library, so by what it's called */
+export const lyricsQuery = (trackId: string, byName?: PlayItem | null) =>
   queryOptions({
     queryKey: ['player', 'lyrics', trackId],
     queryFn: async (): Promise<Lyrics> => {
-      const res = await apiClient.get(`player/lyrics/track/${trackId}`, {
-        throwHttpErrors: false,
-        timeout: 45_000,
-      });
+      const options = { throwHttpErrors: false, timeout: 45_000 };
+      const res = await (byName
+        ? apiClient.post('lyrics/fetch', {
+            ...options,
+            json: {
+              title: byName.title,
+              artist: byName.subtitle ?? '',
+              album: byName.parentTitle ?? '',
+              duration: Math.round(byName.duration ?? 0),
+            },
+          })
+        : apiClient.get(`player/lyrics/track/${trackId}`, options));
       return (await res.json()) as Lyrics;
     },
     staleTime: Number.POSITIVE_INFINITY,

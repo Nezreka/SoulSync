@@ -9,6 +9,8 @@
  * page's structural edge over every discovery tool that only downloads.
  */
 
+import { missingSongsNote } from '@/features/playlists/play-playlist';
+
 import { normalizeTrack } from './-discover.helpers';
 
 export interface PlayableResolution {
@@ -23,6 +25,10 @@ export interface PlayablePair {
   title: string;
   /** the exact library song, when the mix was built from the library */
   library_track_id?: string;
+  /** what finds and shows a song that isn't in the library */
+  album?: string;
+  image_url?: string;
+  duration_ms?: number;
 }
 
 export function toPlayablePairs(tracks: unknown[]): PlayablePair[] {
@@ -36,6 +42,9 @@ export function toPlayablePairs(tracks: unknown[]): PlayablePair[] {
       artist: n.artist !== 'Unknown Artist' ? n.artist : raw.artist || n.artist,
       title: n.name !== 'Unknown Track' ? n.name : raw.title || n.name,
       ...(raw.lib2_track_id ? { library_track_id: String(raw.lib2_track_id) } : {}),
+      ...(n.album ? { album: n.album } : {}),
+      ...(n.cover ? { image_url: n.cover } : {}),
+      ...(n.durationMs ? { duration_ms: n.durationMs } : {}),
     };
   });
 }
@@ -171,7 +180,7 @@ export async function playMixNow(
       const missing = Math.max(0, res.total - res.matched);
       return res.matched === res.total
         ? [`Playing all ${res.matched} tracks`, 'success']
-        : [`Queued ${res.total} tracks, ${missing} will download first`, 'success'];
+        : [`Queued ${res.total} tracks. ${missingSongsNote(missing)}`, 'success'];
     },
     intent,
     mixKey,

@@ -198,7 +198,7 @@ const warmed = new Set<string>();
  */
 function warmNext(items: readonly PlayItem[], currentIndex: number) {
   const next = items[currentIndex + 1];
-  if (!next || next.type !== 'track' || warmed.has(next.id)) return;
+  if (!next || next.type !== 'track' || next.missing || warmed.has(next.id)) return;
   if (warmed.size > 500) warmed.clear();
   warmed.add(next.id);
   void fetch(browserTrackUrl(next.id), { method: 'HEAD', credentials: 'same-origin' }).catch(
@@ -218,7 +218,9 @@ export function prefetchUpcomingTracks(items: readonly PlayItem[], currentIndex:
   }
   const upcoming = items
     .slice(currentIndex + 1, currentIndex + 1 + count)
-    .filter((it) => it.type === 'track' && !blobCache.has(it.id) && !inflight.has(it.id));
+    .filter(
+      (it) => it.type === 'track' && !it.missing && !blobCache.has(it.id) && !inflight.has(it.id),
+    );
 
   for (const track of upcoming) {
     inflight.add(track.id);

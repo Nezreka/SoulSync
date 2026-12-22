@@ -8,23 +8,42 @@ import type { PlayItem } from '../-engine/types';
 import type { PlaylistDetail, PlaylistSong, PlaylistSummary, SongRef } from '../-player.api';
 
 import { albumArtwork, remoteImage } from './images';
+import { missingItemId } from './missing-songs';
 
 /** what a queue needs of a song: a playlist's, or a discovery playlist's */
 export type PlayableSong = Pick<
   PlaylistSong,
-  'title' | 'artist' | 'album' | 'album_id' | 'duration_ms' | 'image_url' | 'track_id'
+  | 'title'
+  | 'artist'
+  | 'album'
+  | 'album_id'
+  | 'duration_ms'
+  | 'image_url'
+  | 'track_id'
+  | 'unplayable'
 >;
 
-/** the songs this profile can play, in order, as a queue */
+/** a song goes in a queue: it's in the library, or (``missing``) found online when it plays.
+ *  one hidden for this profile never does */
+export function songPlays(x: PlayableSong, missing: boolean): boolean {
+  if (x.track_id !== null) return true;
+  return missing && x.unplayable === 'missing' && !!x.title && !!x.artist;
+}
+
+/** the songs this profile can play, in order, as a queue. ``missing``: with
+ *  the ones that aren't in the library (usePlaysMissing) */
 export function playlistItems(
   p: Pick<PlaylistDetail, 'id' | 'name'> & { songs: readonly PlayableSong[]; mixKey?: string },
   back = `/player/music/playlist/${p.id}`,
+  missing = false,
 ): PlayItem[] {
   return p.songs
-    .filter((x): x is PlayableSong & { track_id: number } => x.track_id !== null)
+    .filter((x) => songPlays(x, missing))
     .map((x) => ({
       type: 'track' as const,
-      id: String(x.track_id),
+      ...(x.track_id === null
+        ? { id: missingItemId(x.title, x.artist), missing: true }
+        : { id: String(x.track_id) }),
       title: x.title,
       subtitle: x.artist || undefined,
       artwork: albumArtwork(x.album_id) ?? remoteImage(x.image_url),

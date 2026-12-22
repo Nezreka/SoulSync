@@ -13,6 +13,7 @@ import { visiting } from '@/platform/share-visit';
 import { current } from '../../-engine/queue';
 import { chapterAt } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
+import { itemLine } from '../../-lib/missing-songs';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
 import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
@@ -59,7 +60,7 @@ export function TransportBar() {
       ? state.error
       : loading
         ? [loading.title, loading.detail].filter(Boolean).join(' · ')
-        : (chapter?.title ?? item.subtitle);
+        : (chapter?.title ?? itemLine(item, state.source?.clip));
 
   return (
     <section className={s.bar} aria-label="Now playing" data-resume-host>
@@ -204,7 +205,7 @@ export function TransportBar() {
           <QueueIcon />
         </button>
         <VolumeControl volume={state.volume} muted={state.muted} />
-        {visiting() ? null : (
+        {visiting() || item.missing ? null : (
           <ReportIssueButton
             entityType={item.type}
             entityId={item.id}

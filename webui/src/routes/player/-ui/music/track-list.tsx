@@ -55,7 +55,12 @@ export interface TrackRow {
   missingActionBusy?: boolean;
   /** the song as playlists take it; null: can't be added */
   song?: SongRef | null;
+  /** a song that isn't in the library and plays anyway: what the queue takes */
+  missing?: PlayItem | null;
 }
+
+/** a row plays: it says so itself, or it has a library track */
+const plays = (row: TrackRow) => row.playable ?? (row.trackId !== null || !!row.missing);
 
 export function EqBars({ paused }: { paused?: boolean }) {
   return (
@@ -128,7 +133,7 @@ const Row = memo(function Row({
   picked: boolean;
   picking: boolean;
 }) {
-  const playable = row.playable !== undefined ? row.playable : row.trackId !== null;
+  const playable = plays(row);
   const requestable = !playable && !!(row.onRequest || row.onMissingAction);
   const interactive = playable || requestable;
   const activate = () => {
@@ -258,7 +263,7 @@ const Row = memo(function Row({
               ) : (
                 row.artist
               )}
-              {!playable ? (
+              {!playable || row.missing ? (
                 <span className={s.trackWhy}> · {row.why ?? 'Not in your library'}</span>
               ) : null}
             </span>
@@ -374,7 +379,7 @@ export function TrackList({
   const { count, more, end } = useStretch(rows.length);
   const player = usePlayer();
   const queryClient = useQueryClient();
-  const playingId = player.item?.type === 'track' ? Number(player.item.id) : null;
+  const playingId = player.item?.type === 'track' ? player.item.id : null;
   const hasActivePlayback = !!player.item;
   const paused = player.status === 'paused';
   const [drag, setDrag] = useState<number | null>(null);
@@ -435,38 +440,36 @@ export function TrackList({
     }
   };
 
-  const rowItem = (row: TrackRow): PlayItem => ({
-    type: 'track',
-    id: String(row.trackId),
-    title: row.title,
-    subtitle: row.song?.artist ?? row.artist ?? '',
-    artwork: row.art ?? null,
-    href: row.albumHref,
-    duration: row.duration ?? null,
-    parentTitle: row.song?.album ?? row.album,
-  });
-
-  const addToQueue = (row: TrackRow) => {
-    if (row.trackId === null) return;
-    getEngine().append([rowItem(row)]);
-  };
+  const rowItem = (row: TrackRow): PlayItem =>
+    row.missing ?? {
+      type: 'track',
+      id: String(row.trackId),
+      title: row.title,
+      subtitle: row.song?.artist ?? row.artist ?? '',
+      artwork: row.art ?? null,
+      href: row.albumHref,
+      duration: row.duration ?? null,
+      parentTitle: row.song?.album ?? row.album,
+    };
 
   /** a row's More menu: the same one right-click and the ⋯ open */
   const rowTarget = (row: TrackRow, index: number): Omit<ContextMenuTarget, 'x' | 'y'> => {
-    const playable = row.playable !== undefined ? row.playable : row.trackId !== null;
+    const playable = plays(row);
     const id = playable && row.trackId !== null ? String(row.trackId) : null;
+    const queues = id !== null || !!row.missing;
     const artist = row.artist ?? row.song?.artist ?? null;
     return {
       kind: 'track',
-      owned: playable,
+      owned: playable && !row.missing,
       id,
       title: row.title,
       subtitle: artist,
       artwork: row.art ?? null,
       href: row.albumHref ?? row.artistHref ?? null,
       onPlay: playable ? () => onPlay(index) : undefined,
-      onPlayNext: id && hasActivePlayback ? () => getEngine().playNext([rowItem(row)]) : undefined,
-      onQueue: id ? () => addToQueue(row) : undefined,
+      onPlayNext:
+        queues && hasActivePlayback ? () => getEngine().playNext([rowItem(row)]) : undefined,
+      onQueue: queues ? () => getEngine().append([rowItem(row)]) : undefined,
       liked: playable ? isRowLiked(row) : false,
       onToggleLike: playable && row.song ? () => void toggleLike(row) : undefined,
       song: playable ? (row.song ?? null) : null,
@@ -475,7 +478,7 @@ export function TrackList({
       report: id
         ? { entityType: 'track', entityId: id, title: row.title, subtitle: artist ?? undefined }
         : null,
-      onRequest: !playable ? (row.onMissingAction ?? row.onRequest) : undefined,
+      onRequest: !playable || row.missing ? (row.onMissingAction ?? row.onRequest) : undefined,
       extraActions: [
         ...(selection ? [{ label: 'Select', onSelect: () => selection.toggle(row.key) }] : []),
         ...(onAnotherCopy && id
@@ -537,8 +540,8 @@ export function TrackList({
       aria-label={label}
     >
       {rows.slice(0, count).map((row, index) => {
-        const playable = row.playable !== undefined ? row.playable : row.trackId !== null;
-        const playing = playable && row.trackId !== null && row.trackId === playingId;
+        const id = row.missing?.id ?? (row.trackId === null ? null : String(row.trackId));
+        const playing = plays(row) && id !== null && id === playingId;
         return (
           <Row
             key={row.key}

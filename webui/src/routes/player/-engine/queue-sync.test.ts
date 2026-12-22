@@ -23,6 +23,12 @@ describe('the queue other devices continue from', () => {
     });
   });
 
+  it('leaves out songs that are not in the library, and waits while one plays', () => {
+    const gone = { ...track('missing:a|b'), missing: true };
+    expect(songQueue(state([track('5'), gone, track('9')], 0))?.track_ids).toEqual([5, 9]);
+    expect(songQueue(state([track('5'), gone, track('9')], 1))).toBeNull();
+  });
+
   it('is nothing when the queue holds anything but songs', () => {
     expect(songQueue(state([track('5'), { type: 'episode', id: '3', title: 'e' }]))).toBeNull();
     expect(songQueue(state([]))).toBeNull();

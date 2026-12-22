@@ -3485,8 +3485,32 @@ function npv2SelectTab(name) {
         }
         if (name === 'history') npv2RenderHistory();
         if (name === 'details') npv2RenderDetails();
-        if (name === 'settings') npv2ShowOutputs();
+        if (name === 'settings') { npv2ShowOutputs(); void npv2ShowMissingSongs(); }
     } catch (e) {}
+}
+
+// songs that aren't in the library: the same setting /player has
+async function npv2ShowMissingSongs() {
+    try {
+        const data = await (await fetch('/api/player/settings')).json();
+        document.getElementById('np-v2-missing-toggle').checked = data.settings?.play_missing_songs !== false;
+    } catch (e) {}
+}
+
+async function npv2SetMissingSongs(on) {
+    try {
+        const response = await fetch('/api/player/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ play_missing_songs: on }),
+        });
+        if (!(await response.json()).success) throw new Error('not saved');
+        npMissing = new WeakMap();   // what was turned down is looked for again
+        npPrepareMissing();
+    } catch (e) {
+        document.getElementById('np-v2-missing-toggle').checked = !on;
+        npv2Toast("Couldn't save that", 'error');
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3818,6 +3842,7 @@ function npv2WireTransport() {
     bindToggle('np-v2-eq-toggle', (on) => npv2SetEqOn(on));
     bindToggle('np-v2-normalize-toggle', (on) => npv2SetNormalize(on));
     bindToggle('np-v2-compress-toggle', (on) => npv2SetCompress(on));
+    bindToggle('np-v2-missing-toggle', (on) => void npv2SetMissingSongs(on));
     bindToggle('np-v2-wake-toggle', (on) => npv2SetWake(on));
     bindToggle('np-v2-reduce-motion', (on) => npv2SetReduceMotion(on));
 

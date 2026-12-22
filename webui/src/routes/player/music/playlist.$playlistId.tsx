@@ -19,16 +19,18 @@ import { SourceProblemNote } from '@/features/playlists/source-problem';
 import { songIds, useSongSelection } from '@/features/playlists/use-song-selection';
 import { addedLabel } from '@/features/playlists/user-playlists';
 import { currentPlace } from '@/platform/place';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 
 import type { PlaylistDetail, PlaylistSong } from '../-player.api';
 
 import { runtime } from '../-lib/format';
 import { albumArtwork, remoteImage } from '../-lib/images';
+import { usePlaysMissing } from '../-lib/missing-songs';
 import {
   playlistItems,
   songCount,
   songFromRow,
+  songPlays,
   sortSongs,
   sourceName,
   type SongSort,
@@ -39,6 +41,7 @@ import { DownloadButton } from '../-ui/download-button';
 import { CopyIcon, PencilIcon, PlusIcon, SearchIcon, ShuffleIcon, TrashIcon } from '../-ui/icons';
 import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
+import { getSong } from '../-ui/music/get-song';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
 import { usePlaylistOrder } from '../-ui/music/playlist-order';
@@ -204,6 +207,8 @@ function PlaylistPage() {
   const [sort, setSort] = useState<SongSort>('order');
   // something playing: the songs can go next or at the end of its queue
   const playing = !!usePlayer().item;
+  const plays = usePlaysMissing();
+  const mayGet = usePermMode('music') !== 'none' && currentPlace() === null;
 
   const p = detail.data;
   const songs = useMemo(() => {
@@ -228,8 +233,10 @@ function PlaylistPage() {
   );
   const rows = useMemo(
     () =>
-      shown.map(
-        (x, i): TrackRow => ({
+      shown.map((x, i): TrackRow => {
+        const [missing = null] =
+          p && x.track_id === null ? playlistItems({ ...p, songs: [x] }, undefined, plays) : [];
+        return {
           key: ids.get(x) ?? `p${x.position}`,
           title: x.title,
           // its place in the playlist, also while a move is being saved
@@ -247,9 +254,11 @@ function PlaylistPage() {
               ? 'Explicit, hidden for this profile'
               : 'Not in your library',
           song: songFromRow(x),
-        }),
-      ),
-    [shown, ids, sort, needle],
+          missing,
+          ...(missing && mayGet ? { onRequest: () => void getSong(missing) } : {}),
+        };
+      }),
+    [shown, ids, sort, needle, p, plays, mayGet],
   );
   const selection = useSongSelection(
     useMemo(() => rows.map((r) => r.key), [rows]),
@@ -257,7 +266,10 @@ function PlaylistPage() {
   );
   // what you see is what plays: sorted, it plays in that order. all of this is
   // kept between renders: while music plays there's one for every second of it
-  const queue = useMemo(() => (p ? playlistItems({ ...p, songs: sorted }) : []), [p, sorted]);
+  const queue = useMemo(
+    () => (p ? playlistItems({ ...p, songs: sorted }, undefined, plays) : []),
+    [p, sorted, plays],
+  );
   const picked = useMemo(
     () => sorted.filter((x) => selection.picked.has(ids.get(x) ?? '')),
     [sorted, ids, selection.picked],
@@ -286,10 +298,10 @@ function PlaylistPage() {
   };
 
   const playAt = (target: PlaylistSong) => {
-    if (target.track_id === null) return;
+    if (!songPlays(target, plays)) return;
     // counted, not looked up by track: a song can be in here twice
     const before = sorted.slice(0, sorted.indexOf(target));
-    playItems(queue, before.filter((x) => x.track_id !== null).length);
+    playItems(queue, before.filter((x) => songPlays(x, plays)).length);
   };
 
   const edit = async (
@@ -342,7 +354,7 @@ function PlaylistPage() {
     }
   };
 
-  const pickedItems = playlistItems({ ...p, songs: picked });
+  const pickedItems = playlistItems({ ...p, songs: picked }, undefined, plays);
   const send = (verb: 'Copy' | 'Move') => ({
     label: `${verb} to…`,
     title: `${verb} to another playlist`,
@@ -409,7 +421,7 @@ function PlaylistPage() {
               <ShuffleIcon />
               Shuffle
             </button>
-            {queue.length ? (
+            {p.playable_count ? (
               <RadioButton from={{ kind: 'playlist', id: String(p.id) }} title={p.name} />
             ) : null}
             <button
@@ -460,7 +472,7 @@ function PlaylistPage() {
                 id={`${yours ? 'user' : 'mirror'}:${p.id}`}
                 title={p.name}
                 why={
-                  queue.length
+                  p.playable_count
                     ? undefined
                     : hidden === p.songs.length
                       ? 'Every song here is explicit, hidden for this profile.'
@@ -468,7 +480,7 @@ function PlaylistPage() {
                 }
               />
             ) : null}
-            {queue.length ? (
+            {p.playable_count ? (
               <button
                 type="button"
                 className={k.btn}
