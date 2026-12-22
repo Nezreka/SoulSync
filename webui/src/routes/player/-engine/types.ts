@@ -52,6 +52,8 @@ export interface PlayItem {
   radio?: boolean;
   /** added by itself to keep the music going, not picked by anyone */
   similar?: boolean;
+  /** a song that isn't in the library: found online by name when it plays (-lib/missing-songs.ts) */
+  missing?: boolean;
 }
 
 export const MEDIA_KIND: Record<ItemType, MediaKind> = {

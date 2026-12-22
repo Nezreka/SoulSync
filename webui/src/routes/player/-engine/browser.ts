@@ -17,6 +17,7 @@ import type { Loudness } from './loudness';
 import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
 
+import { findMissing, forgetMissing } from '../-lib/missing-songs';
 import { progressPayload } from '../-lib/progress';
 import { moreLike } from '../-lib/radio';
 import { moreShuffled } from '../-lib/shuffle';
@@ -68,7 +69,17 @@ function tagScreen(url: string): string {
   return `${url}${url.includes('?') ? '&' : '?'}ps=${SCREEN}`;
 }
 
+function prepare(item: PlayItem) {
+  if (item.missing) void findMissing(item).catch(() => undefined);
+}
+
+function passedOver(item: PlayItem, gone: boolean) {
+  if (gone) forgetMissing(item);
+  notify(`Skipped ${item.title}. It isn't in your library`);
+}
+
 async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Promise<Playable> {
+  if (item.missing) return findMissing(item);
   if (item.type === 'track') {
     const cachedBlob = getCachedTrackBlobUrl(item.id);
     if (cachedBlob) {
@@ -453,7 +464,7 @@ async function listened(item: PlayItem, duration: number | null): Promise<number
     .post('library/log-play', {
       json: {
         track: {
-          id: item.id,
+          id: item.missing ? null : item.id,
           lib2_track_id: numeric ? Number(item.id) : null,
           title: item.title,
           artist: item.subtitle ?? '',
@@ -562,6 +573,8 @@ function everyoneDeps(): EngineDeps {
   return {
     createMedia,
     playable,
+    prepare,
+    passedOver,
     progress,
     transcodeStart,
     boost,

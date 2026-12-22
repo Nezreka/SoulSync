@@ -67,7 +67,7 @@ describe('playMixNow', () => {
     expect(played).toHaveLength(1);
     expect(played[0].name).toBe('Daily Mix 1');
     expect(played[0].tracks).toHaveLength(2);
-    expect(toasts[0].msg).toContain('1 will download first');
+    expect(toasts[0].msg).toContain("1 song isn't in your library");
   });
 
   it('tells the player which mix each song came from, when it is one', async () => {
@@ -98,7 +98,7 @@ describe('playMixNow', () => {
     const outcome = await playMixNow([{ title: 'A', artist: 'X' }], 'Mix');
     expect(outcome).toBe('played');
     expect(played).toHaveLength(1);
-    expect(toasts[0].msg).toContain('1 will download first');
+    expect(toasts[0].msg).toContain("1 song isn't in your library");
   });
 
   it('a failed resolve never plays and says so', async () => {

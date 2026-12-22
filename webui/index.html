@@ -2550,6 +2550,14 @@
                             </svg>
                             <span>Report a problem</span>
                         </button>
+                        <button type="button" class="np-action-btn hidden" id="np-get-it"
+                            title="Get this song for your library">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />
+                            </svg>
+                            <span>Get it</span>
+                        </button>
                         <button type="button" class="np-action-btn hidden" id="np-add-to-playlist"
                             title="Add this track to one of your playlists">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -2969,6 +2977,12 @@
                                     <option value="10">10 seconds</option>
                                     <option value="15">15 seconds</option>
                                 </select>
+                            </div>
+                            <div class="np-v2-setting-row">
+                                <div class="np-v2-setting-label">Play songs you don't have
+                                    <small>Songs in a playlist or mix that aren't in your library are found online and played.</small>
+                                </div>
+                                <label class="np-v2-switch"><input type="checkbox" id="np-v2-missing-toggle" checked><span class="np-v2-slider"></span></label>
                             </div>
                             <div class="np-v2-setting-row">
                                 <div class="np-v2-setting-label">Keep screen awake
@@ -3550,7 +3564,7 @@
             <div class="media-info">
                 <div class="track-title" id="track-title"><span class="title-text">No track</span></div>
                 <div class="artist-name" id="artist-name">Unknown Artist</div>
-                <span class="player-preview-badge" id="player-preview-badge" hidden>30s preview</span>
+                <span class="player-preview-badge" id="player-preview-badge" hidden>30 s clip</span>
             </div>
             <div class="mini-player-controls">
                 <button class="mini-toggle-btn" id="mini-shuffle-btn" title="Shuffle">

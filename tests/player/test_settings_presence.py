@@ -56,6 +56,7 @@ def test_settings_default_then_save_per_profile(db):
         "skip_recap": "ask",
         "next_at_credits": True,
         "keep_music_going": True,
+        "play_missing_songs": True,
         "ask_resume": False,
         "show_movie_ratings": False,
         "show_tv_episode_count": True,

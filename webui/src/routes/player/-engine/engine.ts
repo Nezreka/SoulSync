@@ -146,8 +146,10 @@ export interface Playable {
   audio?: AudioInfo | null;
   /** a video's quality badges (resolution, hdr, sound, direct or converted) */
   quality?: QualityBadges | null;
-  /** where the bytes come from: 'disk', or the media server ('plex', 'jellyfin', 'navidrome') */
+  /** where the bytes come from: 'disk', the media server ('plex', 'jellyfin', 'navidrome'), or 'online' */
   via?: string;
+  /** a 30 second clip of the song, not the song */
+  clip?: boolean;
   /** how long the server took to find the file (a sleeping drive shows here) */
   took_ms?: number;
   /** the file version playing, and its facts (for stats for nerds) */
@@ -183,6 +185,11 @@ export interface SavedPosition {
 export interface EngineDeps {
   createMedia: (kind: MediaKind) => HTMLMediaElement;
   playable: (item: PlayItem, quality: Quality, pick: TrackPick) => Promise<Playable>;
+  /** this one is next: anything that takes a while to get starts now */
+  prepare?: (item: PlayItem) => void;
+  /** a song that isn't in the library couldn't be played, and the queue moved on.
+   *  ``gone``: it was found, but its sound didn't play */
+  passedOver?: (item: PlayItem, gone: boolean) => void;
   /** a video's audio and subtitle tracks */
   tracks: (item: PlayItem) => Promise<Tracks>;
   /** a text subtitle as WebVTT */
@@ -348,6 +355,8 @@ export type Phase = 'locating' | 'opening' | 'resuming' | 'seeking' | 'buffering
 
 export interface SourceInfo {
   via: string;
+  /** a 30 second clip plays, not the song */
+  clip?: boolean;
   tookMs: number | null;
   /** the file version playing, and what stats for nerds shows about it */
   fileId?: number | null;
@@ -1170,6 +1179,7 @@ export class PlayerEngine {
       ]);
     } catch (error) {
       if (token !== this.loadToken) return;
+      if (item.missing && this.passOver(item, false)) return;
       const timedOut = error instanceof Error && error.name === 'TimeoutError';
       this.set({
         status: 'error',
@@ -1270,6 +1280,7 @@ export class PlayerEngine {
       position: start,
       source: {
         via: playable.via ?? 'disk',
+        clip: playable.clip,
         tookMs: playable.took_ms ?? null,
         fileId: playable.file_id ?? null,
         file: playable.file ?? null,
@@ -1374,6 +1385,7 @@ export class PlayerEngine {
     });
     el.addEventListener('playing', () => {
       if (!mine()) return;
+      this.passedInARow = 0;
       this.set({ status: 'playing' });
       void this.keepGoing();
       this.setPhase(null);
@@ -1424,6 +1436,7 @@ export class PlayerEngine {
         void this.loadPart(0, this.state.position, true);
         return;
       }
+      if (this.state.item.missing && this.passOver(this.state.item, true)) return;
       this.set({
         status: 'error',
         error: p?.converted
@@ -1431,6 +1444,21 @@ export class PlayerEngine {
           : "This couldn't be played. The file may be gone or unreadable.",
       });
     });
+  }
+
+  private passedInARow = 0;
+
+  /**
+   * a song that isn't in the library and couldn't be had: on to the next one.
+   * false at the end of the queue, and once every song in it was passed over
+   */
+  private passOver(item: PlayItem, gone: boolean): boolean {
+    const to = Q.nextIndex(this.state.queue, false);
+    this.deps.passedOver?.(item, gone);
+    if (to === null || ++this.passedInARow >= this.state.queue.items.length) return false;
+    this.set({ queue: Q.goTo(this.state.queue, to) });
+    void this.load({ live: this.state.live, auto: true });
+    return true;
   }
 
   /** once per play: into the credits of a movie or episode, it's watched (guide/live only marks movies) */
@@ -1447,7 +1475,8 @@ export class PlayerEngine {
   private checkListened(heard: number) {
     const item = this.state.item;
     if (!item || item.type !== 'track' || !this.deps.listened) return;
-    if (!Number.isFinite(heard)) return;
+    // a clip isn't a listen to the song
+    if (!Number.isFinite(heard) || this.playable?.clip) return;
     const listen = this.listen;
     if (!listen.logged && heard >= LISTENED_AFTER) {
       listen.logged = true; // first, so a slow request can't fire twice
@@ -1583,7 +1612,7 @@ export class PlayerEngine {
     if (q.repeat !== 'off' || ahead.some((x) => x.type !== 'track')) return;
     this.toppedUpFrom = now;
     const tracks = q.items.filter((x) => x.type === 'track').map((x) => x.id);
-    const played = q.items.slice(0, q.index + 1).filter((x) => x.type === 'track');
+    const played = q.items.slice(0, q.index + 1).filter((x) => x.type === 'track' && !x.missing);
     let more: PlayItem[];
     try {
       more = await this.deps.moreLike(
@@ -1712,6 +1741,7 @@ export class PlayerEngine {
   private gaplessScheduledKey: string | null = null;
   private cancelGaplessBridge: (() => void) | null = null;
   private lastPrefetchKey: string | null = null;
+  private prepared: PlayItem | null = null;
   private readonly analysisCache = new Map<string, TrackAnalysis | null>();
   private lastAnalysisKey: string | null = null;
 
@@ -1841,12 +1871,15 @@ export class PlayerEngine {
     }
     this.ensureAnalysisForWindow();
 
+    const to = Q.nextIndex(this.state.queue, true);
+    const nextItem = to === null ? null : this.state.queue.items[to];
+    if (nextItem && nextItem !== this.prepared) {
+      this.prepared = nextItem;
+      this.deps.prepare?.(nextItem);
+    }
     const dur = this.state.duration || (Number.isFinite(el.duration) ? el.duration : 0);
     if (sleepAtEnd || dur <= 2) return;
-    const to = Q.nextIndex(this.state.queue, true);
-    if (to === null) return;
-    const nextItem = this.state.queue.items[to];
-    if (!nextItem || nextItem.type !== 'track') return;
+    if (to === null || !nextItem || nextItem.type !== 'track') return;
 
     const mode = getAutoMixMode();
     const cfSec = getCrossfadeSeconds();

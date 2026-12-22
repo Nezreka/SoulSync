@@ -721,13 +721,15 @@ export function ContextMenuHost() {
   };
 
   const isOwned = target.owned !== false;
+  // a song that isn't in the library plays too, when its list says how
+  const plays = isOwned || (target.kind === 'track' && !!target.onPlay);
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
   const report = target.report ?? null;
 
   const canPlayDirect =
     !target.page &&
-    isOwned &&
+    plays &&
     (!!target.onPlay ||
       target.kind === 'movie' ||
       target.kind === 'show' ||
@@ -736,7 +738,7 @@ export function ContextMenuHost() {
 
   const canQueue =
     !target.page &&
-    isOwned &&
+    plays &&
     (!!target.onQueue ||
       target.kind === 'album' ||
       target.kind === 'movie' ||
@@ -771,7 +773,7 @@ export function ContextMenuHost() {
       keepOpen: true,
     });
   }
-  if (isOwned && target.onPlayNext) {
+  if (plays && target.onPlayNext) {
     const fn = target.onPlayNext;
     items.push({ key: 'next', label: 'Play next', icon: <QueueIcon />, run: fn });
   }

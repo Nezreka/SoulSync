@@ -38,6 +38,22 @@ describe('playlists', () => {
     });
   });
 
+  it('with the ones that are not in the library, when they play: never a hidden one', () => {
+    const songs = [
+      song({ title: 'Gone', track_id: null, unplayable: 'missing' }),
+      song({ title: 'Rude', track_id: null, unplayable: 'explicit' }),
+      song({ title: 'Nameless', artist: '', track_id: null, unplayable: 'missing' }),
+      song({}),
+    ];
+    const items = playlistItems({ id: 5, name: 'Mix', songs }, undefined, true);
+    expect(items.map((x) => [x.id, x.missing])).toEqual([
+      ['missing:mitski|gone', true],
+      ['42', undefined],
+    ]);
+    expect(items[0]).toMatchObject({ title: 'Gone', subtitle: 'Mitski', duration: 123 });
+    expect(playlistItems({ id: 5, name: 'Mix', songs }).map((x) => x.id)).toEqual(['42']);
+  });
+
   it('a song queued from a playlist says which, so "don\'t count plays" can keep it out', () => {
     const [item] = playlistItems({ id: 5, name: 'Sleep', songs: [song({})] });
     expect(item.playlistId).toBe(5);

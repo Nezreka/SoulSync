@@ -7,6 +7,7 @@ import type { PlayerState } from '../../-engine/engine';
 import type { PlayItem } from '../../-engine/types';
 
 import { current, upcoming } from '../../-engine/queue';
+import { itemLine } from '../../-lib/missing-songs';
 import { RetryImg } from '../retry-img';
 import { CloseIcon } from './icons';
 import s from './playback.module.css';
@@ -47,7 +48,7 @@ export function QueuePanel({ state, onClose }: { state: PlayerState; onClose: ()
             )}
             <span className={s.queueText}>
               <span className={s.queueName}>{now.title}</span>
-              {now.subtitle ? <span className={s.queueSub}>{now.subtitle}</span> : null}
+              {itemLine(now) ? <span className={s.queueSub}>{itemLine(now)}</span> : null}
             </span>
           </div>
         </>
@@ -80,7 +81,7 @@ export function QueuePanel({ state, onClose }: { state: PlayerState; onClose: ()
               )}
               <span className={s.queueText}>
                 <span className={s.queueName}>{item.title}</span>
-                {item.subtitle ? <span className={s.queueSub}>{item.subtitle}</span> : null}
+                {itemLine(item) ? <span className={s.queueSub}>{itemLine(item)}</span> : null}
               </span>
             </button>
             <span className={s.queueTools}>

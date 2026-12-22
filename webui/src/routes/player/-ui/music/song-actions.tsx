@@ -8,14 +8,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { currentPlace } from '@/platform/place';
+import { usePermMode } from '@/platform/shell/my-permissions';
 
 import type { PlayItem } from '../../-engine/types';
 
 import { songFromItem } from '../../-lib/playlists';
 import { playlistEdits, playlistsQuery } from '../../-player.api';
-import { HeartIcon, PlusIcon, SendIcon, SparkIcon } from '../icons';
+import { DownloadIcon, HeartIcon, PlusIcon, SendIcon, SparkIcon } from '../icons';
 import s from '../playback/playback.module.css';
 import { openAddToPlaylist } from './add-to-playlist';
+import { getSong } from './get-song';
 import { openAdventure, startRadio } from './sonic-adventure';
 
 export function SongActions({ item, journeys = false }: { item: PlayItem; journeys?: boolean }) {
@@ -31,6 +33,8 @@ export function SongActions({ item, journeys = false }: { item: PlayItem; journe
     staleTime: 60_000,
   });
   const [busy, setBusy] = useState(false);
+  const mayGet = usePermMode('music') !== 'none';
+  const [got, setGot] = useState<string | null>(null);
   if (!song) return null;
   const isLiked = !!liked && (membership.data?.playlists[String(liked.id)] ?? 0) > 0;
 
@@ -76,7 +80,23 @@ export function SongActions({ item, journeys = false }: { item: PlayItem; journe
       >
         <PlusIcon />
       </button>
-      {journeys && item.type === 'track' && !currentPlace() ? (
+      {item.missing && mayGet ? (
+        <button
+          type="button"
+          className={s.ctl}
+          aria-label={`Get ${item.title}`}
+          title="Get it for your library"
+          disabled={got === item.id}
+          onClick={() => {
+            setGot(item.id);
+            void getSong(item).then((ok) => ok || setGot(null));
+          }}
+          data-nav
+        >
+          <DownloadIcon />
+        </button>
+      ) : null}
+      {journeys && item.type === 'track' && !item.missing && !currentPlace() ? (
         <>
           <button
             type="button"

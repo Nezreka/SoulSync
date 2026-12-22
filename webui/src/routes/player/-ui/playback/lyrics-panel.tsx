@@ -114,8 +114,12 @@ export function LyricsPanel({ state }: { state: PlayerState }) {
   const item = state.item;
   const trackId = item?.type === 'track' ? item.id : null;
   const queryClient = useQueryClient();
-  const lyrics = useQuery({ ...lyricsQuery(trackId ?? ''), enabled: !!trackId });
-  const guest = visiting();
+  const lyrics = useQuery({
+    ...lyricsQuery(trackId ?? '', item?.missing ? item : null),
+    enabled: !!trackId,
+  });
+  // someone else's, or a song that isn't in the library: read, not changed
+  const guest = visiting() || !!item?.missing;
   const sources = useQuery({ ...lyricsSourcesQuery(), enabled: !!trackId && !guest });
 
   const [offsetMs, setOffsetMs] = useState(0);

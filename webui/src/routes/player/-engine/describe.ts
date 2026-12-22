@@ -28,6 +28,7 @@ const SERVER_NAMES: Record<string, string> = {
   emby: 'Emby',
   navidrome: 'Navidrome',
   'media server': 'your media server',
+  online: 'the web',
 };
 
 export function viaName(via: string | undefined | null): string {
@@ -62,6 +63,7 @@ export function describe(state: PlayerState, now: number): Description | null {
   const fromServer = !!via && via !== 'disk';
   switch (state.phase) {
     case 'locating':
+      if (state.item?.missing) return { title: 'Looking for this song' };
       return elapsed < STILL_LOOKING_MS
         ? { title: 'Finding the file' }
         : {

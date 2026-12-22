@@ -32,7 +32,7 @@ vi.mock('./playback/use-player', () => ({
   usePlayer: () => (engine.playing ? { item: { type: 'track', id: '1' } } : { item: null }),
 }));
 
-const song = (n: number, track: number | null) => ({
+const song = (n: number, track: number | null, unplayable?: 'missing') => ({
   position: n,
   title: `Song ${n}`,
   artist: 'Band',
@@ -43,6 +43,7 @@ const song = (n: number, track: number | null) => ({
   image_url: null,
   added_at: null,
   track_id: track,
+  unplayable,
 });
 const PLAYLIST: PlaylistDetail = {
   id: 5,
@@ -62,8 +63,15 @@ const PLAYLIST: PlaylistDetail = {
   playable_count: 2,
 };
 
+const get = vi.hoisted(() => vi.fn(async () => ({ state: 'wishlist' })));
+const mine = vi.hoisted(() => ({ on: false }));
 vi.mock('../-player.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../-player.api')>()),
+  requestMusicTrack: get,
+  playerSettingsQuery: () => ({
+    queryKey: ['player', 'settings'],
+    queryFn: async () => ({ settings: { play_missing_songs: mine.on } }),
+  }),
   playlistQuery: (id: number) => ({
     queryKey: ['player', 'playlist', id],
     queryFn: () => Promise.resolve(PLAYLIST),
@@ -72,6 +80,7 @@ vi.mock('../-player.api', async (importOriginal) => ({
 }));
 
 import { Route } from '../music/playlist.$playlistId';
+import { playItems } from './playback/use-player';
 
 function mount() {
   const Page = (Route as unknown as { options: { component: () => React.ReactNode } }).options
@@ -85,6 +94,9 @@ function mount() {
 }
 
 beforeEach(() => {
+  mine.on = false;
+  vi.mocked(playItems).mockClear();
+  PLAYLIST.songs = [song(1, 11), song(2, null), song(3, 13)];
   engine.playing = false;
   engine.playNext.mockClear();
   engine.append.mockClear();
@@ -106,5 +118,48 @@ describe('queueing a whole playlist', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add to queue/ }));
     await waitFor(() => expect(engine.append).toHaveBeenCalledTimes(1));
     expect(engine.append.mock.calls[0][0].map((i: { id: string }) => i.id)).toEqual(['11', '13']);
+  });
+});
+
+describe("songs that aren't in the library", () => {
+  beforeEach(() => {
+    PLAYLIST.songs = [song(1, 11), song(2, null, 'missing'), song(3, 13)];
+  });
+  const row = () => screen.getByRole('button', { name: 'Play Song 2' });
+  const queued = () => vi.mocked(playItems).mock.calls[0];
+
+  it('play in their place, and say they are not yours', async () => {
+    mine.on = true;
+    mount();
+    await screen.findByText('Road trip');
+    await waitFor(() => row());
+    expect(screen.getByText(/Not in your library/)).toBeTruthy();
+    fireEvent.click(row());
+    expect(queued()[0].map((i) => [i.id, i.missing])).toEqual([
+      ['11', undefined],
+      ['missing:band|song 2', true],
+      ['13', undefined],
+    ]);
+    expect(queued()[1]).toBe(1);
+  });
+
+  it('can be got from their menu', async () => {
+    mine.on = true;
+    mount();
+    await screen.findByText('Road trip');
+    await waitFor(() => row());
+    fireEvent.contextMenu(row());
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Request/ }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(get.mock.calls[0]).toMatchObject([{ title: 'Song 2', artist: 'Band' }]);
+  });
+
+  it('are left out when the profile turned that off', async () => {
+    mount();
+    await screen.findByText('Road trip');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Play Song 2' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Play Song 3' }));
+    expect(queued()[0].map((i) => i.id)).toEqual(['11', '13']);
+    expect(queued()[1]).toBe(1);
   });
 });

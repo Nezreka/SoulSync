@@ -17,6 +17,7 @@ function initializeMediaPlayer() {
         // Set up audio event listeners
         audioPlayer.addEventListener('timeupdate', updateAudioProgress);
         audioPlayer.addEventListener('timeupdate', npCrossfadeTick);
+        audioPlayer.addEventListener('timeupdate', npPrepareMissingNearEnd);
         audioPlayer.addEventListener('timeupdate', npThrottledPositionState);
         audioPlayer.addEventListener('timeupdate', npMaybeSendNowPlaying);
         audioPlayer.addEventListener('timeupdate', npMaybeLogPlay);
@@ -164,7 +165,7 @@ function setTrackInfo(track) {
 
     document.getElementById('artist-name').textContent = _stripSourceIdPrefix(track.artist) || 'Unknown Artist';
     document.getElementById('album-name').textContent = _stripSourceIdPrefix(track.album) || 'Unknown Album';
-    npSetPreviewBadge(!!track.is_preview);
+    npSetPreviewBadge(npElsewhereLabel(track));
 
     // Check if title needs scrolling (similar to GUI app)
     setTimeout(() => {
@@ -237,9 +238,16 @@ function setTrackInfo(track) {
 // a deezer clip (#1312) is 30 seconds of the song, not the song. the mini
 // player says so here and now playing in its format badges, so a clip
 // ending early never reads as a broken stream.
-function npSetPreviewBadge(on) {
+function npElsewhereLabel(track) {
+    if (track?.is_preview) return '30 s clip';
+    return track?.not_owned ? 'Not in your library' : '';
+}
+
+function npSetPreviewBadge(label) {
     const badge = document.getElementById('player-preview-badge');
-    if (badge) badge.hidden = !on;
+    if (!badge) return;
+    badge.hidden = !label;
+    if (label) badge.textContent = label;
 }
 
 function checkAndEnableScrolling(element, text) {
@@ -287,7 +295,7 @@ function clearTrack() {
 
     document.getElementById('artist-name').textContent = 'Unknown Artist';
     document.getElementById('album-name').textContent = 'Unknown Album';
-    npSetPreviewBadge(false);
+    npSetPreviewBadge('');
     // Reset play button SVGs (don't use textContent — it destroys SVG children)
     const clearPlayBtn = document.getElementById('play-button');
     const clearPlayIcon = clearPlayBtn.querySelector('.play-icon');
@@ -784,10 +792,11 @@ async function updateStreamStatus() {
 // everyone "stopped" forever. Stream status is driven by the per-session HTTP
 // poller (updateStreamStatus) exclusively.)
 
-async function startAudioPlayback(isCurrent = () => true, signal, handoff = null) {
+async function startAudioPlayback(isCurrent = () => true, signal, handoff = null, url = null) {
     // Start HTML5 audio playback of the streamed file with enhanced state management
     // `handoff` is the crossfade's second audio, still playing the track this
     // player is about to load; the player joins it where it is, then it stops.
+    // `url`: where the sound is when it isn't this browser's stream session
     try {
         if (!audioPlayer) {
             throw new Error('Audio player not initialized');
@@ -800,7 +809,7 @@ async function startAudioPlayback(isCurrent = () => true, signal, handoff = null
         }
 
         // Set audio source with cache-busting timestamp
-        const audioUrl = `/stream/audio?t=${new Date().getTime()}`;
+        const audioUrl = url || `/stream/audio?t=${new Date().getTime()}`;
         console.log(`🎵 Loading audio from: ${audioUrl}`);
 
         // Clear any existing source first
@@ -1625,7 +1634,7 @@ function npQueueStatusLabel(track) {
         case 'not_found': return 'Not found';
         case 'cancelled': return 'Cancelled';
         case 'quarantined': return 'Quarantined';
-        default: return track?.file_path ? '' : 'Missing';
+        default: return track?.file_path ? '' : npMissingLabel(track);
     }
 }
 
@@ -2422,10 +2431,11 @@ function updateNpTrackInfo() {
         if (badgesEl) {
             badgesEl.innerHTML = '';
             const filename = currentTrack.filename || '';
-            if (currentTrack.is_preview) {
+            const elsewhere = npElsewhereLabel(currentTrack);
+            if (elsewhere) {
                 const badge = document.createElement('span');
                 badge.className = 'np-format-badge preview';
-                badge.textContent = '30s preview';
+                badge.textContent = elsewhere;
                 badgesEl.appendChild(badge);
             } else if (filename) {
                 const ext = getFileExtension(filename);
@@ -2457,6 +2467,15 @@ function updateNpTrackInfo() {
             actionBtns.classList.toggle('hidden', !hasArtist && !npPlaylistTrack);
             const gotoArtist = document.getElementById('np-goto-artist');
             if (gotoArtist) gotoArtist.classList.toggle('hidden', !hasArtist);
+        }
+        const getBtn = document.getElementById('np-get-it');
+        if (getBtn) {
+            getBtn.classList.toggle('hidden', !currentTrack.not_owned || !npMayGetMusic());
+            getBtn.disabled = npMissing.get(currentTrack.missing_row)?.asked || false;
+            if (!getBtn._npGetAttached) {
+                getBtn.addEventListener('click', () => void npGetMissingSong(currentTrack, getBtn));
+                getBtn._npGetAttached = true;
+            }
         }
         const addBtn = document.getElementById('np-add-to-playlist');
         if (addBtn) {
@@ -2681,12 +2700,22 @@ function npCrossfadeTick() {
     // whatever really plays next, shuffled or not. one song going round is cut
     const to = npNextUp();
     const next = to && to.index !== npQueueIndex ? npQueue[to.index] : null;
-    if (!next || !next.is_library || !next.file_path) return; // only library→library
-
-    npStartCrossfade(next, to.playedAt);
+    if (!next) return;
+    // a file here, or a song that isn't in the library and was found already
+    const url = next.is_library && next.file_path ? npFadeUrl(next) : npMissing.get(next)?.found?.url;
+    if (url) npStartCrossfade(next, to.playedAt, url);
 }
 
-function npStartCrossfade(next, playedAt) {
+function npFadeUrl(next) {
+    // Pass the server song id so a streamed (un-mounted) Navidrome track can
+    // crossfade-preload via the server stream API too (#809), and the catalogue
+    // id so a queue saved before the files moved fades into the right file.
+    const ids = (next.id ? `&track_id=${encodeURIComponent(next.id)}` : '') +
+        (next.lib2_track_id ? `&lib2_track_id=${encodeURIComponent(next.lib2_track_id)}` : '');
+    return `/stream/library-audio?path=${encodeURIComponent(next.file_path)}${ids}&t=${Date.now()}`;
+}
+
+function npStartCrossfade(next, playedAt, url) {
     npXfadeActive = true;
     const xa = document.getElementById('audio-player-xfade');
     if (!xa) { npXfadeActive = false; return; }
@@ -2694,12 +2723,7 @@ function npStartCrossfade(next, playedAt) {
 
     const targetVol = audioPlayer.volume; // fade the new track up to current level
     npXfadeMainVol = targetVol;            // remember to restore on abort
-    // Pass the server song id so a streamed (un-mounted) Navidrome track can
-    // crossfade-preload via the server stream API too (#809), and the catalogue
-    // id so a queue saved before the files moved fades into the right file.
-    const _xfTid = (next.id ? `&track_id=${encodeURIComponent(next.id)}` : '') +
-        (next.lib2_track_id ? `&lib2_track_id=${encodeURIComponent(next.lib2_track_id)}` : '');
-    xa.src = `/stream/library-audio?path=${encodeURIComponent(next.file_path)}${_xfTid}&t=${Date.now()}`;
+    xa.src = url;
     xa.volume = 0;
     if (typeof npv2LevelFade === 'function') npv2LevelFade(xa, next);
     xa.play().then(() => {
@@ -3084,27 +3108,101 @@ function playPreviousInQueue() {
     playQueueItem(prev, { playedAt: at });
 }
 
-// a missing queue song with auto-download off was skipped. with the stream
-// source on deezer previews it plays its 30s clip instead (#1312). null
-// means no clip (another stream source, or deezer doesn't have the song),
-// and the caller skips like before.
-async function npFindQueuePreview(track, signal) {
+// ===============================
+// SONGS THAT AREN'T IN THE LIBRARY
+// ===============================
+
+// a missing queue song with auto-download off was skipped. the server finds
+// it (core/player/missing_songs.py): the whole song, or deezer's 30 second
+// clip. queue row -> { at, looking, found, asked }
+let npMissing = new WeakMap();
+const NP_MISSING_WAIT = 25000;          // a song nobody finds by then is skipped
+const NP_MISSING_KEEP = 10 * 60 * 1000; // what was found may have moved on after this
+const NP_MISSING_RETRY = 15000;         // no answer at all: when to ask again early
+
+// { url, clip, image_url }, or null: nowhere, turned off, or not for this profile
+function npFindMissingSong(track) {
+    const had = npMissing.get(track);
+    if (had?.looking && Date.now() - had.at < NP_MISSING_KEEP) return had.looking;
+    const entry = { at: Date.now(), found: null, asked: had?.asked || false };
+    const giveUp = new AbortController();
+    const timer = setTimeout(() => giveUp.abort(), NP_MISSING_WAIT);
+    entry.looking = (async () => {
+        try {
+            const response = await fetch('/api/player/music/missing', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    title: track.title || '',
+                    artist: track.artist || '',
+                    album: track.album === 'Unknown Album' ? '' : track.album || '',
+                    duration_ms: npTrackMs(track),
+                }),
+                signal: giveUp.signal,
+            });
+            const data = await response.json();
+            entry.found = data && data.success && data.url ? data : null;
+        } catch (e) {
+            entry.looking = null;   // no answer is no verdict: the next time asks again
+        } finally {
+            clearTimeout(timer);
+        }
+        return entry.found;
+    })();
+    npMissing.set(track, entry);
+    return entry.looking;
+}
+
+function npTrackMs(track) {
+    const duration = Number(track.duration) || 0;   // seconds here, milliseconds from some lists
+    return Math.round(Number(track.duration_ms) || (duration > 20000 ? duration : duration * 1000)) || 0;
+}
+
+// the next song is looked for while this one plays, so it starts on time
+function npPrepareMissing() {
+    if (npAutoDownloadQueue) return;
+    const next = npNextUp();
+    const track = next && npQueue[next.index];
+    if (!track || track.file_path) return;
+    const had = npMissing.get(track);
+    if (had && (had.looking || Date.now() - had.at < NP_MISSING_RETRY)) return;
+    void npFindMissingSong(track).then(renderNpQueue);
+}
+
+// the queue may have changed since: another look at what's next near the end
+function npPrepareMissingNearEnd() {
+    if (audioPlayer?.duration - audioPlayer?.currentTime < 40) npPrepareMissing();
+}
+
+function npMissingLabel(track) {
+    return npMissing.get(track)?.found?.clip ? '30 s clip' : 'Not in library';
+}
+
+function npMayGetMusic() {
+    try { return window.SoulSyncPerms?.mode?.('music') !== 'none'; } catch (_) { return true; }
+}
+
+// "get it": onto the wishlist, or asked for, whichever this profile may do
+async function npGetMissingSong(track, button) {
+    const entry = npMissing.get(track.missing_row);
+    button.disabled = true;
     try {
-        const response = await fetch('/api/enhanced-search/stream-track', {
+        const response = await fetch('/api/player/music/request-track', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                track_name: track.title || '',
-                artist_name: track.artist || '',
-                album_name: track.album || '',
-                preview_only: true,
+                title: track.title, artist: track.artist, album: track.album || null,
+                duration_ms: npTrackMs(track.missing_row) || null, image_url: track.image_url || null,
             }),
-            signal,
         });
         const data = await response.json();
-        return (data && data.success && data.result && data.result.preview) ? data.result : null;
+        if (!data.success) throw new Error(data.message || data.error || "Couldn't get that song");
+        if (entry) entry.asked = true;
+        showToast(data.skipped ? `${track.title} is in your library already`
+            : data.mode === 'ask' ? `Asked for ${track.title}` : `${track.title} is on your wishlist`, 'success');
     } catch (e) {
-        return null;
+        button.disabled = false;
+        showToast(e.message, 'error');
     }
 }
 
@@ -3128,14 +3226,25 @@ async function playQueueItem(index, options = {}) {
     npQueueIndex = index;
     const track = npQueue[index];
     npNotePlayed(track, options.playedAt);
-    let preview = null;
+    let elsewhere = null;
 
     try {
         if (!track.file_path && !npAutoDownloadQueue) {
-            preview = await npFindQueuePreview(track, signal);
+            const ready = npMissing.get(track)?.found;
+            if (!ready) {
+                setTrackInfo({ title: track.title, artist: track.artist, album: track.album, filename: '',
+                    is_library: false, image_url: track.image_url, download_pending: true });
+                showLoadingAnimation();
+                const loadingText = document.querySelector('.loading-text');
+                if (loadingText) loadingText.textContent = 'Looking for this song…';
+                // the song before it doesn't play on under this one's name
+                if (audioPlayer && !audioPlayer.paused) audioPlayer.pause();
+            }
+            elsewhere = await npFindMissingSong(track);
             if (!isCurrent()) return { status: 'superseded' };
+            if (!elsewhere) throw new Error(`${track.title || 'this song'} isn't in your library`);
         }
-        if (!track.file_path && !preview) {
+        if (!track.file_path && !elsewhere) {
             setTrackInfo({
                 title: track.title,
                 artist: track.artist,
@@ -3154,7 +3263,7 @@ async function playQueueItem(index, options = {}) {
             track.is_library = true;
             if (loadingText) loadingText.textContent = 'Loading track…';
         }
-        if (preview) {
+        if (elsewhere) {
             const previousSetup = npPlaybackSetup;
             npPlaybackSetup = new Promise(resolve => { releaseSetup = resolve; });
             await previousSetup;
@@ -3165,30 +3274,27 @@ async function playQueueItem(index, options = {}) {
                 title: track.title,
                 artist: track.artist,
                 album: track.album,
-                username: preview.username,
-                filename: preview.filename,
+                filename: '',
                 is_library: false,
-                is_preview: true,
-                image_url: track.image_url || preview.image_url || null,
+                is_preview: elsewhere.clip === true,
+                not_owned: true,
+                missing_row: track,
+                image_url: track.image_url || elsewhere.image_url || null,
                 artist_id: track.artist_id,
                 album_id: track.album_id,
+                play_context: track.play_context || null,
             });
             showLoadingAnimation();
-            const response = await fetch(API.stream.start, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(preview),
-            });
-            const result = await response.json();
-            if (!isCurrent()) return { status: 'superseded' };
-            if (!result.success) throw new Error(result.error || 'Preview unavailable');
             if (audioPlayer) audioPlayer.loop = (npRepeatMode === 'one');
-            const playback = await startAudioPlayback(isCurrent, signal);
+            const playback = await startAudioPlayback(isCurrent, signal, options.handoff || null, elsewhere.url);
             autoplayBlocked = playback?.status === 'blocked';
             if (playback?.status !== 'played') {
                 if (playback?.status === 'superseded') return playback;
-                // a refused autoplay is loaded and waiting for play, not a bad track
-                if (playback?.status !== 'blocked') throw new Error(playback?.error || 'Playback did not start');
+                // its address may have died: looked for again next time
+                if (playback?.status !== 'blocked') {
+                    npMissing.delete(track);
+                    throw new Error(playback?.error || 'Playback did not start');
+                }
             }
         } else if (track.is_library) {
             const previousSetup = npPlaybackSetup;
@@ -3304,8 +3410,9 @@ async function playQueueItem(index, options = {}) {
     renderNpQueue();
     updateNpPrevNextButtons();
     npTopUpQueue();
+    npPrepareMissing();
     if (autoplayBlocked) return { status: 'blocked' };
-    return { status: (track.is_library || preview) ? 'played' : 'unsupported' };
+    return { status: (track.is_library || elsewhere) ? 'played' : 'unsupported' };
 }
 
 function npFocusQueueAction(index, action) {

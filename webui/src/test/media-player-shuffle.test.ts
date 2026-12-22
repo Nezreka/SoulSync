@@ -79,7 +79,7 @@ function dock(titles: string[]): Dock {
     const console = { log: nothing, warn: nothing, error: nothing };
     const npCancelCrossfade = nothing, showLoadingAnimation = nothing, hideLoadingAnimation = nothing, renderNpQueue = nothing,
       setPlayingState = nothing, syncShuffleRepeatUI = nothing, showToast = nothing, npUpdateUpNext = nothing, npScheduleQueuePrefetch = nothing,
-      npStopQueuePrefetchPolling = nothing, npMaybeMarkScrobbleEligible = nothing;
+      npStopQueuePrefetchPolling = nothing, npMaybeMarkScrobbleEligible = nothing, npPrepareMissing = nothing;
     const stopStream = async () => {};
     const startAudioPlayback = async () => ({ status: 'played' });
     ${functions}

@@ -27067,6 +27067,12 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+# ...and the songs of a queue that aren't in the library
+from api.player_missing import configure as _cfg_missing, create_blueprint as _bp_missing
+_cfg_missing(config_manager=config_manager, deezer=lambda: _get_deezer_client(),
+             proxy=_proxy_stream_url_with_range,
+             serve_file=lambda path: _serve_audio_file_with_range(path, for_browser=True))
+app.register_blueprint(_bp_missing())
 # ...and one music queue across the web player and music apps
 from api.player_queue import create_blueprint as _bp_player_queue
 app.register_blueprint(_bp_player_queue())

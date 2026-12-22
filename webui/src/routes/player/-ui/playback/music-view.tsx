@@ -31,6 +31,7 @@ import { chapterAt, clock } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
 import { formatAudioQualityChip } from '../../-lib/audio-quality';
 import { fullArt } from '../../-lib/images';
+import { itemLine } from '../../-lib/missing-songs';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
 import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
@@ -114,7 +115,7 @@ function UpNextList({ state }: { state: PlayerState }) {
                 {item.artwork ? <RetryImg src={item.artwork} alt="" loading="lazy" /> : <span />}
                 <span className={s.upNextText}>
                   <span className={s.upNextTitle}>{item.title}</span>
-                  {item.subtitle ? <span className={s.upNextSub}>{item.subtitle}</span> : null}
+                  {itemLine(item) ? <span className={s.upNextSub}>{itemLine(item)}</span> : null}
                 </span>
                 <span className={s.upNextTime}>{item.duration ? clock(item.duration) : ''}</span>
               </button>
@@ -325,7 +326,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
           )}
         </div>
         <div className={s.topEnd}>
-          {visiting() ? null : <PlayOnMenu state={state} />}
+          {visiting() || item.missing ? null : <PlayOnMenu state={state} />}
           {music ? <VisualsMenu /> : null}
           <button
             type="button"
@@ -393,6 +394,11 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                 >
                   {qualityChip.label}
                 </button>
+              ) : null}
+              {item.missing ? (
+                <span className={s.qualityChip}>
+                  {state.source?.clip ? '30 s clip' : 'Not in your library'}
+                </span>
               ) : null}
               {loading ? <div className={s.loading}>{loading.title}</div> : null}
               {state.status === 'error' ? <div className={s.error}>{state.error}</div> : null}
