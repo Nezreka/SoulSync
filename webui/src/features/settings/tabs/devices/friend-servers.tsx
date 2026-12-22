@@ -17,7 +17,6 @@ import {
   itemClass,
   Items,
   Note,
-  SectionLabel,
   StatusWords,
   TextField,
 } from '../../ui';
@@ -130,7 +129,6 @@ export function FriendServersSection({ opened, active }: { opened: number; activ
 
   return (
     <>
-      <SectionLabel title="Friend servers" hint="Another person's SoulSync, linked with yours." />
       <Card
         title="Link a friend's server"
         hint="One of you makes a code and the other types it. The two servers then talk straight to each other. Linking shares nothing by itself, and either of you can end it at any time."

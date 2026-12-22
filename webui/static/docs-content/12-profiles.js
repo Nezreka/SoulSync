@@ -594,13 +594,18 @@ First-run setup asks what SoulSync is for and starts you off with the rest hidde
             title: 'Devices: Listen Anywhere',
             lede: 'Pair a phone, a car or a speaker app with a one-time code. Each device picks a profile and can only play.',
             body: `
-**Settings > Devices** is where an admin pairs music apps with this server. It is for admins only.
+**Settings > Devices** is where an admin pairs phones, TVs and music apps with this server. It is for admins only, and has four parts:
+
+- **Paired devices**: add one, and everything already paired.
+- **Reach from outside**: whether devices get in away from home, the router and your addresses.
+- **Music apps**: sign a Subsonic or OpenSubsonic app in.
+- **Friend servers**: another person's SoulSync, linked with yours.
 
 ## Add a device
 
 1. Click **Add a device**. SoulSync shows a code like \`7KQ4-M2XD-9FHA-T3VB\` and a QR with the same thing in it.
-2. Type the code into the app, or scan the square. The code works **once**, for **10 minutes**. At most 20 codes wait at a time; cancel one you don't need under **Codes waiting to be used**.
-3. The app shows this server's **fingerprint** (12 characters). Check it matches the one under **This server** (and under Settings > System > Security). That is how you know it found this server and not another.
+2. Type the code into the app, or scan the square. The code works **once**, for **10 minutes**. At most 20 codes wait at a time; they are listed over your devices, each with a **Cancel**.
+3. The app shows this server's **fingerprint** (12 characters). Check it matches the one under **Reach from outside > This server** (and under Settings > System > Security). That is how you know it found this server and not another.
 4. The app asks which profile it is for. A profile with a PIN asks for it, and in login mode the profile's password is asked for. Wrong tries are slowed down the same way as signing in.
 
 A device that hasn't picked its profile yet shows as **No profile picked yet** with the time it has left. If nobody picks one within 15 minutes, it is dropped and needs a new code.
@@ -627,12 +632,19 @@ It acts as the profile it picked, **only to listen**: browse the library, play, 
 
 ## Unpairing
 
-- **Unpair** next to a device stops it at once.
+- Click a device to open it: **Unpair** stops it at once. **Rename** is there too, with the address it last connected from.
+- Tick several and press **Unpair** to stop them together.
 - **Sign out everywhere** on a profile, a new password, or turning the profile off unpairs that profile's devices too. Deleting a profile removes its devices.
 
-## Invite a person
+## Finding one in a long list
 
-**Invite a person** at the bottom is the same list as **Settings > People > Invites**: a link someone opens to make their own profile, following the template you pick. It works once and runs out after the time you choose (a week unless you change it). They then sign in like anyone else and pair their own devices. Person invites never use device codes.
+With nine devices or more you can search by name, person or address, show one person's or one kind, and sort them. The list shows 25 at a time.
+
+To clear out old ones, press **not used in 90 days** over the list (it shows when there are any), tick them all and press **Unpair**. A device that was never used counts from the day it was paired.
+
+## Someone new
+
+A new person needs a profile first. **Send them an invite link** under the list opens **Settings > People > Invites**: a link someone opens to make their own profile, following the template you pick. It works once and runs out after the time you choose (a week unless you change it). They then sign in like anyone else and pair their own devices. Person invites never use device codes.
 `
         },
         {
@@ -643,16 +655,16 @@ It acts as the profile it picked, **only to listen**: browse the library, play, 
 A paired device is given every address this server answers on, home ones first:
 
 - **Local**: found on their own. The address your browser is using, when it is a home one, and this machine's home-network addresses.
-- **Remote**: one address for outside your home. Type it under **This server** in Settings > Devices.
+- **Remote**: one address for outside your home. Type it under **Your own address** in Settings > Devices > Reach from outside.
 - **Extra**: any others, one per line (a Tailscale name, say).
 
 ## Ways in from outside
 
 Nothing is opened on your router unless you ask. Pick one:
 
-- **Automatic remote access (UPnP / NAT-PMP)**: off by default. Switch it on in Settings > Devices and SoulSync asks your router to open its app port (8443, or 8444 and up when the router uses 8443 itself) and shows the address it got. Not every router allows it; when none answers it says so and you forward the port yourself. In Docker, publish that port (see docker-compose.yml).
+- **Automatic remote access (UPnP / NAT-PMP)**: off by default. Switch it on in Settings > Devices > Reach from outside and SoulSync asks your router to open its app port (8443, or 8444 and up when the router uses 8443 itself) and shows the address it got. Not every router allows it; when none answers it says so and you forward the port yourself. In Docker, publish that port (see docker-compose.yml).
 - **Forward a port** on your router to this server, and put https in front of it (a reverse proxy with a certificate).
-- **Cloudflare Tunnel**: runs next to SoulSync, gives it an https address, no ports opened. Set it up from **Reach from anywhere** (see [Remote access when your ISP blocks incoming connections](#docs/remote-blocked)).
+- **Cloudflare Tunnel**: runs next to SoulSync, gives it an https address, no ports opened. Set it up from **Ways in without opening a port** (see [Remote access when your ISP blocks incoming connections](#docs/remote-blocked)).
 - **Tailscale**: your phone and this server on one private network. SoulSync finds it on the server by itself and lists its addresses. Every device that listens needs Tailscale too.
 - **Your own domain** with a reverse proxy (Caddy, nginx, Traefik) and a certificate.
 
@@ -708,9 +720,9 @@ So it also shows the same link as a QR. Turn wifi off on your phone and open it.
         {
             id: 'remote-blocked',
             title: 'Remote Access When Your ISP Blocks Incoming Connections',
-            lede: 'Behind CGNAT or a second router, no port forward works. Two free ways around it, set up from Settings > Devices.',
+            lede: 'Behind CGNAT or a second router, no port forward works. Two free ways around it, set up from Settings > Devices > Reach from outside.',
             body: `
-**Reach from anywhere** in Settings > Devices answers one question: can the app and your browser get to this server away from home? If not, it says why:
+**Settings > Devices > Reach from outside** answers one question: can the app and your browser get to this server away from home? If not, it says why:
 
 - **CGNAT**: your internet provider shares one public address between many homes. Your router's own internet address is in \`100.64.0.0/10\`, or isn't the address the internet sees. Opening a port can't help. Some providers give you a public IPv4 address if you ask.
 - **A router in front of your router** (the provider's box plus your own): a port opened on yours stops at the one in front. Bridge mode on the front one fixes it.
@@ -757,7 +769,7 @@ Many music apps can play from a server that speaks the **Subsonic** or **OpenSub
 
 ## Set one up
 
-1. Go to **Settings > Devices > Set up a music app** (admins only).
+1. Go to **Settings > Devices > Music apps** (admins only).
 2. Pick **whose music** it plays. Only profiles with **Use music apps** are listed (off on the Kids template; an admin can turn it on per profile).
 3. Give it a name (Phone, Car) and click **Set it up**.
 4. SoulSync shows the **server** address, the **username** (the profile's name), an **app password** and an **API key**, plus a QR with all of it. They are shown **once**. Copy them into the app now.

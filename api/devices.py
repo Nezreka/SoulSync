@@ -126,6 +126,31 @@ def revoke_device(device_id):
     return jsonify({"success": True})
 
 
+# a list this long is every device of a very big house, not a mistake
+MAX_UNPAIR = 2000
+
+
+@bp.route("/api/devices/unpair", methods=["POST"])
+@admin_only
+def revoke_devices():
+    """{ids}: unpair these, at once. ones already gone are left out of the
+    count, so two admins clearing the same list both get an answer."""
+    from core.connect import device_tokens as T
+    ids = (request.get_json(silent=True) or {}).get("ids")
+    if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+        return jsonify({"success": False, "error": "Pick the devices to unpair"}), 400
+    if len(ids) > MAX_UNPAIR:
+        return jsonify({"success": False, "error": f"Unpair {MAX_UNPAIR} at a time at most"}), 400
+    db = get_database()
+    gone = T.revoke_many(db, ids)
+    _drop_app_passwords(db, [d["id"] for d in gone])
+    if gone:
+        names = ", ".join(str(d.get("name") or "Device") for d in gone[:5])
+        more = f" and {len(gone) - 5} more" if len(gone) > 5 else ""
+        _audit("devices_unpaired", detail=f"{len(gone)} device(s): {names}{more}")
+    return jsonify({"success": True, "revoked": len(gone)})
+
+
 @bp.route("/api/devices/profiles/<int:profile_id>/revoke", methods=["POST"])
 @admin_only
 def revoke_profile_devices(profile_id):
