@@ -5517,7 +5517,14 @@ body:has(.download-missing-modal[style*="display: flex"]) .hamburger-btn {
 }
 
 /* and the discover mix modal: on a phone the hamburger sat on its title and
-   the floating buttons on its track list */
+   the floating buttons on its track list. the mix and smart playlist
+   editors: their save button is down there too */
+body:has(#mix-editor) #gsearch-bar,
+body:has(#mix-editor) #gsearch-aura,
+body:has(#mix-editor) #notif-bell-btn,
+body:has(#mix-editor) #helper-float-btn,
+body:has(#mix-editor) #activity-float-btn,
+body:has(#mix-editor) .hamburger-btn,
 body:has(#mix-modal-overlay) #gsearch-bar,
 body:has(#mix-modal-overlay) #gsearch-aura,
 body:has(#mix-modal-overlay) #notif-bell-btn,
@@ -35092,8 +35099,20 @@ div.artist-hero-badge {
     box-shadow: 0 24px 80px var(--shadow-a60);
 }
 .discover-blacklist-modal-header {
-    padding: 20px 24px 12px;
+    padding: 20px 72px 12px 24px;
     position: relative;
+}
+.discover-blacklist-modal-header .watch-all-close {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+}
+/* artists, taste and genres scroll as one: three lists with a scrollbar each
+   left a few rows of any of them */
+.discover-blacklist-modal-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
 }
 .discover-blacklist-modal-header h2 {
     margin: 0 0 4px;
@@ -35179,10 +35198,41 @@ div.artist-hero-badge {
     font-size: 12px;
 }
 .discover-blacklist-modal-list {
-    flex: 1;
-    overflow-y: auto;
     padding: 0 24px;
-    max-height: 300px;
+}
+.discover-blacklist-heading {
+    margin: 20px 0 4px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-1);
+}
+.discover-blacklist-hint {
+    margin: 0 0 10px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--fg-a50);
+}
+.discover-blacklist-modal-list .discover-blacklist-modal-search { padding: 0 0 10px; }
+.discover-genre-picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-bottom: 6px;
+}
+.discover-genre-pick {
+    padding: 6px 12px;
+    border: 1px solid var(--line-a10);
+    border-radius: var(--radius-pill);
+    background: var(--elev-a06);
+    color: var(--fg-a80);
+    font-size: 12.5px;
+    text-transform: capitalize;
+    cursor: pointer;
+}
+.discover-genre-pick:hover:not(:disabled) {
+    border-color: rgba(var(--danger-rgb), 0.6);
+    background: rgba(var(--danger-rgb), 0.14);
+    color: var(--text-1);
 }
 .discover-blacklist-modal-footer {
     padding: 12px 24px;
@@ -69360,7 +69410,12 @@ body.src-modal-open { overflow: hidden; }
     text-transform: uppercase;
     color: var(--fg-a40);
 }
-.as-list { min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 2px; }
+/* the suggestions and the results scroll as one. with a box each, the panel's
+   height came out of the search field and the buttons */
+.as-scroll { min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.as-list { margin: 0 -6px; padding: 0 2px; }
+.as-panel > :not(.as-scroll) { flex-shrink: 0; }
+.as-panel .mm-pill { align-self: flex-start; margin-top: 8px; }
 .as-row {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr) auto auto;
@@ -69525,7 +69580,7 @@ body.src-modal-open { overflow: hidden; }
     color: var(--fg-a70);
 }
 .mm-eyebrow .mm-source-pill { padding: 3px 9px; font-size: 10.5px; letter-spacing: 0.06em; }
-.mm-title { font-size: clamp(26px, 3.4vw, 40px); font-weight: 850; letter-spacing: -0.03em; line-height: 1.05; }
+.mm-title { font-size: clamp(26px, 3.4vw, 40px); font-weight: 850; letter-spacing: -0.03em; line-height: 1.05; padding-bottom: 0.12em; }
 .mm-meta { margin-top: 10px; font-size: 13.5px; color: var(--fg-a70); }
 .mm-source-link {
     color: var(--accent-light-ink);

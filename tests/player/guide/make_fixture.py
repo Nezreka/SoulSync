@@ -161,6 +161,18 @@ def build() -> dict:
         {"key": "movie:7", "kind": "movie", "id": 7, "show_id": None, "title": "Short", "subtitle": None,
          "seconds": 0, "at": NOW, "homes": ["type-movies"], "has_poster": True},
     ]
+    # a holiday's channels: films and episodes the sample hasn't got, one of a
+    # show and one film this view can't see, and one too thin to be a channel
+    seasons = [
+        {"id": "season-christmas-movies", "name": "Christmas movies", "holiday": "christmas", "blurb": "9 films",
+         "movies": [2, 5, 8, 11, 14, 17, 20, 23, 999], "episodes": []},
+        {"id": "season-christmas-tv", "name": "Christmas episodes", "holiday": "christmas",
+         "blurb": "13 episodes from 5 shows", "movies": [],
+         "episodes": [[70000 + e, 1 + e % 4, 9, 1500 + 60 * e, f"Noël {e}" if e % 3 else "", e % 2, 1 + e % 5]
+                      for e in range(12)] + [[70099, 1, 1, 1500, "Hidden", 1, 888]]},
+        {"id": "season-christmas-kids", "name": "Christmas for kids", "holiday": "christmas", "blurb": "1 film",
+         "movies": [2], "episodes": []},
+    ]
     lineup = [{"channel_id": "type-tv", "hidden": False, "name": "Television"},
               {"channel_id": "pick-late", "hidden": True, "name": None},
               {"channel_id": "kids", "hidden": False, "name": None}]
@@ -170,7 +182,7 @@ def build() -> dict:
         "clock": {"tz": "America/Los_Angeles", "offset_minutes": -480, "day": "2026-12-13"},
         "collections": collections,
         "commercials": {"enabled": True, "era": "auto", "mode": "classic", "clips": clips},
-        "premieres": premieres, "lineup": lineup,
+        "premieres": premieres, "lineup": lineup, "seasons": seasons,
         "made_list": made, "shows": shows_detail, "people": people,
         "playlists": playlists, "music_channels": music_channels, "music_pool": music_pool,
     }}

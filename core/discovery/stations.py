@@ -9,8 +9,8 @@ the "With X and Y" subtitles come from similar_artists, resolved through
 SOURCE ids (never artists.id - the id-smear lesson), and then VERIFIED: a name
 only earns "With" if that artist actually has playable tracks in the library.
 everything else is offered as a weaker "Related artists" label, because the
-queue is built by core/radio/selection.py from genre and mood tiers and never
-promised a specific companion.
+queue is built by core/radio/smart.py from sound, similar artists and what you
+play, and never promised a specific companion.
 
 a station also has a finite side. build_station_snapshot returns up to forty
 library tracks for the seed, stored so the selection cannot move under an open
@@ -62,8 +62,8 @@ def build_stations(database, profile_id: int = 1,
     """
     from core.discovery.listening_recommendations import build_recency_weighted_seeds
 
-    top = database.get_top_artists('all', 120, profile_id=profile_id) or []
-    recent = database.get_top_artists('30d', 120, profile_id=profile_id) or []
+    top = database.get_top_artists('all', 120, profile_id=profile_id, taste=True) or []
+    recent = database.get_top_artists('30d', 120, profile_id=profile_id, taste=True) or []
     from core.discovery.favorite_seeds import favorite_artist_units
     seeds = build_recency_weighted_seeds(
         top, {a['name']: a.get('play_count', 0) for a in recent},

@@ -11,6 +11,9 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useRouteContext } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
+import { usePermOn } from '@/platform/shell/my-permissions';
+
+import { SHARE_LINKS_PERMISSION } from './-lib/share-links';
 import { commercialsConfigQuery, playerIssuesQuery } from './-player.api';
 import { BackIcon, CheckIcon, ChevronIcon } from './-ui/icons';
 import { PageTitle } from './-ui/kit';
@@ -33,6 +36,7 @@ import {
   SetupSection,
 } from './-ui/settings/server';
 import p from './-ui/settings/settings.module.css';
+import { ShareLinksSection } from './-ui/settings/share-links';
 import { SharingSection } from './-ui/settings/sharing';
 import { WatchlistSyncSection } from './-ui/settings/watchlist-sync';
 import {
@@ -74,6 +78,8 @@ function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
       return <WatchlistSyncSection />;
     case 'sharing':
       return <SharingSection />;
+    case 'share-links':
+      return <ShareLinksSection />;
     case 'link':
       return <LinkDeviceSection />;
     case 'setup':
@@ -152,7 +158,8 @@ function SettingsPage() {
   const isAdmin = Boolean(commConfig.data?.can_edit ?? shell.profile?.isAdmin);
   const issues = useQuery(playerIssuesQuery());
   const openIssues = issues.data?.open_count ?? 0;
-  const sections = sectionsFor(isAdmin);
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
+  const sections = sectionsFor(isAdmin, isAdmin || canShareLinks);
   const current = pickSection(asked, sections);
   // a phone shows the list until a section is picked
   const view = asked && current.id === asked ? 'section' : 'list';

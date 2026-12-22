@@ -208,9 +208,17 @@ def _sign_in_ready(monkeypatch, db, guest):
         if int(pid) == int(guest):
             return real_methods(self, pid)
         return {"password": True, "plex": False, "oidc": False}
-    monkeypatch.setattr(type(db), "profile_sign_in_methods", methods)
+    _ways(monkeypatch, db, methods)
     monkeypatch.setattr(type(db), "profile_has_password", lambda self, pid: True)
     return values
+
+
+def _ways(monkeypatch, db, methods):
+    """stand in for both reads: one profile's ways in, and everyone's at once
+    (the settings gate's, #2816), so profiles other tests left don't count"""
+    monkeypatch.setattr(type(db), "profile_sign_in_methods", methods)
+    monkeypatch.setattr(type(db), "all_profile_sign_in_methods",
+                        lambda self: {int(p["id"]): methods(self, p["id"]) for p in self.get_all_profiles()})
 
 
 def test_the_guest_never_blocks_sign_in(db, guest):
@@ -265,7 +273,7 @@ def test_a_real_profile_with_no_password_still_blocks_sign_in(db, guest, monkeyp
         if int(pid) == int(bare):
             return {"password": False, "plex": False, "oidc": False}
         return real(self, pid)
-    monkeypatch.setattr(type(db), "profile_sign_in_methods", methods)
+    _ways(monkeypatch, db, methods)
     try:
         r = _as(1).post("/api/settings", json={"security": {"require_login": True}})
         body = r.get_json()

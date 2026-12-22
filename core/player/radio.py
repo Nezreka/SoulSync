@@ -174,8 +174,9 @@ def adventure(conn, music_db: Any, from_id: int, to_id: int, *, scope: Any, hide
     step the song nearest the point that far along (core/analysis/sonic).
     {"kind": "adventure" | "none", "reason": why none, "tracks": [rows]} with
     both ends included. only songs this profile may play, and the path is
-    planned with those, so a kids profile gets a whole one. "reason" is "not_analysed" when the analysis hasn't reached one of
-    the two songs yet, "not_playable" when one of them isn't this profile's.
+    planned with those, so a kids profile gets a whole one. "reason" is
+    "not_analysed" when the analysis hasn't reached one of the two songs yet,
+    "not_playable" when one of them isn't this profile's.
     ``avoid`` is the songs of an earlier try, for another way there"""
     from core.player.playlists import _facts, playable_ids
     from_id, to_id = int(from_id), int(to_id)

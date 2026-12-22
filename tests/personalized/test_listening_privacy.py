@@ -33,7 +33,7 @@ def test_everyone_starts_not_sharing_and_unasked(db):
     for pid in (1, 2):
         got = P.get_privacy(db, pid, NOW)
         assert got == {'share_listening': False, 'asked': False,
-                       'private_session': False, 'private_until': None}
+                       'private_session': False, 'private_until': None, 'share_plays': False}
     assert P.sharing_piles(db) == set()
 
 
@@ -62,7 +62,7 @@ def test_saying_yes_or_no_both_stop_the_asking(db):
     _person(db, 3, 'Bo', own=True)
     P.mark_asked(db, 3)
     assert P.get_privacy(db, 3) == {'share_listening': False, 'asked': True,
-                                    'private_session': False, 'private_until': None}
+                                    'private_session': False, 'private_until': None, 'share_plays': False}
 
 
 def test_a_pile_shares_only_when_everyone_on_it_does(db):

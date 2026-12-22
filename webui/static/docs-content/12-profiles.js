@@ -368,12 +368,13 @@ The card at the top of **My Account** says which one you are on.
 
 ## Who sees your listening
 
-Your plays are yours. Two switches under **My Account → Your listening** (the admin has them too):
+Your plays are yours. Three switches under **My Account → Your listening** (the admin has them too):
 
 - **Share my listening**: off for everyone, including profiles that existed before this switch. A **Blend** on Discover (a mix of what you and someone else play) is only made when you both have it on. The first time you open Made For You, Discover asks once; **Not now** stops the asking and leaves it off. With several people sharing, you get blends with the three whose taste is closest to yours (most artists in common).
+- **Show what I play**: off until you turn it on, and separate from sharing, which only ever says yes to blends. With it on, everyone else's player gets two playlists of yours under **People here**: what you've played most in the last 30 days, and what you played lately. Their own blocked artists and hidden explicit songs stay out of them.
 - **Private session**: while it's on, what you play in SoulSync's player isn't saved at all, so it never reaches your stats, mixes, blends or scrobbles. It turns itself off after 6 hours. Plays you make in a Plex, Jellyfin or Navidrome app are read from the server's own history, so those still count. For one playlist instead of everything, turn on **Don't count plays from this playlist** in that playlist's Settings.
 
-Profiles without a listening source of their own all play into the shared history, so that history only counts as shared when **everyone** on it has Share my listening on. Profiles that are turned off don't count. Install-wide shelves (the seasonal Rewind) read the shared history plus the own history of people who share; your mix recipes only ever read your own plays.
+Profiles without a listening source of their own all play into the shared history, so that history only counts as shared when **everyone** on it has Share my listening on (Show what I play works the same way). Profiles that are turned off don't count. Install-wide shelves (the seasonal Rewind) read the shared history plus the own history of people who share; your mix recipes only ever read your own plays.
 
 ## Your sidebar weather
 
@@ -783,6 +784,8 @@ The app shows up under **Paired devices**. **Unpair** it and it stops at once; s
 - Cover art, lyrics (the file's own, a .lrc next to it, then LRCLib; synced lyrics stay synced), artist bios, similar songs and top songs.
 - **Starring** a song adds it to the profile's **Liked Songs**. Albums and artists can be starred and rated too. Starring a song the profile doesn't have adds it to the wishlist for a profile that may download, or makes a request for one that may only ask.
 - **Playlists**: the profile's own playlists can be made and edited in the app. Mirrored playlists and the Daily Mixes show up too, read-only. Syncing the Daily Mixes to your media server as well? Turn off **Show Daily Mixes as playlists** under **Set up a music app** so they don't show twice. A mix the profile keeps as a playlist of the same name only shows once.
+- **Play counts** are the profile's own when it has a listening history of its own, the server's otherwise. Compilations stay one album: each song names its performer and the album's artist.
+- **Radio** in the app (similar songs, instant mix) is the same radio SoulSync's own player has.
 - **Plays** are recorded in SoulSync for that profile, the same as the web player: they feed Listening stats and mixes, and are scrobbled when the profile scrobbles. A **private session** keeps them out. What is playing now goes to Last.fm and ListenBrainz too. A finished listen of a song you don't own yet (played from search) counts the same way.
 - **Show missing album tracks** (under **Show unowned songs and stream on the fly**): an album's tracks you don't have show in it too, in their place, and play on the fly. A song you already have as a single or on another release stays out, so nothing streams that's already on disk. Starring or replaying one gets it for that album (an admin's star wants that exact track, like its heart on the album page).
 - **Show artists and albums you don't have** (also under on the fly, off by default): search lists artists and albums from Deezer after yours, an artist you don't have opens with their releases, top songs and picture, an album you don't have plays on the fly (a song you own plays from your copy), and your own artists' pages list the releases you don't have too. Opening one never downloads anything or touches your library or Watchlist. Starring one makes it a favourite, nothing more.

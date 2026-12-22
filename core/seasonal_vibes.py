@@ -154,9 +154,10 @@ def rewind_tracks(database, months: List[int], limit: int = 60) -> List[Dict[str
             # handful of heavy-rotation artists, and 60 tracks by 10 artists
             # collapses to 30 after the artist cap downstream
             piles = _shelf_piles(database)
+            from core.personalized.left_out import plays_from
             cursor.execute(f"""
                 SELECT artist, title, album, COUNT(*) AS plays
-                FROM listening_history
+                FROM {plays_from(conn)}
                 WHERE CAST(strftime('%m', played_at, 'localtime') AS INTEGER) IN ({placeholders})
                   AND +profile_id IN ({",".join("?" for _ in piles)})
                   AND artist IS NOT NULL AND artist != ''
@@ -297,9 +298,10 @@ def vibe_library_albums(database, season_key: str, months: List[int], source: st
             # LOWER() join of history against albums is quadratic.
             placeholders = ",".join("?" for _ in months)
             piles = _shelf_piles(database)
+            from core.personalized.left_out import plays_from
             cursor.execute(f"""
                 SELECT artist, album, COUNT(*) AS plays
-                FROM listening_history
+                FROM {plays_from(conn)}
                 WHERE CAST(strftime('%m', played_at, 'localtime') AS INTEGER) IN ({placeholders})
                   AND +profile_id IN ({",".join("?" for _ in piles)})
                   AND album IS NOT NULL AND album != ''

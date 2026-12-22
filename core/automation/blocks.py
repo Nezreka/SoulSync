@@ -91,7 +91,7 @@ TRIGGERS: list[dict] = [
     {"type": "watchlist_new_release", "label": "New Release Found", "icon": "bell", "description": "When watchlist detects new music", "available": True,
      "has_conditions": True,
      "condition_fields": ["artist"],
-     "variables": ["artist", "new_tracks", "added_to_wishlist"]},
+     "variables": ["artist", "releases", "tracks", "image_url", "new_tracks", "added_to_wishlist"]},
     {"type": "playlist_synced", "label": "Playlist Synced", "icon": "refresh", "description": "When a playlist sync completes", "available": True,
      "has_conditions": True,
      "condition_fields": ["playlist_name"],

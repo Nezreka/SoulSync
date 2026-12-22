@@ -280,6 +280,7 @@ export function RecipeEditor({
       open
       onOpenChange={(open) => !open && onClose()}
       aria-label={editing ? 'Edit mix' : 'Build a mix'}
+      id="mix-editor"
       viewportClassName={s.back}
       className={s.dialog}
     >

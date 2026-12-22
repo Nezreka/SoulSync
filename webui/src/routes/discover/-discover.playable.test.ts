@@ -70,6 +70,17 @@ describe('playMixNow', () => {
     expect(toasts[0].msg).toContain('1 will download first');
   });
 
+  it('tells the player which mix each song came from, when it is one', async () => {
+    const answer = { success: true, tracks: [{ file_path: '/m/a' }], matched: 1, total: 1 };
+    stubFetch(answer);
+    await playMixNow([{ title: 'A', artist: 'X' }], 'Sleep', beginPlayIntent(), 'mood_sleep');
+    expect(played[0].tracks).toEqual([
+      { file_path: '/m/a', play_context: { type: 'mix', id: 'mood_sleep' } },
+    ]);
+    await playMixNow([{ title: 'A', artist: 'X' }], 'A shelf');
+    expect(played[1].tracks).toEqual([{ file_path: '/m/a' }]);
+  });
+
   it('says all-owned when everything matched', async () => {
     stubFetch({ success: true, tracks: [{ file_path: '/m/a' }], matched: 1, total: 1 });
     await playMixNow([{ title: 'A', artist: 'X' }], 'Mix');

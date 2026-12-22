@@ -861,6 +861,7 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
         else:
             album_name = str(raw_album)
 
+        from core.downloads.track_hint import track_isrc
         track = SpotifyTrack(
             id=track_data.get('id', ''),
             name=track_data.get('name', ''),
@@ -868,6 +869,7 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
             album=album_name,
             duration_ms=track_data.get('duration_ms') or 0,
             popularity=track_data.get('popularity', 0),
+            isrc=track_isrc(track_data),
         )
         logger.info(f"[Modal Worker] Starting download task for: {track.name} by {track.artists[0] if track.artists else 'Unknown'}")
 

@@ -542,6 +542,7 @@ export function SmartEditor({ editing, onClose, onSaved }: SmartEditorProps) {
       open
       onOpenChange={(open) => !open && onClose()}
       aria-label={editing === undefined ? 'New smart playlist' : 'Change a smart playlist'}
+      id="mix-editor"
       viewportClassName={s.back}
       className={s.dialog}
     >

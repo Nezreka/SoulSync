@@ -1607,6 +1607,7 @@ export class PlayerEngine {
         ...(now.radio ? { radio: true } : { similar: true }),
         // from a playlist whose plays don't count, these don't either
         ...(now.playlistId ? { playlistId: now.playlistId } : {}),
+        ...(now.mixKey ? { mixKey: now.mixKey } : {}),
       }));
     if (fresh.length) this.addToEnd(cur, fresh);
   }

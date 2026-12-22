@@ -195,6 +195,14 @@ OPTED_IN = {
     "player.guide_watched": A.PLAYBACK,
     # the evening's premieres: server-decided, every device shows the same
     "player.guide_premieres": A.PLAYBACK,
+    # the holiday channels, from what this profile sees. when they're on
+    # (/guide/seasons/config) is a setting and stays the web's
+    "player.guide_seasons": A.PLAYBACK,
+    # the phone's Share a one-time link: behind the "share.links" permission,
+    # and only a profile's own links (an admin's list has everyone's, titles only)
+    "share_links.list_links": A.PLAYBACK,
+    "share_links.create_link": A.PLAYBACK,
+    "share_links.end_link": A.PLAYBACK,
     "player.guide_people": A.PLAYBACK,
     "player.guide_person": A.PLAYBACK,
     "player.guide_reminders": A.PLAYBACK,

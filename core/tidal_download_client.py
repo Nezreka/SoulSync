@@ -267,12 +267,16 @@ def _v2_to_track_result(payload: Dict[str, Any], track_id: str, quality_info: Di
             title = f"{title} ({version})"
     album_name = str(hint.get("album") or "").strip()
 
+    from core.tidal_client import TidalClient
     result = TrackResult(
         username="tidal",
         filename=f"{track_id}||{artist_name} - {title}",
         size=0,
         bitrate=quality_info.get("bitrate"),
-        duration=int(hint.get("duration_ms") or 0),
+        # tidal's own length for it. the wishlist's is the matched track's, which
+        # another service gave
+        duration=TidalClient._parse_iso_duration(str(attrs.get("duration") or ""))
+        or int(hint.get("duration_ms") or 0),
         quality=quality_info.get("codec", "flac"),
         free_upload_slots=999,
         upload_speed=999999,

@@ -458,7 +458,7 @@ export function DiscoverPage() {
             toast('Could not load that mix', 'error');
             return;
           }
-          await playMixNow(tracks, registry[key]?.title ?? 'Mix', intent);
+          await playMixNow(tracks, registry[key]?.title ?? 'Mix', intent, key);
         } finally {
           if (pendingPlay.current?.intent === intent) {
             pendingPlay.current = null;
@@ -1552,7 +1552,7 @@ export function DiscoverPage() {
           toast('Flow needs some listening history first', 'info');
           return;
         }
-        return playMixNow(tracks, 'Flow', intent);
+        return playMixNow(tracks, 'Flow', intent, 'flow');
       })
       .catch(() => toast("Couldn't start Flow. Try again.", 'error'))
       .finally(() => setFlowBusy(false));

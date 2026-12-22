@@ -47,6 +47,7 @@ from core.runtime_state import (
     matched_downloads_context,
     tasks_lock,
 )
+from core.text.title_match import strip_with_credits
 
 logger = get_logger("downloads.staging")
 
@@ -284,7 +285,7 @@ def _staging_title_variants(title: Any, normalize: Callable[[str], str]) -> list
     without_feat = re.sub(
         r'\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring)\s+[^)\]]*[\)\]]',
         '',
-        compacted_separators,
+        strip_with_credits(compacted_separators),
         flags=re.IGNORECASE,
     )
     without_feat = re.sub(

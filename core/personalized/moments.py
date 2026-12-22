@@ -117,11 +117,14 @@ class Shelf:
 
     def read(self, conn: Any) -> "Shelf":
         """every play once: each mix asking for its own took ten times as long"""
+        from core.personalized.left_out import ids
         lately, a_year = self.ago(LATELY_DAYS), self.ago(OLD_DAYS)
         count: Counter = Counter()
         plays: List[Tuple[int, datetime]] = []
-        for t, at, artist, title in conn.execute(
-                "SELECT lib2_track_id, played_at, artist, title FROM listening_history WHERE profile_id = ?",
+        # a play you left out of your taste was still heard: not "never", not forgotten
+        out = ids(conn)
+        for i, t, at, artist, title in conn.execute(
+                "SELECT id, lib2_track_id, played_at, artist, title FROM listening_history WHERE profile_id = ?",
                 (self.drawer.owner,)):
             at = str(at or "")
             if artist and title and at > self.names.get((artist, title), ""):
@@ -129,9 +132,11 @@ class Shelf:
             if t is None:
                 continue
             t = int(t)
-            count[t] += 1
+            count[t] += i not in out
             if at > self.last.get(t, ""):
                 self.last[t] = at
+            if i in out:
+                continue
             if at >= a_year:
                 self.this_year[t] += 1
                 if at >= lately and (when := _when(at)):

@@ -413,6 +413,40 @@ def test_library_bucket_lists_a_canonical_artist_once(tmp_path):
     assert [artist['id'] for artist in result['db_artists']] == [canonical]
 
 
+def _library_names(tmp_path, names, query):
+    db = _Lib2DB(tmp_path / 'ranked.sqlite')
+    for name in names:
+        db.artist(name)
+    found = orchestrator.run_enhanced_search(query, '', _build_deps(database=db))['db_artists']
+    return [artist['name'] for artist in found]
+
+
+def test_library_bucket_puts_the_name_itself_before_names_that_contain_it(tmp_path):
+    """the list is cut to ten. in name order "Low" came after ten artists with
+    those letters somewhere, and showed as not in the library"""
+    others = ['Barry Manilow', 'Below the Sun', 'Blow Monkeys', 'Blowfly', 'Flow Dan', 'Flowers', 'Glow',
+              'Harold Arlen & Slow Club', 'Hollow Coves', 'Hollow Knight', 'Yellow Days']
+    got = _library_names(tmp_path, [*others, 'Thin Lowell', 'Lower Dens', 'Low'], 'low')
+    assert got[:3] == ['Low', 'Lower Dens', 'Thin Lowell'] and len(got) == 10
+    # the rest keep their order
+    assert got[3:] == others[:7]
+
+
+def test_library_bucket_reads_the_typed_name_through_accents_the_and_aliases(tmp_path):
+    db = _Lib2DB(tmp_path / 'ranked-alias.sqlite')
+    for name in ('A Air Force', 'Air Supply', 'Airbourne'):
+        db.artist(name)
+    db.artist('The Aïr')
+    known_as = db.artist('Zed')
+    db.artist('Air', alias_of=known_as)
+    found = orchestrator.run_enhanced_search('Air', '', _build_deps(database=db))['db_artists']
+    assert [a['name'] for a in found] == ['The Aïr', 'Zed', 'Air Supply', 'Airbourne', 'A Air Force']
+
+
+def test_library_bucket_takes_a_typed_wildcard_literally_when_it_ranks(tmp_path):
+    assert _library_names(tmp_path, ['Percent % Sign', '100% Dynamite'], '%')[0] == 'Percent % Sign'
+
+
 def test_library_bucket_serves_v2_artwork_when_the_row_has_no_image(tmp_path):
     db = _Lib2DB(tmp_path / 'artwork.sqlite')
     artist_id = db.artist('Imageless Artist')

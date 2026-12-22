@@ -49,6 +49,7 @@ import {
   useAudiobookFolderConfigured,
   useSetAudiobookRoute,
 } from '@/features/audiobook-routes/audiobook-routes.queries';
+import { KEEP_OUT, useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
@@ -2652,6 +2653,7 @@ export function ArtistSettingsModal({
                 <HolidayFlag entity="artist" id={artist.id} />
               </div>
             ) : null}
+            <TasteSetting name={artist.name} />
             <AudiobookRouteSetting name={artist.name} />
           </aside>
         </div>
@@ -9134,6 +9136,25 @@ function AudiobookRouteSetting({ name }: { name: string }) {
           checked={routed}
           disabled={!canWrite || query.isPending || query.isError || noFolder || toggle.isPending}
           onChange={(checked) => toggle.mutate(checked)}
+        />
+      </div>
+    </SettingsGroup>
+  );
+}
+
+/** whether what you play by them shapes your recommendations. each person's own */
+function TasteSetting({ name }: { name: string }) {
+  const taste = useLeftOut({ kind: 'artist', name });
+  if (!taste.offered) return null;
+  return (
+    <SettingsGroup title="Recommendations">
+      <div className={ls.rows}>
+        <SwitchRow
+          label={KEEP_OUT}
+          sub="What you play by them still counts in your history, stats and scrobbles. It doesn't shape your mixes, radio or recommendations."
+          checked={taste.out}
+          disabled={taste.busy}
+          onChange={() => void taste.toggle()}
         />
       </div>
     </SettingsGroup>

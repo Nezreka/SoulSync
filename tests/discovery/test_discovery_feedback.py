@@ -324,3 +324,144 @@ def test_more_on_a_station_counts_its_own_artist_up_as_a_seed(library):
     assert _taste(library).seed_weight('Justice') == 1.5     # the same answer twice is one
     record(library, 1, 'less', {'type': 'artist', 'name': 'Daft Punk'})
     assert [s['name'] for s in build_stations(library, 1)] == ['Justice', 'Air', 'Daft Punk']
+
+
+# ---------------------------------------------------------------------------
+# a kind of music, from several answers
+# ---------------------------------------------------------------------------
+
+def _knows(db, **genres):
+    """artists the similar-artist cache knows the genres of"""
+    with db._get_connection() as conn:
+        conn.executemany(
+            "INSERT INTO similar_artists (source_artist_id, similar_artist_name, similarity_rank, "
+            "genres, profile_id) VALUES (?,?,1,?,1)",
+            [(f's-{name}', name.replace('_', ' '), json.dumps(g)) for name, g in genres.items()])
+        conn.commit()
+
+
+def _say(db, kind, *names):
+    for name in names:
+        record(db, 1, kind, {'type': 'artist', 'name': name})
+    return _taste(db)
+
+
+def test_answers_about_a_kind_of_music_add_up(db):
+    _knows(db, Luke=['Country'], Blake=['country'], Jason=['country', 'pop'], Slowdive=['Shoegaze'])
+    one = _say(db, 'less', 'Luke').genre_factor(['country'], 'Someone')
+    three = _say(db, 'less', 'Blake', 'Jason').genre_factor(['country'], 'Someone')
+    assert round(one, 3) == 0.833                         # one no hardly moves it
+    assert round(three, 3) == 0.7
+    t = _say(db, 'more', 'Slowdive')
+    assert round(t.genre_factor('["Shoegaze"]', 'Ride'), 3) == 1.167
+    assert t.genre_factor(['jazz'], 'Someone') == 1.0     # nothing said about jazz
+    assert t.genre_factor([], 'Someone') == t.genre_factor(None, 'Someone') == 1.0
+    # half country, half something you said nothing about: half as much
+    assert round(t.genre_factor(['country', 'jazz'], 'Someone'), 3) == 0.85
+
+
+def test_an_artist_you_answered_about_goes_by_that_answer(db):
+    _knows(db, Luke=['country'], Blake=['country'])
+    t = _say(db, 'less', 'Luke')
+    assert t.genre_factor(['country'], 'luke') == 1.0
+    t = _say(db, 'more', 'Blake')
+    assert t.genre_factor(['country'], 'Blake') == 1.0
+
+
+def test_no_to_one_band_isnt_no_to_what_you_play_most(db):
+    from tests.lib2_seed import artist as _artist
+    with db._get_connection() as conn:
+        _artist(conn, 'Mastodon', genres='["metal"]')
+        _artist(conn, 'Luke', genres='["country"]')
+        for i in range(20):
+            conn.execute("INSERT INTO listening_history (title, artist, played_at) "
+                         "VALUES (?,'Mastodon',datetime('now', ?))", (f's{i}', f'-{i} hours'))
+        conn.commit()
+    _knows(db, Sabaton=['metal'])
+    t = _say(db, 'less', 'Sabaton', 'Luke')
+    assert t.genre_factor(['metal'], 'Gojira') == 1.0
+    assert t.genre_factor(['country'], 'Blake') < 1.0
+
+
+def test_only_answers_are_looked_up(db, monkeypatch):
+    import core.discovery.feedback as fb
+    monkeypatch.setattr(fb, '_genre_leans', lambda *a: pytest.fail('read with nothing to read'))
+    record(db, 1, 'not_now', ARTIST)
+    assert _taste(db).genre_factor(['metal'], 'Anyone') == 1.0
+
+
+def test_a_kind_of_music_reorders_both_shelves(client, db, monkeypatch):
+    _knows(db, Luke=['country'], Blake=['country'], Jason=['country'])
+    rows = [('Dolly', ['country'], 2.0), ('Karnivool', ['metal'], 1.8)]
+    db.set_metadata('listening_recs_artists', json.dumps([
+        {'name': n, 'seeds': [], 'seed_count': 1, 'score': s, 'genres': g} for n, g, s in rows]))
+    monkeypatch.setattr(type(db), 'get_top_similar_artists', lambda self, **k: [
+        SimpleNamespace(id=1, similar_artist_name=n, similar_artist_spotify_id=None, similar_artist_itunes_id=None,
+                        similar_artist_deezer_id=f'dz-{n}', similar_artist_musicbrainz_id=None,
+                        occurrence_count=s * 10, similarity_rank=1, image_url=None, genres=g, popularity=None)
+        for n, g, s in rows])
+    shelves = ('/api/discover/listening-recommendations', '/api/discover/similar-artists')
+
+    def names():
+        return [[a['artist_name'] for a in client.get(url).get_json()['artists']] for url in shelves]
+    assert names() == [['Dolly', 'Karnivool']] * 2
+    _say(db, 'less', 'Luke', 'Blake', 'Jason')
+    assert names() == [['Karnivool', 'Dolly']] * 2
+
+
+def test_the_pool_playlists_hear_more_and_less(db, monkeypatch):
+    """popular picks, hidden gems, shuffle, genre and time machine draw through
+    this, and none of them used to"""
+    import random
+
+    from core.personalized_playlists import PersonalizedPlaylistsService
+    _knows(db, Luke=['country'], Blake=['country'], Jason=['country'])
+    svc = PersonalizedPlaylistsService(db)
+    monkeypatch.setattr(svc, '_taste_signals', lambda: ({}, {}))
+    pool = [{'artist_name': a, 'track_name': f'{a} {i}', 'duration_ms': 200_000, 'album_name': 'x',
+             '_artist_genres_raw': json.dumps([g])}
+            for a, g in (('Soen', 'metal'), ('Dolly', 'country'), ('Air', 'electronic')) for i in range(20)]
+
+    def top():
+        svc.rng = random.Random(4)
+        got = [t['artist_name'] for _ in range(60) for t in svc._taste_ordered(pool)[:12]]
+        return {a: got.count(a) / len(got) for a in ('Soen', 'Dolly', 'Air')}
+    before = top()
+    assert all(0.25 < share < 0.42 for share in before.values())
+    _say(db, 'less', 'Soen', 'Luke', 'Blake', 'Jason')
+    after = top()
+
+    def beside_air(share, name):
+        return share[name] / share['Air']
+    assert beside_air(after, 'Soen') < 0.6 * beside_air(before, 'Soen')       # the artist itself
+    assert beside_air(after, 'Dolly') < 0.85 * beside_air(before, 'Dolly')    # and the kind of music
+
+
+def test_a_daily_mixs_discoveries_lean_the_same_way(library):
+    """all of them are as close to the mix, so the kind of music decides who
+    gets one of its few places"""
+    from core.personalized.daily_mixes import generate_daily_mixes
+
+    with library._get_connection() as conn:
+        conn.execute("DELETE FROM similar_artists")
+        for name, genre in [(f'{g} {n}', g) for n in range(12) for g in ('Country', 'Synthwave')]:
+            for src in ('sp1', 'sp2', 'sp3'):
+                conn.execute("INSERT INTO similar_artists (source_artist_id, similar_artist_name, similarity_rank, "
+                             "genres, profile_id) VALUES (?,?,1,?,1)", (src, name, json.dumps([genre])))
+            for i in range(3):
+                conn.execute(
+                    "INSERT INTO discovery_pool (deezer_track_id, track_name, artist_name, album_name, duration_ms, "
+                    "source, profile_id, track_data_json) VALUES (?,?,?,?,200000,'deezer',1,?)",
+                    (f'{name}{i}', f'{name} {i}', name, 'Al',
+                     json.dumps({'id': f'{name}{i}', 'name': f'{name} {i}', 'artists': [{'name': name}]})))
+        conn.commit()
+
+    def found():
+        names = [t['artists'][0]['name'] for m in generate_daily_mixes(library, 1)['mixes'] for t in m['tracks']]
+        return [sum(n.startswith(kind) for n in names) for kind in ('Country', 'Synthwave')]
+    # a tie goes by name
+    country, synthwave = found()
+    assert country and not synthwave
+    _knows(library, Luke=['country'], Blake=['country'], Jason=['country'])
+    _say(library, 'less', 'Luke', 'Blake', 'Jason')
+    assert found() == [0, country]

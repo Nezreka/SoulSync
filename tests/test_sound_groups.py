@@ -4,7 +4,7 @@ shelf of mixes from it"""
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -193,6 +193,20 @@ def test_a_shelf_is_songs_you_own_spread_over_artists(owned):
         assert len(who) >= S.MIN_TRACKS and max(Counter(who).values()) <= S.PER_ARTIST
         assert all(a != b for a, b in zip(who, who[1:], strict=False))
         assert all(t["owned"] and t["lib2_track_id"] for t in m["tracks"])
+
+
+def test_no_christmas_songs_outside_the_season(owned, monkeypatch):
+    with owned._get_connection() as conn:
+        conn.execute("UPDATE lib2_tracks SET title = 'Jingle Bells ' || id WHERE id % 2 = 0")
+        conn.commit()
+
+    def titles(today):
+        from core.holiday_music import Policy
+        monkeypatch.setattr("core.holiday_music.policy", lambda _db=None: Policy(today=today))
+        return [t["name"] for m in S.generate(owned, 1) for t in m["tracks"]]
+    july, december = titles(date(2026, 7, 1)), titles(date(2026, 12, 20))
+    assert july and not [t for t in july if "Jingle" in t]
+    assert [t for t in december if "Jingle" in t]
 
 
 def test_the_shelf_is_kept_until_the_block_list_changes(owned, monkeypatch):

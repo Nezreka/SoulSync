@@ -11,6 +11,7 @@ from core.personalized import recipe_library
 from core.personalized import recipe_playlist as P
 from core.personalized import recipes as R
 from core.playlists import auto_identify
+from core.playlists import user_playlists as UP
 from core.playlists.user_playlists import has_upstream
 from database.music_database import MusicDatabase
 
@@ -94,6 +95,22 @@ def test_a_kept_copy_stays_the_day_it_was(db):
     assert has_upstream(db.get_mirrored_playlist(P.follow(db, 1, rid)))
 
 
+def test_one_you_made_your_own_keeps_what_you_did_to_it(db):
+    rid = _make(db)
+    first = R.get_or_build(db, 1, rid)
+    pid = P.follow(db, 1, rid)
+    with db._get_connection() as conn:
+        conn.execute("UPDATE mirrored_playlists SET curated = 1 WHERE id = ?", (pid,))
+        conn.commit()
+    playlist = db.get_mirrored_playlist(pid)
+    UP.add_tracks(db, playlist, [{'title': 'Mine', 'artist': 'Me'}])
+    out = _rows(db, pid)[0]
+    UP.remove_track(db, db.get_mirrored_playlist(pid), 1)
+    # the mix has it again, and doesn't know about yours
+    P.renewed(db, 1, rid, first)
+    assert 'Mine' in _rows(db, pid) and out not in _rows(db, pid) and len(_rows(db, pid)) == 10
+
+
 def test_an_empty_mix_never_empties_the_playlist(db, monkeypatch):
     rid = _make(db)
     pid = P.follow(db, 1, rid)
@@ -125,6 +142,7 @@ def test_a_rename_goes_along_unless_the_playlist_has_its_own_name(db):
     with db._get_connection() as conn:
         conn.execute("UPDATE mirrored_playlists SET name = 'Driving' WHERE id = ?", (pid,))
         conn.commit()
+    assert P.follow(db, 1, rid) == pid      # it's followed already: nothing to do
     _save('Autobahn')
     R.get_or_build(db, 1, rid, force=True)
     assert db.get_mirrored_playlist(pid)['name'] == 'Driving'

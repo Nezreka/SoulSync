@@ -17,7 +17,7 @@ export type PlayableSong = Pick<
 
 /** the songs this profile can play, in order, as a queue */
 export function playlistItems(
-  p: Pick<PlaylistDetail, 'id' | 'name'> & { songs: readonly PlayableSong[] },
+  p: Pick<PlaylistDetail, 'id' | 'name'> & { songs: readonly PlayableSong[]; mixKey?: string },
   back = `/player/music/playlist/${p.id}`,
 ): PlayItem[] {
   return p.songs
@@ -35,6 +35,7 @@ export function playlistItems(
       // a real playlist (not a discover one, id 0): the server checks its
       // "don't count plays" switch when the song is logged
       ...(p.id ? { playlistId: p.id } : {}),
+      ...(p.mixKey ? { mixKey: p.mixKey } : {}),
     }));
 }
 

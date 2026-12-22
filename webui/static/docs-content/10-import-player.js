@@ -168,12 +168,14 @@ An \`[offset:]\` line in LRC lyrics is honoured, so lyrics that run early or lat
             body: `
 Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, or clear all.
 
-**Smart Radio** mode (toggle in the queue header) automatically adds similar tracks when the queue runs out, based on genre, mood, style, and artist similarity. Playback continues seamlessly.
+**Smart Radio** mode (toggle in the queue header) adds songs when the queue runs out: ones that sound like what just played, by artists like it, weighed by what you play. It follows where you've gone, so skipping about changes where it heads.
 
-In the player (\`/player\`), every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways to keep going:
+It's the same radio everywhere: the sidebar player, \`/player\`, stations and music apps. The songs come in an order that flows, one artist never twice in a row, nobody you blocked, and no Christmas songs in July.
 
-- **Start radio** plays the songs that sound like this one, picked from the sonic index the background song analysis builds. A song the analysis hasn't reached yet gets its artist's songs instead, and the note says so. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
-- **Sonic adventure** asks for a song to end on, then plays the journey: the songs between sound like the way from one to the other. If one of the two songs hasn't been analysed yet, or isn't yours to play, it says so instead.
+In the player (\`/player\`), the music keeps going: when your queue is about to run out, songs like the last few you heard are added. Turn that off with **Keep the music going** in the player's settings. Every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways:
+
+- **Start radio** plays the songs that sound like this one, by artists like its own, and never ends. A song the analysis hasn't reached is analysed on the spot. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
+- **Sonic adventure** asks for a song to end on and shows the way there first: the songs between sound like the way from one to the other. Pick how long it is, ask for **Another way**, then play it or keep it as a playlist. If one of the two songs can't be analysed, or isn't yours to play, it says so instead.
 
 **Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** randomizes the next track from the remaining queue.
 
@@ -267,7 +269,9 @@ A video that already has thumbnails (Jellyfin's, at any size) is counted done an
             title: 'Song Analysis',
             lede: 'Tempo, key, waveform and where each song really starts and ends, for the whole library.',
             body: `
-Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. New songs go first and a song you play jumps the queue.
+Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. It also learns what each song sounds like, which radio, sound mixes, suggestions and smart playlists go by.
+
+What matters first: new songs, then the songs people here play, the latest first, then the ones in playlists, then the rest. A song you play jumps the queue, and a song whose file was swapped for another is analysed again.
 
 A tempo or key already tagged in the file wins: on a test of 400 songs the tags agreed with the music services 98% of the time, the analysis 67% (87% allowing half and double tempo). The services' tempo comes next, and the analysis fills the rest. Both answers are kept with where each came from.
 
@@ -353,6 +357,32 @@ The row only shows while you have favorites and the video side is on. It is a no
 **Coming up** shows the next few hours exactly as the guide will air them, and how much is on it, as you change things. **Make it** saves it. An admin can make a channel for everyone on the server; anyone can make their own.
 
 **Your channels**, next to **Make a channel**, lists every channel you made: **Edit** one to rename it or change what's on it, or **Delete** it. A channel with nothing to air right now isn't in the guide, but it's in this list. The Android and Roku apps have the same button. You can also pick the channel in the guide to change it. **Save a copy** keeps the old one and saves the changes as a new channel. Channels made before picks existed air exactly as they did until you change them.
+`
+        },
+        {
+            id: 'player-seasonal-channels',
+            title: 'Seasonal Channels',
+            lede: 'Holiday channels made from your own library, on the guide around each holiday.',
+            body: `
+When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and one for kids. You get the ones you have enough for.
+
+| Holiday | On the guide |
+|---|---|
+| Valentine's Day | February 1 to 15 |
+| St. Patrick's Day | March 10 to 18 |
+| Easter | two weeks before, to the day after |
+| Fourth of July | June 28 to July 5 |
+| Halloween | October 1 to November 1 |
+| Thanksgiving | two weeks before, to the weekend after |
+| Hanukkah | five days before, through the last night |
+| Christmas | November 15 to January 6 |
+| New Year's | December 27 to January 2 |
+
+**How it knows**: from the title and the description, when an episode first aired, and a list of films that belong without saying so, like Die Hard. A film whose description never mentions the holiday can be missed: make a channel and pick it by hand.
+
+They are numbered from 11, so no other channel's number moves. Everyone sees only what their profile can already see, and you can hide or rename one in **Your lineup** like any other.
+
+**For admins**: **Player > Settings > Live guide > Seasonal channels** keeps them on **All year** or turns them **Off**, for everyone.
 `
         },
     ]
@@ -576,6 +606,22 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 - It arrives as a notification and on their Home under **Sent to you**. Opening it shows a card with your note and **Play from 1:02:05**. They can send a reaction back.
 - When they play it through you hear about it, unless they turned **Let people know when I've watched what they sent** off.
 - Someone who can't watch it (a rating limit, a hidden library) is left out, and the sheet says so. A kid's profile sends no free text, only the title, the moment and a reaction, and up to 8 sends a day (40 for everyone else). The guest can't send or receive.
+`
+        },
+        {
+            id: 'psocial-share-link',
+            title: 'One-Time Share Links',
+            lede: 'Give someone with no account one title, once, for a day.',
+            body: `
+Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
+
+- **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
+- They have **24 hours to press Play**, then **24 hours to watch** as often as they like. A refresh is fine. Closing the tab ends it.
+- The page is this same player with only that title in it, in order: an album's songs, a season's episodes, or a whole show season by season with the specials last. Nothing else on the server can be reached with the link, and nothing they play is recorded.
+- They see what **you** can see. A library hidden from you, your age limit and the quality limit for watching away from home all count.
+- **Settings \u2192 Shared links** lists your links, says when one was opened and what's playing, and **End** stops it. Admins see everyone's.
+- Only people with **Share links** turned on in their permissions can make them; admins always can.
+- For someone outside your home the server needs an address that works from outside (Settings \u2192 Devices). The share window says so when it doesn't have one, and warns you when this server doesn't ask anyone to sign in.
 `
         },
         {

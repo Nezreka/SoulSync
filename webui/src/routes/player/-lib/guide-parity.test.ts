@@ -78,6 +78,7 @@ export function runGuide({ now, from, to, inputs }: ParityInputs): any {
     studioCollections: inputs.collections ?? [],
     musicPool,
     playlists: (inputs.playlists ?? []).slice(0, PLAYLIST_CHANNELS),
+    seasons: inputs.seasons ?? [],
     musicChannels: inputs.music_channels ?? [],
     made,
     marathons,

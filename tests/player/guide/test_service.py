@@ -34,6 +34,7 @@ def _fetch_from(inputs, calls=None):
         "/api/player/guide/channels": {"server": [m for m in inputs["made_list"] if m["scope"] == "server"],
                                        "mine": [m for m in inputs["made_list"] if m["scope"] == "mine"]},
         "/api/player/music-channels": {"channels": inputs["music_channels"]},
+        "/api/player/guide/seasons": {"channels": inputs["seasons"]},
     }
     for p in inputs["playlists"]:
         routes[f"/api/player/playlists/{p['id']}"] = {"playlist": {"songs": p["songs"]}}

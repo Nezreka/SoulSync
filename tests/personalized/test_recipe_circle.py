@@ -8,12 +8,12 @@ import random
 import sqlite3
 import threading
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from core import lastfm_fallback
-from core.discovery import genre_blocks
+from core.discovery import feedback, genre_blocks
 from core.personalized import recipe_circle as C
 from core.personalized import recipe_library
 from core.personalized import recipes as R
@@ -251,6 +251,45 @@ def test_a_blocked_genre_is_passed_over_before_the_reading_stops(db, monkeypatch
     assert len(got['tracks']) == 10 and all(n.startswith('Good') for n in _who(got['tracks']))
 
 
+def test_a_new_album_of_a_blocked_genre_and_a_song_you_said_not_now_to_stay_out(db):
+    day = (R._now() - timedelta(days=5)).strftime('%Y-%m-%d')
+    _found(db, [('Bad', 'New one', 90, '["metal", "nu metal"]', day), ('Good', 'New too', 50, '["metal"]', day)])
+    genre_blocks.add_block(db, 1, 'nu metal')
+    assert _who(_mix(db, genres=['metal'], mix={'new_releases': 1})['tracks']) == ['Good']
+
+    feedback.record(db, 1, 'not_now', {'type': 'track', 'name': 'New too', 'artist_name': 'Good'})
+    assert _mix(db, genres=['metal'], mix=DISCOVERY)['tracks'] == []
+
+
+def test_a_blocked_genre_never_takes_your_own_songs(db):
+    _artist(db, 1, 'Deftones', '["metal", "nu metal"]', ['Digital Bath'])
+    genre_blocks.add_block(db, 1, 'nu metal')
+    assert _who(_mix(db, genres=['metal'], mix=LIBRARY)['tracks']) == ['Deftones']
+
+
+def test_never_these_genres_goes_by_the_album_too(db):
+    _artist(db, 1, 'Ulver', '["metal"]', ['a'], album_genres='["metal", "black metal"]')
+    _artist(db, 2, 'Opeth', '["metal"]', ['b'], album_genres='["metal"]')
+    got = _mix(db, genres=['metal'], mix=LIBRARY, exclude_tags=['black metal'])
+    assert _who(got['tracks']) == ['Opeth']
+
+
+def test_no_christmas_songs_in_july_unless_the_recipe_asks(db, monkeypatch):
+    from core import holiday_music
+
+    class July(date):
+        @classmethod
+        def today(cls):
+            return date(2026, 7, 10)
+    monkeypatch.setattr(holiday_music, 'date', July)
+    monkeypatch.setattr(holiday_music, '_saved_settings', lambda config=None: {
+        'mode': 'season', 'season_start': '11-15', 'season_end': '01-06', 'write_tag': False})
+    _artist(db, 1, 'Low', '["slowcore", "christmas"]', ['Just Like Christmas'], album='Christmas')
+    _artist(db, 2, 'Codeine', '["slowcore"]', ['Loss Leader'])
+    assert _who(_mix(db, genres=['slowcore'], mix=LIBRARY)['tracks']) == ['Codeine']
+    assert 'Low' in _who(_mix(db, genres=['slowcore', 'christmas'], mix=LIBRARY)['tracks'])
+
+
 def test_an_artist_spelled_two_ways_is_one_artist(db):
     _found(db, [('MGMT', 'Kids', 80, '["indie"]'), ('Mgmt', 'Time', 70, '["indie"]')])
     got = _mix(db, genres=['indie'], mix=DISCOVERY)
@@ -308,6 +347,32 @@ def test_the_song_itself_comes_before_a_live_take_of_it(db):
     for seed in 'abcdef':
         got = R.generate(db, 1, 1, Recipe.from_dict({'name': 'x', 'genres': ['metal'], 'mix': DISCOVERY}), seed=seed)
         assert [t['name'] for t in got['tracks']] == ['Lucidity']
+
+
+def test_of_two_you_play_as_much_it_is_the_song_not_the_live_take(db):
+    _artist(db, 1, 'Muse', '["rock"]', ['Uno (Live)', 'Uno', 'Hysteria'])
+    with db._get_connection() as conn:
+        tids = {t: i for i, t in conn.execute("SELECT id, title FROM lib2_tracks")}
+        for title in ('Uno (Live)', 'Uno'):
+            for n in range(3):
+                conn.execute("INSERT INTO listening_history (track_id, title, artist, played_at, lib2_track_id, "
+                             "profile_id) VALUES (?, ?, 'Muse', ?, ?, 1)",
+                             (f'{title}{n}', title, f'2026-01-0{n + 1} 00:00:00', tids[title]))
+        conn.commit()
+    recipe = Recipe.from_dict({'name': 'x', 'genres': ['rock'], 'mix': LIBRARY})
+    for seed in range(8):
+        assert [t['name'] for t in R.library_pool(db, recipe, 1, [], random.Random(seed))] == ['Uno']
+
+
+def test_a_song_from_an_earlier_mix_waits_behind_everybodys_new_ones(db):
+    _found(db, [('Soen', 'Lotus', 90, '["metal"]'), ('Soen', 'Lucidity', 80, '["metal"]'),
+                ('Tesseract', 'King', 90, '["metal"]')])
+    recipe = Recipe.from_dict({'name': 'x', 'seeds': ['Opeth'], 'mix': DISCOVERY})
+    # an older mix had it, so its artist isn't waiting, only the song
+    past = R.Past([[R._song('Soen', 'Lotus')]], [])
+    for seed in range(6):
+        got = R.discovery_pool(db, recipe, ['soen', 'tesseract'], set(), Pool(db, 1), random.Random(seed), past)
+        assert [t['name'] for t in got][-1] == 'Lotus' and len(got) == 3
 
 
 def test_a_live_take_is_better_than_nothing(db):

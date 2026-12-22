@@ -386,9 +386,10 @@ def your_artists(database, profile_id: int, *, recommended_limit: int = 300) -> 
         from core.listening_scope import listening_owner, owner_clause
         scope = owner_clause(listening_owner(database, profile_id), 'lh')
         since = (datetime.now() - timedelta(days=365)).strftime('%Y-%m-%d %H:%M:%S')
+        from core.personalized.left_out import plays_from
         with database._get_connection() as conn:
             add((r[0] for r in conn.execute(
-                f"SELECT lh.artist FROM listening_history lh WHERE lh.played_at >= ? AND {scope} "
+                f"SELECT lh.artist FROM {plays_from(conn)} lh WHERE lh.played_at >= ? AND {scope} "
                 f"GROUP BY lower(lh.artist) HAVING COUNT(*) >= 3", (since,))), "listened")
     except Exception as exc:  # noqa: BLE001
         logger.debug("listening unreadable: %s", exc)

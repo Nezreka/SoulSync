@@ -10,7 +10,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
+import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
+import { usePermOn } from '@/platform/shell/my-permissions';
 
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
@@ -21,6 +23,7 @@ import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline'
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
 import { radioSetOf } from '../-lib/radio';
 import { backdropUrl } from '../-lib/rails';
+import { SHARE_LINKS_PERMISSION, shareLinkFor } from '../-lib/share-links';
 import {
   addToWatchlist,
   albumQuery,
@@ -43,12 +46,14 @@ import {
   DownloadIcon,
   HeartIcon,
   InfoIcon,
+  LinkIcon,
   MoreIcon,
   PlayIcon,
   PlusIcon,
   SendIcon,
   ShuffleIcon,
   SparkIcon,
+  TasteIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
@@ -59,6 +64,7 @@ import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
+import { openShareLink } from './share-link';
 import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
 import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
@@ -221,6 +227,13 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   };
   const type = byKind[target.kind];
   return type ? { type, id: target.id } : null;
+}
+
+/** the song "don't learn my taste from this" is about, when the menu knows it by name */
+function tasteThing(target: ContextMenuTarget): LeftOutThing | null {
+  if (target.kind === 'track' && target.song?.artist)
+    return { kind: 'track', name: target.song.title, artist: target.song.artist };
+  return null;
 }
 
 type Listener = (target: ContextMenuTarget | null) => void;
@@ -435,6 +448,9 @@ export function ContextMenuHost() {
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
   const copying = useCopying();
+  // your own taste: not in a friend's place
+  const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -868,6 +884,15 @@ export function ContextMenuHost() {
       run: () => openSendSheet({ item: send }),
     });
   }
+  const link = canShareLinks && !currentPlace() ? shareLinkFor(target) : null;
+  if (link) {
+    items.push({
+      key: 'share-link',
+      label: 'Share a one-time link',
+      icon: <LinkIcon />,
+      run: () => openShareLink(link),
+    });
+  }
   // a title page has its own Rate with the main buttons: its ⋯ doesn't repeat it
   const rate = social && !target.page ? rateFor(target, info) : null;
   if (rate) {
@@ -953,6 +978,14 @@ export function ContextMenuHost() {
       label: 'Info',
       icon: <InfoIcon />,
       run: () => openItemInfo({ ...info, title: target.title }),
+    });
+  }
+  if (taste.offered) {
+    items.push({
+      key: 'left-out',
+      label: taste.label,
+      icon: <TasteIcon />,
+      run: () => void taste.toggle(),
     });
   }
   if (report) {

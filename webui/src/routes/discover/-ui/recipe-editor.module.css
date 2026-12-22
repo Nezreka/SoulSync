@@ -10,6 +10,10 @@
   color: var(--text-3);
   font-size: 12.5px;
 }
+/* its 220px is a width, for a row */
+.field > div {
+  flex: none;
+}
 .field > span {
   color: var(--text-2);
   font-size: 13.5px;

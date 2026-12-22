@@ -22,24 +22,38 @@ from typing import Iterable, List, Optional, Tuple
 _APOSTROPHES = "'’‘ʼ`´"
 _QUOTES = '"“”'
 
+# scripts whose marks are accents or vowel points, which people leave out when
+# they type. in any other script a mark is part of the letter: without them
+# "ガラス" (glass) reads "カラス" (crow), and hindi or thai is no word at all
+_ACCENT_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ", "ARABIC ", "HEBREW ")
+
 # An artist this short matches too many unrelated words ("A", "M", "U2" is fine).
 _MIN_ARTIST_CHARS = 2
 _MIN_TITLE_CHARS = 2
 
 
 def fold(text: str) -> str:
-    """Lowercase, drop accents, delete apostrophes, other punctuation -> space.
+    """Lowercase, drop accents (``_ACCENT_SCRIPTS``), delete apostrophes, other
+    punctuation -> space.
 
     Apostrophes are DELETED (not turned into spaces) so ``Auli'i`` and the
     download query's ``aulii`` fold to the same thing.
     """
     text = unicodedata.normalize("NFKD", str(text or ""))
-    text = "".join(ch for ch in text if not unicodedata.combining(ch))
-    text = text.lower()
+    kept, keep_marks = [], False
+    for ch in text:
+        if unicodedata.category(ch)[0] != "M":
+            keep_marks = ch.isalpha() and not unicodedata.name(ch, "").startswith(_ACCENT_SCRIPTS)
+        elif not keep_marks:
+            continue
+        kept.append(ch)
+    text = "".join(kept).lower()
     for ch in _APOSTROPHES:
         text = text.replace(ch, "")
-    text = re.sub(r"[^\w]+", " ", text, flags=re.UNICODE)
-    return re.sub(r"\s+", " ", text).strip()
+    # (a mark is not \w)
+    text = "".join(ch if ch.isalnum() or ch == "_" or unicodedata.category(ch)[0] == "M" else " "
+                   for ch in text)
+    return unicodedata.normalize("NFC", re.sub(r"\s+", " ", text).strip())
 
 
 def split_query_by_artist(

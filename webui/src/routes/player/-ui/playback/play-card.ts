@@ -26,7 +26,7 @@ export function usePlayCard() {
     if (target.kind === 'discover') {
       const list = await queryClient.fetchQuery(discoverPlaylistQuery(target.key));
       const queue = playlistItems(
-        { id: 0, name: list.name, songs: list.songs },
+        { id: 0, name: list.name, songs: list.songs, mixKey: target.key },
         `/player/music/discover/${target.key}`,
       );
       if (queue.length) playItems(queue);

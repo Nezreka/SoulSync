@@ -418,4 +418,8 @@ def reattribute_media_plays(database, server_source: str = 'plex') -> int:
             conn.close()
     if moved:
         logger.info("re-filed %d %s plays into their accounts' piles", moved, server_source)
+        # what each pile keeps out of its taste, for the plays it now has
+        from core.personalized.left_out import again
+        for pile in {media_account_owner(owners, account) for account in accounts}:
+            again(database, pile)
     return moved

@@ -300,6 +300,7 @@ NOT_A_SURFACE = {
     '/api/discover/diagnose',
     '/api/discover/artist-blacklist',        # the block list itself
     '/api/discover/feedback',                # what you answered, listed back to you
+    '/api/discover/left-out',                # what you keep out of your taste, listed back to you
     '/api/discover/inbox/counts',            # one number, for the nav badge
     '/api/discover/your-artists/sources',
     '/api/discover/your-albums/sources',

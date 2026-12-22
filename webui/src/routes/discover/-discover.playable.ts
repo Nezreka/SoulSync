@@ -106,6 +106,7 @@ async function resolveAndPlay(
   contextName: string,
   say: (res: PlayableResolution) => [string, 'success' | 'info'],
   intent: PlayIntent,
+  mixKey?: string,
 ): Promise<PlayOutcome> {
   if (!intent.isCurrent()) return 'superseded';
   if (!playerBridgeAvailable()) {
@@ -123,7 +124,15 @@ async function resolveAndPlay(
     return 'empty';
   }
   try {
-    const result = await window.playTrackList?.(res.queueRows, contextName, intent);
+    const result = await window.playTrackList?.(
+      // the server hears which mix a song came from: one kept out of your
+      // recommendations stays out of them
+      mixKey
+        ? res.queueRows.map((row) => ({ ...row, play_context: { type: 'mix', id: mixKey } }))
+        : res.queueRows,
+      contextName,
+      intent,
+    );
     if (!intent.isCurrent() || result?.status === 'superseded') return 'superseded';
     if (result?.status === 'skipped') {
       // The first track could not play and the queue moved on. That is not a
@@ -153,6 +162,7 @@ export async function playMixNow(
   tracks: unknown[],
   contextName: string,
   intent = beginPlayIntent(),
+  mixKey?: string,
 ): Promise<PlayOutcome> {
   return resolveAndPlay(
     tracks,
@@ -164,6 +174,7 @@ export async function playMixNow(
         : [`Queued ${res.total} tracks, ${missing} will download first`, 'success'];
     },
     intent,
+    mixKey,
   );
 }
 
@@ -178,6 +189,7 @@ export async function playTrackNow(
   track: unknown,
   label: string,
   intent = beginPlayIntent(),
+  mixKey?: string,
 ): Promise<PlayOutcome> {
-  return resolveAndPlay([track], label, () => [`Playing ${label}`, 'success'], intent);
+  return resolveAndPlay([track], label, () => [`Playing ${label}`, 'success'], intent, mixKey);
 }

@@ -202,7 +202,7 @@ Some answer a member with less instead of a `403`:
 
 `GET /api/automations/progress` and the `automation:progress` push give a member the runs of their own automations only, never a system one.
 
-Interactive Search for one song (#2751): `POST /api/search` with `lib2_track_id`, `download_task_id` (admins) or `wishlist_track_id` and no `query` asks every source what an automatic download would ask and judges each hit (`decision`). `name`/`artist` retype the song (a new title drops its length, a new artist its album); a Tidal, Qobuz, Deezer or SoundCloud link in `name` is searched on its own source instead, with the exact track it names first and marked `linked: true` (fetched by id where the source can, so a track a text search misses still shows, #932). The answer's `target` carries `duration_ms` when known, `edit` is the row's own `{name, artist}` (every credited artist joined; sending them back is no retype), `retype` says whether a retype applies (not for a library track, whose grab imports into it: there only a link counts), `linked_query` says a pasted link was searched, and a download task's search adds `note`, its error (why it failed or was quarantined). `artist: ""` with a `name` is a free search for the title alone. Hits you blacklisted or that failed import before are rejected as `blacklisted`.
+Interactive Search for one song (#2751): `POST /api/search` with `lib2_track_id`, `download_task_id` (admins) or `wishlist_track_id` and no `query` asks every source what an automatic download would ask and judges each hit (`decision`). `name`/`artist` retype the song (a new title drops its length, a new artist its album); a Tidal, Qobuz, Deezer or SoundCloud link in `name` is searched on its own source instead, with the exact track it names first and marked `linked: true` (fetched by id where the source can, so a track a text search misses still shows, #932). The answer's `target` carries `duration_ms` when known, `edit` is the row's own `{name, artist}` (every credited artist joined; sending them back is no retype), `retype` says whether a retype applies (not for a library track, whose grab imports into it: there only a link counts), `linked_query` says a pasted link was searched, and a download task's search adds `note`, its error (why it failed or was quarantined). `artist: ""` with a `name` is a free search for the title alone. Hits you blacklisted are rejected as `blacklisted`, hits that failed import before as `quarantined` (picking one by hand tries it again and takes its block off).
 
 In the music library, `POST /api/library/v2/<entity>/<id>/search` (Automatic Search) and `/enhance` (Enhance Quality, Upgrade) download right away, so a profile that asks first is refused them; its way in is the Wishlist. `GET /api/library/v2/enabled` says what the caller may do: `can_wish`, `can_download`, and `can_grab` (an Interactive Search pick for a library row).
 
@@ -363,24 +363,59 @@ Artists two steps from the profile's taste: who its strongest recommendations ar
 
 ### Mix recipes (web UI routes)
 
-Renewable mixes a profile describes once. Needs **Discover** (`music.discover`). A recipe is `{name, seeds, genres, tags, related_artists, exclude_tags, deep_cuts, year_from, year_to, mix, length, schedule, weekday, hour}`:
+Renewable mixes a profile describes once. Needs **Discover** (`music.discover`). A recipe is `{name, seeds, genres, tags, related_artists, exclude_tags, deep_cuts, year_from, year_to, sounds_like, bpm_from, bpm_to, mix, length, schedule, weekdays, weekday, hour}`:
 
 - `mix`: shares of `library`, `discovery`, `trending`, `new_releases`, `recent`, `charts` (any scale, normalised). The first three are always kept; a newer source only when its share is above 0.
 - `exclude_tags`: genres never in the mix, whole words (`metal` takes `black metal`), never loosened to fill it.
 - `deep_cuts`: skip the artist's most played song (library), prefer the less popular (discovery).
-- `schedule`: `daily`, `weekly` or `manual`. `hour` (0-23) applies to daily, and to weekly when `weekday` (0 Monday to 6 Sunday) is set; weekly on a day defaults to 06:00. Server clock.
-- A recipe needs at least one of seeds, genres, tags or related artists, or a `recent` or `charts` share.
+- `sounds_like`: up to five library track ids. The library's share is then the songs that sound closest to them.
+- `bpm_from`, `bpm_to` (30-300): only songs the analysis has a tempo for, so nothing from discovery.
+- `schedule`: `daily`, `weekly` or `manual`. `hour` (0-23) applies to daily, and to weekly when `weekdays` (0 Monday to 6 Sunday, several if you like) is set; weekly on a day defaults to 06:00. Server clock. `weekday` is the first of them, and still accepted on its own.
+- A recipe needs at least one of seeds, genres, tags, related artists, `sounds_like` or a tempo, or a `recent` or `charts` share.
+- Every renewal rests the songs of the last four mixes and lets the artists of the last one wait.
 
 Routes:
 
-- `GET /api/discover/recipes`: `{mixes: [{key, recipe_id, name, recipe, explanation, tracks, counts, replaced, broadened, generated_at, building}]}`, each renewed when due. `building` is true while a mix you just saved is still being built; `tracks` is what it had until now.
+- `GET /api/discover/recipes`: `{mixes: [{key, recipe_id, name, recipe, explanation, tracks, counts, replaced, broadened, generated_at, building, playlist_id, sounds}]}`, each renewed when due. `building` is true while a mix you just saved is still being built; `tracks` is what it had until now. Each track's `why` is `{kind, to?}`: `seed`, `similar` or `further` (`to` names the seed), `sound`, `charts`, `new_releases`, `recent`, `library`, `discovery` or `trending`. `playlist_id` is the playlist that renews with it, `sounds` the `sounds_like` songs by name.
+- `POST /api/discover/recipes/preview` (recipe body, plus `recipe_id?` and `seed?`): `{mix: {tracks, counts, broadened}}`, saving nothing. Send the same `seed` (up to 40 characters) when you save and the mix that's built is the one that was shown.
 - `GET /api/discover/recipes/starters`: `{starters: [{key, line, recipe}]}`, ready-made recipes from the profile's own listening (`discover-weekly`, `release-radar`, `deep-cuts`, `recent-favourites`, `library-blend` once there's listening; `top-charts` always).
 - `POST /api/discover/recipes` / `PUT /api/discover/recipes/<id>` (recipe body): save it; `400` with the reason when it isn't a recipe. Answers within a few seconds: `mix.tracks` when the build was quick, else `mix.building: true`, and the list has it when it's done.
 - `DELETE /api/discover/recipes/<id>`.
 - `POST /api/discover/recipes/<id>/refresh`: build it again now.
 - `POST /api/discover/recipes/<id>/keep`: save the current mix as a normal playlist (`{playlist_id}`).
+- `POST /api/discover/recipes/<id>/playlist`: keep it as one playlist that renews with it (`{playlist_id}`); again answers the same one, `400` when the mix is empty. `DELETE` stops that, and the playlist stays with the songs it has.
 
 Automation action `refresh_mix_recipes` (`{profile_id?, recipe_id?}`) renews every recipe of the profile it runs as, or one; result `{renewed, failed}`.
+
+### Sounds of your library (web UI routes)
+
+- `GET /api/discover/sound-mixes?refresh=1`: this week's mixes of songs that belong together by sound and style, all from the library. Needs **Discover**. `{mixes: [{key, name, subtitle, about, styles, reason, yours, songs_in_group, tracks}], building, analysed, needed, week}`. Empty while fewer songs than `needed` are analysed, or while the first sorting runs (`building`). `refresh` draws them again.
+
+The mixes for right now (time of the week, eras, best of, rediscover, never played) come with the other Made for you cards.
+
+### Left out of recommendations (web UI routes)
+
+What a profile keeps from shaping its mixes, radio and recommendations. Its plays still count in history, stats and scrobbles. Needs **Discover**.
+
+- `GET /api/discover/left-out`: `{items: [{id, kind, key, name, artist, created_at}]}`, newest first.
+- `POST /api/discover/left-out` `{kind: "track" | "artist" | "playlist" | "mix", name, artist?, key?}`: a track needs its `artist`, a playlist its id and a mix its key as `key`. `{id, plays}`: `plays` is how many past plays that leaves out. `404` for a playlist that isn't this profile's or shared with it.
+- `DELETE /api/discover/left-out/<id>`: lets it count again, its old plays too.
+
+A play knows where it was started from when `context` on `POST /api/library/log-play` is `{type: "playlist", id}` or `{type: "mix", id: <mix key>}`.
+
+### Smart playlists (web UI routes)
+
+Rules over the library that keep a playlist filled. A smart playlist is a mirrored playlist (`source: "soulsync_smart"`), so rename, delete, sync and cover are the mirrored playlist routes. Always the active profile's own.
+
+- `GET /api/smart-playlists/options`: `{fields: [{id, label, kind, unit, ops}], sorts, limits, playlists, ready, ...}`: everything that can be asked, and what this library has to pick from (genres, decades, file types, how many songs have a tempo). `ready: false` with `progress` (0-1) while the library is read the first time.
+- Rules are `{match: "all" | "any", rules: [{field, op, value} | {match, rules}], sounds_like: [track ids, up to 5], sort, reverse, flow, limit (1-1000, 100), per_artist, per_album, seed}`, one level of groups. `sort` picks the songs when more fit than `limit`; `flow` puts the picked ones in an order that flows.
+- `POST /api/smart-playlists/preview` (rules): `{tracks (up to 60), total, total_ms}`, saving nothing. `waiting: <progress>` while the library is read. A rule that can't be run is `400` with the reason.
+- `POST /api/smart-playlists` `{name, rules, live?}`: `{playlist_id, changed, count, added, removed}`.
+- `GET /api/smart-playlists/<id>`: `{id, name, track_count, rules, live, checked_at, changed_at, problem, sounds_like}`.
+- `PUT /api/smart-playlists/<id>` `{name?, rules?, live?}`. `live: false` leaves it as it is.
+- `POST /api/smart-playlists/<id>/refresh`: check it now, even one that's off.
+
+Automation action `refresh_smart_playlists` (`{all_profiles?}`, admins) checks them, and renews the mixes kept as playlists that are due. A built-in automation runs it hourly.
 
 ### Blocked genres (web UI routes)
 
@@ -746,6 +781,8 @@ Error codes: `10` a required parameter is missing, `40` wrong username or passwo
 
 Ids are typed: `ar-<id>` artist, `al-<id>` album, `tr-<id>` song (a bare number is a song), `pl-<id>` playlist, `mx-<n>` a Daily Mix. One music folder, id `1`.
 
+`playCount` and `played` are the profile's own when it has a listening history of its own, the server's otherwise. Songs carry `albumArtists` and `displayAlbumArtist` next to their own credits. `getScanStatus` is `scanning` while the library is being read, `count` its songs.
+
 Songs carry OpenSubsonic `replayGain` (`trackGain`, `albumGain`, `trackPeak`, `albumPeak`, `baseGain`), from the file's ReplayGain or Opus R128 tags, or SoulSync's own measurement when the file has none.
 
 Methods: `ping`, `getLicense`, `getOpenSubsonicExtensions`, `tokenInfo`, `getUser` (its own profile only), `getScanStatus`, `getMusicFolders`, `getIndexes`, `getArtists`, `getArtist`, `getAlbum`, `getSong`, `getMusicDirectory`, `getGenres`, `getAlbumList` / `getAlbumList2` (`random`, `newest`, `highest`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `starred`, `byYear`, `byGenre`; `size` up to 500), `getRandomSongs`, `getSongsByGenre`, `search2` / `search3` (an empty query pages through the whole library), `getStarred` / `getStarred2`, `star` / `unstar` (`id`, `albumId`, `artistId`, each repeatable), `setRating`, `scrobble` (`submission=true` records the play, `false` is now playing), `getNowPlaying` (this profile's), `getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist`, `getCoverArt` (`size`), `getLyrics`, `getLyricsBySongId`, `stream`, `download`, `getSimilarSongs` / `getSimilarSongs2`, `getTopSongs`, `getArtistInfo` / `getArtistInfo2`, `getAlbumInfo` / `getAlbumInfo2`, `getPlayQueue`, `savePlayQueue`. `getBookmarks`, `getPodcasts`, `getNewestPodcasts`, `getInternetRadioStations` and `getShares` answer empty; `startScan` answers `50`; `jukeboxControl` answers code `0`, "Jukebox isn't supported." (the way apps read a jukebox that's off, matching `jukeboxRole: false` in `getUser`). A song's `artistId` and `artists` are its own credits, so a compilation track is its performer's, not Various Artists'; `getArtist` on an artist with no album of their own answers with the albums they're on (`roles: ["artist"]`).
@@ -1095,20 +1132,22 @@ Phones, tablets and the web player keep downloads; the TV app sends things to an
 #### Playlists (music)
 
 - `GET /api/player/playlists`: this profile's playlists as `{yours, mirrored}`. Yours (Liked Songs first) are the ones made in SoulSync; mirrored ones follow Spotify, Deezer and the rest. Request lists stay out. Each is `{id, name, description, kind, liked, source, owner, track_count, image_url, cover_tiles, updated_at}`.
+- `GET /api/mirrored-playlists/<id>/flow-order`: the order its songs follow each other best in (sound, key, tempo), the first one staying first. `{order: [1-based positions], analysed, total, changed, too_long?}`. Saves nothing: send `order` to the order route for that. Up to 3000 songs.
+- `GET /api/user-playlists/<id>/suggestions?page=0`: songs to add. `{tracks: [{track_name, artist_name, album_name, image_url, duration_ms, in_library, lib2_track_id | source + source_id, reason}], based_on, from_listening, more}`. `reason` is "Sounds like …", "Similar to …" or "More from …". Reads only what SoulSync already has.
 - `GET /api/player/playlists/<id>`: one of them with `songs`, each `{position, title, artist, album, album_id, artist_id, duration_ms, image_url, added_at, track_id}`. `track_id` is the library track it plays (the match identify stamped, else the library's own match by name, the same one Subsonic apps get), or null when this profile can't play it (not in its library, or explicit on a profile that hides it). Also `duration_ms` and `playable_count`.
 - Changing your playlists uses the playlist routes the music side already has (`/api/user-playlists`, `/api/mirrored-playlists/<id>/custom-name`, `DELETE /api/mirrored-playlists/<id>`).
 
 #### Discovery playlists
 
-- `GET /api/player/discover-playlists`: what Discover made for this profile, as playlists in `sections`, each `{id, label, playlists}`, in this order (an empty one is left out): `made` "Made for you" (Flow, the daily mixes, On Repeat, Repeat Rewind and blends, the mood mixes), `fresh` "New for you" (Fresh Tape, The Archives, Your Listening Mix, the season's mix), `picks` "Picks" (Hidden Gems, Popular Picks, Discovery Shuffle and the other stored picks, like Time Machine decades), `listenbrainz` "ListenBrainz" (its playlists and Last.fm radio, once cached). Each is `{key, name, blurb, section, owned, track_count, cover_tiles, updated_at}`; `owned` is true when every song is already in the library. The list only reads what's stored: nothing is built or fetched for it. Flow is made when it's opened, so its `track_count` is null. On Repeat and the blends show once Discover (or the player) has made them recently. Artists the profile blocked are left out, the same as on Discover. All three need Discover (`music.discover`), the same as the manager's Discover page: a profile with it off gets `403`.
+- `GET /api/player/discover-playlists`: what Discover made for this profile, as playlists in `sections`, each `{id, label, playlists}`, in this order (an empty one is left out): `made` "Made for you" (Flow, the daily mixes, On Repeat, Repeat Rewind and blends, the mixes for right now, the mood mixes), `sounds` "Sounds of your library", `fresh` "New for you" (Fresh Tape, The Archives, Your Listening Mix, the season's mix), `picks` "Picks" (Hidden Gems, Popular Picks, Discovery Shuffle and the other stored picks, like Time Machine decades), `people` "People here" (what other profiles play, when they turned on Show what I play: `person-<n>` their most played in 30 days, `person-<n>-lately` what they played last), `listenbrainz` "ListenBrainz" (its playlists and Last.fm radio, once cached). Each is `{key, name, blurb, section, owned, track_count, cover_tiles, updated_at}`; `owned` is true when every song is already in the library. The list only reads what's stored: nothing is built or fetched for it. Flow is made when it's opened, so its `track_count` is null. On Repeat and the blends show once Discover (or the player) has made them recently. Artists the profile blocked are left out, the same as on Discover. All three need Discover (`music.discover`), the same as the manager's Discover page: a profile with it off gets `403`.
 - `GET /api/player/discover-playlists/<key>`: one of them with `songs`, each `{position, title, artist, album, duration_ms, image_url, track_id, album_id, artist_id, unplayable, wanted}`, plus `playable_count` and `hides_explicit`. Songs match the library the same way playlist songs do (the library track a mix carries, else by title and artist); `track_id` is the track it plays, or null with `unplayable` saying why (`missing` or `explicit`). `wanted` is true when the song is already on this profile's wishlist. An unknown key is `404 {error: "not_found"}`.
 - `POST /api/player/discover-playlists/<key>/get` with `{positions?: [int]}`: puts the songs you don't have (`unplayable: "missing"`; all of them, or just those positions) on this profile's wishlist, through the same add as the download dialog's Add to Wishlist. Answers `{added, already, skipped}`: `already` were on the wishlist, `skipped` had nothing to key a wishlist row by or were refused. A profile that can't request music gets the usual `403`.
 
 #### An artist's popular songs
 
 - `GET /api/player/music/artist/<artist_id>/top?limit=10`: the artist's most played songs this profile can play (play count, then newest), their own albums and the songs they're credited on. A song on two releases shows once, its most played copy. `[{track_id, title, artist, duration_ms, album_id, album, plays, explicit}]`.
-- `GET /api/player/music/radio/<track_id>?count=50`: a radio from one song (up to 100). The songs that sound like it, from the sonic index the music analysis builds; a song the analysis hasn't reached yet gets the artist's own songs instead, and a thin sonic answer is topped up from them. Only songs this profile may play. `{kind: "sonic" | "artist" | "none", seed: {...} | null, tracks: [{track_id, title, artist, artist_id, duration_ms, album_id, album}]}`; the seed is never in `tracks`.
-- `GET /api/player/music/adventure?from=<track_id>&to=<track_id>&steps=12`: a sonic adventure, the path of songs from one to the other (3 to 30 steps), each the song nearest that point between them. Only songs this profile may play: a step it may not play is left out. `{kind: "adventure" | "none", reason: null | "not_analysed" | "not_playable", tracks: [...]}`, both ends included, rows shaped like the radio's. A start or end song the background analysis hasn't reached is analysed on the spot (up to 12 s each); "not_analysed" means that failed. The radio route does the same for its seed.
+- `GET /api/player/music/radio/<track_id>?count=50&recent=1,2&exclude=3,4`: a radio from one song (up to 100). What sounds like it and artists like its own, weighed by what this profile plays, in an order that flows; a thin answer is topped up with the artist's own songs. To keep one going send `recent` (the songs just played, newest first, up to 5) and `exclude` (the ones in the queue, up to 500). Only songs this profile may play, nobody it blocked. `{kind: "sonic" | "artist" | "none", seed: {...} | null, tracks: [{track_id, title, artist, artist_id, duration_ms, album_id, album}]}`; the seed is never in `tracks`.
+- `GET /api/player/music/adventure?from=<track_id>&to=<track_id>&steps=12&avoid=1,2`: a sonic adventure, the path of songs from one to the other (3 to 30 steps), each the song nearest that point between them. `avoid` is the songs of an earlier try, for another way there. The path is planned with only the songs this profile may play. `{kind: "adventure" | "none", reason: null | "not_analysed" | "not_playable", tracks: [...]}`, both ends included, rows shaped like the radio's. A start or end song the background analysis hasn't reached is analysed on the spot (up to 12 s each); "not_analysed" means that failed. The radio route does the same for its seed.
 - `GET /api/player/music/album/<album_id>/more?limit=12`: returns `{album_id, featured_on: [{id, name, image_url, track_count, matched_tracks}], similar_albums: [{id, title, artist_name, year, image_url, remote_image_url, score, reason: "sonic"|"genre"}]}` for the "Featured on your playlists" and "You might also like" rails under an album.
 - `GET /api/player/playable/track/<track_id>` now also includes `audio: {format, bitrate_kbps, sample_rate, bit_depth, size_bytes, quality_tier, lossless}` for the Now Playing quality chip and Stats for Nerds.
 
@@ -1166,6 +1205,20 @@ The reactions are a fixed set of 18 animated emoji (Noto Animated Emoji by Googl
 - `POST /api/player/social/share/<id>/reply` with `{emoji}`: answer what was sent with a reaction (the same one again takes it back); the sender hears it (`share_reply`). `DELETE /api/player/social/share/<id>` takes it off your list.
 - Playing something that was sent to you opens it; playing it through finishes it (an episode opens a show that was sent), and the sender hears it unless you turned `tell_sender` off.
 
+#### One-time share links
+
+A film, show, season, episode, album or song for someone with no account. Making them needs the `share.links` permission (off until an admin turns it on; admins have it).
+
+- `GET /api/share-links`: `{links: [{id, kind, title, subtitle, count, state, created_at, open_by, opened_at, watch_until, art, playing, by?}]}`, newest first. `state` is `waiting` (not opened), `open` or `ended`; times are seconds since 1970. An admin gets everyone's, with `by`.
+- `POST /api/share-links` with `{kind, id, season?}`: `kind` is `movie`, `show`, `season`, `episode`, `album` or `track`; a season is its show's `id` with the `season` number. `201 {link, url, path, reach, no_login}`. `url` is said once and never again: only its hash is kept. `reach` is `anywhere`, `maybe` (an outside address nobody has tried from outside) or `home` (this network only); `no_login` means the address leads to a server that asks nobody to sign in. `404 nothing_to_play` when there's no file you can see, `429 too_many` past the limit of links going at once.
+- `DELETE /api/share-links/<id>`: end it. What is playing from it stops.
+
+For the page at `/share/<token>` (no sign-in):
+
+- `GET /api/shared/<token>`: what it is, with `by` and `open_by`. Never uses the link up.
+- `POST /api/shared/<token>/open`: uses it up. `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
+- With that key, GET only, and only for the link's own titles: `/api/shared/visit` (the same titles again, after a refresh), `/api/player/playable`, `/api/player/tracks`, `/api/player/subtitle`, `/api/player/lyrics/track` and `/api/player/speedtest`. The addresses in the answers are signed for the link and stop with it. Every other route answers `404 not_shared`, whatever cookie came along. Pictures take `?share_pic=<pictures>`.
+
 #### Album order
 
 `download_source.album_hybrid_order` (in `POST /api/settings`, the `download_source` section) is the order whole albums take the music sources in, in hybrid mode. It only rearranges `hybrid_order`'s sources: a name not in it is ignored, one it leaves out keeps its place after the named ones, and `[]` (the default) means albums use `hybrid_order`. Album downloads and album upgrades read it; singles never do.
@@ -1210,6 +1263,8 @@ A paired screen that can be driven (the TV app) waits on its inbox while it's op
 - `exclude`: `[{type, id}]` kept off whatever the rules or picks would add.
 - `air`: how it airs, `{rotate, blocks, daypart}`. `rotate` (default true): every show, the films together and each YouTube channel take turns, more four turns a round, normal two, less one, never the same one twice running where it can help it. `blocks` (1-4): a show's episodes back to back. `daypart`: films only in the evening. A channel with no `air` and no `picks` airs by the guide's shared options, as channels always did.
 - `POST /api/player/guide/channels/preview` with `{spec, channel_id?}`: what an unsaved spec would air, scheduled the way the guide will: `{count, hours, blurb, art, base_s, fields, programs}`, the next six hours in `/guide/schedule`'s row shape. `channel_id` (`made-<id>`) keeps a channel being changed on its own schedule. A bad spec is a `400`.
+- `GET /api/player/guide/seasons`: the holiday channels on the guide today, from what this profile sees, kept for the day like the guide's pool: `{mode, channels: [{id, name, holiday, blurb, movies: [ids], episodes: [[id, season, episode, seconds, title, has_still, show_id]]}]}`. `/guide/schedule` already has them, as kind `season`, first and numbered from 11.
+- `GET /api/player/guide/seasons/config`: when they are on, for everyone: `{mode: season|always|off, on: [names on now], next: {key, name, from} or null, can_edit}`. `PUT` with `{mode}` changes it (an admin). Not for paired devices.
 - `GET /api/player/guide/lineup`: this profile's arrangement, `[{channel_id, position, hidden, name}]`, for any channel (the guide's own too). `PUT` with `{entries: [{channel_id, hidden?, name?}]}` in order replaces it; an empty list puts the guide's order back. Kept in player.db, the same on every screen.
 - `GET /api/player/guide/schedule?from=&to=&offset=&limit=&ids=`: the guide scheduled on the server for this profile, the web guide's own schedule (core/player/guide is a port of it, parity-tested), so a TV or phone app needn't build and schedule every channel itself. `from` / `to` are epoch ms (the half hour before now and four hours on by default, at most a day); `offset` and `limit` page the channels, `ids` picks some. Answers `{total, base_s, fields, channels: [{id, number, name, kind, blurb, music, ordered, art, programs}]}`, each program a row `[start, end, type, id, detail_id, title, subtitle, art, premiere]` with start and end in seconds after `base_s`. Built from the same routes the guide page reads, with the caller's own credentials, and kept five minutes; while the day's first schedule is still being made the answer is `202 {building: true}`: ask again. `500` means it could not be built (the catalog unreadable): schedule the guide yourself. A `503` is the server being busy for a moment: ask again.
 - `GET /api/player/guide/favorites/now?hours=3`: home's **Favorite channels** row (layout id `favorite-channels`, right after `live-guide`): this profile's favorite guide channels in its own order, each drawn as `/guide/schedule` draws a channel (same `base_s`, `fields` and program rows, from now to `hours` on, 3 by default, at most 12), plus `now`, the index of the program airing now (`-1` when none). One read of the favorites and one window of the cached guide over the favorites only. A favorite the guide no longer has (gone, hidden in the lineup) is left out. No favorites, or the video side off, answers `{channels: []}` without building the guide: draw no row. `202 {building: true}` and `500` mean what they mean for `/guide/schedule`.
@@ -2823,11 +2878,11 @@ The pick is saved with `POST /api/profiles/me/server-library` and `{"server_type
 
 #### Who sees your listening: `GET` / `POST /api/profiles/me/listening-privacy`
 
-Session route, the signed-in profile's own (an admin can't answer for anyone else). `GET` returns `share_listening` (blends may use your plays), `asked` (you've answered the one-time ask), `ask` (Discover should ask now: not answered yet and someone else is on the server), `private_session` and `private_until` (UTC, when it turns itself off), and `own_pile`.
+Session route, the signed-in profile's own (an admin can't answer for anyone else). `GET` returns `share_listening` (blends may use your plays), `asked` (you've answered the one-time ask), `ask` (Discover should ask now: not answered yet and someone else is on the server), `share_plays` (Show what I play), `private_session` and `private_until` (UTC, when it turns itself off), and `own_pile`.
 
-`POST` takes any of `{"share_listening": true|false}` (also counts as answered), `{"asked": true}` ("not now": stops the asking, changes nothing else) and `{"private_session": true|false}` (on for 6 hours). It answers with the same object.
+`POST` takes any of `{"share_listening": true|false}` (also counts as answered), `{"asked": true}` ("not now": stops the asking, changes nothing else), `{"share_plays": true|false}` (everyone here gets what you play as playlists in their player) and `{"private_session": true|false}` (on for 6 hours). It answers with the same object.
 
-Both are off for every profile until that profile turns them on. A blend only exists when both sides' listening is shared, and the shared history (owner 1) only counts as shared when every profile playing into it has `share_listening` on. During a private session `POST /api/library/log-play` answers `{"success": true, "skipped": true, "private": true}` and records nothing, so there is no play to scrobble.
+All of them are off for every profile until that profile turns them on. A blend only exists when both sides' listening is shared, and the shared history (owner 1) only counts as shared when every profile playing into it has `share_listening` on. During a private session `POST /api/library/log-play` answers `{"success": true, "skipped": true, "private": true}` and records nothing, so there is no play to scrobble.
 
 #### Plays from a playlist: `context` on `POST /api/library/log-play` and `/api/library/now-playing`
 

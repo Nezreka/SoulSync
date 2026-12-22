@@ -1124,7 +1124,7 @@ def profile_artists(database, profile_id: int) -> List[Dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("news: watchlist read failed: %s", exc)
     try:
-        for a in database.get_top_artists("12m", TOP_PLAYED, profile_id=profile_id) or []:
+        for a in database.get_top_artists("12m", TOP_PLAYED, profile_id=profile_id, taste=True) or []:
             if a.get("name"):
                 add(with_library(a["name"], {}), "played")
     except Exception as exc:  # noqa: BLE001

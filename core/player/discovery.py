@@ -31,6 +31,7 @@ SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("sounds", "Sounds of your library"),
     ("fresh", "New for you"),
     ("picks", "Picks"),
+    ("people", "People here"),
     ("listenbrainz", "ListenBrainz"),
 )
 
@@ -419,6 +420,12 @@ def _listenbrainz(db: Any, pid: int, only: Optional[int] = None) -> List[Dict[st
 
 # ── made from listening history (on open) ────────────────────────────────
 
+def _people(db: Any, pid: int, only: Optional[str] = None) -> List[Dict[str, Any]]:
+    """what other people here play, for the ones who chose to show it"""
+    from core.player.people import playlists
+    return [_card(key, name, blurb, "people", tracks) for key, name, blurb, tracks in playlists(db, pid, only)]
+
+
 def _has_history(db: Any, pid: int) -> bool:
     from core.listening_scope import listening_owner
     try:
@@ -664,10 +671,11 @@ def _flow_tiles(db: Any, pid: int, *, hide_explicit: bool = False) -> List[str]:
     clean = " AND COALESCE(t.explicit, 0) = 0" if hide_explicit else ""
     try:
         owner = listening_owner(db, pid)
+        from core.personalized.left_out import plays_from
         with db._get_connection() as conn:
             rows = conn.execute(
                 "SELECT t.album_id, COUNT(*) AS n FROM ("
-                " SELECT lib2_track_id, played_at FROM listening_history"
+                f" SELECT lib2_track_id, played_at FROM {plays_from(conn)}"
                 " WHERE profile_id = ? AND lib2_track_id IS NOT NULL"
                 " ORDER BY played_at DESC LIMIT 500) h"
                 " JOIN lib2_tracks t ON t.id = h.lib2_track_id"
@@ -700,6 +708,7 @@ _FAMILIES: Tuple[Tuple[str, Callable[[Any, int], List[Dict[str, Any]]]], ...] = 
     ("listening-mix", _listening_mix),
     ("seasonal-", _seasonal),
     ("picks-", _picks),
+    ("person-", _people),
     ("lb-", _listenbrainz),
 )
 
@@ -781,6 +790,8 @@ def _find(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         except ValueError:
             return None
         card = next(iter(_listenbrainz(db, pid, only=only)), None)
+    elif key.startswith("person-"):
+        card = next(iter(_people(db, pid, only=key)), None)
     else:
         card = None
         for prefix, family in _FAMILIES:

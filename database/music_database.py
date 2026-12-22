@@ -6501,6 +6501,8 @@ class MusicDatabase:
             friend_copies_in.ensure_tables(cursor)
             from core.friends import shelf as friend_shelf
             friend_shelf.ensure_tables(cursor)
+            from core.player import share_links
+            share_links.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
             subsonic_store.ensure_tables(cursor)
         except Exception as e:
@@ -8035,6 +8037,8 @@ class MusicDatabase:
             "WHERE server_account_id IS NOT NULL")
         from core.listening_import.dedup import ensure_import_events_table
         ensure_import_events_table(cursor.connection)
+        from core.personalized.left_out import ensure_schema
+        ensure_schema(cursor)
 
     def insert_listening_events(self, events):
         """Insert server/player events through the same matcher as history imports.
@@ -8481,16 +8485,21 @@ class MusicDatabase:
             return 'shared'
         return 'profile' if self._listening_owner(pid) == pid else 'shared'
 
-    def get_top_artists(self, time_range='all', limit=10, profile_id=None):
-        """Get top artists by play count, from the pile profile_id reads."""
+    def get_top_artists(self, time_range='all', limit=10, profile_id=None, taste=False):
+        """Get top artists by play count, from the pile profile_id reads.
+        ``taste``: to recommend from, so without what the profile left out."""
         conn = None
         try:
             where = self._listening_time_filter(time_range, owner=self._listening_owner(profile_id))
             conn = self._get_connection()
             cursor = conn.cursor()
+            plays = 'listening_history'
+            if taste:
+                from core.personalized.left_out import plays_from
+                plays = plays_from(conn)
             cursor.execute(f"""
                 SELECT artist, COUNT(*) as play_count
-                FROM listening_history
+                FROM {plays}
                 {where}
                 AND artist IS NOT NULL AND artist != ''
                 GROUP BY LOWER(artist)
@@ -8763,8 +8772,9 @@ class MusicDatabase:
             if conn:
                 conn.close()
 
-    def get_genre_breakdown(self, time_range='all', profile_id=None):
-        """Get genre distribution by play count (joins listening_history to tracks/artists)."""
+    def get_genre_breakdown(self, time_range='all', profile_id=None, taste=False):
+        """Get genre distribution by play count (joins listening_history to tracks/artists).
+        ``taste``: to recommend from, so without what the profile left out."""
         conn = None
         try:
             where = self._listening_time_filter(time_range, alias='lh', owner=self._listening_owner(profile_id))
@@ -8773,7 +8783,11 @@ class MusicDatabase:
 
             # every payload, not the top 50. a genre spread over lots of small
             # artist payloads used to fall off the cut and undercount.
-            cursor.execute(self._played_genres_sql(where))
+            plays = 'listening_history'
+            if taste:
+                from core.personalized.left_out import plays_from
+                plays = plays_from(conn)
+            cursor.execute(self._played_genres_sql(where, plays))
             # Parse genre JSON and aggregate
             genre_counts = {}
             for row in cursor.fetchall():
@@ -8815,7 +8829,7 @@ class MusicDatabase:
     # about the software.
 
     @staticmethod
-    def _played_genres_sql(where):
+    def _played_genres_sql(where, plays='listening_history'):
         """plays per artist genre payload, as (genres, plays) rows. counts each
         track's plays first, then joins each played track once. joining per
         play hit tracks 150k times for 11k distinct tracks, 0.5 s on every
@@ -8828,7 +8842,7 @@ class MusicDatabase:
         return f"""
             WITH played AS MATERIALIZED (
                 SELECT lh.lib2_track_id AS tid, COUNT(*) AS n
-                FROM listening_history lh
+                FROM {plays} lh
                 {where} AND +lh.lib2_track_id IS NOT NULL
                 GROUP BY +lh.lib2_track_id
             )
@@ -24452,6 +24466,11 @@ class MusicDatabase:
             if source_filter:
                 where.append("source_services LIKE ?")
                 params.append(f'%"{source_filter}"%')
+            from core.personalized.left_out import only_played
+            hidden = only_played(self, conn, profile_id)
+            if hidden:
+                where.append(f"id NOT IN ({','.join('?' * len(hidden))})")
+                params.extend(hidden)
 
             where_clause = " AND ".join(where)
 
@@ -26505,6 +26524,13 @@ class MusicDatabase:
         finally:
             if conn:
                 conn.close()
+
+    def list_failed_download_names(self) -> list:
+        """Every entry's fingerprint, artist and title: what finding one song's
+        entries needs."""
+        with self._get_connection() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT fingerprint, artist, title FROM failed_download_blocklist")]
 
     def remove_failed_download(self, fingerprint: str) -> bool:
         """Unblock one fingerprint. True when a row was actually removed."""

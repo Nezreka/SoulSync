@@ -25,28 +25,19 @@ import { useSections } from '../-ui/sections';
 import { Sheet } from '../-ui/sheet';
 import sh from '../-ui/sheet.module.css';
 
-type Kind = 'all' | 'yours' | DiscoverSection | 'mirrored';
+/** all, yours, mirrored, or one of the server's own shelves by its id */
+type Kind = string;
 type Sort = 'recent' | 'name' | 'size';
 
 export const Route = createFileRoute('/player/music/playlists')({
   component: PlaylistsPage,
   validateSearch: (search: Record<string, unknown>): { kind?: Kind } => {
     const kind = search.kind;
-    return typeof kind === 'string' &&
-      ['yours', 'made', 'fresh', 'picks', 'mirrored', 'listenbrainz'].includes(kind)
-      ? { kind: kind as Kind }
+    return typeof kind === 'string' && /^[a-z-]{1,30}$/.test(kind) && kind !== 'all'
+      ? { kind }
       : {};
   },
 });
-
-const LABELS: Record<Exclude<Kind, 'all'>, string> = {
-  yours: 'Yours',
-  made: 'Made for you',
-  fresh: 'New for you',
-  picks: 'Picks',
-  mirrored: 'Mirrored',
-  listenbrainz: 'ListenBrainz',
-};
 
 function sorted(list: readonly PlaylistSummary[], sort: Sort) {
   const out = [...list];
@@ -235,19 +226,31 @@ function PlaylistsPage() {
     (groups.find((g) => g.id === id)?.playlists ?? []).filter(
       (c) => !(c.key === 'flow' && kind === 'all' && !needle) && hit(c.name, c.blurb),
     );
-  const counts: Record<Exclude<Kind, 'all'>, number> = {
-    yours: yours.length,
-    made: groups.find((g) => g.id === 'made')?.playlists.length ?? 0,
-    fresh: groups.find((g) => g.id === 'fresh')?.playlists.length ?? 0,
-    picks: groups.find((g) => g.id === 'picks')?.playlists.length ?? 0,
-    mirrored: mirrored.length,
-    listenbrainz: groups.find((g) => g.id === 'listenbrainz')?.playlists.length ?? 0,
-  };
-  const kinds = (Object.keys(LABELS) as Exclude<Kind, 'all'>[]).filter(
-    (x) => x === 'yours' || counts[x] > 0,
-  );
+  // the server's shelves in its order, listenbrainz's own after the mirrored ones
+  const shelves = groups.filter((g) => g.playlists.length);
+  const [lastShelf, firstShelves] = [
+    shelves.filter((g) => g.id === 'listenbrainz'),
+    shelves.filter((g) => g.id !== 'listenbrainz'),
+  ];
+  const kinds: { id: Kind; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'yours', label: 'Yours' },
+    ...firstShelves,
+    ...(mirrored.length ? [{ id: 'mirrored', label: 'Mirrored' }] : []),
+    ...lastShelf,
+  ];
   const sortable = kind === 'yours' || kind === 'mirrored';
-  const label = (id: DiscoverSection) => groups.find((g) => g.id === id)?.label ?? LABELS[id];
+  const discoverRails = (list: typeof shelves) =>
+    list.map((g) => {
+      const cards = discoverShown(g.id);
+      return cards.length ? (
+        <Rail key={g.id} title={g.label}>
+          {cards.map((c) => (
+            <DiscoverCard key={c.key} card={c} />
+          ))}
+        </Rail>
+      ) : null;
+    });
 
   const discoverGrid = (id: DiscoverSection) => {
     const cards = discoverShown(id);
@@ -323,17 +326,17 @@ function PlaylistsPage() {
           ) : null}
 
           <div className={s.chips} role="tablist" aria-label="Kinds of playlist">
-            {(['all', ...kinds] as Kind[]).map((x) => (
+            {kinds.map((x) => (
               <button
-                key={x}
+                key={x.id}
                 type="button"
                 role="tab"
                 className={s.filterChip}
-                aria-selected={kind === x}
-                onClick={() => setKind(x)}
+                aria-selected={kind === x.id}
+                onClick={() => setKind(x.id)}
                 data-nav
               >
-                {x === 'all' ? 'All' : LABELS[x]}
+                {x.label}
               </button>
             ))}
             {sortable ? (
@@ -361,16 +364,7 @@ function PlaylistsPage() {
                 </div>
                 {yoursGrid(yoursShown.slice(0, 12))}
               </section>
-              {(['made', 'fresh', 'picks'] as DiscoverSection[]).map((id) => {
-                const cards = discoverShown(id);
-                return cards.length ? (
-                  <Rail key={id} title={label(id)}>
-                    {cards.map((c) => (
-                      <DiscoverCard key={c.key} card={c} />
-                    ))}
-                  </Rail>
-                ) : null;
-              })}
+              {discoverRails(firstShelves)}
               {mirroredShown.length ? (
                 <Rail title="Mirrored">
                   {mirroredShown.map((p) => (
@@ -378,13 +372,7 @@ function PlaylistsPage() {
                   ))}
                 </Rail>
               ) : null}
-              {discoverShown('listenbrainz').length ? (
-                <Rail title={label('listenbrainz')}>
-                  {discoverShown('listenbrainz').map((c) => (
-                    <DiscoverCard key={c.key} card={c} />
-                  ))}
-                </Rail>
-              ) : null}
+              {discoverRails(lastShelf)}
               {discover.isError ? (
                 <p className={m.plNote}>
                   SoulSync's own playlists couldn't load. Try again in a moment.

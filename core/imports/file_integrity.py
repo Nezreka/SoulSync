@@ -178,6 +178,35 @@ def expected_duration_for_check(expected_ms: Any, is_local_import: bool) -> Opti
         return None
 
 
+# how far a store's copy of a recording may be from the length the catalogue
+# gives it: another fade, other silence at the ends
+_SAME_RECORDING_TOLERANCE_S = 10.0
+
+
+def same_recording(wanted_isrc: Any, found_isrc: Any) -> bool:
+    """True when both sides carry an isrc and it is the same one."""
+    from core.discovery.isrc_match import clean_isrc
+    wanted = clean_isrc(wanted_isrc)
+    return bool(wanted) and wanted == clean_isrc(found_isrc)
+
+
+def _length_the_store_listed(expected_ms: Any, context: Any) -> Optional[int]:
+    """the length listed for the downloaded file, when its isrc says it is the
+    wanted recording and it is near the length we have for that; else None."""
+    from core.downloads.track_hint import track_isrc
+    from core.imports.context import get_import_original_search, get_import_track_info
+    found = get_import_original_search(context).get('_source_metadata')
+    if not isinstance(found, dict) \
+            or not same_recording(track_isrc(get_import_track_info(context)), found.get('isrc')):
+        return None
+    try:
+        listed, expected = int(context.get('_advertised_duration_ms') or 0), int(expected_ms or 0)
+    except (TypeError, ValueError):
+        return None
+    near = listed and expected and abs(listed - expected) <= _SAME_RECORDING_TOLERANCE_S * 1000
+    return listed if near else None
+
+
 def duration_reference_for_context(expected_ms: Any, context: Any) -> Any:
     """The duration the integrity check should measure against.
 
@@ -197,6 +226,12 @@ def duration_reference_for_context(expected_ms: Any, context: Any) -> Any:
     """
     if isinstance(context, dict) and '_preferred_version_duration_ms' in context:
         return context.get('_preferred_version_duration_ms') or None
+    # the isrc proves it's the recording, so the store's own length for it is
+    # the one the file has to have. one cut short is still caught
+    if isinstance(context, dict):
+        listed = _length_the_store_listed(expected_ms, context)
+        if listed:
+            return listed
     # no length known for the track at all (a wishlist row saved without one):
     # the check was skipped outright, so a transfer cut short went in. the
     # length the peer listed for THIS file is an honest reference for that. it

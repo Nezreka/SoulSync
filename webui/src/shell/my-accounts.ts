@@ -193,6 +193,8 @@ const SERVER_META: Record<ServerModel['type'], { name: string; logo: string }> =
  * private session, the caller's own */
 export interface MaPrivacy {
   share_listening?: boolean;
+  /** people here can open what you play as playlists */
+  share_plays?: boolean;
   asked?: boolean;
   ask?: boolean;
   private_session?: boolean;
@@ -733,6 +735,14 @@ export function _maPrivacySection(): string {
             ? 'On. Blends mix your plays with people here who also share theirs.'
             : 'Off. Nobody else on this server gets a blend made from your plays.',
           !!p.share_listening,
+        )}
+        ${row(
+          'plays',
+          'Show what I play',
+          p.share_plays
+            ? 'On. People here can open what you play most and what you heard lately, as playlists.'
+            : "Off. Nobody else here gets a list of what you've played.",
+          !!p.share_plays,
         )}
         ${row(
           'private',
@@ -1390,6 +1400,10 @@ function _maOnChange(e: Event): void {
     if (el.dataset.maPrivacy === 'share') {
       void _maPrivacyCall({ share_listening: on }, () =>
         on ? 'Sharing your listening for blends' : 'Your listening is just yours now',
+      );
+    } else if (el.dataset.maPrivacy === 'plays') {
+      void _maPrivacyCall({ share_plays: on }, () =>
+        on ? 'People here can see what you play' : "What you've played is just yours now",
       );
     } else {
       void _maPrivacyCall({ private_session: on }, (p) => {

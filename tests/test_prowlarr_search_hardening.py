@@ -16,6 +16,7 @@ import pytest
 
 from core.download_plugins.query_variants import (
     indexer_query_variants,
+    other_spellings,
     strip_bracket_groups,
     strip_trailing_bracket_group,
 )
@@ -299,6 +300,52 @@ def test_plugin_helper_stops_at_the_first_hit(monkeypatch):
     asyncio.run(prowlarr_search_with_variants(fake, original, "usenet"))
 
     assert len(fake.calls) == 1, "an exact hit must not trigger relaxed retries"
+
+
+def _release(title):
+    return ProwlarrSearchResult(guid=title, title=title, indexer_id=1, indexer_name="i",
+                                protocol="usenet", download_url="http://nzb/" + title)
+
+
+def test_a_name_with_punctuation_is_also_searched_without_it():
+    """"AC/DC" as written finds a couple of releases, "AC DC" finds them all,
+    so both are asked and both answers count, each release once."""
+    from core.download_plugins.torrent import prowlarr_search_with_variants
+
+    first, second = _release("AC-DC-Back_In_Black-CD-FLAC"), _release("AC.DC.Back.In.Black.1980.FLAC")
+    fake = _FakeProwlarr({"AC/DC Back in Black": [first], "AC DC Back in Black": [first, second]})
+    got = asyncio.run(prowlarr_search_with_variants(fake, "AC/DC Back in Black", "usenet"))
+    assert [c["query"] for c in fake.calls] == ["AC/DC Back in Black", "AC DC Back in Black"]
+    assert [r.title for r in got] == [first.title, second.title]
+
+
+def test_the_plain_spelling_still_counts_when_the_first_search_failed():
+    from core.download_plugins.torrent import prowlarr_search_with_variants
+
+    fake = _FakeProwlarr({"AC/DC Back in Black": ProwlarrSearchError("no"),
+                          "AC DC Back in Black": [_release("AC DC - Back in Black")]})
+    assert len(asyncio.run(prowlarr_search_with_variants(fake, "AC/DC Back in Black", "usenet"))) == 1
+
+
+@pytest.mark.parametrize("query,plain", [
+    ("AC/DC Back in Black", "AC DC Back in Black"),
+    ("Jay-Z The Black Album (Deluxe)", "Jay Z The Black Album"),
+    ("Fleetwood Mac Don't Stop", "Fleetwood Mac Dont Stop"),
+    ("Mr. Morale & the Big Steppers", "Mr Morale the Big Steppers"),
+    ("Beyonc\u00e9 Lemonade", "Beyonce Lemonade"),
+])
+def test_the_plain_spelling_of_a_query(query, plain):
+    assert other_spellings(query) == [plain]
+
+
+@pytest.mark.parametrize("query", [
+    "Pink Floyd Animals", "Simon & Garfunkel Bookends", "Artist - Album", "Earth, Wind & Fire Raise!",
+    "Drenchill Freed from Desire (feat. Indiiana)", "A$AP Rocky Testing", "", "!!!",
+    # the marks of these scripts are part of the letter
+    "\u30ac\u30e9\u30b9", "\u0939\u0928\u0941\u092e\u093e\u0928", "\u0e23\u0e31\u0e01\u0e41\u0e17\u0e49",
+])
+def test_a_name_without_punctuation_is_searched_once(query):
+    assert other_spellings(query) == []
 
 
 def test_plugin_helper_propagates_a_total_failure():

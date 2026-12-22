@@ -39,6 +39,13 @@ def test_every_song_stays_and_unheard_ones_keep_what_they_follow():
     assert order[order.index(2) + 1] == 3 and order[order.index(5) + 1:order.index(5) + 3] == [6, 7]
 
 
+def test_a_list_too_long_to_work_out_is_left_as_it_is(monkeypatch):
+    idx = _index(range(1, 9), _line(8))
+    monkeypatch.setattr(F, "MAX_SONGS", 7)
+    assert F.order_positions([1, 6, 3, 8, 2, 7, 4, 5], idx) == {
+        "order": list(range(8)), "analysed": 8, "total": 8, "changed": False}
+
+
 def test_a_song_thats_in_twice_stays_in_twice():
     idx = _index(range(1, 6), _line(5))
     out = F.order_positions([1, 4, 2, 4, 5, 3], idx)

@@ -46,6 +46,8 @@ export interface PlayItem {
   discNumber?: number | null;
   /** the playlist it was started from: one set to "don't count plays" keeps it out of history */
   playlistId?: number;
+  /** the discover mix it was started from, for "don't learn my taste from this" */
+  mixKey?: string;
   /** a radio's song: the radio never runs out */
   radio?: boolean;
   /** added by itself to keep the music going, not picked by anyone */

@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { onOutput } from '@/platform/audio-output';
+import { visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
 import type { Loudness } from './loudness';
@@ -207,6 +208,8 @@ function warmNext(items: readonly PlayItem[], currentIndex: number) {
 
 export function prefetchUpcomingTracks(items: readonly PlayItem[], currentIndex: number) {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  // a shared link's songs play from addresses made one at a time
+  if (visiting()) return;
   const count = getPrefetchCount();
   if (currentIndex < 0) return;
   if (count <= 0 || savingData()) {

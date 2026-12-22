@@ -48,7 +48,8 @@ def seed_of(*parts: Any) -> int:
 
 def _artist_plays(conn, owner: int, now: datetime) -> Dict[int, int]:
     """library artist id -> plays lately (all time when there are few)"""
-    sql = ("SELECT al.primary_artist_id, COUNT(*) FROM listening_history h "
+    from core.personalized.left_out import plays_from
+    sql = ("SELECT al.primary_artist_id, COUNT(*) FROM " + plays_from(conn) + " h "
            "JOIN lib2_tracks t ON t.id = h.lib2_track_id JOIN lib2_albums al ON al.id = t.album_id "
            "WHERE h.profile_id = ? {since} GROUP BY al.primary_artist_id")
     since = (now - timedelta(days=LATELY_DAYS)).isoformat(sep=" ", timespec="seconds")

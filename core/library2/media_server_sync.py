@@ -737,7 +737,8 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
                            server_source, path, tags["error"])
             return False
         # the album artist, unless an album folder's name was written there (#2930)
-        artist = artist_among(tags.get("album_artist"), tags.get("artist"))
+        from core.imports.compilation import tagged_album_artist
+        artist = artist_among(tagged_album_artist(tags, path), tags.get("artist"))
         track_info = {"name": tags.get("title"), "artist": artist, "album": tags.get("album"),
                       "track_number": tags.get("track_number"),
                       "disc_number": tags.get("disc_number")} if artist and tags.get("title") else {}
