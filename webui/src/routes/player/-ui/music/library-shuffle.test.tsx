@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const song = (id: number) => ({ id, title: `Song ${id}`, artist_name: 'A', album_id: 1 });
 const calls: string[] = [];
-const server = { shuffle: [] as unknown[] | Error };
+const server = { shuffle: [] as unknown[] | Error, next: null as string | null };
 
 vi.mock('@/app/api-client', () => ({
   apiClient: {
@@ -19,7 +19,7 @@ vi.mock('@/app/api-client', () => ({
         json: async () => {
           if (url === 'library/v2/songs/shuffle') {
             if (server.shuffle instanceof Error) throw server.shuffle;
-            return { songs: server.shuffle };
+            return { songs: server.shuffle, seed: 'abc', next: server.next };
           }
           if (url === 'library/v2/songs')
             return { songs: [song(1), song(2)], pagination: { page: 1, total_count: 9000 } };
@@ -69,6 +69,7 @@ beforeEach(() => {
   calls.length = 0;
   here.visiting = false;
   server.shuffle = [song(777), song(12), song(4001)];
+  server.next = null;
   vi.clearAllMocks();
 });
 
@@ -79,6 +80,20 @@ describe('Library Shuffle', () => {
     expect(calls).toContain('library/v2/songs/shuffle');
     expect(queued()).toEqual([777, 12, 4001]);
     expect(played.toggleShuffle).toHaveBeenCalledOnce();
+  });
+
+  it('goes on past the songs it starts with, unless those are all there are', async () => {
+    server.next = '9.120';
+    await shuffle();
+    await waitFor(() => expect(played.playItems).toHaveBeenCalledOnce());
+    expect(played.playItems.mock.calls[0].slice(1)).toEqual([
+      0,
+      { source: { view: {}, seed: 'abc', after: '9.120' } },
+    ]);
+    server.next = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Shuffle' }));
+    await waitFor(() => expect(played.playItems).toHaveBeenCalledTimes(2));
+    expect(played.playItems.mock.calls[1].slice(1)).toEqual([0, { source: null }]);
   });
 
   it('says so when it could not, instead of playing the page', async () => {

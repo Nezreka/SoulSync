@@ -16,6 +16,19 @@ export interface Queue {
   shuffle: boolean;
   /** the order before shuffle, to restore it */
   unshuffled: PlayItem[] | null;
+  /** where its next songs come from, for a shuffle over more than a queue
+   *  holds (-lib/shuffle.ts). a new queue has none, whatever else is done to
+   *  this one keeps it */
+  source?: SongSource | null;
+}
+
+/** a shuffle the server hands out a batch at a time */
+export interface SongSource {
+  /** the songs it goes through: the library's filters */
+  view: Record<string, string>;
+  seed: string;
+  /** where it goes on; null: every song had its turn, a new round is next */
+  after: string | null;
 }
 
 export const EMPTY_QUEUE: Queue = {
@@ -87,6 +100,21 @@ export function replaceUpcoming(q: Queue, items: PlayItem[]): Queue {
     items: [...q.items.slice(0, q.index + 1), ...items],
     shuffle: false,
     unshuffled: null,
+    source: null,
+  };
+}
+
+/** without the songs that played more than ``keep`` ago: a queue that never
+ *  ends would only grow */
+export function trimPlayed(q: Queue, keep: number): Queue {
+  const n = q.index - keep;
+  if (n <= 0) return q;
+  const gone = new Set(q.items.slice(0, n));
+  return {
+    ...q,
+    items: q.items.slice(n),
+    index: keep,
+    unshuffled: q.unshuffled ? q.unshuffled.filter((x) => !gone.has(x)) : null,
   };
 }
 

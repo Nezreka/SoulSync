@@ -17,12 +17,17 @@ import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import m from '../-ui/music/music.module.css';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
+import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
 
 /** everything of theirs on disk, in order or shuffled */
 async function playArtist(artistId: number, shuffle: boolean) {
-  const items = artistItems(await artistQueue(artistId));
+  const { rows, more } = await artistQueue(artistId);
+  // more than these: a shuffle plays all of them. a friend's server has no such draw
+  if (shuffle && more && !currentPlace() && (await playShuffle({ artist: String(artistId) })))
+    return;
+  const items = artistItems(rows);
   if (!items.length) return;
   playItems(items, shuffle ? Math.floor(Math.random() * items.length) : 0);
   if (shuffle) getEngine().toggleShuffle();

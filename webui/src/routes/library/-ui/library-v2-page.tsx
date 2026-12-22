@@ -167,14 +167,13 @@ import { albumQueueRows, artistQueueRows, playlistTrack, queueableRows } from '.
 import { copiesNote, releaseLeads, withoutShadowEntries } from '../-library-v2.releases';
 import { getServiceUrl } from '../-library-v2.service-links';
 import {
-  fetchLibraryShuffle,
   fetchSongsToPlay,
   type LibrarySearch,
   type LibrarySong,
   librarySongsListQueryOptions,
   PLAY_ALL_LIMIT,
   readSongsResponse,
-  shuffled,
+  songFilters,
   songQueueTrack,
 } from '../-library-v2.songs';
 import {
@@ -6216,26 +6215,25 @@ function SongIndexView() {
     void navigate({ search: (p) => ({ ...p, ...patch, page: 1 }) });
 
   /** Play all: the first PLAY_ALL_LIMIT songs of what's shown, in order.
-   *  Shuffle: with nothing filtered, songs from the whole library at random;
-   *  filtered, the first PLAY_ALL_LIMIT matches shuffled. */
+   *  Shuffle: all of what's shown, the queue fills up as it runs low. */
   const [queueing, setQueueing] = useState(false);
   const playSongs = async (shuffle: boolean) => {
     if (queueing) return;
     setQueueing(true);
     try {
-      const whole = shuffle && !filtered;
-      const list = (await (whole ? fetchLibraryShuffle() : fetchSongsToPlay(asked))).filter(
-        (s) => s.file_path,
-      );
+      const name = q ? `Songs matching "${q}"` : 'Your songs';
+      if (shuffle) {
+        const played = await window.shuffleLibraryView?.(songFilters(asked), name);
+        if (played?.status === 'empty') window.showToast?.('Nothing here to play', 'info');
+        return;
+      }
+      const list = (await fetchSongsToPlay(asked)).filter((s) => s.file_path);
       if (!list.length) {
         window.showToast?.('Nothing here to play', 'info');
         return;
       }
-      await window.playTrackList?.(
-        (shuffle ? shuffled(list) : list).map(songQueueTrack),
-        q ? `Songs matching "${q}"` : 'Your songs',
-      );
-      if (!whole && ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped)) {
+      await window.playTrackList?.(list.map(songQueueTrack), name);
+      if ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped) {
         window.showToast?.(`Playing the first ${PLAY_ALL_LIMIT} songs`, 'info');
       }
     } catch {
@@ -6337,11 +6335,7 @@ function SongIndexView() {
           <button
             type="button"
             disabled={queueing || songs.length === 0}
-            title={
-              filtered
-                ? `Shuffle these songs (up to ${PLAY_ALL_LIMIT})`
-                : `Shuffle ${PLAY_ALL_LIMIT} songs from your whole library`
-            }
+            title={filtered ? 'Shuffle all of these songs' : 'Shuffle your whole library'}
             onClick={() => void playSongs(true)}
           >
             Shuffle

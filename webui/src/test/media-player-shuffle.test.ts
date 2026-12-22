@@ -17,6 +17,8 @@ const functions = [
   'npNotePlayed',
   'npSongsLeft',
   'npTopUpQueue',
+  'npCanGrow',
+  'npGrowQueue',
   'npRadioTrackId',
   'npEnsureCurrentTrackInQueue',
   'handleNpShuffle',
@@ -65,7 +67,7 @@ function dock(titles: string[]): Dock {
     'start',
     `
     const row = (title) => ({ title, lib2_track_id: 1, file_path: '/m/' + title, is_library: true });
-    let npQueue = start.map(row), npQueueIndex = -1, npRepeatMode = 'off', npShuffleOn = false, npRadioMode = false;
+    let npQueue = start.map(row), npQueueIndex = -1, npRepeatMode = 'off', npShuffleOn = false, npRadioMode = false, npMore = null;
     let npPlayed = [], npPlayedAt = -1, npShuffleRound = 0, npShuffleAsked = [], npShufflePick = null;
     const NP_KEEP_AHEAD = 3;
     let npPlaybackGeneration = 0, npPlaybackAbort = new AbortController(), npPlaybackSetup = Promise.resolve();

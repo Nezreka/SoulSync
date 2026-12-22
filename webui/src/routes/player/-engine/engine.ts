@@ -18,7 +18,7 @@
 
 import type { TrackAnalysis, TransitionPlan } from './automix';
 import type { LevelPrefs, Loudness, VideoLoudness } from './loudness';
-import type { Queue } from './queue';
+import type { Queue, SongSource } from './queue';
 import type { Tracks, TrackPrefs } from './tracks';
 import type { Chapter, ItemType, MediaKind, Part, PlayItem, RepeatMode } from './types';
 import type { Cue } from './vtt';
@@ -232,6 +232,8 @@ export interface EngineDeps {
   flowOrder?: (trackIds: readonly string[], seedId: string) => Promise<string[] | null>;
   /** songs to go on with (track ids: the ones just played, newest first, and all in the queue) */
   moreLike?: (recent: readonly string[], inQueue: readonly string[]) => Promise<PlayItem[]>;
+  /** the next songs of a shuffle the queue holds a part of */
+  moreShuffled?: (source: SongSource) => Promise<{ items: PlayItem[]; source: SongSource }>;
   /** the lock screen / media keys (navigator.mediaSession), when there is one */
   mediaSession?: MediaSession | null;
   setInterval: (fn: () => void, ms: number) => unknown;
@@ -311,6 +313,10 @@ export const STILL_WATCHING_AFTER = 3;
 /** music is topped up with this many songs or fewer to go, from the last few played */
 const KEEP_AHEAD = 2;
 const KEEP_SEEDS = 5;
+/** played songs an endless shuffle keeps in its queue, and how many songs lie
+ * between a song and its next turn at the least */
+const KEEP_PLAYED = 50;
+const KEEP_APART = 20;
 
 /** a movie or episode counts as watched this far through (into the credits, like plex) */
 export const WATCHED_AT = 0.92;
@@ -376,6 +382,8 @@ export interface PlayOptions {
   from?: 'saved' | 'start';
   /** the queue moved on by itself (autoplay): an ask doesn't wait forever */
   auto?: boolean;
+  /** these are the first of many: where the queue gets the rest */
+  source?: SongSource | null;
 }
 
 const SAVE_EVERY_MS = 10_000;
@@ -498,7 +506,8 @@ export class PlayerEngine {
   playItems(items: PlayItem[], start = 0, options: PlayOptions = {}) {
     this.chosen();
     this.saveNow();
-    this.set({ queue: Q.play(this.state.queue, items, start) });
+    const queue = Q.play(this.state.queue, items, start);
+    this.set({ queue: { ...queue, source: options.source ?? null } });
     void this.load(options);
   }
 
@@ -1562,11 +1571,16 @@ export class PlayerEngine {
   private async keepGoing(): Promise<void> {
     const q = this.state.queue;
     const now = Q.current(q);
-    if (!this.deps.moreLike || !now || now !== this.state.item || now.type !== 'track') return;
-    if (!this.prefsAuto.keepMusicGoing && !now.radio) return;
-    if (q.repeat !== 'off' || this.toppedUpFrom === now) return;
+    if (!now || now !== this.state.item || now.type !== 'track') return;
+    if (this.toppedUpFrom === now) return;
     const ahead = q.items.slice(q.index + 1);
-    if (ahead.length > KEEP_AHEAD || ahead.some((x) => x.type !== 'track')) return;
+    if (ahead.length > KEEP_AHEAD) return;
+    if (q.source && this.deps.moreShuffled) {
+      this.toppedUpFrom = now;
+      return this.shuffleOn(q.source);
+    }
+    if (!this.deps.moreLike || (!this.prefsAuto.keepMusicGoing && !now.radio)) return;
+    if (q.repeat !== 'off' || ahead.some((x) => x.type !== 'track')) return;
     this.toppedUpFrom = now;
     const tracks = q.items.filter((x) => x.type === 'track').map((x) => x.id);
     const played = q.items.slice(0, q.index + 1).filter((x) => x.type === 'track');
@@ -1594,7 +1608,35 @@ export class PlayerEngine {
         // from a playlist whose plays don't count, these don't either
         ...(now.playlistId ? { playlistId: now.playlistId } : {}),
       }));
-    if (!fresh.length) return;
+    if (fresh.length) this.addToEnd(cur, fresh);
+  }
+
+  /** a shuffle over more than the queue holds: its next songs. it has no end,
+   *  so repeat doesn't stop it, and what played long ago leaves the queue */
+  private async shuffleOn(source: SongSource): Promise<void> {
+    let more: { items: PlayItem[]; source: SongSource };
+    try {
+      more = await this.deps.moreShuffled!(source);
+    } catch {
+      this.toppedUpFrom = null; // the next song asks again, and so does this one
+      return;
+    }
+    // another queue took over, or a radio did
+    const cur = this.state.queue;
+    if (cur.source !== source) return;
+    // another round doesn't start with what just played
+    const justNow = new Set(cur.items.slice(-KEEP_APART).map((x) => x.id));
+    const items = [
+      ...more.items.filter((x) => !justNow.has(x.id)),
+      ...more.items.filter((x) => justNow.has(x.id)),
+    ];
+    this.addToEnd(
+      { ...Q.trimPlayed(cur, KEEP_PLAYED), source: items.length ? more.source : null },
+      items,
+    );
+  }
+
+  private addToEnd(cur: Q.Queue, fresh: PlayItem[]) {
     this.set({ queue: Q.append(cur, fresh) });
     // it ran out while the answer was on its way: on with the first of them
     if (this.state.status === 'ended' && Q.current(this.state.queue) === this.state.item) {

@@ -237,6 +237,13 @@ declare global {
       | void
       | { status: string; error?: string }
       | Promise<void | { status: string; error?: string }>;
+    /** media-player.js — shuffle everything a library view shows (the songs
+     *  list's filters), however much that is: the queue fills up as it runs
+     *  low. rejects when the songs can't be loaded. */
+    shuffleLibraryView?: (
+      view: Record<string, string>,
+      contextName?: string,
+    ) => Promise<{ status: string; error?: string }>;
     /** sync-services.js — the WHOLE ListenBrainz playlist sync: fetch, virtual
      *  playlist, status polling into the discover-lb-playlist-<id>-sync-*
      *  spans. Shared (survives discover.js's deletion), so the React page

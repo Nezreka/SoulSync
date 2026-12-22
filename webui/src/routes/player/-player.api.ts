@@ -266,15 +266,6 @@ export const seededSongsQuery = (seed: string, count: number) =>
     staleTime: 30 * MINUTE,
   });
 
-/** songs from all over the library, a new draw each time: only ones this
- *  profile may play (its own library, no explicit songs when it hides them) */
-export async function shuffledSongs(count = 500): Promise<LibSong[]> {
-  const body = await apiClient
-    .get('library/v2/songs/shuffle', { searchParams: { count } })
-    .json<{ songs?: LibSong[] }>();
-  return body.songs ?? [];
-}
-
 export const artistQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'music', 'artist', id],
@@ -2302,12 +2293,18 @@ export interface ArtistQueueRow {
   file_state: 'active' | 'missing';
 }
 
-/** what an artist's play button queues: their tracks on disk, credits included */
-export async function artistQueue(artistId: number): Promise<ArtistQueueRow[]> {
+/** what an artist's play button queues: their tracks on disk, credits included.
+ *  more: they have more than these */
+export async function artistQueue(
+  artistId: number,
+): Promise<{ rows: ArtistQueueRow[]; more: boolean }> {
   const body = await apiClient
     .get(`library/v2/artists/${artistId}/play-queue`, { searchParams: { limit: 500 } })
-    .json<{ files?: ArtistQueueRow[] }>();
-  return (body.files ?? []).filter((f) => f.file_state === 'active');
+    .json<{ files?: ArtistQueueRow[]; pagination?: { has_next?: boolean } }>();
+  return {
+    rows: (body.files ?? []).filter((f) => f.file_state === 'active'),
+    more: Boolean(body.pagination?.has_next),
+  };
 }
 
 /** how an item plays: its length, parts and chapters (an audiobook's, read from its files) */

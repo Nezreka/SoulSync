@@ -94,7 +94,7 @@ export interface LibrarySearch {
 }
 
 export const LIBRARY_PAGE_SIZE = 75;
-/** Most songs Play all / Shuffle queue at once. */
+/** Most songs Play all queues at once. */
 export const PLAY_ALL_LIMIT = 500;
 /** Most ticked songs Play, Add to queue, Add to playlist and Like act on. */
 export const SELECTED_LIMIT = 5000;
@@ -191,16 +191,6 @@ export async function fetchSelectedSongs(
   }
 }
 
-/** PLAY_ALL_LIMIT songs drawn from the whole library at random (the server's
- *  shuffle: random ids, so it reaches every song, not only the first ones). */
-export async function fetchLibraryShuffle(): Promise<LibrarySong[]> {
-  const payload = await readJson<LibrarySongsResponse>(
-    apiClient.get('library/v2/songs/shuffle', { searchParams: { count: PLAY_ALL_LIMIT } }),
-  );
-  if (payload.success === false) throw new Error(payload.error || 'Failed to load songs');
-  return payload.songs ?? [];
-}
-
 /** Every copy of one song, best file first (the "2 copies" comparison). */
 export async function fetchSongCopies(trackId: string | number): Promise<LibrarySong[]> {
   const payload = await readJson<{ success?: boolean; error?: string; copies?: LibrarySong[] }>(
@@ -210,22 +200,27 @@ export async function fetchSongCopies(trackId: string | number): Promise<Library
   return payload.copies ?? [];
 }
 
+/** What a list of songs is filtered by, for the routes that take the whole of it. */
+export function songFilters(search: LibrarySearch): Record<string, string> {
+  const filters: Record<string, string> = {};
+  if (search.q.trim()) filters.search = search.q.trim();
+  if (search.letter && search.letter !== 'all') filters.letter = search.letter;
+  if (search.dupes) filters.dupes = '1';
+  if (search.quality) filters.quality = search.quality;
+  return filters;
+}
+
 /** All matching song IDs across every page for the current filters (#2339). */
 export async function fetchMatchingSongIds(
   search: LibrarySearch,
 ): Promise<{ ids: number[]; total: number; capped: boolean }> {
-  const params: Record<string, string | number> = {};
-  if (search.q.trim()) params.search = search.q.trim();
-  if (search.letter && search.letter !== 'all') params.letter = search.letter;
-  if (search.dupes) params.dupes = 1;
-  if (search.quality) params.quality = search.quality;
   const payload = await readJson<{
     success?: boolean;
     error?: string;
     ids?: number[];
     total?: number;
     capped?: boolean;
-  }>(apiClient.get('library/v2/songs/ids', { searchParams: params }));
+  }>(apiClient.get('library/v2/songs/ids', { searchParams: songFilters(search) }));
   if (payload.success === false) throw new Error(payload.error || "Couldn't load matching songs");
   return {
     ids: payload.ids ?? [],
@@ -323,7 +318,8 @@ export function songPlaylistTrack(song: LibrarySong): UserPlaylistTrack | null {
 
 /** A library song as the player's queue takes it. Library v2 rows address the
  *  catalogue by typed id; `id` stays null because the player sends it to the
- *  media server (see -library-v2.play.ts). The file path plays this copy. */
+ *  media server (see -library-v2.play.ts). The file path plays this copy.
+ *  media-player.js's npMapLibrarySong is the same for the songs it fetches. */
 export function songQueueTrack(song: LibrarySong) {
   const title = song.title || 'Unknown Track';
   const artist = song.artist_name || 'Unknown Artist';
@@ -346,16 +342,6 @@ export function songQueueTrack(song: LibrarySong) {
     duration: song.duration,
     bitrate: song.bitrate,
   };
-}
-
-/** A shuffled copy (Fisher-Yates); the list itself is left alone. */
-export function shuffled<T>(list: readonly T[], random: () => number = Math.random): T[] {
-  const out = [...list];
-  for (let i = out.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
 }
 
 /** Letters folded the way a search reads them: case and accents off. */

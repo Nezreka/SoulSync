@@ -441,34 +441,40 @@ describe('best in class: playing', () => {
     delete window.playTrackList;
   });
 
-  it('Shuffle with nothing filtered draws from the whole library, not the first 500', async () => {
+  it('Shuffle plays the whole library, and says when nothing is there', async () => {
     songs = THREE;
-    const playTrackList = vi.fn(async () => ({}));
-    window.playTrackList = playTrackList as never;
+    const shuffle = vi.fn(async () => ({ status: 'played' }));
+    const toast = vi.fn();
+    window.shuffleLibraryView = shuffle;
+    window.showToast = toast;
     renderPage('/library?section=songs');
     await screen.findByText('You Proof');
+    expect(screen.getByText('Shuffle').title).toBe('Shuffle your whole library');
     fireEvent.click(screen.getByText('Shuffle'));
-    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
-    const last = songCalls().at(-1)!.url;
-    expect(last).toContain('/api/library/v2/songs/shuffle');
-    expect(new URL(last, 'http://x').searchParams.get('count')).toBe('500');
-    delete window.playTrackList;
+    await waitFor(() => expect(shuffle).toHaveBeenCalledWith({}, 'Your songs'));
+    expect(toast).not.toHaveBeenCalled();
+    shuffle.mockResolvedValue({ status: 'empty' });
+    await waitFor(() =>
+      expect((screen.getByText('Shuffle') as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByText('Shuffle'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Nothing here to play', 'info'));
+    delete window.shuffleLibraryView;
   });
 
-  it('Shuffle on a filtered view shuffles what the filter shows', async () => {
+  it('Shuffle on a filtered view plays everything the filters show', async () => {
     songs = THREE;
-    const playTrackList = vi.fn(async () => ({}));
-    window.playTrackList = playTrackList as never;
-    renderPage('/library?section=songs&dupes=true');
-    await screen.findByText('You Proof');
+    const shuffle = vi.fn(async () => ({ status: 'played' }));
+    window.shuffleLibraryView = shuffle;
+    renderPage('/library?section=songs&dupes=true&quality=lossless&letter=y&q=proof');
+    await screen.findByText(/Proof/);
+    expect(screen.getByText('Shuffle').title).toBe('Shuffle all of these songs');
     fireEvent.click(screen.getByText('Shuffle'));
-    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
-    expect(songCalls().at(-1)!.url).not.toContain('/songs/shuffle');
-    expect(lastSongsParams().get('dupes')).toBe('1');
-    expect(lastSongsParams().get('limit')).toBe('500');
-    // a queue is files: never the unowned hits a search can list
-    expect(lastSongsParams().get('owned_only')).toBe('1');
-    delete window.playTrackList;
+    await waitFor(() => expect(shuffle).toHaveBeenCalled());
+    expect(shuffle.mock.calls).toEqual([
+      [{ search: 'proof', letter: 'y', dupes: '1', quality: 'lossless' }, 'Songs matching "proof"'],
+    ]);
+    delete window.shuffleLibraryView;
   });
 
   it('#2548: no page numbers, the next page joins the list as you scroll', async () => {

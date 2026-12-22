@@ -17,6 +17,7 @@ import type { MediaKind, PlayItem } from './types';
 
 import { progressPayload } from '../-lib/progress';
 import { moreLike } from '../-lib/radio';
+import { moreShuffled } from '../-lib/shuffle';
 import { askFourK } from '../-ui/playback/fourk-ask';
 import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
 import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
@@ -520,6 +521,7 @@ export function browserDeps(): EngineDeps {
     trackAnalysisBatch,
     flowOrder,
     moreLike,
+    moreShuffled,
     tracks,
     subtitle,
     saveSubtitleDelay,

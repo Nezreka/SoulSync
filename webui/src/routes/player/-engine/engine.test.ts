@@ -70,6 +70,7 @@ function setup(opts: {
   counted?: EngineDeps['counted'];
   level?: EngineDeps['level'];
   moreLike?: EngineDeps['moreLike'];
+  moreShuffled?: EngineDeps['moreShuffled'];
 }) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const saves: { id: string; position: number; finished: boolean }[] = [];
@@ -91,6 +92,7 @@ function setup(opts: {
     counted: opts.counted,
     level: opts.level,
     moreLike: opts.moreLike,
+    moreShuffled: opts.moreShuffled,
     store: { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v) },
     now: () => now,
     mediaSession: null,
@@ -1565,7 +1567,8 @@ describe('resume or start over', () => {
 });
 
 describe('keeping the music going', () => {
-  const like = (...ids: string[]) => vi.fn(async (_r: readonly string[], _q: readonly string[]) => ids.map(track));
+  const like = (...ids: string[]) =>
+    vi.fn(async (_r: readonly string[], _q: readonly string[]) => ids.map(track));
   const ids = (t: ReturnType<typeof setup>) => t.engine.getState().queue.items.map((x) => x.id);
 
   it('two songs from the end, more like the last few go on the end', async () => {
@@ -1663,5 +1666,103 @@ describe('keeping the music going', () => {
     t.engine.playItems([track('1')]);
     await t.flush();
     expect(ids(t)).toEqual(['1']);
+  });
+});
+describe('a shuffle over more than the queue holds', () => {
+  const source = (after: string | null) => ({ view: { letter: 'b' }, seed: 's', after });
+  const songs = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => track(String(from + i)));
+  const ids = (t: ReturnType<typeof setup>) =>
+    t.engine.getState().queue.items.map((x) => Number(x.id));
+
+  async function playing(more: EngineDeps['moreShuffled'], first = 4) {
+    const t = setup({ moreShuffled: more, moreLike: async () => [track('999')] });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems(songs(1, first), 0, { source: source('4.9') });
+    t.engine.toggleShuffle();
+    await t.flush();
+    return t;
+  }
+
+  it('goes on from where it was, repeat or not, before it runs out', async () => {
+    const asked: unknown[] = [];
+    const t = await playing(async (from) => {
+      asked.push(from);
+      return { items: songs(5, 8), source: source(null) };
+    });
+    t.engine.setRepeat('all');
+    expect(asked).toEqual([]);
+    t.engine.jump(1);
+    await t.flush();
+    expect(asked).toEqual([source('4.9')]);
+    expect(ids(t).slice(4)).toEqual([5, 6, 7, 8]);
+    expect(t.engine.getState().queue.source).toEqual(source(null));
+    // none of them is a "similar song", and turning shuffle off keeps them all
+    expect(t.engine.getState().queue.items.some((x) => x.similar)).toBe(false);
+    t.engine.toggleShuffle();
+    expect(ids(t)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('forgets what played long ago, and keeps the last fifty', async () => {
+    const t = await playing(async () => ({ items: songs(101, 150), source: source('4.99') }), 100);
+    const now = t.engine.getState().queue.items[98].id;
+    t.engine.jump(98);
+    await t.flush();
+    const q = t.engine.getState().queue;
+    expect(q.items).toHaveLength(50 + 2 + 50);
+    expect(q.items[q.index].id).toBe(now);
+    expect(q.index).toBe(50);
+    expect(q.unshuffled).toHaveLength(102);
+  });
+
+  it('a new round doesn’t start with what just played', async () => {
+    const t = await playing(async () => ({
+      items: [4, 9, 3, 8].map((n) => track(String(n))),
+      source: source('4.99'),
+    }));
+    t.engine.jump(2);
+    await t.flush();
+    expect(ids(t).slice(4)).toEqual([9, 8, 4, 3]);
+  });
+
+  it('nothing matches any more: the queue ends like any other', async () => {
+    const t = await playing(async () => ({ items: [], source: source(null) }));
+    t.engine.jump(3);
+    await t.flush();
+    expect(
+      ids(t)
+        .slice(0, 4)
+        .sort((a, b) => a - b),
+    ).toEqual([1, 2, 3, 4]);
+    expect(t.engine.getState().queue.source).toBeNull();
+  });
+
+  it('another queue, or a radio from here, ends it', async () => {
+    let answer: (x: { items: PlayItem[]; source: ReturnType<typeof source> }) => void = () => {};
+    const t = await playing(() => new Promise((r) => (answer = r)));
+    t.engine.jump(2);
+    await t.flush();
+    t.engine.replaceUpcoming([track('50'), track('51'), track('52')]);
+    expect(t.engine.getState().queue.source).toBeNull();
+    answer({ items: songs(5, 8), source: source('4.99') });
+    await t.flush();
+    expect(ids(t).slice(-3)).toEqual([50, 51, 52]);
+    t.engine.playItems(songs(60, 65));
+    expect(t.engine.getState().queue.source).toBeNull();
+  });
+
+  it('asks again when the server was away', async () => {
+    let up = false;
+    const t = await playing(async () => {
+      if (!up) throw new Error('offline');
+      return { items: songs(5, 8), source: source('4.99') };
+    });
+    t.engine.jump(2);
+    await t.flush();
+    expect(ids(t)).toHaveLength(4);
+    up = true;
+    t.engine.jump(3);
+    await t.flush();
+    expect(ids(t)).toHaveLength(8);
   });
 });

@@ -17,7 +17,6 @@ import {
   musicListeningQuery,
   playlistsQuery,
   recentAlbumsQuery,
-  shuffledSongs,
 } from '../-player.api';
 import {
   CardGrid,
@@ -38,6 +37,7 @@ import { TrackList } from '../-ui/music/track-list';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { notify } from '../-ui/notice';
 import { StyledRow, usePageRows } from '../-ui/page-rows';
+import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
 
@@ -192,19 +192,17 @@ function MusicBrowse() {
 
   const playLibraryShuffle = async () => {
     // a friend's server doesn't offer the draw: theirs is the songs loaded here
-    let pool = songs.data?.items ?? [];
-    if (!sections.visiting) {
-      try {
-        pool = await shuffledSongs();
-      } catch {
-        notify("Couldn't shuffle your library. Try again.", 'error');
-        return;
-      }
+    if (sections.visiting) {
+      const queue = songItems(songs.data?.items ?? []);
+      playItems(queue, Math.floor(Math.random() * queue.length));
+      if (queue.length) getEngine().toggleShuffle();
+      return;
     }
-    if (!pool.length) return;
-    const queue = songItems(pool);
-    playItems(queue, Math.floor(Math.random() * queue.length));
-    getEngine().toggleShuffle();
+    try {
+      await playShuffle();
+    } catch {
+      notify("Couldn't shuffle your library. Try again.", 'error');
+    }
   };
 
   const playStation = (station: {
