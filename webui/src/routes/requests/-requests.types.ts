@@ -140,6 +140,8 @@ export type AcquisitionModes = Record<AcquisitionKind, AcquisitionMode>;
 export interface AcquisitionSettings {
   modes: AcquisitionModes;
   mayChange: boolean;
+  /** there is an anime side: anime has its own row */
+  animeSide: boolean;
 }
 
 /** a music ask approved on hold: its wishlist rows wait for a pick. */

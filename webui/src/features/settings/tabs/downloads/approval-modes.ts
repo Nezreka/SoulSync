@@ -19,6 +19,8 @@ interface State {
   modes: AcquisitionModes | null;
   /** an admin: only they change it, and only they see the cards */
   mayChange: boolean;
+  /** an anime side: the Video card shows anime's row */
+  animeSide: boolean;
   status: LoadState;
 }
 
@@ -32,7 +34,7 @@ export function viewerId(): number {
 }
 
 function createApprovalModes() {
-  let state: State = { modes: null, mayChange: false, status: 'idle' };
+  let state: State = { modes: null, mayChange: false, animeSide: false, status: 'idle' };
   // the settings load this answer is for: a fresh load of the page asks again
   let loadedFor: number | null = null;
   let loading: Promise<void> | null = null;
@@ -50,9 +52,14 @@ function createApprovalModes() {
     loading = (async () => {
       try {
         const answer = await fetchAcquisitionModes(viewerId());
-        set({ modes: answer.modes, mayChange: answer.mayChange, status: 'loaded' });
+        set({
+          modes: answer.modes,
+          mayChange: answer.mayChange,
+          animeSide: answer.animeSide,
+          status: 'loaded',
+        });
       } catch {
-        set({ modes: null, mayChange: false, status: 'failed' });
+        set({ modes: null, mayChange: false, animeSide: false, status: 'failed' });
       } finally {
         loading = null;
       }
@@ -75,7 +82,7 @@ function createApprovalModes() {
     },
     /** for tests, and a fresh page */
     reset: () => {
-      state = { modes: null, mayChange: false, status: 'idle' };
+      state = { modes: null, mayChange: false, animeSide: false, status: 'idle' };
       loadedFor = null;
       loading = null;
     },

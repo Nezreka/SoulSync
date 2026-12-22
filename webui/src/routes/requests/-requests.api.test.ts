@@ -273,8 +273,10 @@ describe('music requests api', () => {
       ),
     );
     await expect(fetchAcquisitionModes(1)).resolves.toEqual({
-      modes: { music: 'auto', movie: 'auto', tv: 'manual', audiobook: 'auto' },
+      // anime with nothing saved reads tv's (PR 4)
+      modes: { music: 'auto', movie: 'auto', tv: 'manual', anime: 'manual', audiobook: 'auto' },
       mayChange: true,
+      animeSide: false,
     });
     server.use(
       http.get('/api/requests/acquisition', () => HttpResponse.json({ success: true, modes: {} })),

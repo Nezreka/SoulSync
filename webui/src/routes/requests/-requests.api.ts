@@ -302,11 +302,15 @@ export const AWAITING_QUERY_KEY = [...REQUESTS_QUERY_KEY, 'awaiting'] as const;
 /** the modes, and whether this viewer may change them (an admin): Settings
  *  shows its approval cards only then */
 export async function fetchAcquisitionModes(profileId: number): Promise<AcquisitionSettings> {
-  const payload = await readJson<Ok & { modes?: Partial<AcquisitionModes>; may_change?: boolean }>(
-    apiClient.get('requests/acquisition', { headers: headersFor(profileId) }),
-  );
+  const payload = await readJson<
+    Ok & { modes?: Partial<AcquisitionModes>; may_change?: boolean; anime_side?: boolean }
+  >(apiClient.get('requests/acquisition', { headers: headersFor(profileId) }));
   assertOk(payload, 'Could not load the approval settings');
-  return { modes: normalizeModes(payload.modes), mayChange: payload.may_change === true };
+  return {
+    modes: normalizeModes(payload.modes),
+    mayChange: payload.may_change === true,
+    animeSide: payload.anime_side === true,
+  };
 }
 
 /** admin: save how approved requests download, for the kinds that changed. */
