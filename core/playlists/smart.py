@@ -454,6 +454,11 @@ def refresh(db: Any, playlist: Dict[str, Any], *, even_off: bool = False) -> Dic
             return {**same, "problem": str(exc)}
         now = [t["lib2_track_id"] for t in found["tracks"]]
         had = [_stamped(r) for r in _stored_tracks(db, pid)]
+        # it may have been deleted, renamed or changed by hand while its songs
+        # were looked for
+        playlist = db.get_mirrored_playlist(pid)
+        if not playlist:
+            return same
         # made your own (#2506): what you put in stays, what you took out
         # stays out, and the rules fill in around it
         yours = bool(playlist.get("curated"))
@@ -466,7 +471,9 @@ def refresh(db: Any, playlist: Dict[str, Any], *, even_off: bool = False) -> Dic
                               for s in found["tracks"]) if t]
         if db.mirror_playlist(source=SOURCE, source_playlist_id=playlist["source_playlist_id"],
                               name=playlist["name"], tracks=tracks, profile_id=int(playlist["profile_id"]),
-                              edit=not yours) is None:
+                              edit=True, refill_of=pid) is None:
+            if not db.get_mirrored_playlist(pid):
+                return same
             raise RuntimeError("the playlist could not be saved")
         if yours:
             now = [_stamped(r) for r in _stored_tracks(db, pid)]

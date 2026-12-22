@@ -269,3 +269,21 @@ def test_delete_route_removes_and_reports_missing(db):
     assert status == 200
     assert not fb.is_blocked(db, service='soulseek', artist='Tool',
                              title='Xtal', size=1)
+
+
+def test_a_short_title_leaves_other_songs_alone(db):
+    for title in ('One', '01 - One.flac', 'Someone', 'Bones', 'One Vision', 'Phone Home', "Don't Stop"):
+        fb.record(db, service='soulseek', artist='Metallica', title=title, size=7)
+    assert fb.unblock_song(db, 'Metallica', 'One') == 3
+    assert {e['title'] for e in fb.list_entries(db)} == {'Someone', 'Bones', 'Phone Home', "Don't Stop"}
+    assert fb.unblock_song(db, 'Metallica', 'Dont Stop') == 1
+
+
+def test_several_songs_read_the_list_once(db, monkeypatch):
+    for title in ('Xtal', 'Tha', 'Pulsewidth'):
+        fb.record(db, service='soulseek', artist='Aphex Twin', title=title, size=7)
+    reads, real = [], db.list_failed_download_names
+    monkeypatch.setattr(db, 'list_failed_download_names', lambda: reads.append(1) or real())
+    assert fb.unblock_songs(db, [('Aphex Twin', 'Xtal'), ('Aphex Twin', 'Tha'), ('', '')]) == 2
+    assert reads == [1] and [e['title'] for e in fb.list_entries(db)] == ['Pulsewidth']
+    assert fb.unblock_songs(db, []) == 0 and reads == [1]

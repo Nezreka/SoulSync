@@ -201,3 +201,22 @@ def test_without_after_it_is_the_one_draw_it_was(api):
     a = client.get(f"{URL}?count=10&seed=day").get_json()
     assert set(a) == {"success", "songs"} and len(a["songs"]) == 10
     assert a == client.get(f"{URL}?count=10&seed=day").get_json()
+
+
+@pytest.mark.parametrize("after", ["24.0", "24.123456789", "23.70368744177663"])
+def test_a_range_far_too_big_for_the_library_ends(lib, monkeypatch, after):
+    """the caller says how big the range is. 24 is 281 trillion places, nearly
+    all of them empty, and the walk went past every one"""
+    passed = []
+    real = _Order.ids
+    monkeypatch.setattr(_Order, "ids", lambda self, places: passed.append(len(places)) or real(self, places))
+    ids, _ = next_songs(lib, seed="s", after=after, count=50)
+    assert sum(passed) <= song_shuffle.PLACES_MAX + song_shuffle._STEP_MAX
+    assert set(ids) <= set(HAVE)
+    if after == "24.0":
+        assert len(ids) == 50
+
+
+@pytest.mark.parametrize("after", ["\u00b2.5", "5.\u00b2", "9" * 5000 + ".1", "5." + "9" * 40, "-1.2", "5", "."])
+def test_nonsense_starts_the_round(lib, after):
+    assert next_songs(lib, seed="s", after=after, count=20) == next_songs(lib, seed="s", count=20)

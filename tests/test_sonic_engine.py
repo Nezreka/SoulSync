@@ -227,3 +227,24 @@ def test_key_and_tempo_break_a_tie():
     # 2 and 3 sound the same; only 3 is in key and in time with both ends
     _put([[1, 0], [1, 1], [1, 1], [0, 1]], bpm=[120, 171, 121, 120], camelot=["8A", "3B", "8A", "9A"])
     assert [p["track_id"] for p in sonic.sonic_adventure(DB, 1, 4, steps=3)] == [1, 3, 4]
+
+
+@pytest.mark.parametrize("blend", [True, False])
+def test_a_big_library_is_held_against_the_seeds_a_part_at_a_time(monkeypatch, blend):
+    """200 songs of a playlist against 366,700 was a table of 880 MB, per request"""
+    rng = np.random.default_rng(3)
+    vecs = rng.normal(size=(500, 8)).astype(np.float32)
+    vecs /= np.linalg.norm(vecs, axis=1, keepdims=True)
+    n = len(vecs)
+    idx = sonic.Index(np.arange(1, n + 1), vecs, np.full(n, np.nan, np.float32), [None] * n,
+                      np.arange(n) % 90, [f"s{i}" for i in range(n)])
+    monkeypatch.setattr(sonic, "get_index", lambda db: idx)
+    seeds = {t: 1.0 + t % 3 for t in range(1, 40)}
+    monkeypatch.setattr(sonic, "ROWS_AT_ONCE", 10_000)
+    whole = sonic.match("db", seeds, limit=60, blend=blend)
+    rows, real = [], sonic.closeness
+    monkeypatch.setattr(sonic, "closeness", lambda sims, w, **k: rows.append(len(sims)) or real(sims, w, **k))
+    monkeypatch.setattr(sonic, "ROWS_AT_ONCE", 64)
+    parts = sonic.match("db", seeds, limit=60, blend=blend)
+    assert [(m["track_id"], m["because"]) for m in parts] == [(m["track_id"], m["because"]) for m in whole]
+    assert len(whole) == 60 and max(rows) <= 64 and sum(rows) == n

@@ -664,7 +664,7 @@ def _by_sound(database, recipe: Recipe) -> Dict[int, float]:
     try:
         from core.analysis import sonic
         from core.radio.smart import SOUND_MIN, analyse_missing
-        analyse_missing(database, recipe.sounds_like)
+        analyse_missing(database, recipe.sounds_like, wait_s=60)
         return {m['track_id']: m['score'] for m in sonic.match(
             database, dict.fromkeys(recipe.sounds_like, 1.0), limit=SOUND_POOL, per_artist=4)
             if m['score'] >= SOUND_MIN}

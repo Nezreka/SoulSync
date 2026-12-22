@@ -2,6 +2,8 @@
 rule is asked of a small library where the right answer is known by name."""
 
 import json
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -616,3 +618,105 @@ def test_the_player_lists_it_as_yours_to_change(mdb):
     pid = S.create(mdb, 1, "Metal", {"rules": [rule("genre", "is", ["metal"])]})["playlist_id"]
     row = next(p for shelf in list_for(mdb, 1).values() for p in shelf if p["id"] == pid)
     assert row["smart"] is True and row["track_count"] == 2
+
+
+def test_asked_from_several_threads_at_once_the_facts_are_made_once(tmp_path, monkeypatch):
+    """the page asks for its counts and its preview together, and both find
+    nothing there yet"""
+    real, triggers, made = sonic.ensure_tables, song_facts._triggers, []
+
+    def slowly():
+        made.append(1)
+        time.sleep(0.1)
+        return triggers()
+    monkeypatch.setattr(song_facts, "_triggers", slowly)
+    for n in range(4):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        db = _library(folder)
+        go, failed, built = threading.Barrier(6), [], []
+
+        def together(db, go=go):
+            real(db)
+            go.wait(20)
+        monkeypatch.setattr(sonic, "ensure_tables", together)
+
+        def ask(db=db, failed=failed, built=built):
+            try:
+                built.append(song_facts.ready(db))
+            except Exception as exc:  # noqa: BLE001
+                failed.append(exc)
+
+        threads = [threading.Thread(target=ask) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        monkeypatch.setattr(sonic, "ensure_tables", real)
+        assert not failed and len(built) == 6 and len(made) == n + 1
+        assert _ids(db, rule("genre", "is", ["metal"])) == {1, 2}
+
+
+@pytest.fixture()
+def slow_fill(monkeypatch):
+    """what happens to a playlist while its rules are being asked"""
+    meanwhile = []
+    real = S.fill
+
+    def fill(*a, **k):
+        found = real(*a, **k)
+        while meanwhile:
+            meanwhile.pop()()
+        return found
+    monkeypatch.setattr(S, "fill", fill)
+    return meanwhile
+
+
+def _metal_after_a_new_rule(db, meanwhile):
+    pid = S.create(db, 1, "Metal", {"rules": [rule("genre", "is", ["doom metal"])]})["playlist_id"]
+    with db._get_connection() as conn:
+        conn.execute("UPDATE smart_playlists SET spec_json = ? WHERE playlist_id = ?",
+                     (json.dumps(R.clean({"rules": [rule("genre", "is", ["metal"])]})), pid))
+        conn.commit()
+    before = db.get_mirrored_playlist(pid)
+    return pid, before
+
+
+def test_deleted_while_it_refreshes_it_stays_deleted(mdb, slow_fill):
+    pid, before = _metal_after_a_new_rule(mdb, slow_fill)
+    slow_fill.append(lambda: mdb.delete_mirrored_playlist(pid))
+    assert S.refresh(mdb, before)["changed"] is False
+    assert not [p for p in mdb.get_mirrored_playlists(1) if p["name"] == "Metal"]
+
+
+def test_deleted_at_the_very_last_moment_it_stays_deleted_too(mdb, monkeypatch):
+    pid, before = _metal_after_a_new_rule(mdb, None)
+    real = mdb.mirror_playlist
+
+    def write(**kw):
+        mdb.delete_mirrored_playlist(pid)
+        return real(**kw)
+    monkeypatch.setattr(mdb, "mirror_playlist", write)
+    assert S.refresh(mdb, before)["changed"] is False
+    assert not [p for p in mdb.get_mirrored_playlists(1) if p["name"] == "Metal"]
+
+
+def test_renamed_while_it_refreshes_it_keeps_the_new_name(mdb, slow_fill):
+    pid, before = _metal_after_a_new_rule(mdb, slow_fill)
+    slow_fill.append(lambda: S.update(mdb, before, name="Heavy"))
+    assert S.refresh(mdb, before)["changed"] is True
+    now = mdb.get_mirrored_playlist(pid)
+    assert now["name"] == "Heavy" and now["track_count"] == 2
+
+
+def test_made_your_own_while_it_refreshes_your_song_stays(mdb, slow_fill):
+    pid, before = _metal_after_a_new_rule(mdb, slow_fill)
+
+    def mine():
+        with mdb._get_connection() as conn:
+            conn.execute("UPDATE mirrored_playlists SET curated = 1 WHERE id = ?", (pid,))
+            conn.commit()
+        up.add_tracks(mdb, mdb.get_mirrored_playlist(pid), [{"title": "Mine", "artist": "Me"}])
+    slow_fill.append(mine)
+    S.refresh(mdb, before)
+    assert "Mine" in [t["track_name"] for t in mdb.get_mirrored_playlist_tracks(pid)]

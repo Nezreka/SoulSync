@@ -89,32 +89,53 @@ def _triggers() -> Tuple[str, ...]:
     )
 
 
+_making = threading.Lock()
+
+
+def _made(conn) -> bool:
+    try:
+        row = conn.execute(f"SELECT shape FROM {_STATE} WHERE id = 1").fetchone()
+    except Exception:  # noqa: BLE001 - first time
+        return False
+    return bool(row) and int(row[0]) == SHAPE
+
+
 def _ensure(db: Any) -> None:
     """tables and triggers. only called when something wants the facts"""
     from core.analysis.sonic import ensure_tables
     ensure_tables(db)                      # the analysis trigger's table
     with db._get_connection() as conn:
-        try:
-            row = conn.execute(f"SELECT shape FROM {_STATE} WHERE id = 1").fetchone()
-        except Exception:  # noqa: BLE001 - first time
-            row = None
-        if row and int(row[0]) == SHAPE:
+        if _made(conn):
             return
-        cur = conn.cursor()
-        for name in (TABLE, GENRES, _DIRTY, _STATE):
-            cur.execute(f"DROP TABLE IF EXISTS {name}")
-        cur.execute(f"""CREATE TABLE {TABLE} (
-            track_id INTEGER PRIMARY KEY, album_id INTEGER, artist_id INTEGER, year INTEGER,
-            added INTEGER, ms INTEGER, genre_id INTEGER, format TEXT, lossless INTEGER,
-            bitrate INTEGER, explicit INTEGER, bpm REAL, camelot TEXT)""")
-        cur.execute(f"CREATE TABLE {GENRES} (id INTEGER PRIMARY KEY, genres TEXT NOT NULL UNIQUE)")
-        cur.execute(f"CREATE TABLE {_DIRTY} (track_id INTEGER PRIMARY KEY)")
-        cur.execute(f"""CREATE TABLE {_STATE} (id INTEGER PRIMARY KEY CHECK (id = 1), shape INTEGER NOT NULL,
-            built INTEGER NOT NULL DEFAULT 0, last_id INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0)""")
-        cur.execute(f"INSERT INTO {_STATE}(id, shape) VALUES (1, ?)", (SHAPE,))
-        for sql in _triggers():
-            cur.execute(sql)
-        conn.commit()
+    # the page asks for several things at once, and each of them wants the facts
+    with _making, db._get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if _made(conn):
+                conn.rollback()
+                return
+            _make(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def _make(conn) -> None:
+    cur = conn.cursor()
+    for name in (TABLE, GENRES, _DIRTY, _STATE):
+        cur.execute(f"DROP TABLE IF EXISTS {name}")
+    cur.execute(f"""CREATE TABLE {TABLE} (
+        track_id INTEGER PRIMARY KEY, album_id INTEGER, artist_id INTEGER, year INTEGER,
+        added INTEGER, ms INTEGER, genre_id INTEGER, format TEXT, lossless INTEGER,
+        bitrate INTEGER, explicit INTEGER, bpm REAL, camelot TEXT)""")
+    cur.execute(f"CREATE TABLE {GENRES} (id INTEGER PRIMARY KEY, genres TEXT NOT NULL UNIQUE)")
+    cur.execute(f"CREATE TABLE {_DIRTY} (track_id INTEGER PRIMARY KEY)")
+    cur.execute(f"""CREATE TABLE {_STATE} (id INTEGER PRIMARY KEY CHECK (id = 1), shape INTEGER NOT NULL,
+        built INTEGER NOT NULL DEFAULT 0, last_id INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0)""")
+    cur.execute(f"INSERT INTO {_STATE}(id, shape) VALUES (1, ?)", (SHAPE,))
+    for sql in _triggers():
+        cur.execute(sql)
 
 
 def _epoch(value: Any) -> Optional[int]:

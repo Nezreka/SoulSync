@@ -418,6 +418,18 @@ def closeness(sims: np.ndarray, w: np.ndarray, *, blend: bool) -> np.ndarray:
     return best @ (share / share.sum())
 
 
+# songs held against the seeds in one go. all of a big library against a
+# 200 song playlist was a table of close to a gigabyte
+ROWS_AT_ONCE = 8192
+
+
+def _near(idx: Index, seeds: np.ndarray, w: np.ndarray, *, blend: bool) -> np.ndarray:
+    """``closeness`` of every song to the seed vectors"""
+    parts = [closeness(idx.vecs[i:i + ROWS_AT_ONCE] @ seeds.T, w, blend=blend)
+             for i in range(0, len(idx), ROWS_AT_ONCE)]
+    return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+
+
 def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int = 2,
           exclude: Iterable[int] = (), allowed_ids: Optional[Set[int]] = None,
           skip_artists: Iterable[int] = (), blend: bool = False,
@@ -441,8 +453,8 @@ def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int 
     if not rows:
         return []
     w = np.array(weights, np.float32)
-    sims = idx.vecs @ idx.vecs[rows].T                      # (n, seeds)
-    sc = closeness(sims, w, blend=blend)
+    theirs = idx.vecs[rows]
+    sc = _near(idx, theirs, w, blend=blend)
     skip = {int(a) for a in skip_artists}
     out_ids = {int(t) for t in exclude} | {int(t) for t in seeds}
     seen = {(int(idx.artist[i]), idx.title[i]) for i in rows}
@@ -459,7 +471,7 @@ def match(db: Any, seeds: Dict[int, float], *, limit: int = 50, per_artist: int 
         per[a] = per.get(a, 0) + 1
         seen.add((a, idx.title[j]))
         out.append({"track_id": tid, "score": round(float(sc[j]), 4),
-                    "because": int(idx.ids[rows[int(np.argmax(sims[j]))]])})
+                    "because": int(idx.ids[rows[int(np.argmax(theirs @ idx.vecs[j]))]])})
         if len(out) >= limit:
             break
     return out

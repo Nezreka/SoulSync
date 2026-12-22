@@ -14,8 +14,9 @@ line protocol on its stdin and stdout:
   last one (core/analysis/kernel_cache.py)
 - while it works on a song it's registered with the governor, which pauses
   it like any ffmpeg (paused time doesn't count toward the timeout); one
-  somebody waits for (an admin's "analyse now", endless) isn't, and doesn't
-  queue behind the background's either
+  somebody waits for (an admin's "analyse now", endless, a radio's first song)
+  isn't, and doesn't queue behind the background's either: it gets a process of
+  its own, ``APART_MAX`` of those at the most
 - its memory is watched: past the cap (``background_work.analysis_memory_mb``,
   2048 by default) it's stopped and restarted, and that song fails with why
 - idle for ``IDLE_EXIT_S`` it exits and hands its memory back; the next song
@@ -51,7 +52,17 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 _LOCK = threading.Lock()
 _CHILD: Optional["_Child"] = None
+# the ones that work for somebody who waits. each can take as much memory as
+# the background's, so a third one waits its turn
+APART_MAX = 2
+_APART_ROOM = threading.BoundedSemaphore(APART_MAX)
 _APART: Set["_Child"] = set()
+# one of them stays up a moment for the next: starting one takes longer than a song
+SPARE_S = 60.0
+SPARE_MB = 800
+_SPARE_LOCK = threading.Lock()
+_SPARE: Optional["_Child"] = None
+_SPARE_TURN = 0
 _LAST_USED = 0.0
 _REAPER: Optional[threading.Timer] = None
 
@@ -211,6 +222,43 @@ def _reap_if_idle() -> None:
             _arm_reaper_locked(IDLE_EXIT_S - idle)
 
 
+def _take_spare() -> Optional[_Child]:
+    global _SPARE
+    with _SPARE_LOCK:
+        child, _SPARE = _SPARE, None
+    if child is not None and not child.alive():
+        child.kill()
+        return None
+    return child
+
+
+def _keep_spare(child: _Child) -> None:
+    """done with it: it waits for the next one, or goes when there is one
+    waiting already, or it grew too big to keep"""
+    global _SPARE, _SPARE_TURN
+    if child.alive() and child.rss_mb() <= SPARE_MB:
+        with _SPARE_LOCK:
+            if _SPARE is None:
+                _SPARE = child
+                _SPARE_TURN += 1
+                timer = threading.Timer(SPARE_S, _drop_spare, (_SPARE_TURN,))
+                timer.daemon = True
+                timer.start()
+                return
+    child.kill()
+
+
+def _drop_spare(turn: Optional[int] = None) -> None:
+    """``turn``: only if it's still waiting since then"""
+    global _SPARE
+    with _SPARE_LOCK:
+        if turn is not None and turn != _SPARE_TURN:
+            return
+        child, _SPARE = _SPARE, None
+    if child is not None:
+        child.kill()
+
+
 @contextmanager
 def _child(waited_for: bool) -> Iterator[_Child]:
     """the shared child, in turn. somebody who waits for their song gets one of
@@ -227,13 +275,14 @@ def _child(waited_for: bool) -> Iterator[_Child]:
             _arm_reaper_locked(IDLE_EXIT_S)
             _LOCK.release()
         return
-    own = _Child(waited_for=True)
-    _APART.add(own)
-    try:
-        yield own
-    finally:
-        _APART.discard(own)
-        own.kill()
+    with _APART_ROOM:
+        own = _take_spare() or _Child(waited_for=True)
+        _APART.add(own)
+        try:
+            yield own
+        finally:
+            _APART.discard(own)
+            _keep_spare(own)
 
 
 def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
@@ -312,6 +361,7 @@ def shutdown() -> None:
     """the server is going down: no child left behind"""
     for own in list(_APART):
         own.kill()
+    _drop_spare()
     with _LOCK:
         _drop_locked(kill=True)
 

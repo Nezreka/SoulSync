@@ -27,6 +27,7 @@ MAX_COUNT = 100
 # what a radio starts from besides a song
 SETS = ("album", "artist", "playlist")
 ARTIST_TOP = 20              # an artist is their most played songs
+ADVENTURE_WAIT_S = 20.0      # for the two ends to be listened to, when nobody has yet
 
 
 def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit: bool,
@@ -184,7 +185,8 @@ def adventure(conn, music_db: Any, from_id: int, to_id: int, *, scope: Any, hide
     ends = playable_ids(conn, [from_id, to_id], scope=scope, hide_explicit=hide_explicit)
     if from_id not in ends or to_id not in ends or from_id == to_id:
         return {"kind": "none", "reason": "not_playable", "tracks": []}
-    analyse_missing(music_db, [from_id, to_id])
+    # there's no way between two songs without knowing how both sound
+    analyse_missing(music_db, [from_id, to_id], wait_s=ADVENTURE_WAIT_S)
     try:
         from core.analysis import sonic
         from core.discovery.blocked import BlockedArtists

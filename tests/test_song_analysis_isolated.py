@@ -188,10 +188,9 @@ def test_somebody_waiting_isnt_behind_a_background_song_thats_held(fake):
     out = I.analyze("mine.flac", governed=False)
     assert held.is_alive(), "answered while the other was still held"
     assert out["path"] == "mine.flac" and out["pid"] != gov.registered[0][1]
-    # its own process is gone with it, the shared one stays
     assert not I._APART
-    psutil = pytest.importorskip("psutil")
-    assert not psutil.pid_exists(out["pid"]) or psutil.Process(out["pid"]).status() == psutil.STATUS_ZOMBIE
+    # its own process waits a moment for the next one: starting it is the slow part
+    assert I.analyze("mine too.flac", governed=False)["pid"] == out["pid"]
     held.join()
     assert I.analyze("next.flac", governed=False)["pid"] == gov.registered[0][1]
 
@@ -304,3 +303,51 @@ def test_a_child_that_died_between_songs_is_replaced(fake):
     psutil.Process(first).kill()
     psutil.Process(first).wait(timeout=10)
     assert I.analyze("two.flac", governed=False)["pid"] != first
+
+
+def _gone(pid):
+    psutil = pytest.importorskip("psutil")
+    return not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+
+
+def test_however_many_wait_only_two_processes_work_for_them(fake, monkeypatch):
+    """each one may take as much memory as the background's own"""
+    most, real = [], I._Child.__init__
+
+    def counted(self, *a, **k):
+        real(self, *a, **k)
+        most.append(self)
+    monkeypatch.setattr(I._Child, "__init__", counted)
+    out = []
+    with I._LOCK:       # the shared one is on a song
+        asking = [threading.Thread(target=lambda: out.append(I.analyze("slow", governed=False)["pid"]))
+                  for _ in range(5)]
+        for t in asking:
+            t.start()
+        busiest = 0
+        while any(t.is_alive() for t in asking):
+            busiest = max(busiest, len(I._APART))
+            time.sleep(0.02)
+    assert len(out) == 5 and busiest == I.APART_MAX == 2
+    assert sum(c.alive() for c in most) == 1, "and one of them is kept, not two"
+
+
+def test_the_spare_one_leaves_when_nobody_comes(fake, monkeypatch):
+    monkeypatch.setattr(I, "SPARE_S", 0.3)
+    with I._LOCK:
+        pid = I.analyze("a.flac", governed=False)["pid"]
+        deadline = time.time() + 20
+        while time.time() < deadline and not _gone(pid):
+            time.sleep(0.05)
+        assert _gone(pid) and I._SPARE is None
+
+
+def test_one_that_grew_isnt_kept_and_shutdown_takes_the_spare(fake, monkeypatch):
+    with I._LOCK:
+        monkeypatch.setattr(I, "SPARE_MB", -1)
+        assert _gone(I.analyze("a.flac", governed=False)["pid"])
+        monkeypatch.setattr(I, "SPARE_MB", 800)
+        kept = I.analyze("b.flac", governed=False)["pid"]
+        assert not _gone(kept)
+    I.shutdown()
+    assert _gone(kept)

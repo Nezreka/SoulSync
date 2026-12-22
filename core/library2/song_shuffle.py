@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable, List, Optional, Set, Tuple
 import numpy as np
 
 WALK_MAX = 20_000      # ids looked at for one batch before the matches are listed instead
+PLACES_MAX = 200_000   # and places passed, with a song in them or not: ``after`` says how big the range is
 _STEP_MAX = 5_000
 _ROUNDS = 4
 
@@ -61,7 +62,7 @@ def _where(after: str, top: int) -> Tuple[int, int]:
     """(half, place) out of ``after``. the size of the range is part of it: a
     song that arrives during a round must not move everyone else's place"""
     half, _, place = str(after or "").partition(".")
-    if half.isdigit() and place.isdigit() and 1 <= int(half) <= 24:
+    if half.isdecimal() and place.isdecimal() and len(place) < 18 and 1 <= int(half[:3]) <= 24:
         return int(half), int(place)
     return max(1, (int(top).bit_length() + 1) // 2), 0
 
@@ -106,9 +107,9 @@ def next_songs(conn, *, seed: str, after: str = "", count: int = 100,
                     return at
         return None
 
-    looked, step = 0, max(500, 4 * count)
+    begin, looked, step = place, 0, max(500, 4 * count)
     while not listed and place < order.size:
-        if looked >= WALK_MAX:
+        if looked >= WALK_MAX or place - begin >= PLACES_MAX:
             listed = True
             break
         places = np.arange(place, min(place + step, order.size))

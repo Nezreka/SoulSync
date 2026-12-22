@@ -89,23 +89,15 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
     if albums:
         # candidates first: albums whose title matches, and the albums of
         # artists whose name does (a join tested every album's artist name)
-        both, wp = "", {}
-        if words:
-            wp = {f"w{i}": like_pattern(w) for i, w in enumerate(words)}
-            each = " AND ".join(f"({title} LIKE :{k} ESCAPE '\\' OR {name} LIKE :{k} ESCAPE '\\')"
-                                for k in wp)
-            both = f"""
-                    UNION
-                    SELECT al.id FROM lib2_albums al
-                      JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-                     WHERE {each}"""
+        def artists_with(key: str) -> str:
+            return f"al.primary_artist_id IN (SELECT ar.id FROM lib2_artists ar WHERE {name} LIKE :{key} ESCAPE '\\')"
+
+        # several words: each in the title or the artist's name. that holds
+        # everything one field alone would find, so it's one walk, not two
+        wp = {f"w{i}": like_pattern(w) for i, w in enumerate(words)}
+        found = " AND ".join(f"({title} LIKE :{k} ESCAPE '\\' OR {artists_with(k)})" for k in wp or ("like",))
         rows = conn.execute(
-            f"""WITH cand AS (
-                    SELECT al.id FROM lib2_albums al WHERE {title} LIKE :like ESCAPE '\\'
-                    UNION
-                    SELECT al.id FROM lib2_albums al
-                     WHERE al.primary_artist_id IN (
-                        SELECT ar.id FROM lib2_artists ar WHERE {name} LIKE :like ESCAPE '\\'){both})
+            f"""WITH cand AS MATERIALIZED (SELECT al.id FROM lib2_albums al WHERE {found})
                 SELECT al.id, al.title, al.album_type, al.year, al.image_url,
                        al.primary_artist_id, ar.name, al.track_count
                   FROM cand JOIN lib2_albums al ON al.id = cand.id

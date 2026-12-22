@@ -17,8 +17,10 @@ or an import.
 from __future__ import annotations
 
 import hashlib
+import itertools
+import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -37,8 +39,11 @@ _SERVICE_USERNAMES = frozenset({
 _RELEASE_SERVICES = frozenset({'torrent', 'usenet', 'lidarr'})
 
 try:  # pragma: no cover - import-time fallback only
+    from core.text.normalize import normalize_for_comparison
     from core.text.normalize import normalize_key as _normalize_key
 except Exception:  # noqa: BLE001
+    normalize_for_comparison = str.casefold
+
     def _normalize_key(text: Any) -> str:
         return str(text or '').strip().casefold()
 
@@ -175,18 +180,40 @@ def unblock_candidate(database, candidate: Any) -> bool:
     return remove(database, fingerprint(**_candidate_identity(candidate)))
 
 
+def _names(text: str, wanted: str) -> bool:
+    """``wanted`` (a normalized key) stands in ``text`` as whole words: "one"
+    is in "01 - One.flac", not in "Bones". how they're spaced and dotted
+    doesn't count, "dont" is in "Don't Stop"."""
+    words = re.findall(r"[a-z0-9]+", normalize_for_comparison(text))
+    edges = {0, *itertools.accumulate(len(w) for w in words)}
+    line = "".join(words)
+    at = line.find(wanted)
+    while at >= 0:
+        if at in edges and at + len(wanted) in edges:
+            return True
+        at = line.find(wanted, at + 1)
+    return False
+
+
 def unblock_song(database, artist: Any, title: Any) -> int:
-    """The user asked for this song again: take the blocks off its files. An
-    entry goes by the file's own names, so it is the song's when its title
+    """The user asked for this song again: take the blocks off its files."""
+    return unblock_songs(database, [(artist, title)])
+
+
+def unblock_songs(database, songs: Iterable[Tuple[Any, Any]]) -> int:
+    """``unblock_song`` for several (artist, title) at once, the list read once.
+    An entry goes by the file's own names, so it is a song's when its title
     holds the song's and the artist is in there too, or isn't known."""
-    wanted, by = _normalize_key(str(title or '')), _normalize_key(str(artist or ''))
-    if not wanted:
+    asked = [(_normalize_key(str(title or '')), _normalize_key(str(artist or ''))) for artist, title in songs]
+    asked = [(wanted, by) for wanted, by in asked if wanted]
+    if not asked:
         return 0
     cleared = 0
     try:
         for entry in database.list_failed_download_names():
             name, credit = _normalize_key(entry['title'] or ''), _normalize_key(entry['artist'] or '')
-            if wanted in name and (by in credit + name or credit in by):
+            if any(wanted in name and (by in credit + name or credit in by) and _names(entry['title'], wanted)
+                   for wanted, by in asked):
                 cleared += remove(database, entry['fingerprint'])
     except Exception as exc:  # noqa: BLE001 - a block left behind is no reason to fail the retry
         logger.debug("failed-blocklist unblock failed: %s", exc)

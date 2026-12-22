@@ -28253,12 +28253,18 @@ class MusicDatabase:
 
         ``source_skipped`` works the same way: pass it (a dict or None) and
         it replaces the stored counts, leave it out and they stay.
+
+        ``refill_of`` is the id of the playlist a slow read (a source, the
+        rules of a smart one) was for. it's looked at again in the write
+        itself: deleted meanwhile, nothing is written and the answer is None;
+        renamed or made your own meanwhile, it stays that way.
         """
         from core.playlists.source_refs import coalesce_mirror_track, stable_source_track_id
 
         # an edit (core/playlists/user_playlists) hands the list exactly as it
         # should be; a refresh of a curated mirror merges into yours (#2506)
         edit = bool(kwargs.pop('edit', False))
+        refill_of = kwargs.pop('refill_of', None)
 
         # #990: accept mirror-shaped AND Spotify-shaped tracks (the GET playlist
         # endpoints return the Spotify shape, which users feed straight back in).
@@ -28287,6 +28293,16 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
+                if refill_of is not None:
+                    cursor.execute("BEGIN IMMEDIATE")
+                    there = cursor.execute(
+                        "SELECT name, curated FROM mirrored_playlists WHERE id = ?", (int(refill_of),)).fetchone()
+                    if there is None:
+                        conn.rollback()
+                        logger.info("Playlist '%s' was deleted while it was being refreshed", name)
+                        return None
+                    name = there['name']
+                    edit = edit and not there['curated']
                 resolved_quality_profile_id = self._resolve_quality_profile_id(
                     cursor, quality_profile_id
                 )
