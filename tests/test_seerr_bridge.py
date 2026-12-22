@@ -722,3 +722,23 @@ def test_the_status_round_syncs_and_checks_only_with_seerr_set(wired, h, seerr, 
     monkeypatch.setattr(sc, "seerr_remote", lambda: None)
     sc.status_tick()
     assert calls == ["sync", "verify"]
+
+
+def test_a_re_request_after_a_seerr_decline_is_filed_not_answered_exists(wired, h, seerr):
+    """#2922: a request that goes straight onto the wishlist is not withdrawn
+    when seerr declines it, so the next request for the same title is refused
+    with 409 "already exists" and answered as EXISTS. seerr keeps that new
+    request pending, so soulsync owes it a request of its own."""
+    seerr.add(11, tmdb=NEW_MOVIE, by={"username": "Thibs"})
+    first = hook(wired, default_payload(11, username="Thibs"))
+    assert first.status_code in (200, 201), first.get_json()
+    assert [w for w in h.wishlist(2) if w["tmdb_id"] == NEW_MOVIE], "the request should be on the wishlist"
+
+    declined = hook(wired, default_payload(11, "MEDIA_DECLINED", username="Thibs"))
+    assert declined.get_json()["outcome"] == B.GONE
+
+    seerr.add(12, tmdb=NEW_MOVIE, by={"username": "Thibs"})
+    again = hook(wired, default_payload(12, username="Thibs"))
+    body = again.get_json()
+    assert again.status_code in (200, 201), body
+    assert body.get("outcome") != B.EXISTS, body

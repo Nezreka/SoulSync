@@ -33,6 +33,7 @@ from core.repair_jobs import register_job
 from core.repair_jobs.base import (
     JobContext, JobResult, RepairJob, drop_hand_tagged, scoped_file_subjects,
 )
+from core.text.release_folder import names_a_release
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.unknown_artist_recovery")
@@ -57,6 +58,8 @@ def fold_artist_name(name) -> str:
 
 
 def is_unknown_artist_name(name, extra=()) -> bool:
+    if names_a_release(name):
+        return True  # "[1984] Forever Young" is an album's folder, not an artist (#2930)
     folded = fold_artist_name(name)
     return folded in _UNKNOWN_NAMES or folded in {fold_artist_name(x) for x in extra}
 
@@ -209,6 +212,28 @@ def follow_refiled_track(roots_context: Any, track_id: Any, settings: Dict[str, 
         reorganize=bool(settings.get('reorganize_files', True)), config_manager=config_manager)
 
 
+def refile_folder_album(roots_context: Any, album_id: int, details: Dict[str, Any], settings: Dict[str, Any], *,
+                        config_manager: Any = None) -> Dict[str, Any]:
+    """File an album found under an album folder's name with its real artist
+    (#2930): the catalogue, then its files' album artist, then the folder. A
+    song keeps the artist its file names; one that named the folder too gets
+    its own."""
+    from core.library2 import folder_artists
+    from core.repair_jobs.follow import follow_approved, follow_note
+    repaired = details.get('track_artists') or {}
+    result = folder_artists.apply(roots_context.db, int(album_id), details.get('corrected_artist'), repaired)
+    if not result.get('success'):
+        return result
+    fields = ('album_artist', 'artist') if repaired else ('album_artist',)
+    followed = follow_approved(
+        roots_context, result.pop('track_ids', ()), fields if settings.get('fix_tags', True) else (),
+        reorganize=bool(settings.get('reorganize_files', True)), config_manager=config_manager)
+    if 'reorganize' in followed:
+        result['reorganize'] = followed['reorganize']
+    result['message'] = f"{result.get('message')}{follow_note(followed)}"
+    return result
+
+
 def apply_unknown_artist_fix(db: Any, track_id: int, details: Dict[str, Any]) -> Dict[str, Any]:
     """Re-file one placeholder track's files onto the identified artist,
     album and track, in the catalogue only. Returns a fix result; the caller
@@ -271,7 +296,7 @@ def apply_unknown_artist_fix(db: Any, track_id: int, details: Dict[str, Any]) ->
 class UnknownArtistRecoveryJob(RepairJob):
     job_id = 'unknown_artist_fixer'
     display_name = 'Fix Unknown Artists'
-    description = 'Identifies tracks filed under "Unknown Artist", one track at a time'
+    description = 'Identifies tracks filed under "Unknown Artist" or under an album folder\'s name'
     help_text = (
         'Scans your library for tracks filed under "Unknown Artist" — a common result of '
         'files that arrived without readable tags.\n\n'
@@ -282,6 +307,9 @@ class UnknownArtistRecoveryJob(RepairJob):
         '3. A title search as a last resort\n\n'
         'Fixing a finding files the track under the right artist and album (creating them '
         'when needed), can correct the file\'s tags, and can move it into the matching folder.\n\n'
+        'An album filed under its own folder\'s name ("[1984] Forever Young" as the artist) is put '
+        'back whole: under the artist its songs name, or Various Artists for a compilation. The '
+        'songs keep their own artists and the album keeps its cover and settings.\n\n'
         'What counts as unknown: "Unknown Artist", "Unknown Artists", "Unknown", an empty '
         'name, and the bracketed forms servers write ("[Unknown Artist]"). Add your own '
         'spellings under Unknown names.\n\n'
@@ -357,11 +385,80 @@ class UnknownArtistRecoveryJob(RepairJob):
                 context, active_file_subjects(context.db, context.config_manager, **only))):
             if not is_unknown_artist_name(subject.get('artist_name'), extra):
                 continue
+            if names_a_release(subject.get('album_artist_name')):
+                continue  # its whole album moves (_folder_albums)
             track_id = int(subject['track_id'])
             if track_id in by_track and not subject.get('is_primary'):
                 continue
             by_track[track_id] = subject
         return [by_track[k] for k in sorted(by_track)][:_BATCH]
+
+    def _folder_albums(self, context: JobContext, extra) -> List[Dict[str, Any]]:
+        """albums filed under an album folder's name ("[1984] Forever Young"),
+        each with the artist its songs name (#2930)"""
+        from core.library2 import folder_artists
+        from core.library2.paths import resolve_lib2_path
+
+        def identify(subject) -> str:
+            path = subject.get('path')
+            resolved = path if path and os.path.isfile(path) else resolve_lib2_path(
+                path, config_manager=context.config_manager)
+            found = resolve_track_identity(subject, resolved, extra, context.sleep_or_stop)
+            return str((found or {}).get('artist') or '')
+
+        with closing(context.db._get_connection()) as conn:
+            ids = folder_artists.file_ids(conn)
+            if not ids:
+                return []
+            subjects = drop_hand_tagged(context, scoped_file_subjects(
+                context, active_file_subjects(context.db, context.config_manager, file_ids=ids)))
+            return folder_artists.plan(conn, subjects, identify)
+
+    def _scan_folder_albums(self, context: JobContext, extra, settings: dict, dry_run: bool,
+                            result: JobResult) -> None:
+        for proposal in self._folder_albums(context, extra):
+            if context.check_stop():
+                return
+            result.scanned += 1
+            album_id = proposal['album_id']
+            details = {
+                'library_v2_native': True, 'kind': 'folder_artist',
+                'album_id': f"lib2:{album_id}",
+                'library_v2': {'album_id': album_id, 'album_ids': [album_id]},
+                'current_artist': proposal['current_artist'], 'current_album': proposal['album_title'],
+                'corrected_artist': proposal['corrected_artist'], 'corrected_album': proposal['album_title'],
+                'track_artists': proposal['track_artists'], 'performers': proposal['performers'],
+                'track_count': proposal['tracks'], 'source': 'song_artists',
+                'album_thumb_url': proposal['album_image'], 'file_path': proposal['file_path'],
+            }
+            if not dry_run:
+                outcome = refile_folder_album(context, album_id, details, settings,
+                                              config_manager=context.config_manager)
+                if outcome.get('success'):
+                    result.auto_fixed += 1
+                    if context.report_change:
+                        context.report_change(
+                            finding_type='unknown_artist', action='identified_artist', entity_type='album',
+                            entity_id=f"lib2:{album_id}", file_path=proposal['file_path'],
+                            details=details, result=outcome)
+                else:
+                    result.errors += 1
+                continue
+            if not context.create_finding:
+                continue
+            inserted = context.create_finding(
+                job_id=self.job_id, finding_type='unknown_artist', severity='warning',
+                entity_type='album', entity_id=f"lib2:{album_id}", file_path=proposal['file_path'],
+                title=f"{proposal['corrected_artist']} - {proposal['album_title']}",
+                description=(
+                    f"Artist: {proposal['current_artist']} → {proposal['corrected_artist']}\n"
+                    f"{proposal['current_artist']} is an album folder's name, not an artist. The album's "
+                    f"{proposal['tracks']} song(s) are by {', '.join(proposal['performers'])}."),
+                details=details)
+            if inserted:
+                result.findings_created += 1
+            else:
+                result.findings_skipped_dedup += 1
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
@@ -374,6 +471,13 @@ class UnknownArtistRecoveryJob(RepairJob):
         settings = self._settings(context)
         extra = self._extra_names(settings)
         dry_run = bool(settings.get('dry_run', True))
+        try:
+            self._scan_folder_albums(context, extra, settings, dry_run, result)
+        except Exception as exc:  # noqa: BLE001 - the single tracks are still checked
+            logger.warning('albums under a folder name not checked: %s', exc)
+            result.errors += 1
+        if context.check_stop():
+            return result
         subjects = self._subjects(context, extra)
         total = len(subjects)
         if context.update_progress:
@@ -457,5 +561,5 @@ class UnknownArtistRecoveryJob(RepairJob):
 
 __all__ = [
     "UnknownArtistRecoveryJob", "apply_unknown_artist_fix", "fold_artist_name", "follow_refiled_track",
-    "is_unknown_artist_name", "resolve_track_identity",
+    "is_unknown_artist_name", "refile_folder_album", "resolve_track_identity",
 ]

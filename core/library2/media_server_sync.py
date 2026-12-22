@@ -613,9 +613,13 @@ def server_track_names(track_obj: Any) -> Dict[str, Any]:
     if not isinstance(data, dict):
         data = {}
     artists = data.get("Artists") or []
-    artist = (getattr(track_obj, "grandparentTitle", None) or data.get("AlbumArtist")
-              or data.get("albumArtist") or data.get("displayAlbumArtist")
-              or data.get("artist") or (artists[0] if artists else None))
+    # the last one is the song's own artist, which Plex names when it is not
+    # the album's: an album folder's name is nobody's (#2930)
+    from core.text.release_folder import artist_among
+    artist = artist_among(
+        getattr(track_obj, "grandparentTitle", None), data.get("AlbumArtist"), data.get("albumArtist"),
+        data.get("displayAlbumArtist"), data.get("artist"), artists[0] if artists else None,
+        getattr(track_obj, "originalTitle", None)) or None
     return {
         "name": getattr(track_obj, "title", None),
         "artist": artist,
@@ -652,6 +656,8 @@ def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
     deep under a root: then there is no artist folder to trust."""
     import re
     from core.imports.filename import parse_filename_metadata
+    from core.imports.folder_artist import is_disc_folder
+    from core.text.release_folder import is_release_folder
     text = str(path or "")
     best = max((p for p in roots if text.startswith(p)), key=len, default=None)
     # no root claims it (a watched folder the roots table doesn't list): the
@@ -659,15 +665,19 @@ def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
     # Artist/Album/file
     rest = text[len(best):] if best is not None else text
     parts = [x for x in re.split(r"[\\/]", rest) if x]
+    if len(parts) > 3 and is_disc_folder(parts[-2]):
+        del parts[-2]  # Artist/Album/Disc 1/file
     if best is None:
         parts = parts[-3:]
     if len(parts) < 3:
         return {}
     artist, album = parts[-3].strip(), parts[-2].strip()
+    if is_release_folder(artist):
+        return {}  # an album's folder, not an artist's (#2930)
     if album.lower().startswith(artist.lower() + " - "):
         album = album[len(artist) + 3:].strip()
     year = None
-    m = re.match(r"^\(?(\d{4})\)?\s+(.+)$", album)
+    m = re.match(r"^[\[(]?(\d{4})[\])]?(?:\s+-)?\s+(.+)$", album)
     if m:
         year, album = m.group(1), m.group(2).strip()
     meta = parse_filename_metadata(parts[-1])
@@ -712,6 +722,7 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
         return False
     from core.library2.library_roots import load_roots
     from core.library2.autolink import link_download_into_library_v2
+    from core.text.release_folder import artist_among
     roots = load_roots(cursor)
     if os.path.isfile(path):
         # a file the server shares outside SoulSync's own folders is still
@@ -725,7 +736,8 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
             logger.warning("%s scan left out %s: not playable audio (%s)",
                            server_source, path, tags["error"])
             return False
-        artist = tags.get("album_artist") or tags.get("artist")
+        # the album artist, unless an album folder's name was written there (#2930)
+        artist = artist_among(tags.get("album_artist"), tags.get("artist"))
         track_info = {"name": tags.get("title"), "artist": artist, "album": tags.get("album"),
                       "track_number": tags.get("track_number"),
                       "disc_number": tags.get("disc_number")} if artist and tags.get("title") else {}

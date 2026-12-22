@@ -8051,9 +8051,12 @@ class RepairWorker:
             return {'success': False, 'error': 'No track in finding'}
         from core.repair_jobs.follow import follow_note
         from core.repair_jobs.unknown_artist_recovery import (
-            apply_unknown_artist_fix, follow_refiled_track)
+            apply_unknown_artist_fix, follow_refiled_track, refile_folder_album)
         settings = (self._config_manager.get('repair.jobs.unknown_artist_fixer.settings', {})
                     if self._config_manager else {}) or {}
+        if entity_type == 'album':
+            return refile_folder_album(self, track_id, details or {}, settings,
+                                       config_manager=self._config_manager)
         result = apply_unknown_artist_fix(self.db, track_id, details or {})
         if result.get('success'):
             # the catalogue is fixed; the files follow by their owners

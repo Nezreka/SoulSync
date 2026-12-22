@@ -154,8 +154,9 @@ def read_staging_file_metadata(file_path: str, filename: Optional[str] = None, *
 
     if not title and filename_fallback:
         title = stem
-    if not albumartist:
-        albumartist = artist
+    from core.text.release_folder import names_a_release
+    if not albumartist or names_a_release(albumartist):
+        albumartist = artist  # none, or an album folder's name in its place (#2930)
 
     # Use the strict extractor here: when the filename has no visible
     # track-number prefix, return 0 instead of pretending it's track 1.
