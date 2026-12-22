@@ -86,7 +86,7 @@ from core.download_plugins.torrent_stall import (
     get_stall_timeout,
 )
 from core.download_plugins.types import AlbumResult, DownloadStatus, TrackResult
-from core.download_plugins.query_variants import indexer_query_variants
+from core.download_plugins.query_variants import indexer_query_variants, other_spellings
 from core.indexer_client import IndexerClient
 from core.prowlarr_client import (
     DEFAULT_MUSIC_CATEGORIES,
@@ -1547,6 +1547,8 @@ async def _prowlarr_search_query_with_variants(
     * a failed search raises instead of masquerading as zero hits (dd28-02),
       so the per-source UI can report it — the hybrid chain already swallows
       per-source exceptions, so its behaviour is unchanged;
+    * a query with punctuation or accents is asked without them as well, and
+      both answers count (``other_spellings``);
     * a query that yields nothing is retried with progressively relaxed
       variants before giving up (dd28-07);
     * the shared indexer allowlist is narrowed to this protocol (dd28-37).
@@ -1591,7 +1593,10 @@ async def _prowlarr_search_query_with_variants(
         fan_out_ids = []
 
     first_error: Optional[Exception] = None
-    for attempt, variant in enumerate(variants):
+
+    async def _ask(variant: str) -> List[ProwlarrSearchResult]:
+        """this protocol's music releases for one query, none when it failed"""
+        nonlocal first_error
         try:
             if fan_out_ids:
                 results, failures = await prowlarr.search_each_indexer(
@@ -1638,16 +1643,22 @@ async def _prowlarr_search_query_with_variants(
             # nothing works out. Keep trying, remember the first cause.
             logger.warning("Prowlarr %s search failed for %r: %s", protocol, variant, e)
             first_error = first_error or e
-            continue
+            return []
         except Exception as e:  # noqa: BLE001
             logger.error("Prowlarr %s search errored for %r: %s", protocol, variant, e)
             first_error = first_error or e
-            continue
+            return []
         # a music video is not the song. dropped here, before the check for an
         # empty answer, so a wave of videos still gets the relaxed query
-        usable = [r for r in results
-                  if r.protocol == protocol and not is_video_release(
-                      r.title, getattr(r, 'categories', None))]
+        return [r for r in results
+                if r.protocol == protocol and not is_video_release(
+                    r.title, getattr(r, 'categories', None))]
+
+    for attempt, variant in enumerate(variants):
+        usable = await _ask(variant)
+        if not attempt:
+            for spelling in other_spellings(query):
+                usable += await _ask(spelling)
         if usable:
             if attempt:
                 logger.info(
