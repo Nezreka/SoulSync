@@ -1,0 +1,71 @@
+/* Members, bands and related acts on an artist page */
+.group + .group {
+  margin-top: 18px;
+}
+
+.groupTitle {
+  margin: 0 0 8px;
+  color: var(--fg-a65);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-a06);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+  text-decoration: none;
+}
+
+.person:hover,
+.person:focus-visible {
+  background: var(--elev-a08);
+}
+
+.person:focus-visible,
+.more:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+
+.name {
+  color: var(--text-1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.about {
+  overflow: hidden;
+  color: var(--fg-a65);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.more {
+  margin-top: 8px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--fg-a65);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.more:hover {
+  color: var(--text-1);
+}

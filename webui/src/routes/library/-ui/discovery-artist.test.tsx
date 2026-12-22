@@ -111,6 +111,15 @@ describe('an artist the catalogue does not hold', () => {
       http.get('/api/artist/:name/concerts', () =>
         HttpResponse.json({ success: true, configured: false, events: [] }),
       ),
+      http.get('/api/artist/:name/connections', () =>
+        HttpResponse.json({
+          success: true,
+          mbid: 'mb-1',
+          members: [],
+          member_of: [],
+          related: [{ mbid: 'mb-2', name: 'Hell Interface', library_id: null, how: 'same person' }],
+        }),
+      ),
       http.get('/api/artist/:id/videos', () => HttpResponse.json({ success: true, videos: [] })),
     );
   });
@@ -129,6 +138,7 @@ describe('an artist the catalogue does not hold', () => {
     expect(router.state.location.pathname).toBe('/library');
     expect(router.state.location.search).toMatchObject({ discover: 'spotify:sp-1' });
     expect(screen.getByText('Not in your library')).toBeInTheDocument();
+    expect(await screen.findByText('Hell Interface')).toBeInTheDocument();
     // nothing in the library: no My Library view
     expect(screen.queryByRole('button', { name: 'My Library' })).not.toBeInTheDocument();
     // Read-only until the user asks for something (issues §28.6 question 1).

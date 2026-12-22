@@ -231,12 +231,14 @@ import { ActionMenu } from '../../artist-detail/-ui/action-menu';
 import { AppearsOnSection } from '../../artist-detail/-ui/appears-on-section';
 import { ArtistVideosSection } from '../../artist-detail/-ui/artist-videos-section';
 import { ConcertsSection } from '../../artist-detail/-ui/concerts-section';
+import { ConnectionsSection } from '../../artist-detail/-ui/connections-section';
 import { DiscographyModal } from '../../artist-detail/-ui/discography-modal';
 import { NewsSection } from '../../artist-detail/-ui/news-section';
 import { ReassignModal } from '../../artist-detail/-ui/reassign-modal';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
 import { SimilarArtistsSection } from '../../artist-detail/-ui/similar-artists-section';
 import { WatchlistAddModal } from '../../artist-detail/-ui/watchlist-add-modal';
+import { AlbumCredits } from './album-credits';
 import { AlbumVersionsModal } from './album-versions-modal';
 import { AlbumArtPickerModal, ArtistImagePickerModal } from './art-picker-modal';
 import { ArtistHeroVideo } from './artist-hero-video';
@@ -7453,6 +7455,7 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
             currentArtistId={previousArtist}
             onOpenArtist={openTrackArtist}
           />
+          <AlbumCredits albumId={album.id} />
           {modalAction && INTERACTIVE_RE.test(modalAction.action) ? (
             <InteractiveSearchModal
               initialQuery={buildSearchQuery(
@@ -7597,6 +7600,7 @@ const TOOLBAR_BUTTON_NOTES: Partial<Record<ArtistToolbarButton, string>> = {
 const SECTION_HINTS: Partial<Record<LibraryViewSection, string>> = {
   your_plays: 'Your plays of this artist, month by month',
   most_played: 'Their songs you play most',
+  connections: 'Who is in the band, and the bands they are in',
 };
 
 /** View Settings' artist page part, kept per profile: which toolbar buttons
@@ -9546,6 +9550,10 @@ function ProviderArtistView({
             <div className={styles.musicVideosPanel}>
               <ArtistVideosSection artistName={artistName} />
             </div>
+            <ConnectionsSection
+              artistName={artistName}
+              mbid={String(info?.musicbrainz_id || (source === 'musicbrainz' ? providerId : ''))}
+            />
             <SimilarArtistsSection />
             <ConcertsSection
               artistName={artistName}
@@ -10539,6 +10547,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
             onOpenAlbum={(a) => void navigate({ search: (p) => ({ ...p, album: Number(a.id) }) })}
             onOpenArtist={(id) => openArtist(Number(id))}
           />
+          {showSection('connections') ? (
+            <ConnectionsSection
+              artistName={artist.name}
+              mbid={String(artist.provider_ids?.musicbrainz ?? '')}
+            />
+          ) : null}
           {showSimilar ? <SimilarArtistsSection /> : null}
           {showSection('concerts') ? (
             <ConcertsSection
