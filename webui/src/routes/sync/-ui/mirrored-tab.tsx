@@ -50,6 +50,7 @@ import type { MirroredPlaylistRow } from '../-sync.mirrored';
 import type { PipelineController } from '../-sync.use-pipeline';
 import type { SourceVertical } from '../-sync.use-vertical';
 import type { AutoSyncWeeklyDraft } from './autosync-weekly';
+import type { DeleteAnswer, DeleteQuestion } from './delete-playlists-dialog';
 
 import {
   clearMirroredDiscovery,
@@ -98,6 +99,7 @@ import { SYNC_SOURCES } from '../-sync.sources';
 import { asString } from '../-sync.url-tabs';
 import { useExportJobs } from '../-sync.use-export';
 import { restoreOriginalCover } from '../../../features/playlists/cover-art';
+import { filesText } from '../../../features/playlists/files-too';
 import { playPlaylist } from '../../../features/playlists/play-playlist';
 import {
   copyMirrorToUserPlaylist,
@@ -117,8 +119,10 @@ import {
 } from '../../../features/playlists/user-playlists';
 import { SmartEditor } from '../../../features/smart-playlists/smart-editor';
 import { isMadeHere, isSmartPlaylist } from '../../../features/smart-playlists/smart-playlists';
+import { useMyPermissions } from '../../../platform/shell/my-permissions';
 import { AutoSyncWeeklyEditor } from './autosync-weekly';
 import { CoverArtSheet } from './cover-art-sheet';
+import { DeletePlaylistsDialog } from './delete-playlists-dialog';
 import { ExportModal, ExportStatusSpan } from './export-modal';
 import { MirroredDetailModal } from './mirrored-detail-modal';
 import { PlaylistCard, playlistCardPrimaryLabel } from './playlist-card';
@@ -430,6 +434,11 @@ export function MirroredTab({
   /** The row whose export picker is open (exportMirroredPlaylist, 663). */
   const [exporting, setExporting] = useState<MirroredPlaylistRow | null>(null);
   const [coverArtFor, setCoverArtFor] = useState<MirroredPlaylistRow | null>(null);
+  const { isAdmin } = useMyPermissions();
+  const [deleting, setDeleting] = useState<{
+    question: DeleteQuestion;
+    resolve: (answer: DeleteAnswer) => void;
+  } | null>(null);
   /** The row whose 🔗 source-ref editor is open (auto-sync.js 2410). */
   const [editingRef, setEditingRef] = useState<MirroredPlaylistRow | null>(null);
   /**
@@ -606,30 +615,52 @@ export function MirroredTab({
     [vertical, load],
   );
 
+  /** an admin's delete can take the downloaded files too, so it has its own
+   *  dialog; everybody else gets the plain confirm. null: they said no */
+  const askDelete = useCallback(
+    async (question: DeleteQuestion): Promise<DeleteAnswer> => {
+      if (isAdmin) {
+        return new Promise((resolve) => setDeleting({ question, resolve }));
+      }
+      const ok = await window.showConfirmDialog?.({
+        title: question.title,
+        message: question.message,
+        confirmText: 'Delete',
+        destructive: true,
+      });
+      return ok ? { files: null } : null;
+    },
+    [isAdmin],
+  );
+
   /** deleteMirroredPlaylist (2023-2042). */
   const onDelete = useCallback(
     async (row: MirroredPlaylistRow) => {
       const name = row.name ?? '';
-      const ok = await window.showConfirmDialog?.({
+      const answer = await askDelete({
+        ids: [row.id],
         title: 'Delete Playlist',
         // a mirror can be mirrored again; a user playlist is gone for good
         message:
           isUserPlaylist(row) || isMadeHere(row)
             ? `Delete "${name}"? This can't be undone.`
             : `Delete mirrored playlist "${name}"?`,
-        confirmText: 'Delete',
-        destructive: true,
       });
-      if (!ok) return;
+      if (!answer) return;
       try {
-        const data = await deleteMirroredPlaylist(row.id);
+        const data = await deleteMirroredPlaylist(row.id, answer.files);
         if (!data.success) {
           window.showToast?.(data.error || 'Failed to delete', 'error');
           return;
         }
         window.showToast?.(
-          isUserPlaylist(row) || isMadeHere(row) ? `Deleted ${name}` : `Deleted mirror: ${name}`,
-          'success',
+          [
+            isUserPlaylist(row) || isMadeHere(row) ? `Deleted ${name}` : `Deleted mirror: ${name}`,
+            filesText(data.files),
+          ]
+            .filter(Boolean)
+            .join('. '),
+          data.files?.failed ? 'warning' : 'success',
         );
         await load();
       } catch (err) {
@@ -639,7 +670,7 @@ export function MirroredTab({
         );
       }
     },
-    [load],
+    [askDelete, load],
   );
 
   /** delete every selected mirror in one call, after one confirm. */
@@ -650,15 +681,17 @@ export function MirroredTab({
       const shown = names.slice(0, 6);
       const rest = names.length - shown.length;
       const list = shown.map((n) => `• ${n}`).join('\n') + (rest > 0 ? `\n…and ${rest} more` : '');
-      const ok = await window.showConfirmDialog?.({
+      const answer = await askDelete({
+        ids: targets.map((r) => r.id),
         title: `Delete ${targets.length} Playlist${targets.length === 1 ? '' : 's'}`,
         message: `Delete ${targets.length} mirrored playlist${targets.length === 1 ? '' : 's'}?\n\n${list}`,
-        confirmText: 'Delete',
-        destructive: true,
       });
-      if (!ok) return;
+      if (!answer) return;
       try {
-        const data = await deleteMirroredPlaylists(targets.map((r) => r.id));
+        const data = await deleteMirroredPlaylists(
+          targets.map((r) => r.id),
+          answer.files,
+        );
         if (!data.success) {
           window.showToast?.(data.error || 'Failed to delete', 'error');
           return;
@@ -666,10 +699,15 @@ export function MirroredTab({
         const gone = data.deleted?.length ?? 0;
         const missed = data.not_deleted?.length ?? 0;
         window.showToast?.(
-          missed
-            ? `Deleted ${gone} mirror${gone === 1 ? '' : 's'}, ${missed} couldn’t be deleted`
-            : `Deleted ${gone} mirror${gone === 1 ? '' : 's'}`,
-          missed ? 'warning' : 'success',
+          [
+            missed
+              ? `Deleted ${gone} mirror${gone === 1 ? '' : 's'}, ${missed} couldn’t be deleted`
+              : `Deleted ${gone} mirror${gone === 1 ? '' : 's'}`,
+            filesText(data.files),
+          ]
+            .filter(Boolean)
+            .join('. '),
+          missed || data.files?.failed ? 'warning' : 'success',
         );
         for (const r of targets) vertical.dropState(mirroredHash(r.id));
         exitSelecting();
@@ -681,7 +719,7 @@ export function MirroredTab({
         );
       }
     },
-    [load, vertical, exitSelecting],
+    [askDelete, load, vertical, exitSelecting],
   );
 
   /** editMirroredCustomName (auto-sync.js 2377-2404), prompt → input row. */
@@ -2026,6 +2064,15 @@ export function MirroredTab({
             void onDelete(settingsRow);
           }}
           onClose={() => setSettingsFor(null)}
+        />
+      )}
+      {deleting && (
+        <DeletePlaylistsDialog
+          question={deleting.question}
+          onAnswer={(answer) => {
+            setDeleting(null);
+            deleting.resolve(answer);
+          }}
         />
       )}
       {coverArtFor && (

@@ -1,0 +1,56 @@
+/* on the playlists page (px) and in the player, whose --u grows with the screen */
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u, 1rem) * 0.6);
+  margin-top: calc(var(--u, 1rem) * 0.9);
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--u, 1rem) * 0.7);
+  padding: calc(var(--u, 1rem) * 0.75) calc(var(--u, 1rem) * 0.85);
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-control);
+  background: var(--elev-a05);
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  border-color: rgba(var(--danger-rgb), 0.55);
+  background: rgba(var(--danger-rgb), 0.1);
+}
+
+.choice input {
+  flex: none;
+  width: calc(var(--u, 1rem) * 1.05);
+  height: calc(var(--u, 1rem) * 1.05);
+  margin: calc(var(--u, 1rem) * 0.12) 0 0;
+  accent-color: rgb(var(--danger-rgb));
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u, 1rem) * 0.2);
+  min-width: 0;
+}
+
+.what {
+  color: var(--text-1);
+  font-size: calc(var(--u, 1rem) * 0.9);
+  font-weight: 650;
+}
+
+.detail,
+.note {
+  margin: 0;
+  color: var(--fg-a60);
+  font-size: calc(var(--u, 1rem) * 0.8);
+  line-height: 1.45;
+}
+
+.note:not(.files *) {
+  margin-top: calc(var(--u, 1rem) * 0.9);
+}

@@ -7,13 +7,16 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { HTTPError } from 'ky';
 import { useMemo, useState } from 'react';
 
 import { editSongs, type BatchAction } from '@/features/playlists/batch-edit';
+import { FilesToo, filesText, useFilesPreview } from '@/features/playlists/files-too';
 import { SelectionBar } from '@/features/playlists/selection-bar';
 import { songIds, useSongSelection } from '@/features/playlists/use-song-selection';
 import { addedLabel } from '@/features/playlists/user-playlists';
 import { currentPlace } from '@/platform/place';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 
 import type { PlaylistDetail, PlaylistSong } from '../-player.api';
 
@@ -123,6 +126,55 @@ function EditPlaylist({ playlist, onClose }: { playlist: PlaylistDetail; onClose
         {error ? <p className={sh.error}>{error}</p> : null}
       </form>
     </Sheet>
+  );
+}
+
+function DeletePlaylist({
+  playlist,
+  onClose,
+  onFailed,
+}: {
+  playlist: PlaylistDetail;
+  onClose: () => void;
+  onFailed: (text: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { isAdmin } = useMyPermissions();
+  const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState(false);
+  const preview = useFilesPreview([playlist.id], isAdmin && currentPlace() === null);
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const done = await playlistEdits.remove(playlist.id, files ? (preview?.token ?? null) : null);
+      await queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] });
+      if (done.files) {
+        notify(
+          `Deleted ${playlist.name}. ${filesText(done.files)}`,
+          done.files.failed ? 'error' : 'info',
+        );
+      }
+      void navigate({ to: '/player/music/playlists' });
+    } catch (e) {
+      // the files changed since they were counted: nothing was deleted
+      const stale = e instanceof HTTPError && e.response.status === 409;
+      onFailed(stale ? e.message : "Couldn't delete it. Try again.");
+    }
+  };
+  return (
+    <ConfirmSheet
+      title={`Delete ${playlist.name}?`}
+      confirm={files ? 'Delete with files' : 'Delete'}
+      danger
+      busy={busy}
+      onClose={onClose}
+      onConfirm={() => void remove()}
+    >
+      The playlist goes for good, here and in SoulSync.
+      {files ? null : ' The songs stay in your library.'}
+      <FilesToo preview={preview} on={files} onChange={setFiles} disabled={busy} />
+    </ConfirmSheet>
   );
 }
 
@@ -593,29 +645,14 @@ function PlaylistPage() {
 
       {dialog === 'edit' ? <EditPlaylist playlist={p} onClose={() => setDialog(null)} /> : null}
       {dialog === 'delete' ? (
-        <ConfirmSheet
-          title={`Delete ${p.name}?`}
-          confirm="Delete"
-          danger
-          busy={busy}
+        <DeletePlaylist
+          playlist={p}
           onClose={() => setDialog(null)}
-          onConfirm={() => {
-            setBusy(true);
-            void playlistEdits
-              .remove(p.id)
-              .then(async () => {
-                await queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] });
-                void navigate({ to: '/player/music/playlists' });
-              })
-              .catch(() => {
-                setNote("Couldn't delete it. Try again.");
-                setDialog(null);
-              })
-              .finally(() => setBusy(false));
+          onFailed={(text) => {
+            setNote(text);
+            setDialog(null);
           }}
-        >
-          The playlist goes for good, here and in SoulSync. The songs stay in your library.
-        </ConfirmSheet>
+        />
       ) : null}
       {dialog === 'copy' ? (
         <ConfirmSheet

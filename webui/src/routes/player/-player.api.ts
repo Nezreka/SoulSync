@@ -1,5 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
+import type { FilesDeleted } from '@/features/playlists/files-too';
+
 import { apiClient, readJson, refusalText } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
@@ -487,7 +489,11 @@ export const playlistEdits = {
     apiClient
       .post(`user-playlists/${id}/duplicate`, { json: name ? { name } : {} })
       .json<{ id: number }>(),
-  remove: async (id: number) => apiClient.delete(`mirrored-playlists/${id}`).json(),
+  /** files is a delete preview's token: the files it downloaded go too */
+  remove: async (id: number, files: string | null = null) =>
+    apiClient
+      .delete(`mirrored-playlists/${id}`, files ? { searchParams: { files } } : {})
+      .json<{ files?: FilesDeleted }>(),
   /** a mirrored playlist made yours: an editable copy, the mirror keeps syncing */
   copyMirror: async (id: number, name?: string) =>
     apiClient

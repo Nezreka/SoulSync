@@ -1,0 +1,19 @@
+/* the shared confirm (static/style.css), which carries these on its ids */
+.overlay {
+  z-index: calc(var(--z-float) + 1);
+}
+
+.title {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.message {
+  margin: 0;
+  color: var(--fg-a85);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
