@@ -363,7 +363,7 @@ def rebuild_after_refill(db, playlist) -> None:
     """a playlist that fills itself (rules, a mix) has other songs now: the same
     for its folder, when it has one. never raises, the songs are saved"""
     try:
-        from config.settings import config_manager
+        from core.settings import config_manager
         rebuild_mirrored_playlist_if_organized(
             db, config_manager, playlist["id"], profile_id=int(playlist.get("profile_id") or 1))
     except Exception as exc:  # noqa: BLE001
