@@ -43,6 +43,7 @@ def _tiles(raw: Any) -> List[str]:
 def summary(p: Dict[str, Any]) -> Dict[str, Any]:
     """a playlist on a shelf"""
     from core.playlists.naming import effective_mirrored_name
+    from core.playlists.smart import is_smart
     from core.playlists.user_playlists import is_liked_playlist, is_user_playlist
     yours = is_user_playlist(p)
     return {
@@ -52,6 +53,8 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
         "kind": "yours" if yours else "mirrored",
         "liked": is_liked_playlist(p),
         "source": p.get("source"),
+        # filled by its own rules: yours, but the rules pick the songs
+        "smart": is_smart(p),
         "owner": None if yours else (p.get("owner") or None),
         "track_count": int(p.get("track_count") or 0),
         "image_url": p.get("image_url") or None,
@@ -67,6 +70,8 @@ def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     """the profile's playlists: yours (Liked Songs first, newest edit next),
     then mirrored (newest first). request lists are a download tool, not
     something to listen to, so they stay out."""
+    from core.playlists.smart import refresh_soon
+    refresh_soon(db, int(profile_id))
     rows = db.get_mirrored_playlists(profile_id=int(profile_id), is_request_list=False,
                                      backfill_covers=False) or []
     rows = list(rows) + _shared(db, profile_id)

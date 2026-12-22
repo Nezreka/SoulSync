@@ -4642,6 +4642,19 @@ class MusicDatabase:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_mix_recipes_profile "
                            "ON mix_recipes (profile_id)")
 
+            # smart playlists: the rules behind a mirrored playlist that fills
+            # itself from the library. gone with it. core/playlists/smart.py.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS smart_playlists (
+                    playlist_id INTEGER PRIMARY KEY REFERENCES mirrored_playlists(id) ON DELETE CASCADE,
+                    spec_json TEXT NOT NULL,
+                    live INTEGER NOT NULL DEFAULT 1,
+                    checked_at REAL,
+                    changed_at REAL,
+                    problem TEXT
+                )
+            """)
+
             # Liked artists pool — aggregated followed/liked artists from connected services
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS liked_artists_pool (

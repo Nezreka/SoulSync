@@ -99,6 +99,13 @@ def order_positions(ids: List[Optional[int]], idx: Any) -> Dict[str, Any]:
     return answer
 
 
+def order_ids(database, ids: List[int]) -> List[int]:
+    """these library songs, each one after the song it follows best"""
+    from core.analysis import sonic
+    out = order_positions(list(ids), sonic.get_index(database))
+    return [ids[i] for i in out["order"]]
+
+
 def flow_order(database, playlist: Dict[str, Any]) -> Dict[str, Any]:
     """``order`` holds the playlist's 1-based positions, what the order route
     takes"""

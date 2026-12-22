@@ -346,6 +346,8 @@ def get_mirrored_playlists_endpoint():
         is_req_filter = None
         if is_req_param is not None:
             is_req_filter = is_req_param.lower() in ('1', 'true', 'yes')
+        from core.playlists.smart import refresh_soon
+        refresh_soon(database, profile_id)
         playlists = database.get_mirrored_playlists(profile_id=profile_id, is_request_list=is_req_filter)
         # My Playlists asks for the ones other profiles shared with this one too
         shared = _shared_rows(database, profile_id) if _wants_shared(is_req_filter) else []

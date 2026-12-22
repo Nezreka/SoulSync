@@ -29,7 +29,7 @@ from core.automation.deps import AutomationDeps
 from core.profile_context import get_background_profile
 from core.playlists.source_refs import URL_BACKED_SOURCES, require_refresh_url
 from core.playlists.sources import PlaylistDetail, to_mirror_track_dict
-from core.playlists import auto_identify
+from core.playlists import auto_identify, smart
 from core.playlists.user_playlists import has_upstream
 from core.playlists.sources.base import (
     SOURCE_SPOTIFY,
@@ -191,6 +191,10 @@ def _refresh_playlists(
                 current_item=pl.get('name', ''),
             )
 
+            if smart.is_smart(pl):
+                refreshed += _refill_smart(pl, db, deps, auto_id, errors)
+                continue
+
             detail = _fetch_detail(source, source_id, pl, deps, auto_id)
             if detail is None:
                 # _fetch_detail already logged the specific failure;
@@ -245,6 +249,25 @@ def _refresh_playlists(
                 log_type='error',
             )
     return refreshed, errors
+
+
+def _refill_smart(pl: Dict[str, Any], db: Any, deps: AutomationDeps, auto_id: Optional[str],
+                  errors: List[str]) -> int:
+    """a smart playlist is filled from the library by its rules. its songs are
+    library songs already, so nothing is identified, and none fitting any more
+    is an empty playlist, not a failed read"""
+    name = pl.get('name', '')
+    got = smart.refresh(db, pl)
+    if got.get('waiting') is not None:
+        deps.update_progress(auto_id, log_line=f'"{name}": waiting, your library is still being read', log_type='skip')
+        return 0
+    if got.get('problem'):
+        errors.append(f"{name}: {got['problem']}")
+        deps.update_progress(auto_id, log_line=f'"{name}": {got["problem"]}', log_type='error')
+        return 0
+    said = (f"{got['added']} in, {got['removed']} out" if got['changed'] else 'no change') + f" ({got['count']} songs)"
+    deps.update_progress(auto_id, log_line=f'"{name}": {said}', log_type='success')
+    return 1
 
 
 def _pace(source: str, last_read: Dict[str, float]) -> None:

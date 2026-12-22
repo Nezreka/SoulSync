@@ -26919,6 +26919,10 @@ app.register_blueprint(_bp_mpl())
 from api.user_playlists import configure as _cfg_upl, create_blueprint as _bp_upl
 _cfg_upl(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_upl())
+# smart playlists: rules over the library that keep a playlist filled
+from api.smart_playlists import configure as _cfg_smart, create_blueprint as _bp_smart
+_cfg_smart(get_database=get_database)
+app.register_blueprint(_bp_smart())
 # the /player app's own store: where each profile is in what it plays
 from api.player import create_blueprint as _bp_player
 app.register_blueprint(_bp_player())
