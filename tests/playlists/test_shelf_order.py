@@ -114,6 +114,13 @@ def test_going_back_to_the_usual_order_keeps_the_pins(db):
     assert _rows(db, 1) == 1
 
 
+def test_one_list_goes_back_and_the_other_keeps_its_order(db):
+    a, b, c, d = _make(db, 1, "A", "B", "C", "D")
+    O.save_order(db, 1, [b, a, d, c])
+    O.clear_order(db, 1, [a, b])
+    assert _seen(db, 1, [a, b, d, c]) == [(False, None), (False, None), (False, 2), (False, 3)]
+
+
 def test_each_person_has_their_own_order_of_a_shared_playlist(db):
     kim, sam = db.create_profile(name="kim"), db.create_profile(name="sam")
     pid, first = _make(db, kim, "Road trip", "First")
@@ -199,6 +206,9 @@ def test_pin_and_order_over_the_wire(db, client):
     rows = client.get("/api/mirrored-playlists?include_shared=1").get_json()
     assert {p["id"]: (p["pinned"], p["position"]) for p in rows} == {
         b: (False, 0), a: (False, 1), c: (True, 0)}
+    assert client.delete("/api/player/playlists/order", json={"ids": [a]}).get_json() == {"success": True}
+    assert _seen(db, 1, [b, a, c]) == [(False, 0), (False, None), (True, 0)]
+    assert client.delete("/api/player/playlists/order", json={"ids": "all"}).status_code == 400
     assert client.delete("/api/player/playlists/order").get_json() == {"success": True}
     r = client.post(f"/api/player/playlists/{c}/pin", json={"pinned": False})
     assert r.get_json() == {"success": True, "pinned": False, "position": None}

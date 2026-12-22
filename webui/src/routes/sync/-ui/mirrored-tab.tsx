@@ -1349,10 +1349,11 @@ export function MirroredTab({
     }
   };
   const clearOrder = async () => {
+    const ids = allRows.map((r) => r.id);
     try {
-      await shelfOrder.clear();
+      await shelfOrder.clear(ids);
       setSort(null);
-      setRows((prev) => prev && withoutOrder(prev));
+      setRows((prev) => prev && withoutOrder(prev, ids));
     } catch {
       window.showToast?.("Couldn't reset your order. Try again.", 'error');
     }

@@ -91,7 +91,11 @@ describe('what the list says after a save', () => {
     ]);
   });
   it('a reset keeps the pins where they are', () => {
-    expect(withoutOrder([row(4, 3), row(5, 1, true)])).toEqual([row(4, null), row(5, 1, true)]);
+    expect(withoutOrder([row(4, 3), row(5, 1, true), row(6, 0)], [4, 5])).toEqual([
+      row(4, null),
+      row(5, 1, true),
+      row(6, 0),
+    ]);
   });
 });
 
@@ -106,11 +110,11 @@ describe('what it asks the server', () => {
     });
     expect(await shelfOrder.pin(4, true)).toEqual({ pinned: true, position: 2 });
     await shelfOrder.save([6, 4]);
-    await shelfOrder.clear();
+    await shelfOrder.clear([6, 4]);
     expect(calls).toEqual([
       ['POST', '/api/player/playlists/4/pin', { pinned: true }],
       ['PUT', '/api/player/playlists/order', { ids: [6, 4] }],
-      ['DELETE', '/api/player/playlists/order', null],
+      ['DELETE', '/api/player/playlists/order', { ids: [6, 4] }],
     ]);
   });
 });
