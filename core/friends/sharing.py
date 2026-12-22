@@ -23,6 +23,7 @@ import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional
 
+from core.friends import music as M
 from core.friends import store as S
 from core.friends import wire as W
 
@@ -34,7 +35,7 @@ MAX_STREAMS = 20
 # a play that asked for nothing in this long is over
 STREAM_QUIET = 60.0
 
-NOTHING: Dict[str, Any] = {"libraries": [], "max_rating": "any", "max_kbps": DEFAULT_KBPS, "streams": 2}
+NOTHING: Dict[str, Any] = {"libraries": [], "music": False, "max_rating": "any", "max_kbps": DEFAULT_KBPS, "streams": 2}
 
 # every rule a friend's server may ask for. tests/test_friend_sharing.py holds
 # this to routes that exist, read only
@@ -70,8 +71,9 @@ ROUTES = frozenset({
     "/api/video/poster/<kind>/<int:item_id>",
     "/api/video/backdrop/<kind>/<int:item_id>",
     "/api/video/img",
-})
-KINDS = ("movie", "episode")
+    "/api/player/shared",
+}) | M.ROUTES
+KINDS = ("movie", "episode", "track")
 PLAY_PREFIXES = ("/api/player/stream/", "/api/player/transcode/", "/api/player/token-")
 
 
@@ -103,7 +105,7 @@ def clean(raw: Any, libraries: List[Mapping[str, Any]]) -> Dict[str, Any]:
         raise ShareError("The speed limit is 0.5 to 200 Mbps, or none.")
     if not 1 <= streams <= MAX_STREAMS:
         raise ShareError(f"1 to {MAX_STREAMS} streams at once.")
-    return {"libraries": ids, "max_rating": raw.get("max_rating", "any"), "max_kbps": kbps, "streams": streams}
+    return {"libraries": ids, "music": raw.get("music") is True, "max_rating": raw.get("max_rating", "any"), "max_kbps": kbps, "streams": streams}
 
 
 def share_of(db, lookup_id: str) -> Dict[str, Any]:
@@ -134,7 +136,11 @@ def perms(share: Mapping[str, Any], libraries: List[Mapping[str, Any]]) -> Dict[
     """the virtual profile's permissions. can() refuses whatever isn't here."""
     picked = set(share["libraries"])
     kinds = {lib["kind"] for lib in libraries if lib["id"] in picked}
+    music = share.get("music") is True
     return {"movies.access": "movie" in kinds, "tv.access": "show" in kinds, "video.library": bool(kinds),
+            "music.access": music, "music.library": music,
+            # an age limit is about explicit songs too
+            "music.hide_explicit": share["max_rating"] not in ("R", "any"),
             "movies.max_rating": share["max_rating"], "tv.max_rating": "follow"}
 
 
@@ -177,7 +183,7 @@ def enter(request, *, is_connect: bool, rule: Optional[str], player_db, db, iden
     share = share_of(db, row["lookup_id"])
     every = libs.libraries(player_db)
     picked = set(share["libraries"])
-    if not picked:
+    if not picked and share.get("music") is not True:
         raise Turned(403, "nothing_shared")
     hidden = frozenset(int(lib["id"]) for lib in every if lib["id"] not in picked)
     return row, share, hidden, perms(share, every)

@@ -33,6 +33,7 @@ export const SPEEDS = [
 /** the share in one line, for the friend's row */
 export function shareLine(share: FriendShare, options: ShareOptions['libraries']) {
   const names = options.filter((l) => share.libraries.includes(l.id)).map((l) => l.name);
+  if (share.music) names.push('Music');
   if (!names.length) return 'Nothing shared yet.';
   const age = share.max_rating === 'any' ? '' : `, up to ${share.max_rating}`;
   return `Sharing ${names.join(', ')}${age}.`;
@@ -89,7 +90,7 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
         ) : (
           <div className={s.body}>
             <section className={s.block} aria-label="What they get">
-              <h4 className={s.heading}>What {f.name} can watch</h4>
+              <h4 className={s.heading}>What {f.name} gets</h4>
               <p className={s.dim}>
                 Their server sees only these. A library you add later isn&apos;t shared until you
                 tick it here.
@@ -108,6 +109,17 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                     <span className={s.dim}>{lib.kind === 'movie' ? 'Movies' : 'TV'}</span>
                   </label>
                 ))}
+                <label className={s.tick}>
+                  <input
+                    type="checkbox"
+                    checked={share.music}
+                    onChange={() => setShare({ ...share, music: !share.music })}
+                  />
+                  Music
+                  <span className={s.dim}>
+                    Artists, albums and songs. No playlists, likes or history.
+                  </span>
+                </label>
               </div>
               <div className={s.fields}>
                 <label className={s.field}>
@@ -151,8 +163,9 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                 </label>
               </div>
               <p className={s.dim}>
-                Anything bigger than the speed limit is converted on this server first, so it uses
-                your upload and this computer. Your own family always comes first.
+                An age limit under R hides explicit songs too. Video bigger than the speed limit is
+                converted on this server first, so it uses your upload and this computer. Your own
+                family always comes first.
               </p>
             </section>
 

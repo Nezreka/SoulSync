@@ -1087,9 +1087,15 @@ def _friend_server_gate():
     except Exception:
         logger.exception("friend server gate failed")
         return jsonify({"success": False, "error": "try_again"}), 503
+    from core.friends import limits
+    from core.friends import music as friend_music
+    limited = request.headers.get(limits.HEADER)
+    if limited is not None:
+        perms = limits.narrow(perms, limited)     # the visitor's own limits hold here too
     g.request_start_monotonic = time.perf_counter()
     g.request_start_cpu = time.thread_time()
     g.friend_server = {"id": row["id"], "name": row["name"], "share": share, "hidden": hidden,
+                       "limited": limited is not None,
                        "viewer": str(request.headers.get(sharing.VIEWER_HEADER) or "")[:80]}
     g.device_auth = True
     g.device = {"id": None, "name": row["name"], "platform": "", "app": "Friend server", "kind": "player",
@@ -1098,8 +1104,16 @@ def _friend_server_gate():
     g.profile_name = row["name"]
     g.is_admin = False
     g.can_download = False
-    g.allowed_sides = 'video'
+    g.allowed_sides = 'both' if perms["music.access"] and perms["video.library"] else (
+        'music' if perms["music.access"] else 'video')
     g.perms, g.perms_source = perms, 'friend'
+    if request.url_rule.rule in friend_music.ROUTES:
+        from werkzeug.datastructures import ImmutableMultiDict
+        request.args = ImmutableMultiDict(friend_music.options(request.args))
+        if request.url_rule.rule == friend_music.ARTWORK:
+            with contextlib.closing(get_database()._get_connection()) as conn:
+                if not friend_music.may_open(conn, friend_music.ARTWORK, request.view_args or {}):
+                    return jsonify({"success": False, "error": "not_found"}), 404
     if request.path.startswith(sharing.PLAY_PREFIXES):
         args = request.view_args or {}
         if not sharing.admit_play(g.friend_server, args.get("item_type"), args.get("item_id")):
@@ -1113,9 +1127,24 @@ def _friend_server_scrub(response):
     """no file paths or people in what a friend's server is told"""
     if not g.get("friend_server"):
         return response
+    from core.friends import limits, music
     if response.mimetype == "application/json" and not response.is_streamed:
         from core.friends.sharing import scrub
-        response.set_data(json.dumps(scrub(json.loads(response.get_data() or b"null"))))
+        data = json.loads(response.get_data() or b"null")
+        rule = request.url_rule.rule if request.url_rule else ""
+        if rule in music.SHAPES and response.status_code == 200:
+            try:
+                with contextlib.closing(get_database()._get_connection()) as conn:
+                    data = music.shape(conn, rule, data)
+            except Exception:
+                logger.exception("a friend's music answer couldn't be made")
+                data = None
+            if data is None:
+                response.status_code = 404
+                data = {"success": False, "error": "not_found"}
+        response.set_data(json.dumps(scrub(data)))
+    if g.friend_server.get("limited"):
+        response.headers[limits.HEADER] = limits.APPLIED
     response.headers.pop("Set-Cookie", None)
     return response
 

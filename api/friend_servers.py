@@ -176,7 +176,7 @@ def friend_share(friend_id):
 @bp.route("/api/friend-servers/<int:friend_id>/share", methods=["PUT"])
 @admin_only
 def friend_share_save(friend_id):
-    """{libraries, max_rating, max_kbps, streams}: in place at the friend's next request"""
+    """{libraries, music, max_rating, max_kbps, streams}: in place at the friend's next request"""
     from core.friends import sharing
     from core.player import libraries as libs
     from database.player_database import get_player_database
@@ -189,7 +189,8 @@ def friend_share_save(friend_id):
     except sharing.ShareError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
     sharing.save_share(db, row["lookup_id"], share)
-    _audit("friend_server_share", detail=f"{row['name']}: {len(share['libraries'])} libraries")
+    _audit("friend_server_share", detail=f"{row['name']}: {len(share['libraries'])} libraries"
+                                        + (", music" if share["music"] else ""))
     return jsonify({"success": True, "share": share})
 
 

@@ -10,6 +10,7 @@ import time
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from core.connect.device_access import device_playback
+from core.friends import limits
 from core.friends import place as P
 from core.friends import sharing as SH
 from core.friends import store as S
@@ -94,6 +95,19 @@ def friend_visitors_save(friend_id):
 
 # ── a visit ──────────────────────────────────────────────────────────────
 
+@bp.route("/api/player/shared", methods=["GET"])
+@signed_in
+@device_playback
+def shared_here():
+    """a friend's server asks what there is for its visitor: the kinds this
+    server shares with it that the visitor may see. nobody else has a use for it"""
+    from core.permissions import can
+    if SH.current() is None:
+        return _nowhere()
+    return jsonify({"success": True, "movies": can(None, "movies.access"), "tv": can(None, "tv.access"),
+                    "music": can(None, "music.access")})
+
+
 def _nowhere():
     return jsonify({"success": False, "error": "not_found"}), 404
 
@@ -146,6 +160,9 @@ def _theirs(row, path: str):
     profile = get_database().get_profile(pid) if pid is not None else None
     ask = {"X-Friend-Viewer": P.viewer_name(profile, tell=bool(config_manager.get(SHOW_NAMES_KEY, True))),
            "Accept": request.headers.get("Accept", "*/*")}
+    # nobody is signed in on a token address; the token was made under their limits
+    if pid is not None:
+        ask[limits.HEADER] = limits.of_request()
     if request.headers.get("Range"):
         ask["Range"] = request.headers["Range"]
     try:
@@ -156,6 +173,11 @@ def _theirs(row, path: str):
         return jsonify({"success": False, "error": "friend_offline",
                         "message": f"{row['name']} isn't answering right now."}), 502
     _first(row, used)
+    if pid is not None and resp.status < 400 and _said(resp, limits.HEADER) != limits.APPLIED:
+        resp.release_conn()
+        logger.warning("friend %s didn't hold a visitor's limits, nothing passed on", row["lookup_id"][:12])
+        return jsonify({"success": False, "error": "friend_out_of_date",
+                        "message": f"{row['name']} needs to update SoulSync first."}), 502
     _gone_there(row, path, resp, pid)
     if path == "/api/player/video-catalog" and resp.status == 200 and "guide=1" not in query:
         # your checks and bars on their titles, from what is kept here
@@ -190,6 +212,10 @@ def _gone_there(row, path, resp, pid) -> None:
         from database.player_database import get_player_database
         kind, iid = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
         P.forget_titles(get_player_database(), row["id"], kind, iid, profile_id=pid)
+
+
+def _said(resp, name: str):
+    return next((v for k, v in resp.headers.items() if k.lower() == name.lower()), None)
 
 
 def _with_your_checks(row, resp, pid):
@@ -294,6 +320,10 @@ def _kept(row, path: str):
         elif path == "/api/player/continue" and request.method == "GET":
             wanted = [t for t in (args.get("item_type") or "movie,episode").split(",") if t.strip()]
             out = {"items": PR.continue_list(db, pid, [kt(t) for t in wanted], args.get("limit"))}
+        elif path == "/api/library/log-play" and request.method == "POST":
+            from core.friends import watches
+            track = body.get("track") if isinstance(body.get("track"), dict) else {}
+            out = watches.heard(get_database(), pid, track, body.get("duration_ms"))
         elif path == "/api/player/watched" and request.method == "GET":
             out = {"item_type": args.get("item_type"), "ids": PR.finished_ids(db, pid, kt(args.get("item_type")))}
         elif path == "/api/player/watched" and request.method == "POST":

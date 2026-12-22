@@ -61,6 +61,8 @@ export const unlinkFriend = (id: number) => call<unknown>(`${BASE}/${id}`, { met
 
 export interface FriendShare {
   libraries: number[];
+  /** the whole music library, or none of it */
+  music: boolean;
   /** "G" | "PG" | "PG-13" | "R" | "any" */
   max_rating: string;
   /** 0: no limit */

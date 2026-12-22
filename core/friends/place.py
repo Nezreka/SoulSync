@@ -8,7 +8,7 @@ never mix with this server's. what each path is:
   * the friend's: a route the friend shares (core/friends/sharing.ROUTES) is
     fetched from it, signed by this server, the answer streamed back as it
     comes (a seek is a Range like any other);
-  * kept here: where you are in their movies. stored on this server under
+  * kept here: where you are in their movies, and the songs you play there. stored on this server under
     item types of their own, ``f3_movie``, so the friend never learns it and
     this server's own rails never show it;
   * everything else: nothing.
@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Set
 from core.friends import store as S
 
 KEPT = ("/api/player/progress", "/api/player/progress/finish", "/api/player/progress/lookup",
-        "/api/player/continue", "/api/player/watched")
+        "/api/player/continue", "/api/player/watched", "/api/library/log-play")
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "cache-control",
                 "last-modified", "etag", "content-disposition")
 _KEPT_TYPE = re.compile(r"^f(\d+)_([a-z][a-z0-9_]{0,24})$")

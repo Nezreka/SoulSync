@@ -10,6 +10,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
+import { currentPlace } from '@/platform/place';
+
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
 import type { ShareItem } from '../-player.types';
@@ -224,8 +226,20 @@ const listeners = new Set<Listener>();
 let currentTarget: ContextMenuTarget | null = null;
 
 export function openContextMenu(target: ContextMenuTarget) {
-  currentTarget = target;
-  listeners.forEach((fn) => fn(target));
+  // a friend's title plays and queues; keeping it, liking it or reporting it
+  // is for titles that are here
+  const shown = currentPlace()
+    ? {
+        ...target,
+        song: null,
+        onToggleLike: undefined,
+        downloadType: null,
+        downloadId: null,
+        report: null,
+      }
+    : target;
+  currentTarget = shown;
+  listeners.forEach((fn) => fn(shown));
 }
 
 export function closeContextMenu() {
@@ -781,7 +795,7 @@ export function ContextMenuHost() {
       run: fn,
     });
   }
-  if (isOwned && (target.song || target.kind === 'album')) {
+  if (isOwned && !currentPlace() && (target.song || target.kind === 'album')) {
     const song = target.song;
     items.push({
       key: 'playlist',

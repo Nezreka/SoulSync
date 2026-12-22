@@ -35,6 +35,20 @@ describe('visiting a friend’s server', () => {
       expect(placePath(path, ALEX, true)).toBe(`/api/friends/3${path}`);
   });
 
+  it('sends whatever names a song by its number there, and counts your own play here', () => {
+    for (const path of [
+      '/api/library/v2/songs?page=1',
+      '/api/library/v2/artwork/album/7?size=thumb',
+      '/api/library/log-play',
+      '/api/analysis/tracks?ids=4',
+      '/api/user-playlists/liked',
+    ])
+      expect(placePath(path, ALEX, true)).toBe(`/api/friends/3${path}`);
+    expect(placePath('/api/library/log-play/eligible', ALEX, true)).toBe(
+      '/api/library/log-play/eligible',
+    );
+  });
+
   it('is only the player, and only while visiting', () => {
     expect(placePath('/api/player/video-catalog', ALEX, false)).toBe('/api/player/video-catalog');
     expect(placePath('/api/player/video-catalog', null, true)).toBe('/api/player/video-catalog');

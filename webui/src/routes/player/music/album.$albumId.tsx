@@ -79,7 +79,7 @@ function AlbumPage() {
   });
   const albumMore = useQuery({
     ...albumMoreQuery(id),
-    enabled: sections.music && Number.isFinite(id),
+    enabled: sections.music && !sections.visiting && Number.isFinite(id),
   });
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [reqState, setReqState] = useState<
@@ -255,7 +255,7 @@ function AlbumPage() {
             >
               {shareNote ?? 'Share'}
             </button>
-            {queue.length ? (
+            {queue.length && !sections.visiting ? (
               <button
                 type="button"
                 className={s.btn}

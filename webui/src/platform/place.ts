@@ -19,7 +19,14 @@ export interface Place {
 /** the player's own things, never the friend's. what's playing (presence,
  * the queue, watch parties, the remote) is not among them: those name a title
  * by its id, and the friend's ids mean other titles here */
-const LOCAL = [/^\/api\/player\/(settings|setup|notifications|home-layout|page-layout)(\/|\?|$)/];
+const LOCAL = [
+  /^\/api\/player\/(settings|setup|notifications|home-layout|page-layout)(\/|\?|$)/,
+  // a play already in your own history, counted there
+  /^\/api\/library\/log-play\/eligible$/,
+];
+
+/** what names a title or a song by its number: the friend's while visiting */
+const THEIRS = /^\/api\/(player|video|library|analysis|user-playlists)(\/|\?|$)/;
 
 export function currentPlace(): Place | null {
   try {
@@ -48,7 +55,7 @@ function inPlayer(): boolean {
 /** a path as the player asks for it, while visiting: the friend's */
 export function placePath(path: string, place = currentPlace(), player = inPlayer()): string {
   if (!place || !player) return path;
-  if (!/^\/api\/(player|video)\//.test(path)) return path;
+  if (!THEIRS.test(path)) return path;
   if (LOCAL.some((re) => re.test(path))) return path;
   return `/api/friends/${place.id}${path}`;
 }

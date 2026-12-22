@@ -9,6 +9,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type ReactNode } from 'react';
 
+import { currentPlace } from '@/platform/place';
+
 import type { PlayItem } from '../../-engine/types';
 import type { SongRef } from '../../-player.api';
 
@@ -68,7 +70,7 @@ function songKey(artist: string | undefined, title: string): string {
 }
 
 export function TrackList({
-  rows,
+  rows: given,
   onPlay,
   showArt,
   showAlbum,
@@ -86,6 +88,9 @@ export function TrackList({
   /** one of your playlists: move a row from one place to another */
   onMove?: (from: number, to: number) => void;
 }) {
+  // a friend's songs have no heart and join no playlist of yours
+  const visiting = currentPlace() !== null;
+  const rows = visiting ? given.map((r) => ({ ...r, song: null })) : given;
   const player = usePlayer();
   const queryClient = useQueryClient();
   const playingId = player.item?.type === 'track' ? Number(player.item.id) : null;
@@ -96,7 +101,7 @@ export function TrackList({
   const [optimisticLiked, setOptimisticLiked] = useState<Record<string, boolean>>({});
 
   // Single lightweight lookup of the profile's Liked Songs playlist for O(1) per-row Heart state
-  const lists = useQuery({ ...playlistsQuery(), retry: false });
+  const lists = useQuery({ ...playlistsQuery(), retry: false, enabled: !visiting });
   const likedPlaylist = lists.data?.yours.find((p) => p.liked) ?? null;
   const likedDetail = useQuery({
     ...playlistQuery(likedPlaylist?.id ?? 0),

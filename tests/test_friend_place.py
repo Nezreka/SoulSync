@@ -108,7 +108,7 @@ def test_what_isnt_shared_isnt_asked_for(friend):
 def test_everyone_visits_unless_kept_out(friend):
     db = web_server.get_database()
     fid = friend["row"]["id"]
-    pid = db.create_profile(name="Friend place visitor")
+    pid = db.create_profile(name="Friend place visitor", allowed_sides="both")
     try:
         # someone added after the link can visit too: nobody has to remember them
         assert _client(pid).get(f"/api/friends/{fid}/api/player/libraries").status_code == 200

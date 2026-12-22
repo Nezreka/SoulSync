@@ -16,6 +16,7 @@ import type { RateMeta, Review, ReviewSort, ReviewsPage, ServerScore } from './r
 import { noteEdits } from '../../-player.api';
 import { Face, Reactions } from '../comments';
 import c from '../comments.module.css';
+import { homeOnly } from '../home-only';
 import { notifyError } from '../notice';
 import { ConfirmSheet } from '../sheet';
 import { ago, useSocial } from '../social/reactions';
@@ -544,7 +545,9 @@ function useLinkedReview(): number | null {
   return id;
 }
 
-export function ServerReviews({
+export const ServerReviews = homeOnly(ServerReviewsHere);
+
+function ServerReviewsHere({
   kind,
   id,
   title,

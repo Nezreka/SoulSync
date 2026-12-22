@@ -1048,7 +1048,8 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
-    over = _over_friend_cap(source)
+    # the limit is about video; a song is small and goes as it is
+    over = _over_friend_cap(source) if item_type != "track" else None
     if over is not None:
         return over
     if item_type in VIDEO_TYPES and source.mode == "file" and not _is_preview():

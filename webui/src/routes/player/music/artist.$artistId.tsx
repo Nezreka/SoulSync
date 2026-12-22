@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { currentPlace } from '@/platform/place';
+
 import type { RailCard } from '../-lib/rails';
 import type { LibRelease } from '../-player.types';
 
@@ -45,7 +47,7 @@ function releaseCards(releases: LibRelease[]): RailCard[] {
 
 /** their most played songs you can play: five, and five more on asking */
 function Popular({ artistId, artistName }: { artistId: number; artistName: string }) {
-  const top = useQuery(topTracksQuery(artistId));
+  const top = useQuery({ ...topTracksQuery(artistId), enabled: !currentPlace() });
   const [more, setMore] = useState(false);
   const tracks = top.data ?? [];
   if (!tracks.length) return null;

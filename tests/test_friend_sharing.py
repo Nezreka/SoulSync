@@ -104,17 +104,20 @@ def test_where_files_are_and_who_lives_here_never_leave():
 def test_the_share_is_checked():
     libs = [{"id": 1, "kind": "movie"}, {"id": 2, "kind": "show"}, {"id": 9, "kind": "home"}]
     ok = SH.clean({"libraries": [2, 1, 1], "max_rating": "PG-13", "max_kbps": 6000, "streams": 2}, libs)
-    assert ok == {"libraries": [1, 2], "max_rating": "PG-13", "max_kbps": 6000, "streams": 2}
+    assert ok == {"libraries": [1, 2], "music": False, "max_rating": "PG-13", "max_kbps": 6000, "streams": 2}
     for bad in ({"libraries": [9]}, {"libraries": [1], "max_rating": "NC-17"}, {"libraries": [1], "streams": 0},
                 {"libraries": [1], "max_kbps": 100}, {"libraries": ["x"]}, None):
         with pytest.raises(SH.ShareError):
             SH.clean({"streams": 1, **bad} if isinstance(bad, dict) else bad, libs)
     assert SH.perms(ok, libs) == {"movies.access": True, "tv.access": True, "video.library": True,
+                                  "music.access": False, "music.library": False, "music.hide_explicit": True,
                                   "movies.max_rating": "PG-13", "tv.max_rating": "follow"}
 
 
 def test_every_shared_route_is_real_and_reads(friend):
-    rules = {r.rule: r.methods for r in web_server.app.url_map.iter_rules()}
+    rules = {}
+    for r in web_server.app.url_map.iter_rules():
+        rules.setdefault(r.rule, set()).update(r.methods)
     for rule in SH.ROUTES:
         assert rule in rules, rule
         assert "GET" in rules[rule], rule

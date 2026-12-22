@@ -59,7 +59,7 @@ import { RatePromptHost } from './ratings/rate-prompt';
 import { RateSheetHost } from './ratings/rate-sheet';
 import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
-import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
+import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
 import { SendSheetHost } from './social/send-sheet';
 import { focusFirstIn, useSpatialNav } from './use-spatial-nav';
@@ -255,7 +255,7 @@ export function navPlaces(entries: NavEntry[], ownPages: PlayerLibrary[]): NavPl
 
 function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const sections = useSections();
-  const entries = NAV.filter((entry) => entry.visible(sections));
+  const entries = navFor(sections);
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   const current = currentEntry(entries, pathname);
   const onSettings = pathname === '/player/settings' || pathname.startsWith('/player/settings/');

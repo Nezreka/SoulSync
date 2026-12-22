@@ -7,6 +7,8 @@ the friend's server records nothing about you. here:
     server and Trakt follow as they always do;
   * every finished one, owned here or not, goes into Server Activity's
     history as a play "at <friend>", so it shows in history and stats;
+  * a song played there is a play in your listening history like any other,
+    on your own copy when you have the song;
   * the friend's own catalog gets your checks and bars laid over it from
     what is kept here (core/friends/place.py), never from theirs.
 """
@@ -136,4 +138,38 @@ def record(friend: Dict[str, Any], profile: Dict[str, Any], kind: str, item_id: 
     return {"found": found, "own_id": own}
 
 
-__all__ = ["kept_rows", "overlay_catalog", "identify", "own_copy", "history_row", "record"]
+# ── a song played there ──────────────────────────────────────────────────
+
+def own_song(db, title: str, artist: str) -> Optional[int]:
+    """this server's own copy of a song, by title and artist, when whoever is
+    asking may see it; None otherwise"""
+    from core.profile_visibility import visible_ids
+    try:
+        hit = next(iter(db.resolve_library_tracks([(title, artist)]).values()), None)
+        if hit is None:
+            return None
+        with db._get_connection() as conn:
+            ok = visible_ids("track", [hit["id"]], music_conn=conn, require_owned=True)
+        return int(hit["id"]) if int(hit["id"]) in ok else None
+    except Exception:  # noqa: BLE001 - the play counts without it
+        logger.debug("own song lookup failed", exc_info=True)
+        return None
+
+
+def heard(db, profile_id: int, track: Dict[str, Any], duration_ms: Any) -> Dict[str, Any]:
+    """a play in this profile's listening history. the friend's number for the
+    song is some other song's here, so only its names come along"""
+    from datetime import datetime, timezone
+
+    from core.playback.record_play import record_play
+    title, artist = str(track.get("title") or "").strip(), str(track.get("artist") or "").strip()
+    play: Dict[str, Any] = {"title": title, "artist": artist, "album": str(track.get("album") or "").strip()}
+    own = own_song(db, title, artist) if title and artist else None
+    if own is not None:
+        play["lib2_track_id"] = own
+    out = record_play(db, profile_id, play, played_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                      duration_ms=duration_ms or 0)
+    return {"play_id": out["play_id"], "skipped": out["skipped"]}
+
+
+__all__ = ["own_song", "heard", "kept_rows", "overlay_catalog", "identify", "own_copy", "history_row", "record"]

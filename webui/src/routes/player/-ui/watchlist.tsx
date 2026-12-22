@@ -20,6 +20,7 @@ import {
   type WatchlistItem,
   type WatchlistKind,
 } from '../-player.api';
+import { homeOnly } from './home-only';
 import { BookmarkIcon } from './icons';
 import { styles as s } from './kit';
 import { notifyError } from './notice';
@@ -69,7 +70,9 @@ export function useWatchlist() {
   };
 }
 
-export function WatchlistButton({
+export const WatchlistButton = homeOnly(WatchlistButtonHere);
+
+function WatchlistButtonHere({
   kind,
   id,
   meta,

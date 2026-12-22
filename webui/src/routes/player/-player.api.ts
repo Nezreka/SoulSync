@@ -155,6 +155,16 @@ export const guideCatalogQuery = () =>
     refetchInterval: 15 * 60_000,
   });
 
+/** visiting a friend: the kinds they share that this profile may see */
+export const sharedHereQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'shared-here'],
+    queryFn: () =>
+      apiClient.get('player/shared').json<{ movies: boolean; tv: boolean; music: boolean }>(),
+    staleTime: 5 * MINUTE,
+    retry: 1,
+  });
+
 // ── music (library v2) ─────────────────────────────────────────────────
 
 export const artistsQuery = (opts: {
