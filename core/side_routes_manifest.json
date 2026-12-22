@@ -5074,6 +5074,27 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.collections_server_adopt_status",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/collections/server/adopt/status": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/collections/server/adopt/status",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.collections_server_delete",
    "marks": {
     "_soulsync_access": [

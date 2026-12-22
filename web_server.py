@@ -888,7 +888,7 @@ def _wire_video_emitters():
     # overlay apply -> 'overlay:progress'
     from core.video.overlays.service import set_overlay_progress_emitter
     set_overlay_progress_emitter(socketio.emit)
-    # collection cleanup -> 'collections:cleanup'
+    # collection cleanup -> 'collections:cleanup', adoption -> 'collections:adopt'
     from core.video.collections.server_cleanup import set_cleanup_progress_emitter
     set_cleanup_progress_emitter(socketio.emit)
     # collection sync -> 'collections:sync'

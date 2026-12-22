@@ -83,6 +83,10 @@ export const getDevices = (signal?: AbortSignal) =>
 export const revokeDevice = (id: number) =>
   call<unknown>(`/api/devices/${id}`, { method: 'DELETE' });
 
+/** several at once; `revoked` leaves out ones that were already gone */
+export const unpairDevices = (ids: number[]) =>
+  call<{ revoked: number }>('/api/devices/unpair', json('POST', { ids }));
+
 export const renameDevice = (id: number, name: string) =>
   call<unknown>(`/api/devices/${id}`, json('PATCH', { name }));
 
