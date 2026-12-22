@@ -374,6 +374,8 @@ OPTED_IN = {
     "player.update_watch_party_state": A.PLAYBACK,
     "player.post_watch_party_chat": A.PLAYBACK,
     "player.delete_watch_party": A.PLAYBACK,
+    "player_listening.add_party_songs": A.PLAYBACK,
+    "player_listening.change_party_song": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
     # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
     "player.collection_placement": A.PLAYBACK,

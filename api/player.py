@@ -3283,6 +3283,9 @@ def _hydrate_party_profiles(party: dict, who: dict) -> dict:
     pee = party.get("pee_break")
     if isinstance(pee, dict) and pee.get("profile_id") is not None:
         pee["profile"] = who.get(int(pee["profile_id"]), {"name": "Someone"})
+    if party.get("music"):
+        from api.player_listening import for_viewer
+        return for_viewer(party, who)
     return party
 
 
@@ -3334,13 +3337,15 @@ def _party_may_see(item_type: str, item_id: str) -> bool:
 @device_playback
 @self_only
 def list_watch_parties():
-    """Active and scheduled watch parties visible to this profile."""
+    """Active and scheduled watch parties visible to this profile. ``music=1``:
+    with the listening parties (an app that doesn't know them doesn't get them)."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
     try:
-        rows = parties.list_parties(player_db(), pid, may_see=_party_may_see)
+        rows = parties.list_parties(player_db(), pid, may_see=_party_may_see,
+                                    music=request.args.get("music") == "1")
     except Exception:  # noqa: BLE001
         return _failed("parties list", "Couldn't load watch parties.")
     who = _profiles_by_id()
@@ -3351,12 +3356,16 @@ def list_watch_parties():
 @device_playback
 @self_only
 def create_watch_party():
-    """Create a watch party (instant theater lobby or scheduled premiere)."""
+    """Create a watch party (instant theater lobby or scheduled premiere), or
+    with ``item_type`` "track" a listening party (api/player_listening.py)."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
     body = request.get_json(silent=True) or {}
+    if body.get("item_type") == "track":
+        from api.player_listening import start_listening
+        return start_listening(pid, body)
     default_lobby = None if body.get("lobby_music") is False else _pick_default_lobby_track()
     try:
         party = parties.create_party(player_db(), pid, body, default_lobby_track=default_lobby)
@@ -3400,6 +3409,8 @@ def _tell_party_guests(party, host_id, invite, who):
             if kind in ("movie", "show"):
                 profiles = [p for p in profiles if item is not None
                             and int(item) in notify_gen._real_allow(p, kind, [int(item)])]
+            elif kind == "track":
+                profiles = [p for p in profiles if notify_gen._perm(p, "music.access")]
             elif not named:
                 return
             notifications.party_invites(player_db(), party, host_name, [p["id"] for p in profiles])
@@ -3413,12 +3424,14 @@ def _tell_party_guests(party, host_id, invite, who):
 @device_playback
 @self_only
 def get_watch_party(party_id):
-    """Live room state: members, ready flags, synced position, lobby music, chat."""
+    """Live room state: members, ready flags, synced position, lobby music, chat.
+    a listening party's queue comes along unless ``rev`` names the one they have."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
-    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see,
+                              music_rev=request.args.get("rev", type=int))
     if not party:
         return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
     who = _profiles_by_id()
