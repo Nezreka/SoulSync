@@ -76,7 +76,7 @@ def _child_cmd():
 class _Child:
     """the process and a thread reading its replies (a pipe read can't time out on windows)"""
 
-    def __init__(self):
+    def __init__(self, waited_for: bool = False):
         env = dict(os.environ)
         env.setdefault("NUMBA_CACHE_DIR", os.path.join(tempfile.gettempdir(), "soulsync-numba-cache"))
         extra: Dict[str, Any] = {}
@@ -88,6 +88,8 @@ class _Child:
             text=True, encoding="utf-8", errors="replace")
         self.replies: "queue.Queue[Optional[str]]" = queue.Queue()
         threading.Thread(target=self._read, name="song-analysis-reader", daemon=True).start()
+        self._hurried = False
+        self.hurry(waited_for)
 
     def _read(self) -> None:
         try:
@@ -96,6 +98,19 @@ class _Child:
         except (OSError, ValueError):
             pass
         self.replies.put(None)          # the child is gone
+
+    def hurry(self, on: bool) -> None:
+        """idle priority gets nothing at all on a busy windows server, so a song
+        somebody waits for runs a step above it (still below everything else)"""
+        if os.name != "nt" or on == self._hurried:
+            return
+        try:
+            import psutil
+            psutil.Process(self.pid).nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if on
+                                          else psutil.IDLE_PRIORITY_CLASS)
+            self._hurried = on
+        except Exception:  # noqa: BLE001 - gone, or no psutil: it runs as it is
+            logger.debug("couldn't change the analysis process's priority", exc_info=True)
 
     @property
     def pid(self) -> int:
@@ -177,13 +192,15 @@ def _child(waited_for: bool) -> Iterator[_Child]:
     global _LAST_USED
     if _LOCK.acquire(blocking=not waited_for):
         try:
-            yield _child_locked()
+            child = _child_locked()
+            child.hurry(waited_for)
+            yield child
         finally:
             _LAST_USED = time.monotonic()
             _arm_reaper_locked(IDLE_EXIT_S)
             _LOCK.release()
         return
-    own = _Child()
+    own = _Child(waited_for=True)
     _APART.add(own)
     try:
         yield own

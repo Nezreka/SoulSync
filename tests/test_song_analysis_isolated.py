@@ -130,6 +130,25 @@ def test_somebody_waiting_isnt_behind_a_background_song_thats_held(fake):
     assert I.analyze("next.flac", governed=False)["pid"] == gov.registered[0][1]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="windows priorities")
+def test_a_song_somebody_waits_for_isnt_left_to_idle_time(fake):
+    """at idle priority a busy server never gets round to it"""
+    psutil = pytest.importorskip("psutil")
+
+    def nice(governor=None):
+        out = I.analyze("a.flac", governed=governor is not None, governor=governor)
+        return psutil.Process(out["pid"]).nice()
+
+    assert nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+    assert nice(Gov()) == psutil.IDLE_PRIORITY_CLASS
+    assert nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+    own = I._Child(waited_for=True)
+    try:
+        assert psutil.Process(own.pid).nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+    finally:
+        own.kill()
+
+
 def test_the_childs_own_error_comes_through(fake):
     with pytest.raises(I.AnalysisFailed, match="no audio"):
         I.analyze("bad", governed=False)
