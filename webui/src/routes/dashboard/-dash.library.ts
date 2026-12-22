@@ -291,7 +291,7 @@ export function libraryCardView(
       title: i18nT('dashboard.library.titleNoMediaServer', { defaultValue: 'No Media Server' }),
       // the alerts under the hero already have the row with the way to Settings
       subtitle: i18nT('dashboard.library.connectServerToStart', {
-        defaultValue: 'Connect Plex, Jellyfin or Navidrome to get started',
+        defaultValue: 'Connect Plex, Jellyfin or Navidrome',
       }),
       scanVisible: false,
       scanScanning: false,

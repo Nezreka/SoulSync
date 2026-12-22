@@ -299,7 +299,7 @@
       "browseLibrary": "Browse library",
       "cannotReachServer": "Cannot reach your media server",
       "checkingStatus": "Checking status...",
-      "connectServerToStart": "Connect Plex, Jellyfin or Navidrome to get started",
+      "connectServerToStart": "Connect Plex, Jellyfin or Navidrome",
       "deepScan": "Deep scan",
       "deepScanComplete": "Deep scan complete",
       "deepScanError": "Deep scan error",

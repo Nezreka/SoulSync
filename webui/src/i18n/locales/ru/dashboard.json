@@ -339,7 +339,7 @@
       "browseLibrary": "Обзор библиотеки",
       "cannotReachServer": "Не удаётся связаться с вашим медиа-сервером",
       "checkingStatus": "Проверка статуса...",
-      "connectServerToStart": "Подключите Plex, Jellyfin или Navidrome, чтобы начать",
+      "connectServerToStart": "Подключите Plex, Jellyfin или Navidrome",
       "deepScan": "Глубокое сканирование",
       "deepScanComplete": "Глубокое сканирование завершено",
       "deepScanError": "Ошибка глубокого сканирования",
