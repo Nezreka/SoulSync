@@ -28,8 +28,8 @@ export interface LeftOutItem {
 }
 
 export const LEFT_OUT_KEY = ['left-out'] as const;
-export const KEEP_OUT = 'Keep out of my recommendations';
-export const LET_IN = 'Use in my recommendations again';
+export const KEEP_OUT = "Don't learn my taste from this";
+export const LET_IN = 'Learn my taste from this again';
 
 export async function fetchLeftOut(): Promise<LeftOutItem[]> {
   const res = await readJson<{ items?: LeftOutItem[] }>(apiClient.get('discover/left-out'));

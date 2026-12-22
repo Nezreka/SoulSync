@@ -50,8 +50,8 @@ export function BlockedGenres() {
       data-genre-blocks=""
       aria-label="Blocked genres"
     >
-      <h3 className="discover-blacklist-name">Blocked genres</h3>
-      <p className="discover-blacklist-date">{GENRE_BLOCKS_HINT}</p>
+      <h3 className="discover-blacklist-heading">Blocked genres</h3>
+      <p className="discover-blacklist-hint">{GENRE_BLOCKS_HINT}</p>
       <form
         className="discover-blacklist-modal-search"
         onSubmit={(e) => {
@@ -70,17 +70,17 @@ export function BlockedGenres() {
         />
       </form>
       {offered.length > 0 && (
-        <div className="dbl-search-results" role="group" aria-label="Genres to pick from">
+        <div className="discover-genre-picks" role="group" aria-label="Genres to pick from">
           {offered.map((g) => (
             <button
               key={g}
               type="button"
-              className="dbl-search-item"
+              className="discover-genre-pick"
+              title={`Block ${g}`}
               disabled={busy}
               onClick={() => block(g)}
             >
-              <span className="dbl-search-name">{g}</span>
-              <span className="dbl-search-action">Block</span>
+              {g}
             </button>
           ))}
         </div>

@@ -86,10 +86,10 @@ describe('finding what is left out', () => {
 describe('the menu item', () => {
   it('keeps it out, then offers to use it again', async () => {
     show(<Item what={{ kind: 'artist', name: 'Low' }} />);
-    const item = await screen.findByRole('button', { name: 'Keep out of my recommendations' });
+    const item = await screen.findByRole('button', { name: "Don't learn my taste from this" });
     await waitFor(() => expect(item).toBeEnabled());
     fireEvent.click(item);
-    const back = await screen.findByRole('button', { name: 'Use in my recommendations again' });
+    const back = await screen.findByRole('button', { name: 'Learn my taste from this again' });
     expect(asked).toEqual([{ kind: 'artist', name: 'Low' }]);
     expect(window.showToast).toHaveBeenCalledWith(
       "Low won't shape your recommendations. Its 34 plays stay in your history",
@@ -97,7 +97,7 @@ describe('the menu item', () => {
     );
     await waitFor(() => expect(back).toBeEnabled());
     fireEvent.click(back);
-    await screen.findByRole('button', { name: 'Keep out of my recommendations' });
+    await screen.findByRole('button', { name: "Don't learn my taste from this" });
     expect(asked[1]).toBe('9');
   });
 
@@ -116,7 +116,7 @@ describe('the menu item', () => {
   it('says when it could not be saved', async () => {
     server.use(http.post('*/api/discover/left-out', () => new HttpResponse(null, { status: 500 })));
     show(<Item what={{ kind: 'artist', name: 'Low' }} />);
-    const item = await screen.findByRole('button', { name: 'Keep out of my recommendations' });
+    const item = await screen.findByRole('button', { name: "Don't learn my taste from this" });
     await waitFor(() => expect(item).toBeEnabled());
     fireEvent.click(item);
     await waitFor(() =>
@@ -125,7 +125,7 @@ describe('the menu item', () => {
         'error',
       ),
     );
-    expect(item).toHaveTextContent('Keep out of my recommendations');
+    expect(item).toHaveTextContent("Don't learn my taste from this");
   });
 });
 
@@ -134,9 +134,7 @@ describe('the list', () => {
     stored = items;
     show(<LeftOutList />);
     expect(await screen.findByText('Lullaby by Low')).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Use Sleep Mix in my recommendations again' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Learn my taste from Sleep Mix again' }));
     expect(await screen.findByText('Everything you play counts')).toBeInTheDocument();
     expect(asked).toEqual(['4']);
   });

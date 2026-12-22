@@ -142,11 +142,11 @@ Each story shows its picture, the site, when, the headline, a line of summary an
 
 Admins get **Feeds**: music news on or off for the server, each group and feed with how it's doing (answered, or didn't answer and why), **Check now**, and **Add a feed** (any rss or atom address). A feed that stops answering is asked less often, up to once a day, and its stories stay meanwhile; the page says which feeds are showing cached stories. A built-in feed can be turned off, one you added can be removed.
 
-## Keep out of my recommendations
+## What your taste is learned from
 
-Some of what you play isn't your taste: the kids' songs, a sleep playlist, one bad week. **Keep out of my recommendations** on a song, an artist, a playlist or a mix stops its plays from shaping your mixes, radio and recommendations. Those plays still count in your history, stats and scrobbles. Old plays go too, and **Use in my recommendations again** brings them all back.
+Some of what you play isn't your taste: the kids' songs, a sleep playlist, one bad week. **Don't learn my taste from this** on a song, an artist, a playlist or a mix stops its plays from shaping your mixes, radio and recommendations. Those plays still count in your history, stats and scrobbles. Old plays go too, and **Learn my taste from this again** brings them all back.
 
-It's in every song's menu, on the artist page, in a playlist's **Settings** and in a mix's **⋯** menu. The Blocked Artists window lists everything you've kept out. It's yours alone; nobody else's recommendations change. For an artist you never want to see at all, block them instead.
+It's in every song's menu, on the artist page, in a playlist's **Settings** and in a mix's **⋯** menu. The Blocked Artists window lists everything you left out. It's yours alone; nobody else's recommendations change. For an artist you never want to see at all, block them instead.
 
 ## Blocked genres
 

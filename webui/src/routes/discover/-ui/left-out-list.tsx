@@ -19,7 +19,7 @@ const KIND: Record<LeftOutItem['kind'], string> = {
 };
 
 /**
- * What you keep out of your recommendations, in the Blocked Artists modal:
+ * What your taste isn't learned from, in the Blocked Artists modal:
  * where you manage what discovery goes by.
  */
 export function LeftOutList() {
@@ -38,10 +38,10 @@ export function LeftOutList() {
     <section
       className="discover-blacklist-modal-list"
       data-left-out=""
-      aria-label="Kept out of your recommendations"
+      aria-label="Your taste isn't learned from"
     >
-      <h3 className="discover-blacklist-name">Kept out of your recommendations</h3>
-      <p className="discover-blacklist-date">{LEFT_OUT_HINT}</p>
+      <h3 className="discover-blacklist-heading">Your taste isn&apos;t learned from</h3>
+      <p className="discover-blacklist-hint">{LEFT_OUT_HINT}</p>
       {query.isError ? (
         <div className="discover-blacklist-empty">Couldn&apos;t load this list</div>
       ) : items.length === 0 ? (
@@ -58,8 +58,8 @@ export function LeftOutList() {
             <button
               type="button"
               className="discover-blacklist-remove"
-              title={`Use ${item.name} in my recommendations again`}
-              aria-label={`Use ${item.name} in my recommendations again`}
+              title={`Learn my taste from ${item.name} again`}
+              aria-label={`Learn my taste from ${item.name} again`}
               disabled={busy === item.id}
               onClick={() => void putBack(item)}
             >

@@ -224,7 +224,7 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   return type ? { type, id: target.id } : null;
 }
 
-/** the song "keep out of my recommendations" is about, when the menu knows it by name */
+/** the song "don't learn my taste from this" is about, when the menu knows it by name */
 function tasteThing(target: ContextMenuTarget): LeftOutThing | null {
   if (target.kind === 'track' && target.song?.artist)
     return { kind: 'track', name: target.song.title, artist: target.song.artist };

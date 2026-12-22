@@ -63,69 +63,78 @@ export function BlacklistModal({
         <div className="discover-blacklist-modal-header">
           <h2>{BLACKLIST_TITLE}</h2>
           <p>{BLACKLIST_SUBTITLE}</p>
-          <button type="button" className="watch-all-close" onClick={onClose}>
+          <button
+            type="button"
+            className="watch-all-close"
+            aria-label="Close blocked artists"
+            onClick={onClose}
+          >
             &times;
           </button>
         </div>
-        <div className="discover-blacklist-modal-search">
-          <input
-            type="text"
-            id="dbl-search-input"
-            placeholder={BLACKLIST_SEARCH_PLACEHOLDER}
-            autoComplete="off"
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-          />
-          {results !== null && (
-            <div id="dbl-search-results" className="dbl-search-results">
-              {results.length === 0 ? (
-                <div className="dbl-search-empty">{BLACKLIST_NO_RESULTS}</div>
-              ) : (
-                results.map((a, i) => (
-                  <div
-                    key={`${a.name ?? ''}-${i}`}
-                    className="dbl-search-item"
-                    onClick={() => onBlock(a.name ?? '')}
-                  >
-                    {a.image_url ? (
-                      <img src={a.image_url} className="dbl-search-img" alt="" />
-                    ) : (
-                      <div className="dbl-search-img-placeholder">🎤</div>
-                    )}
-                    <span className="dbl-search-name">{a.name ?? ''}</span>
-                    <span className="dbl-search-action">Block</span>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-        <div className="discover-blacklist-modal-list" id="dbl-list">
-          {listPhase === 'loading' ? (
-            <div className="discover-blacklist-empty">Loading...</div>
-          ) : listPhase === 'error' ? (
-            <div className="discover-blacklist-empty">{BLACKLIST_LOAD_FAILED}</div>
-          ) : entries.length === 0 ? (
-            <div className="discover-blacklist-empty">{BLACKLIST_EMPTY}</div>
-          ) : (
-            entries.map((e) => (
-              <div key={String(e.id ?? e.artist_name)} className="discover-blacklist-item">
-                <span className="discover-blacklist-name">{e.artist_name ?? ''}</span>
-                <span className="discover-blacklist-date">{blacklistEntryDate(e.created_at)}</span>
-                <button
-                  type="button"
-                  className="discover-blacklist-remove"
-                  title="Unblock"
-                  onClick={() => onUnblock(e)}
-                >
-                  ✕
-                </button>
+        <div className="discover-blacklist-modal-body">
+          <div className="discover-blacklist-modal-search">
+            <input
+              type="text"
+              id="dbl-search-input"
+              placeholder={BLACKLIST_SEARCH_PLACEHOLDER}
+              autoComplete="off"
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+            />
+            {results !== null && (
+              <div id="dbl-search-results" className="dbl-search-results">
+                {results.length === 0 ? (
+                  <div className="dbl-search-empty">{BLACKLIST_NO_RESULTS}</div>
+                ) : (
+                  results.map((a, i) => (
+                    <div
+                      key={`${a.name ?? ''}-${i}`}
+                      className="dbl-search-item"
+                      onClick={() => onBlock(a.name ?? '')}
+                    >
+                      {a.image_url ? (
+                        <img src={a.image_url} className="dbl-search-img" alt="" />
+                      ) : (
+                        <div className="dbl-search-img-placeholder">🎤</div>
+                      )}
+                      <span className="dbl-search-name">{a.name ?? ''}</span>
+                      <span className="dbl-search-action">Block</span>
+                    </div>
+                  ))
+                )}
               </div>
-            ))
-          )}
+            )}
+          </div>
+          <div className="discover-blacklist-modal-list" id="dbl-list">
+            {listPhase === 'loading' ? (
+              <div className="discover-blacklist-empty">Loading...</div>
+            ) : listPhase === 'error' ? (
+              <div className="discover-blacklist-empty">{BLACKLIST_LOAD_FAILED}</div>
+            ) : entries.length === 0 ? (
+              <div className="discover-blacklist-empty">{BLACKLIST_EMPTY}</div>
+            ) : (
+              entries.map((e) => (
+                <div key={String(e.id ?? e.artist_name)} className="discover-blacklist-item">
+                  <span className="discover-blacklist-name">{e.artist_name ?? ''}</span>
+                  <span className="discover-blacklist-date">
+                    {blacklistEntryDate(e.created_at)}
+                  </span>
+                  <button
+                    type="button"
+                    className="discover-blacklist-remove"
+                    title="Unblock"
+                    onClick={() => onUnblock(e)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+          <LeftOutIfQueries />
+          <BlockedGenresIfQueries />
         </div>
-        <LeftOutIfQueries />
-        <BlockedGenresIfQueries />
         <div className="discover-blacklist-modal-footer">
           <ResetTaste />
           <button type="button" className="watch-all-btn watch-all-btn-cancel" onClick={onClose}>
