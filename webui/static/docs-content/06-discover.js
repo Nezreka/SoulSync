@@ -142,6 +142,18 @@ Each story shows its picture, the site, when, the headline, a line of summary an
 
 Admins get **Feeds**: music news on or off for the server, each group and feed with how it's doing (answered, or didn't answer and why), **Check now**, and **Add a feed** (any rss or atom address). A feed that stops answering is asked less often, up to once a day, and its stories stay meanwhile; the page says which feeds are showing cached stories. A built-in feed can be turned off, one you added can be removed.
 
+## Tell it what you think
+
+The **⋯** on anything Discover recommends takes your answer:
+
+- **Save for later**: keeps it in your inbox.
+- **More like this**: that artist ranks higher, and so does everything else the same artists of yours lead to.
+- **Less like this**: that artist ranks lower everywhere, and lowest where the same artist of yours would bring it back.
+- **Not now**: gone for 30 days.
+- **Block**: that artist is never recommended or downloaded, until you unblock them.
+
+More and less also add up by kind of music. One "less like this" on a country singer changes little; after three or four, country ranks lower in the recommendations, the radio, the mixes' discovery songs and the pool playlists. What you play a lot is left alone, so saying no to one metal band isn't saying no to metal.
+
 ## What your taste is learned from
 
 Some of what you play isn't your taste: the kids' songs, a sleep playlist, one bad week. **Don't learn my taste from this** on a song, an artist, a playlist or a mix stops its plays from shaping your mixes, radio and recommendations. Those plays still count in your history, stats and scrobbles. Old plays go too, and **Learn my taste from this again** brings them all back.

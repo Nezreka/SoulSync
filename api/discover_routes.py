@@ -653,6 +653,7 @@ def get_discover_similar_artists():
                     # more / less like this, through the artists of yours that point here
                     a['_base'] *= _taste_fb.rec_factor(
                         a.get('artist_name'), sources_by_name.get(a.get('artist_name')) or [])
+                    a['_base'] *= _taste_fb.genre_factor(a.get('genres'), a.get('artist_name'))
                     _aff = genre_affinity(a.get('genres') or [], _taste) if _taste else 0.0
                     a['_aff'] = a['_why_genre'] = _aff                    # _why_genre feeds the "why" chips
                     a['_nov'] = novelty_score(_plays.get((a.get('artist_name') or '').strip().lower(), 0))
@@ -902,8 +903,9 @@ def get_discover_listening_recommendations():
             _taste_fb = Taste.load(database, _pid)
             for a in stored:
                 if not _taste_fb.is_empty:
-                    a['score'] = float(a.get('score') or 0) * _taste_fb.rec_factor(
-                        a.get('name'), a.get('seeds') or [])
+                    a['score'] = (float(a.get('score') or 0)
+                                  * _taste_fb.rec_factor(a.get('name'), a.get('seeds') or [])
+                                  * _taste_fb.genre_factor(a.get('genres'), a.get('name')))
                 if a.get('popularity') is None:
                     a['popularity'] = pops.get((a.get('name') or '').strip().lower())
                 aff = genre_affinity(a.get('genres') or [], taste) if taste else 0.0

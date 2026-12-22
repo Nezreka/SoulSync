@@ -418,9 +418,15 @@ class PersonalizedPlaylistsService:
         genres, artists = self._taste_signals()
         if genre_profile is not None:
             genres = genre_profile
+        # what you asked for more or less of, the artist and the kind of music
+        from core.discovery.feedback import Taste
+        taste = Taste.load(self.database, _blocklist_profile())
 
         def weight(t):
             w = taste_weight(t, genres, artists) ** power
+            if not taste.is_empty:
+                w *= taste.artist_factor(t.get('artist_name'))
+                w *= taste.genre_factor(t.get('_artist_genres_raw'), t.get('artist_name'))
             return w * boost(t) if boost else w
         return draw(tracks, weight, self.rng)
 

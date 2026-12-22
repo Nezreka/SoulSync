@@ -952,6 +952,13 @@ def generate_daily_mixes(database, profile_id: int = 1, *,
         return near
 
     scored = [neighbourhood([_norm(a) for a in c['artists']]) for c in clusters]
+    if taste.genre_leans():
+        from core.discovery.genre_blocks import artist_genres
+        as_spelled = {_norm(s.get('name')): s.get('name') for rows in similars.values() for s in rows or []}
+        near_genres = artist_genres(database, {as_spelled.get(n, n) for near in scored for n in near})
+        for near in scored:
+            for n in near:
+                near[n] *= taste.genre_factor(near_genres.get(n), n)
     nears = [sorted(near, key=lambda n: (-near[n], n)) for near in scored]
     # discovery: unowned similar artists, an artist you asked for less of just
     # isn't in it, and one only a single far member points at isn't either

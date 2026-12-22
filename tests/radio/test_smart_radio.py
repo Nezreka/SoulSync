@@ -269,3 +269,25 @@ def test_only_the_newest_song_is_analysed_and_only_when_asked(monkeypatch):
     assert done == [1]
     smart.radio_tracks(_Plain({}), [3], limit=1, analyse=True, allow=lambda ids: set())
     assert done == [1]
+
+
+def test_less_of_a_kind_of_music_plays_less_of_it(lib):
+    from core.discovery.feedback import record
+    lib.artist(1)
+    lib.artist(2, genres='["country"]')
+    lib.artist(3, genres='["dub"]')
+    for a in (11, 12, 13):
+        lib.artist(a, genres='["country"]', songs=1)
+        lib.run("UPDATE lib2_artists SET genres = '[\"country\"]' WHERE id = ?", (a,))
+    lib.similar(1, 2, 3)
+
+    def plays():
+        got = [a for n in range(80) for a in _artists(_pick(lib, [100], n, limit=2))]
+        return got.count(2) / got.count(3)
+    before = plays()
+    for a in (11, 12, 13):
+        record(lib.db, 1, "less", {"type": "artist", "name": f"Artist {a}"})
+    assert plays() < 0.9 * before
+    # a radio you start in that genre is still all of it
+    got = {a for n in range(20) for a in _artists(_pick(lib, [200], n, limit=4))}
+    assert 2 in got

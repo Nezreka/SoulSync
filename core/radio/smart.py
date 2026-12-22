@@ -429,6 +429,8 @@ def pick(database, seeds: Sequence[Any], *, limit: int = 50, exclude: Iterable[A
             base = SOUND_ONLY + SOUND_GENRE * genre.get(t, 0.3)
         w = base * sound.get(t, 1.0) * listening_factor(*heard.get(t, (0, 9999.0)))
         w *= taste.artist_factor(r.get("artist"))
+        if a not in seed_set:
+            w *= taste.genre_factor(_tags(r), r.get("artist"))
         if liked and track_key({"track_name": r["title"], "artist_name": r["artist"]}) in liked:
             w *= LIKED
         w *= 1.0 + 0.04 * _log_damp(r.get("lastfm_playcount"))

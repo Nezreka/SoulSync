@@ -10,6 +10,10 @@ Four answers to a recommendation, from its ⋯ menu:
 - block: the existing blocklist. Not stored here, so resetting taste (which
   clears this table) never clears a block.
 
+More and less also add up by genre: a few answers about dream pop artists lean
+every dream pop recommendation, one hardly does, and what you play a lot of is
+left alone (saying no to one metal band isn't saying no to metal).
+
 ``Taste`` is the read side: every ranker asks it for multipliers rather
 than reading rows. Hiding a not-now item rides the blocked-artist filter
 (core/discovery/blocked.py), which loads the active not-nows beside blocks.
@@ -19,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
@@ -38,6 +43,12 @@ MORE_ARTIST = 1.5
 # less like this: the artist everywhere, and again through the edge that brought it
 LESS_ARTIST = 0.4
 LESS_EDGE = 0.5
+# by genre: how far answers can lean one, and how many it takes. one answer is a
+# third of the way there, three are three fifths
+GENRE_PULL = 0.5
+GENRE_HOLD = 2.0
+_PLAYED_TTL = 600
+_played: Dict[Tuple[str, int], Tuple[float, Dict[str, float]]] = {}
 
 
 def _norm(text: Any) -> str:
@@ -104,6 +115,11 @@ class Taste:
     # what this profile left out of its taste (core/personalized/left_out.py).
     # it changes which plays are read, not a weight: only here for the fingerprint
     left_out: str = ''
+    # answered artists as they're spelled: the genre lookup goes by that
+    spelled: Dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    # (database, profile) the genres behind the answers are read from, when asked
+    origin: Any = field(default=None, repr=False, compare=False)
+    _leans: Optional[Dict[str, float]] = field(default=None, repr=False, compare=False)
 
     @classmethod
     def load(cls, database, profile_id) -> 'Taste':
@@ -113,6 +129,7 @@ class Taste:
             logger.debug("discovery feedback read failed: %s", exc)
             rows = []
         taste = cls.from_rows(rows)
+        taste.origin = (database, int(profile_id or 1))
         try:
             from core.personalized.left_out import fingerprint
             taste.left_out = fingerprint(database, profile_id)
@@ -126,10 +143,13 @@ class Taste:
         more_artists, less_artists, less_edges = set(), set(), set()
         snoozed_artists, snoozed_works = set(), set()
         snoozed_ids: Dict[str, set] = {}
+        spelled: Dict[str, str] = {}
         for row in rows:
             kind = row.get('kind')
             etype = row.get('entity_type')
-            artist = _norm(row.get('name') if etype == 'artist' else row.get('artist_name'))
+            by = row.get('name') if etype == 'artist' else row.get('artist_name')
+            artist = _norm(by)
+            spelled.setdefault(artist, str(by or '').strip())
             try:
                 seeds = [_norm(n) for n in _seed_names(json.loads(row.get('seed_context_json') or 'null'))]
             except (TypeError, ValueError):
@@ -157,7 +177,8 @@ class Taste:
                     snoozed_works.add((artist, _norm(row.get('name'))))
         return cls(more_seeds, frozenset(more_artists), frozenset(less_artists),
                    frozenset(less_edges), frozenset(snoozed_artists),
-                   {k: frozenset(v) for k, v in snoozed_ids.items()}, frozenset(snoozed_works))
+                   {k: frozenset(v) for k, v in snoozed_ids.items()}, frozenset(snoozed_works),
+                   spelled=spelled)
 
     @property
     def is_empty(self) -> bool:
@@ -185,6 +206,36 @@ class Taste:
 
     def edge_factor(self, seed: Any, artist: Any) -> float:
         return LESS_EDGE if (_norm(seed), _norm(artist)) in self.less_edges else 1.0
+
+    def genre_leans(self) -> Dict[str, float]:
+        """{genre: -1..1}: which way your answers lean it. read once, and only
+        when there are answers to read."""
+        if self._leans is None:
+            self._leans = {}
+            if self.origin and (self.more_artists or self.less_artists):
+                try:
+                    self._leans = _genre_leans(
+                        *self.origin, [self.spelled.get(a, a) for a in self.more_artists],
+                        [self.spelled.get(a, a) for a in self.less_artists])
+                except Exception as exc:  # noqa: BLE001 - the artists still count
+                    logger.debug("genres of the answers unreadable: %s", exc)
+        return self._leans
+
+    def genre_factor(self, genres: Any, artist: Any = None) -> float:
+        """The multiplier for something of these genres. An artist you
+        answered about goes by that answer alone, so it's 1 here."""
+        if not (self.more_artists or self.less_artists):
+            return 1.0
+        if _norm(artist) in self.more_artists or _norm(artist) in self.less_artists:
+            return 1.0
+        leans = self.genre_leans()
+        if not leans:
+            return 1.0
+        from core.discovery.genre_blocks import genre_list, normalize
+        names = {normalize(g) for g in genre_list(genres)} - {''}
+        if not names:
+            return 1.0
+        return 1.0 + GENRE_PULL * sum(leans.get(g, 0.0) for g in names) / len(names)
 
     def rec_factor(self, artist: Any, seeds: Sequence[Any] = ()) -> float:
         """One recommendation's multiplier: the artist's own, times the best
@@ -232,3 +283,33 @@ class Taste:
                  + sorted(f"e:{s}>{a}" for s, a in self.less_edges)
                  + ([f"out:{self.left_out}"] if self.left_out else []))
         return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def _genre_leans(database, profile_id: int, more: Iterable[str], less: Iterable[str]) -> Dict[str, float]:
+    from core.discovery.genre_blocks import artist_genres, normalize
+    genres = artist_genres(database, [*more, *less])
+    up: Dict[str, float] = {}
+    down: Dict[str, float] = {}
+    for names, count in ((more, up), (less, down)):
+        for name in names:
+            for g in genres.get(name.casefold()) or ():
+                count[g] = count.get(g, 0.0) + 1.0
+    if down:
+        for g, share in _genres_played(database, profile_id).items():
+            g = normalize(g)
+            if g in down:
+                down[g] *= 1.0 - min(1.0, share)
+    return {g: (up.get(g, 0.0) - down.get(g, 0.0)) / (up.get(g, 0.0) + down.get(g, 0.0) + GENRE_HOLD)
+            for g in {*up, *down}}
+
+
+def _genres_played(database, profile_id: int) -> Dict[str, float]:
+    """{genre: 0..1} of what this profile plays, kept a while"""
+    key = (str(getattr(database, 'database_path', '') or id(database)), int(profile_id))
+    hit = _played.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    from core.personalized_playlists import PersonalizedPlaylistsService
+    profile = PersonalizedPlaylistsService(database).genre_taste_profile(profile_id)
+    _played[key] = (time.monotonic() + _PLAYED_TTL, profile)
+    return profile
