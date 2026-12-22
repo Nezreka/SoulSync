@@ -4729,13 +4729,13 @@ class WatchlistScanner:
                 return {'has_data': False, 'top_artist_names': set(), 'top_genres': set(),
                         'genre_weights': {}, 'artist_play_counts': {}, 'avg_daily_plays': 0, 'listening_diversity': 0}
 
-            top_artists = self.database.get_top_artists('30d', 20, profile_id=profile_id)
+            top_artists = self.database.get_top_artists('30d', 20, profile_id=profile_id, taste=True)
             top_artist_names = {a['name'].lower() for a in top_artists}
 
             # Build play count lookup for artist penalty scoring
             artist_play_counts = {a['name'].lower(): a['play_count'] for a in top_artists}
 
-            genre_breakdown = self.database.get_genre_breakdown('30d', profile_id=profile_id)
+            genre_breakdown = self.database.get_genre_breakdown('30d', profile_id=profile_id, taste=True)
             top_genres = {g['genre'].lower() for g in genre_breakdown[:5]} if genre_breakdown else set()
             genre_weights = {g['genre'].lower(): g['percentage'] for g in genre_breakdown} if genre_breakdown else {}
 
@@ -5159,9 +5159,9 @@ class WatchlistScanner:
 
             # seeds: recent listening first, lifetime when nothing is recent.
             # profile_id picks the pile, the payload reports which one it got.
-            top_played = self.database.get_top_artists('30d', MAX_SHELVES, profile_id=profile_id)
+            top_played = self.database.get_top_artists('30d', MAX_SHELVES, profile_id=profile_id, taste=True)
             if not top_played:
-                top_played = self.database.get_top_artists('all', MAX_SHELVES, profile_id=profile_id)
+                top_played = self.database.get_top_artists('all', MAX_SHELVES, profile_id=profile_id, taste=True)
             seed_names = [t.get('name') for t in (top_played or []) if t.get('name')]
 
             # the pool, from the first source that has one
@@ -5301,9 +5301,9 @@ class WatchlistScanner:
             )
 
             # Recency-weighted seeds: lifetime top artists, boosted by recent (30d) plays.
-            lifetime = [s for s in (self.database.get_top_artists('all', 30, profile_id=profile_id) or [])
+            lifetime = [s for s in (self.database.get_top_artists('all', 30, profile_id=profile_id, taste=True) or [])
                         if s.get('name')]
-            recent_rows = self.database.get_top_artists('30d', 50, profile_id=profile_id) or []
+            recent_rows = self.database.get_top_artists('30d', 50, profile_id=profile_id, taste=True) or []
             # (names as written: an artist you play only this month becomes a
             # seed by this name, and it is the one shown in "because you like")
             recent_counts = {r['name']: r.get('play_count', 0)

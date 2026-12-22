@@ -24,6 +24,7 @@ def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, pl
                 context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """{"play_id": id|None, "private": bool, "skipped": bool}."""
     from core.listening_scope import listening_owner
+    from core.personalized.left_out import context_of
     from core.personalized.listening_privacy import in_private_session, private_context
     from core.playback.play_log import build_play_event
 
@@ -34,6 +35,7 @@ def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, pl
         return {"play_id": None, "private": True, "skipped": True}
     owner = listening_owner(db, profile_id)
     event["profile_id"] = owner
+    event["context"] = context_of(context)
     play_id = db.record_web_player_play(event)
     if eligible and play_id:
         try:

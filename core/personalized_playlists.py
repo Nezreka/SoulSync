@@ -330,8 +330,8 @@ class PersonalizedPlaylistsService:
         genres = self.genre_taste_profile(pid)
         artists: Dict[str, float] = {}
         try:
-            top = self.database.get_top_artists('all', 200, profile_id=pid) or []
-            recent = self.database.get_top_artists('30d', 200, profile_id=pid) or []
+            top = self.database.get_top_artists('all', 200, profile_id=pid, taste=True) or []
+            recent = self.database.get_top_artists('30d', 200, profile_id=pid, taste=True) or []
             from core.discovery.favorite_seeds import favorite_artist_units
             seeds = build_recency_weighted_seeds(
                 top, {a['name']: a.get('play_count', 0) for a in recent},
@@ -979,10 +979,10 @@ class PersonalizedPlaylistsService:
         try:
             from core.discovery.listening_recommendations import build_genre_taste_profile
             pid = profile_id if profile_id is not None else _blocklist_profile()
-            top = self.database.get_top_artists('all', 300, profile_id=pid) or []
+            top = self.database.get_top_artists('all', 300, profile_id=pid, taste=True) or []
             # this month counts for more than its share of a lifetime: a genre
             # you moved into lately leads, the way the artist seeds do
-            recent = self.database.get_top_artists('30d', 100, profile_id=pid) or []
+            recent = self.database.get_top_artists('30d', 100, profile_id=pid, taste=True) or []
             names = [t.get('name') for t in list(top) + list(recent) if t.get('name')]
             genres_by_name = self.database.get_artist_genres_by_name(list(dict.fromkeys(names))) or {}
             return build_genre_taste_profile(recency_weighted_genres(top, recent, genres_by_name))

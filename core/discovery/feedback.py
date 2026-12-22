@@ -101,6 +101,9 @@ class Taste:
     snoozed_artists: FrozenSet[str] = frozenset()
     snoozed_artist_ids: Dict[str, FrozenSet[str]] = field(default_factory=dict)
     snoozed_works: FrozenSet[Tuple[str, str]] = frozenset()
+    # what this profile left out of its taste (core/personalized/left_out.py).
+    # it changes which plays are read, not a weight: only here for the fingerprint
+    left_out: str = ''
 
     @classmethod
     def load(cls, database, profile_id) -> 'Taste':
@@ -109,7 +112,13 @@ class Taste:
         except Exception as exc:  # noqa: BLE001 - no feedback is the old behaviour
             logger.debug("discovery feedback read failed: %s", exc)
             rows = []
-        return cls.from_rows(rows)
+        taste = cls.from_rows(rows)
+        try:
+            from core.personalized.left_out import fingerprint
+            taste.left_out = fingerprint(database, profile_id)
+        except Exception as exc:  # noqa: BLE001 - only makes a kept answer stay longer
+            logger.debug("left out of taste unreadable: %s", exc)
+        return taste
 
     @classmethod
     def from_rows(cls, rows: Iterable[Dict[str, Any]]) -> 'Taste':
@@ -220,5 +229,6 @@ class Taste:
         parts = (sorted(f"m:{k}:{v}" for k, v in self.more_seeds.items())
                  + sorted(f"ma:{a}" for a in self.more_artists)
                  + sorted(f"l:{a}" for a in self.less_artists)
-                 + sorted(f"e:{s}>{a}" for s, a in self.less_edges))
+                 + sorted(f"e:{s}>{a}" for s, a in self.less_edges)
+                 + ([f"out:{self.left_out}"] if self.left_out else []))
         return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]

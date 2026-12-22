@@ -175,8 +175,11 @@ def _artist_songs(conn, artist_ids: Sequence[int], rng: random.Random) -> List[i
 
 
 def listening(conn, owner: int, ids: Sequence[int], now: datetime) -> Dict[int, Tuple[int, float]]:
-    """song -> (plays by this listener, days since the last one)"""
+    """song -> (plays by this listener, days since the last one). what they
+    left out of their taste was still heard: it only stops counting"""
+    from core.personalized.left_out import TABLE, plays_from
     out: Dict[int, Tuple[int, float]] = {}
+    counts = plays_from(conn)
     for chunk in _chunks(list(ids)):
         for tid, n, last in conn.execute(
                 "SELECT lib2_track_id, COUNT(*), MAX(played_at) FROM listening_history "
@@ -188,6 +191,12 @@ def listening(conn, owner: int, ids: Sequence[int], now: datetime) -> Dict[int, 
             except ValueError:
                 days = 9999.0
             out[int(tid)] = (int(n), days)
+        if counts != TABLE:
+            kept = {int(t): int(n) for t, n in conn.execute(
+                f"SELECT lib2_track_id, COUNT(*) FROM {counts} "
+                f"WHERE lib2_track_id IN ({','.join('?' * len(chunk))}) AND +profile_id = ? "
+                "GROUP BY lib2_track_id", [*chunk, int(owner)])}
+            out.update({t: (kept.get(t, 0), out[t][1]) for t in chunk if t in out})
     return out
 
 
@@ -204,9 +213,7 @@ def _liked(database, profile_id: int) -> Set[Tuple[str, str]]:
 
 def listening_factor(plays: int, days: float) -> float:
     """what this listener's own plays do to a song's chances"""
-    if plays <= 0:
-        return 1.0
-    known = 1.0 + 0.15 * math.log1p(plays)
+    known = 1.0 + 0.15 * math.log1p(max(0, plays))
     if days < 1.0:
         return known * PLAYED_TODAY
     if days < 7.0:

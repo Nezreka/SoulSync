@@ -27,6 +27,7 @@ import {
   songPlaylistTrack,
   songQueueTrack,
 } from '../-library-v2.songs';
+import { useLeftOut } from '../../../features/left-out/left-out';
 import { ActionMenu } from '../../artist-detail/-ui/action-menu';
 import { SmartDeleteDialog, TRACK_DELETE_COPY } from '../../artist-detail/-ui/smart-delete-dialog';
 import { SongCopiesDialog } from './library-song-copies';
@@ -133,6 +134,7 @@ function SongRow({
           params: { source: 'library', id: String(song.artist_id) },
         });
   const quality = formatQuality(song, qualityParts(prefsQuery.data));
+  const taste = useLeftOut({ kind: 'track', name: song.title, artist: song.artist_name });
   const playable = Boolean(song.file_path);
 
   // the row plays; while songs are ticked it ticks instead, the way a
@@ -319,6 +321,9 @@ function SongRow({
             { key: 'artist', label: 'Open artist', onSelect: openArtist },
             ...(song.copies > 1
               ? [{ key: 'copies', label: `Compare ${song.copies} copies`, onSelect: onCompare }]
+              : []),
+            ...(taste.offered
+              ? [{ key: 'left-out', label: taste.label, onSelect: () => void taste.toggle() }]
               : []),
             ...(isAdmin && playable
               ? [

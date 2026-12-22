@@ -44,6 +44,7 @@ describe('playlists', () => {
     // a discover playlist (id 0) is not a playlist the server keeps
     const [fromDiscover] = playlistItems({ id: 0, name: 'Mix', songs: [song({})] });
     expect(fromDiscover.playlistId).toBeUndefined();
+    expect(fromDiscover.mixKey).toBeUndefined();
   });
 
   it('a queued track goes back to a playlist with its library track', () => {

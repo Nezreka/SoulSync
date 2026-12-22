@@ -242,7 +242,7 @@ function PlaylistPage() {
                   ? 'Smart playlist'
                   : from
                     ? `Mirrored from ${from}`
-                  : 'Mirrored playlist'}
+                    : 'Mirrored playlist'}
           </span>
           <h1 className={m.plTitle}>{p.name}</h1>
           {p.description ? <p className={m.plAbout}>{p.description}</p> : null}

@@ -661,9 +661,11 @@ def _new_music(ctx: Ctx, out: Dict[str, int]) -> None:
         artists = sorted({int(a["primary_artist_id"]) for a in fresh})
         since = _dt.datetime.fromtimestamp(ctx.now - LISTENED_DAYS * 86400).strftime("%Y-%m-%d %H:%M:%S")
         fans: Dict[int, Set[int]] = {}
+        from core.personalized.left_out import plays_from
+        plays = plays_from(conn)
         for chunk in _chunks(artists):
             for pid, aid in conn.execute(
-                    "SELECT lh.profile_id, al.primary_artist_id FROM listening_history lh "
+                    f"SELECT lh.profile_id, al.primary_artist_id FROM {plays} lh "
                     "JOIN lib2_tracks t ON t.id = lh.lib2_track_id JOIN lib2_albums al ON al.id = t.album_id "
                     f"WHERE lh.played_at >= ? AND al.primary_artist_id IN ({_marks(len(chunk))}) "
                     "GROUP BY lh.profile_id, al.primary_artist_id HAVING COUNT(*) >= ?",

@@ -14,6 +14,7 @@ import {
   blacklistEntryDate,
 } from '../-discover.blacklist';
 import { BlockedGenres } from './blocked-genres';
+import { LeftOutList } from './left-out-list';
 
 /**
  * The Blocked Artists modal.
@@ -123,6 +124,7 @@ export function BlacklistModal({
             ))
           )}
         </div>
+        <LeftOutIfQueries />
         <BlockedGenresIfQueries />
         <div className="discover-blacklist-modal-footer">
           <ResetTaste />
@@ -133,6 +135,10 @@ export function BlacklistModal({
       </div>
     </div>
   );
+}
+
+function LeftOutIfQueries() {
+  return useContext(QueryClientContext) ? <LeftOutList /> : null;
 }
 
 /** the genres section reads its own list, so it needs the page's query client */

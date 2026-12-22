@@ -571,8 +571,9 @@ def _session_plays(database, owner: int, names: Set[str],
     resolved: Dict[str, Optional[str]] = {}
     conn = database._get_connection()
     try:
+        from core.personalized.left_out import plays_from
         rows = conn.execute(
-            "SELECT artist, played_at FROM listening_history "
+            f"SELECT artist, played_at FROM {plays_from(conn)} "
             "WHERE +profile_id = ? AND played_at >= ? AND artist IS NOT NULL "
             "ORDER BY played_at",
             (owner, since)).fetchall()
@@ -630,9 +631,11 @@ def _owned_tracks_for(database, artist_names: Sequence[str],
         if owner is not None and rows:
             # listening_history links a play to the catalogue by lib2_track_id;
             # db_track_id is the media server's own id
+            from core.personalized.left_out import plays_from
+            of = plays_from(conn)
             for chunk in _chunks([r[0] for r in rows], 900):
                 for tid, n in conn.execute(
-                        f"SELECT lib2_track_id, COUNT(*) FROM listening_history "
+                        f"SELECT lib2_track_id, COUNT(*) FROM {of} "
                         f"WHERE +profile_id = ? AND lib2_track_id IN ({','.join('?' * len(chunk))}) "
                         f"GROUP BY lib2_track_id", [owner, *chunk]).fetchall():
                     plays[str(tid)] = n
@@ -876,8 +879,8 @@ def generate_daily_mixes(database, profile_id: int = 1, *,
 
     today = today or date.today()
     owner = listening_owner(database, profile_id)
-    top = database.get_top_artists('all', 200, profile_id=profile_id) or []
-    recent_plays = database.get_top_artists('30d', 200, profile_id=profile_id) or []
+    top = database.get_top_artists('all', 200, profile_id=profile_id, taste=True) or []
+    recent_plays = database.get_top_artists('30d', 200, profile_id=profile_id, taste=True) or []
     from core.discovery.favorite_seeds import favorite_artist_units
     favorites = favorite_artist_units(database, profile_id)
     seeds = build_recency_weighted_seeds(

@@ -85,11 +85,13 @@ class Library:
         scope = owner_clause(listening_owner(self.db, self.profile_id), "lh")
 
         def read():
+            from core.personalized.left_out import plays_from
             with self.db._get_connection() as conn:
                 return {int(r[0]): int(r[1]) for r in conn.execute(
-                    "SELECT lh.lib2_track_id, COUNT(*) FROM listening_history lh "
+                    f"SELECT lh.lib2_track_id, COUNT(*) FROM {plays_from(conn)} lh "
                     f"WHERE lh.lib2_track_id IS NOT NULL AND {scope} GROUP BY lh.lib2_track_id")}
-        return _keep((_where(self.db), f"plays {scope}"), read)
+        from core.personalized.left_out import fingerprint
+        return _keep((_where(self.db), f"plays {scope} {fingerprint(self.db, self.profile_id)}"), read)
 
     def album_genres(self) -> Dict[int, List[str]]:
         """{artist id: the genres of their albums} of the artists without any

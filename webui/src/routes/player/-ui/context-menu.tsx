@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
+import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
 
 import type { PlayItem } from '../-engine/types';
@@ -48,6 +49,7 @@ import {
   SendIcon,
   ShuffleIcon,
   SparkIcon,
+  TasteIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
@@ -220,6 +222,13 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   };
   const type = byKind[target.kind];
   return type ? { type, id: target.id } : null;
+}
+
+/** the song "keep out of my recommendations" is about, when the menu knows it by name */
+function tasteThing(target: ContextMenuTarget): LeftOutThing | null {
+  if (target.kind === 'track' && target.song?.artist)
+    return { kind: 'track', name: target.song.title, artist: target.song.artist };
+  return null;
 }
 
 type Listener = (target: ContextMenuTarget | null) => void;
@@ -434,6 +443,8 @@ export function ContextMenuHost() {
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
   const copying = useCopying();
+  // your own taste: not in a friend's place
+  const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -936,6 +947,14 @@ export function ContextMenuHost() {
       label: 'Info',
       icon: <InfoIcon />,
       run: () => openItemInfo({ ...info, title: target.title }),
+    });
+  }
+  if (taste.offered) {
+    items.push({
+      key: 'left-out',
+      label: taste.label,
+      icon: <TasteIcon />,
+      run: () => void taste.toggle(),
     });
   }
   if (report) {

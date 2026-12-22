@@ -455,7 +455,11 @@ async function listened(item: PlayItem, duration: number | null): Promise<number
           album: item.parentTitle ?? '',
         },
         duration_ms: duration ? Math.round(duration * 1000) : 0,
-        ...(item.playlistId ? { context: { type: 'playlist', id: item.playlistId } } : {}),
+        ...(item.playlistId
+          ? { context: { type: 'playlist', id: item.playlistId } }
+          : item.mixKey
+            ? { context: { type: 'mix', id: item.mixKey } }
+            : {}),
       },
     })
     .json<{ play_id?: number | null }>();

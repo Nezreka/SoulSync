@@ -62,7 +62,8 @@ def _chunks(items: Sequence[Any], n: int) -> Iterable[Sequence[Any]]:
 def _plays(conn, owner: int, since: str, until: Optional[str] = None) -> Dict[str, int]:
     """library track id -> plays in [since, until). Library v2: the catalogue
     link is ``lib2_track_id``; ``db_track_id`` is the media server's own id."""
-    sql = ("SELECT lib2_track_id, COUNT(*) FROM listening_history "
+    from core.personalized.left_out import plays_from
+    sql = (f"SELECT lib2_track_id, COUNT(*) FROM {plays_from(conn)} "
            "WHERE profile_id = ? AND lib2_track_id IS NOT NULL AND played_at >= ?")
     args: List[Any] = [owner, since]
     if until:
@@ -259,8 +260,9 @@ def _library_by_artists(conn, artist_names: Sequence[str], max_plays: int,
 
 
 def _top_artists(conn, owner: int, since: str, limit: int) -> List[str]:
+    from core.personalized.left_out import plays_from
     rows = conn.execute(
-        "SELECT artist, COUNT(*) n FROM listening_history WHERE profile_id = ? "
+        f"SELECT artist, COUNT(*) n FROM {plays_from(conn)} WHERE profile_id = ? "
         "AND played_at >= ? AND artist IS NOT NULL AND artist != '' "
         "GROUP BY LOWER(artist) ORDER BY n DESC LIMIT ?",
         (owner, since, limit),
@@ -355,8 +357,9 @@ def _profile_names(conn) -> Dict[int, str]:
 
 
 def _artists(conn, owner: int, since: str) -> set:
+    from core.personalized.left_out import plays_from
     rows = conn.execute(
-        "SELECT DISTINCT LOWER(artist) FROM listening_history "
+        f"SELECT DISTINCT LOWER(artist) FROM {plays_from(conn)} "
         "WHERE profile_id = ? AND played_at >= ? AND artist IS NOT NULL AND artist != ''",
         (owner, since)).fetchall()
     return {r[0] for r in rows if r[0]}

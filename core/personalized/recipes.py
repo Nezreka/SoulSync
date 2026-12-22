@@ -1001,7 +1001,8 @@ def recent_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str]
     since = (_now() - timedelta(days=RECENT_DAYS)).strftime('%Y-%m-%d %H:%M:%S')
     with database._get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT lh.lib2_track_id, COUNT(*) FROM listening_history lh "
+        from core.personalized.left_out import plays_from
+        cur.execute(f"SELECT lh.lib2_track_id, COUNT(*) FROM {plays_from(conn)} lh "
                     f"WHERE lh.played_at >= ? AND lh.lib2_track_id IS NOT NULL AND {scope} "
                     f"GROUP BY lh.lib2_track_id", (since,))
         lately = {int(r[0]): int(r[1]) for r in cur.fetchall()}

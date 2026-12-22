@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
 
 import type { RailCard } from '../-lib/rails';
@@ -12,6 +13,7 @@ import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
 import { albumName, ownedReleases } from '../-lib/music';
 import { artistItems } from '../-lib/play-items';
 import { artistQuery, artistQueue, topTracksQuery } from '../-player.api';
+import { TasteIcon } from '../-ui/icons';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import m from '../-ui/music/music.module.css';
@@ -178,6 +180,7 @@ function ArtistPage() {
               primary={false}
               onPlay={() => void playArtist(a.id, true)}
             />
+            <ArtistTaste name={a.name} />
           </>
         }
       />
@@ -316,5 +319,24 @@ function ArtistPage() {
         </section>
       ) : null}
     </>
+  );
+}
+
+/** whether what you play by them shapes your recommendations */
+function ArtistTaste({ name }: { name: string }) {
+  const taste = useLeftOut(currentPlace() ? null : { kind: 'artist', name });
+  if (!taste.offered) return null;
+  return (
+    <button
+      type="button"
+      className={s.btn}
+      disabled={taste.busy}
+      title="What you play by them still counts in your history, stats and scrobbles"
+      onClick={() => void taste.toggle()}
+      data-nav
+    >
+      <TasteIcon />
+      {taste.label}
+    </button>
   );
 }
