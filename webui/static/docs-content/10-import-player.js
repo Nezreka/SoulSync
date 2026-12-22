@@ -179,11 +179,25 @@ In the player (\`/player\`), the music keeps going: when your queue is about to 
 - **Start radio** plays the songs that sound like this one, by artists like its own, and never ends. A song the analysis hasn't reached is analysed on the spot. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
 - **Sonic adventure** asks for a song to end on and shows the way there first: the songs between sound like the way from one to the other. Pick how long it is, ask for **Another way**, then play it or keep it as a playlist. If one of the two songs can't be analysed, or isn't yours to play, it says so instead.
 
-**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
+**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. In \`/player\` one more press makes it an **endless song**: it jumps between moments of itself that sound alike, on the beat, and never ends. The first time SoulSync has to listen through the song, and it plays on meanwhile. A song that's very short or very long, has no steady beat, or never comes back to anything it played before just repeats, and a note says why. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
 
 **Shuffling the library** plays everything that matches, not the first few hundred: the whole library, a search, a letter, one artist or only your lossless songs. More songs are added as you go, and none comes back until all of them have played.
 
+**Songs you don't have** play in \`/player\` and the sidebar player too, so a playlist goes on without gaps: the whole song when one can be found, a clip when not. The queue marks them, and nothing is downloaded. Turn it off with **Play songs you don't have** in the player's settings, one switch for both players; then \`/player\` skips them.
+
 ![The queue list inside Now Playing](player-queue.jpg)
+
+## Your other browsers
+
+Playing something in another tab, or on another computer of yours? The player shows it in a bar at the bottom while nothing plays here, and in the devices menu at any time. Open it to pause, skip, seek, change its volume, see its queue and jump to a song. **Move it here** stops it there and goes on here from the same moment.
+
+You only see your own profile's browsers. A channel or a listening party can't be moved, and the guest profile has none of this.
+
+## Listen together
+
+**Listen together** in the menu of an album, a playlist or a mix, or in the player while music plays, starts a listening party: everyone hears the same song at the same moment, each on their own device. Pick who to invite, and who adds songs: only you, everyone, or others suggest and you take what you like. Who's listening, the queue and a chat are one press away.
+
+Music that's running shows under **Listening together** on the watching page, for anyone who may join. Pausing on your own only pauses you: press play and you're back where everyone is. If the host leaves, somebody else takes over. A song a profile isn't allowed to hear stays silent for that profile, without its name.
 `
         },
         {

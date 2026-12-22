@@ -272,6 +272,9 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Audiobooks and podcasts** with chapters, resume and progress kept across every screen.
 - **YouTube**: a video you downloaded plays in the player with resume and queue; one you haven't plays in YouTube's own embed. Channels work like shows: each video shows where you got to or a watched check, the menu marks it watched or unwatched, a channel marks all its videos at once (it asks first), says how many are left on its card, and its page can show just the unwatched ones.
 - **Mark watched or unwatched at every level**: a film, an episode, a season, a whole show, a YouTube video or channel, an audiobook, a podcast episode or a whole podcast, a home video, from its More menu on the web, phone, TV and Roku. Either way it starts from the beginning next time, and Continue Watching lets it go (the media server's resume point too).
+- **Songs you don't have play too**: a playlist or album plays right through, the ones that aren't in your library as well, the whole song when one can be found and a clip when not. They're marked, and nothing is downloaded. A switch turns it off.
+- **Endless song**: one more stop on the repeat button. The song never ends: it jumps between moments of itself that sound alike, on the beat, where you can't hear it.
+- **Your other browsers**: music playing in another tab or on another computer of yours shows in the player. Pause it, skip, seek, turn it down and see its queue from here, or move it here at the same moment.
 - **Radio from anything**: a song, an album, an artist or a playlist starts one, in both players.
 - **Shuffle everything**: the whole library, or whatever you filtered it to, each song once before any repeats.
 - **Play when it's ready**: a song or album on its way plays the moment it's in, or goes in the queue when something is on.
@@ -294,6 +297,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 
 - **Watching now** shows everyone sharing what they watch on this server, and "watching the same thing" starts a party in one click.
 - **Watch parties**: a waiting room with seats, ready checks and lobby music from your library, a synced countdown, live chat and reactions on screen, a break button, scheduled premieres, and everyone steers.
+- **Listen together**: the same for music. Everyone hears the same song at the same moment, each on their own device, from one queue. The host says who may add songs and who only suggests them.
 
 ## Reactions & send to
 
