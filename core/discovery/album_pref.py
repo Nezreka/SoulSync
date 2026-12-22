@@ -73,6 +73,37 @@ def album_rank(confidence: float, source_album: Any, candidate: Any, floor: floa
     return conf
 
 
+# a hits collection by its name, for the sources that don't give the album's type
+_HITS_ALBUM = re.compile(
+    r"\b(?:greatest hits|(?:very )?best of|\w*hits|anthology|the essential|top \d+"
+    r"|now that s what i call)\b")
+# a copy that may be another recording of the song
+_OTHER_RECORDING = re.compile(
+    r"\b(?:live|unplugged|concert|acoustic|remix(?:es|ed)?|instrumentals?|karaoke|tribute"
+    r"|covers?|demos?|sessions?|re ?recorded)\b")
+
+
+def _words(name: str) -> str:
+    return _NON_WORD.sub(' ', normalize_for_comparison(name)).strip()
+
+
+def on_a_hits_album(candidate: Any) -> bool:
+    """whether a search result sits on a compilation."""
+    said = candidate.get('album_type') if isinstance(candidate, dict) else getattr(candidate, 'album_type', None)
+    return (str(said or '').lower() in ('compilation', 'compile')
+            or bool(_HITS_ALBUM.search(_words(album_name(candidate_album(candidate))))))
+
+
+def is_the_original_of(candidate: Any, held: Any) -> bool:
+    """for two copies that score the same: whether ``candidate`` is on the
+    song's own album or single and ``held`` is on a hits compilation. which one
+    came first in the results used to decide it. never a live, acoustic or
+    remix album: the compilation has the recording everyone knows."""
+    own = _words(album_name(candidate_album(candidate)))
+    return (bool(own) and on_a_hits_album(held) and not on_a_hits_album(candidate)
+            and not _OTHER_RECORDING.search(own))
+
+
 def cached_match_fits_album(source_album: Any, cached_match: Any) -> bool:
     """a discovery cache row is filed by title + artist, so it can hold a copy
     from another album. it only fits when the source names no album, the row

@@ -9,6 +9,7 @@ in web_server.py and referenced by name throughout the bodies.
 import logging
 import re
 
+from core.discovery.album_pref import is_the_original_of
 from core.metadata.cache import get_metadata_cache
 from core.metadata.registry import get_primary_source, get_spotify_client
 from core.spotify_client import _is_globally_rate_limited as _spotify_rate_limited
@@ -164,7 +165,9 @@ def _discovery_score_candidates(source_title, source_artist, source_duration_ms,
                 candidate_duration_ms=result_duration
             )
 
-            if confidence > best_confidence:
+            if confidence > best_confidence or (
+                    best_match is not None and confidence == best_confidence
+                    and is_the_original_of(result, best_match)):
                 best_confidence = confidence
                 best_match = result
                 best_index = idx
