@@ -282,11 +282,7 @@ function Adventure({ from, onClose }: { from: PlayItem; onClose: () => void }) {
 
   const songs = (hits.data ?? []).filter((x) => String(x.id) !== from.id);
   return (
-    <Sheet
-      title="Sonic adventure"
-      subtitle={`From ${from.title}. Pick where it ends: the songs between sound like the way there`}
-      onClose={onClose}
-    >
+    <Sheet title="Sonic adventure" subtitle={`From ${from.title}`} onClose={onClose}>
       <input
         className={sh.input}
         type="search"
@@ -297,7 +293,11 @@ function Adventure({ from, onClose }: { from: PlayItem; onClose: () => void }) {
         aria-label="Find the song to end on"
       />
       <div className={s.pickList} role="list">
-        {term.length < 2 ? <p className={s.pickNote}>Type a song or an artist</p> : null}
+        {term.length < 2 ? (
+          <p className={s.pickNote}>
+            Type a song or an artist to end on. The songs between get closer to it one by one.
+          </p>
+        ) : null}
         {term.length >= 2 && hits.isLoading ? <p className={s.pickNote}>Looking…</p> : null}
         {term.length >= 2 && !hits.isLoading && !songs.length ? (
           <p className={s.pickNote}>No songs by that name</p>
