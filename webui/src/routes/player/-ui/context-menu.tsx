@@ -71,6 +71,7 @@ import { inPlayer } from './trailer';
 
 export interface ContextMenuExtraAction {
   label: string;
+  icon?: ReactNode;
   onSelect: () => void;
   danger?: boolean;
 }
@@ -1012,7 +1013,7 @@ export function ContextMenuHost() {
     items.push({
       key: `extra:${act.label}`,
       label: act.label,
-      icon: <DotIcon />,
+      icon: act.icon ?? <DotIcon />,
       tone: act.danger ? 'danger' : undefined,
       run: act.onSelect,
     });

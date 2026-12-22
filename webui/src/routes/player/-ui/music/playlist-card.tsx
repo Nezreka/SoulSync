@@ -1,12 +1,13 @@
 /** a playlist on a shelf: its cover, its name, how many songs, a play button,
  *  and pinning it from ⋯, a right click or a long press */
 
-import { PinMark, type ShelfDragProps } from '@/features/playlists/shelf-drag';
+import { PinIcon, PinMark, type ShelfDragProps } from '@/features/playlists/shelf-drag';
 
 import type { PlaylistSummary } from '../../-player.api';
 
 import { songCount, sourceName } from '../../-lib/playlists';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
+import { BackIcon, ChevronIcon } from '../icons';
 import { CardPlay, PlayerLink, styles as k } from '../kit';
 import { longPress } from '../long-press';
 import { notify } from '../notice';
@@ -54,11 +55,12 @@ export function PlaylistCard({
         : [
             {
               label: playlist.pinned ? 'Unpin' : 'Pin to the top',
+              icon: <PinIcon on={Boolean(playlist.pinned)} />,
               onSelect: () => void order.pin(playlist),
             },
           ]),
-      ...(onEarlier ? [{ label: 'Move earlier', onSelect: onEarlier }] : []),
-      ...(onLater ? [{ label: 'Move later', onSelect: onLater }] : []),
+      ...(onEarlier ? [{ label: 'Move earlier', icon: <BackIcon />, onSelect: onEarlier }] : []),
+      ...(onLater ? [{ label: 'Move later', icon: <ChevronIcon />, onSelect: onLater }] : []),
     ],
   });
   const openMenu = (at: { clientX: number; clientY: number }) =>

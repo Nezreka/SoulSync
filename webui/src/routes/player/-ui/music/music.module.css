@@ -652,7 +652,9 @@ li.pickRow {
 }
 
 .plTitle {
-  margin: 0;
+  /* room for the tail of a y, which the tight lines would cut off */
+  margin: 0 0 -0.16em;
+  padding-bottom: 0.16em;
   overflow: hidden;
   font-size: clamp(calc(var(--u) * 2), 5vw, calc(var(--u) * 4.2));
   font-weight: 850;
