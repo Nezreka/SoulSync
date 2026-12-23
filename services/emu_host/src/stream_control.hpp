@@ -651,17 +651,25 @@ private:
  *   [8..15] axes[0..3]   (4 x int16 LE)
  *   [16..19] seq         (uint32 LE)
  *   [20..23] epoch       (uint32 LE)
+ * and version 2 (type 0x02, 26 bytes), the same and then how far the two
+ * triggers are pulled, which a remote play bridge has always taken:
+ *   [24]    l2           (0..255)
+ *   [25]    r2           (0..255)
  * Eliminates JSON allocation & parsing on the 250 Hz gamepad poll hot path. */
 struct BinaryInputPacket {
     int slot = 1;
     uint32_t buttons = 0;
     std::array<int16_t, 4> axes{0, 0, 0, 0};
+    uint8_t l2 = 0;
+    uint8_t r2 = 0;
     uint64_t seq = 0;
     uint64_t epoch = 1;
 };
 
 inline bool parse_binary_input_packet(const uint8_t *data, size_t size, BinaryInputPacket &out) {
-    if (!data || size < 24 || data[0] != 0x53u || data[1] != 0x01u) return false;
+    if (!data || size < 24 || data[0] != 0x53u) return false;
+    const bool pulls = data[1] == 0x02u;
+    if ((!pulls && data[1] != 0x01u) || (pulls && size < 26)) return false;
     auto u16 = [&](size_t off) -> uint16_t {
         return static_cast<uint16_t>(data[off]) | (static_cast<uint16_t>(data[off + 1]) << 8);
     };
@@ -675,7 +683,131 @@ inline bool parse_binary_input_packet(const uint8_t *data, size_t size, BinaryIn
     for (size_t i = 0; i < 4; ++i) out.axes[i] = static_cast<int16_t>(u16(8 + i * 2));
     out.seq = u32(16);
     out.epoch = u32(20);
+    out.l2 = pulls ? data[24] : uint8_t{0};
+    out.r2 = pulls ? data[25] : uint8_t{0};
     return true;
 }
+
+// a trigger as a core reads it (RETRO_DEVICE_INDEX_ANALOG_BUTTON, 0..0x7fff):
+// how far it's pulled, or all the way for one that's only a button
+inline int16_t trigger_axis(uint8_t pull, bool pressed) {
+    if (pull > 0) return static_cast<int16_t>(static_cast<int>(pull) * 0x7fff / 255);
+    return pressed ? int16_t{0x7fff} : int16_t{0};
+}
+
+/**
+ * What a game wants each controller's two motors to do. A core sets one motor
+ * at a time and most set both every frame: each call went out as a message of
+ * its own with the other motor at 0, so the two cancelled each other sixty
+ * times a second. This keeps both, and says when there's something to send:
+ * a change at once, a rumble that's still on every `again` seconds (a client
+ * plays it for a moment only, so a lost message never leaves a pad buzzing).
+ */
+class PadRumble {
+public:
+    static constexpr int kPorts = 4;
+    struct Motors {
+        float strong = 0.0f;
+        float weak = 0.0f;
+        bool operator==(const Motors &o) const { return strong == o.strong && weak == o.weak; }
+        bool off() const { return strong <= 0.0f && weak <= 0.0f; }
+    };
+
+    void set(int port, bool strong_motor, float strength) {
+        if (port < 0 || port >= kPorts) return;
+        (strong_motor ? want_[port].strong : want_[port].weak) = std::clamp(strength, 0.0f, 1.0f);
+    }
+    void stop() { want_ = {}; }
+
+    // once a frame: true when `out` is to be sent to this port's player
+    bool due(int port, double now, Motors &out, double again = 0.1) {
+        if (port < 0 || port >= kPorts) return false;
+        const Motors &w = want_[port];
+        const bool changed = !(w == sent_[port]);
+        if (!changed && (w.off() || now - sent_at_[port] < again)) return false;
+        sent_[port] = w;
+        sent_at_[port] = now;
+        out = w;
+        return true;
+    }
+
+private:
+    std::array<Motors, kPorts> want_{};
+    std::array<Motors, kPorts> sent_{};
+    std::array<double, kPorts> sent_at_{};
+};
+
+/**
+ * How many run-ahead frames a machine can afford. Each one is the whole game
+ * run again inside one frame's time: past what the server can do, the game
+ * itself slowed down, which is worse than the lag it was hiding. The spare
+ * frames go one at a time while the work takes too much of the frame, and one
+ * comes back after a minute with plenty of room.
+ */
+class RunAheadBudget {
+public:
+    // `want` frames asked for; `ms` the last tick's work, `period_ms` its time
+    int allow(int want, double ms, double period_ms, double now) {
+        if (want <= 0 || period_ms <= 0.0) return std::max(0, want);
+        if (ms > 0.0) avg_ = avg_ <= 0.0 ? ms : avg_ * 0.97 + ms * 0.03;
+        if (now - moved_at_ >= kSettle) {
+            const double share = avg_ / period_ms;
+            if (share > kTooMuch && cap_ > 0 && std::min(cap_, want) > 0) {
+                cap_ = std::min(cap_, want) - 1;
+                moved_at_ = now;
+                avg_ = 0.0;
+            } else if (cap_ < want && share < kPlenty && now - moved_at_ >= wait_) {
+                cap_++;
+                wait_ *= 2.0;  // one that didn't hold isn't tried again so soon
+                moved_at_ = now;
+                avg_ = 0.0;
+            }
+        }
+        return std::min(want, cap_);
+    }
+
+private:
+    static constexpr double kTooMuch = 0.8;
+    static constexpr double kPlenty = 0.35;
+    static constexpr double kSettle = 2.0;
+    double avg_ = 0.0;
+    double moved_at_ = -1e9;
+    double wait_ = 60.0;
+    int cap_ = 8;
+};
+
+/**
+ * When a picture that stopped changing is sent again. A paused game, a menu a
+ * core doesn't redraw: no new frame came, so a new viewer saw nothing, a
+ * receiver's ask for a keyframe was never answered, and a last frame whose
+ * packets were lost stayed broken (nothing came after it to show the gap).
+ * Twice after it stops, then only when a keyframe is asked for.
+ */
+class StillPicture {
+public:
+    // a new frame went out at `now` (seconds)
+    void frame(double now) {
+        last_ = now;
+        repeats_ = 0;
+    }
+    // how long to wait for a new frame before asking due()
+    double wait_s() const { return repeats_ == 0 ? kFirst : kPoll; }
+    // no new frame came: send the last one again?
+    bool due(double now, bool key_wanted) {
+        const double still = now - last_ + kSlack;  // a timer that woke a hair early
+        const bool settle = (repeats_ == 0 && still >= kFirst) || (repeats_ == 1 && still >= kSecond);
+        if (!settle && !(key_wanted && still >= kPoll)) return false;
+        if (repeats_ < 2) repeats_++;
+        return true;
+    }
+
+private:
+    static constexpr double kFirst = 0.1;
+    static constexpr double kSecond = 0.4;
+    static constexpr double kPoll = 0.05;
+    static constexpr double kSlack = 0.005;
+    double last_ = 0.0;
+    int repeats_ = 2;
+};
 
 }  // namespace soulsync

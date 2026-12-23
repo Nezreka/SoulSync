@@ -30,6 +30,8 @@ HOST_DIR = Path(__file__).resolve().parents[2] / "services" / "emu_host"
 INSTALL_DIR = HOST_DIR / "bin" / "windows-x86_64"
 SOURCE_FILES = (
     "src/main.cpp",
+    "src/pixel_scale.hpp",
+    "src/save_files.hpp",
     "src/stream_control.hpp",
     "src/hw_gl.hpp",
     "src/cuda_gl_interop.hpp",
@@ -37,6 +39,8 @@ SOURCE_FILES = (
     "include/libretro_vulkan.h",
     "src/core_options.hpp",
     "src/game_keyboard.hpp",
+    "src/utf8.rc",
+    "src/utf8.manifest",
     "include/libretro_host.h",
     "include/libretro.h",
     "include/libretro_min.h",

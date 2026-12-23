@@ -453,6 +453,102 @@ static void binary_input_packet_roundtrip() {
     CHECK(!parse_binary_input_packet(pkt, 12, out));
 }
 
+static void a_trigger_is_as_far_as_it_is_pulled() {
+    uint8_t pkt[26] = {};
+    pkt[0] = 0x53;
+    pkt[1] = 0x02;  // v2: the pulls after a v1 snapshot
+    pkt[2] = 3;
+    pkt[16] = 9;
+    pkt[20] = 2;
+    pkt[24] = 128;
+    pkt[25] = 255;
+    BinaryInputPacket out{};
+    CHECK(parse_binary_input_packet(pkt, sizeof(pkt), out));
+    CHECK(out.slot == 3 && out.seq == 9u && out.epoch == 2u);
+    CHECK(out.l2 == 128 && out.r2 == 255);
+    CHECK(!parse_binary_input_packet(pkt, 24, out));  // a v2 cut short is no input
+    pkt[1] = 0x01;
+    CHECK(parse_binary_input_packet(pkt, sizeof(pkt), out));
+    CHECK(out.l2 == 0 && out.r2 == 0);  // v1 never carries them
+    pkt[1] = 0x03;
+    CHECK(!parse_binary_input_packet(pkt, sizeof(pkt), out));
+
+    CHECK(trigger_axis(0, false) == 0);
+    CHECK(trigger_axis(0, true) == 0x7fff);  // a keyboard, an old client: all or nothing
+    CHECK(trigger_axis(255, true) == 0x7fff);
+    CHECK(trigger_axis(1, false) > 0);
+    CHECK(trigger_axis(128, true) > 0x3f00 && trigger_axis(128, true) < 0x4100);
+}
+
+static void rumble_keeps_both_motors() {
+    PadRumble r;
+    PadRumble::Motors m;
+    CHECK(!r.due(0, 1.0, m));  // nothing asked for, nothing to say
+    // a core sets one motor, then the other: one message with both
+    r.set(0, true, 0.75f);
+    r.set(0, false, 0.25f);
+    CHECK(r.due(0, 1.0, m) && m.strong == 0.75f && m.weak == 0.25f);
+    // and the same again every frame: held, not sent sixty times a second
+    int sent = 0;
+    for (int i = 1; i <= 60; ++i) {
+        r.set(0, true, 0.75f);
+        r.set(0, false, 0.25f);
+        if (r.due(0, 1.0 + i / 60.0, m)) sent++;
+    }
+    CHECK(sent >= 8 && sent <= 10);
+    CHECK(m.strong == 0.75f && m.weak == 0.25f);
+    r.set(0, true, 0.0f);
+    r.set(0, false, 0.0f);
+    CHECK(r.due(0, 2.001, m) && m.off());  // the stop goes out at once
+    CHECK(!r.due(0, 9.0, m));              // and once
+    CHECK(!r.due(1, 9.0, m));              // the others never buzzed
+    r.set(7, true, 1.0f);                  // no such port
+    CHECK(!r.due(7, 9.0, m));
+    r.set(2, true, 5.0f);
+    CHECK(r.due(2, 9.0, m) && m.strong == 1.0f);
+    r.stop();
+    CHECK(r.due(2, 9.001, m) && m.off());
+}
+
+static void run_ahead_stays_inside_the_frame() {
+    RunAheadBudget fast;
+    for (int i = 0; i < 600; ++i) CHECK(fast.allow(2, 3.0, 16.6, i / 60.0) == 2);
+    // each frame of the game takes 8 ms here: two spare ones don't fit, one does
+    RunAheadBudget slow;
+    int now_allowed = 2;
+    double t = 0.0;
+    for (int i = 0; i < 60 * 30; ++i, t += 1 / 60.0) now_allowed = slow.allow(2, 6.0 * (1 + now_allowed), 16.6, t);
+    CHECK(now_allowed == 1);
+    // and none where even one is too much
+    RunAheadBudget slower;
+    now_allowed = 2;
+    t = 0.0;
+    for (int i = 0; i < 60 * 30; ++i, t += 1 / 60.0) now_allowed = slower.allow(2, 10.0 * (1 + now_allowed), 16.6, t);
+    CHECK(now_allowed == 0);
+    // a busy minute (another game starting) is over: it comes back
+    for (int i = 0; i < 60 * 65; ++i, t += 1 / 60.0) now_allowed = slower.allow(2, 2.0, 16.6, t);
+    CHECK(now_allowed == 1);
+    CHECK(slower.allow(0, 2.0, 16.6, t) == 0);
+}
+
+static void a_still_picture_is_sent_again() {
+    StillPicture s;
+    CHECK(!s.due(0.0, false));  // nothing was ever drawn
+    s.frame(10.0);
+    CHECK(!s.due(10.05, false));
+    CHECK(s.due(10.1, false));   // the last frame again: a lost one is repaired
+    CHECK(!s.due(10.2, false));
+    CHECK(s.due(10.4, false));
+    for (double t = 10.5; t < 20.0; t += 0.05) CHECK(!s.due(t, false));  // then nothing: no idle traffic
+    CHECK(s.due(20.0, true));    // a new viewer, or a broken picture
+    CHECK(!s.due(20.05, false));
+    // a game running at full speed never repeats
+    for (int i = 0; i < 60; ++i) {
+        s.frame(30.0 + i / 60.0);
+        CHECK(!s.due(30.0 + (i + 0.9) / 60.0, true));
+    }
+}
+
 static void opus_pacing() {
     using namespace std::chrono;
     OpusPacer p;
@@ -495,6 +591,10 @@ int main() {
     peer_rate_pool_wan_and_multi_peer();
     rate_delay_gradient_cuts_before_packet_loss();
     binary_input_packet_roundtrip();
+    a_trigger_is_as_far_as_it_is_pulled();
+    rumble_keeps_both_motors();
+    run_ahead_stays_inside_the_frame();
+    a_still_picture_is_sent_again();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

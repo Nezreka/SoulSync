@@ -25,11 +25,16 @@
  * and, with any mode:
  *   SOULSYNC_TEST_CORE_DUPE=1     every other frame is a dupe (video_cb NULL)
  *   SOULSYNC_TEST_CORE_SLOW_MS=n  each frame takes n ms (an emulator below full speed)
- *   SOULSYNC_TEST_CORE_KEYBOARD=1 takes a keyboard, and says on stderr what's typed */
+ *   SOULSYNC_TEST_CORE_KEYBOARD=1 takes a keyboard, and says on stderr what's typed
+ *   SOULSYNC_TEST_CORE_LEFT=1     the tone in the left ear only
+ *   SOULSYNC_TEST_CORE_PULLS=1    says on stderr how far L2 and R2 are pulled
+ * START rumbles both motors (strong 48000, weak 16000) for as long as it's held */
 enum { MODE_DEFAULT = 0, MODE_LATENCY, MODE_AV, MODE_BUSY };
 static int g_mode = MODE_DEFAULT;
 static int g_dupe = 0;
 static int g_slow_ms = 0;
+static int g_left = 0;
+static int g_pulls = 0;
 static uint32_t g_rng = 0x12345678u;
 
 static retro_environment_t        g_env   = NULL;
@@ -119,6 +124,8 @@ void retro_init(void) {
         g_dupe = d && d[0] == '1';
         const char *w = getenv("SOULSYNC_TEST_CORE_SLOW_MS");
         g_slow_ms = w ? atoi(w) : 0;
+        g_left = getenv("SOULSYNC_TEST_CORE_LEFT") != NULL;
+        g_pulls = getenv("SOULSYNC_TEST_CORE_PULLS") != NULL;
     }
     if (g_env) {
         bool dupe = true;
@@ -170,8 +177,22 @@ void retro_run(void) {
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT)) g_state.box_x += 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP))    g_state.box_y -= 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN))  g_state.box_y += 2;
-        if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START) && g_rumble.set_rumble_state) {
-            g_rumble.set_rumble_state(0, RETRO_RUMBLE_STRONG, 48000);
+        if (g_rumble.set_rumble_state) {
+            /* one motor, then the other, every frame: what most cores do */
+            int on = g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START);
+            g_rumble.set_rumble_state(0, RETRO_RUMBLE_STRONG, on ? 48000 : 0);
+            g_rumble.set_rumble_state(0, RETRO_RUMBLE_WEAK, on ? 16000 : 0);
+        }
+        if (g_pulls) {
+            static int was_l = 0, was_r = 0;
+            int l = g_input(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, RETRO_DEVICE_ID_JOYPAD_L2);
+            int r = g_input(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, RETRO_DEVICE_ID_JOYPAD_R2);
+            if (l != was_l || r != was_r) {
+                fprintf(stderr, "test pulls %d %d\n", l, r);
+                fflush(stderr);
+                was_l = l;
+                was_r = r;
+            }
         }
     }
     if (g_state.box_x < 16) g_state.box_x = 16;
@@ -250,7 +271,7 @@ void retro_run(void) {
     for (int i = 0; i < SAMPLES_PER_FRAME; ++i) {
         int16_t s = (int16_t)(sin(g_state.phase) * 6000.0);
         g_pcm[i * 2]     = s;
-        g_pcm[i * 2 + 1] = s;
+        g_pcm[i * 2 + 1] = g_left ? 0 : s;
         g_state.phase += step;
     }
     if (g_audio) {

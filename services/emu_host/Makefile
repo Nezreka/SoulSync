@@ -16,6 +16,7 @@ ifeq ($(WINDOWS),1)
   # the gcc runtime linked in: no libstdc++ / libgcc DLLs to ship beside it
   LDFLAGS += -static-libgcc -static-libstdc++
   PREFIX_INC := $(MINGW_PREFIX)/include
+  WIN_RES := src/utf8.res.o
 else
   EXE :=
   CORE_EXT := .so
@@ -48,7 +49,7 @@ endif
 # its development files are (libegl-dev libgl-dev); without them the host
 # builds and runs 2D cores, and says it has no 3D
 ifeq ($(WINDOWS),1)
-  LDFLAGS += -lopengl32 -lgdi32 -lwinmm
+  LDFLAGS += -lopengl32 -lgdi32 -lwinmm -lshell32
   HAS_GL := 1
 else
   HAS_GL := $(shell $(PKG_CONFIG) --exists egl gl 2>/dev/null && echo 1 || echo 0)
@@ -73,8 +74,13 @@ all: $(TARGET)
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) HAS_GL=$(HAS_GL) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/game_keyboard.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h
-	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
+$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/game_keyboard.hpp src/pixel_scale.hpp src/save_files.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h $(WIN_RES)
+	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(WIN_RES) $(LDFLAGS)
+
+# Windows: the whole process speaks UTF-8 (src/utf8.manifest), a core's own
+# fopen included
+src/utf8.res.o: src/utf8.rc src/utf8.manifest
+	windres -O coff -o $@ src/utf8.rc
 
 test-core: $(TEST_CORE)
 
@@ -84,6 +90,8 @@ $(TEST_CORE): test_core/test_core.c include/libretro_min.h
 # the stream's decisions (audio clock, keyframe gate, rate control), no FFmpeg needed
 UNIT_TEST := tests/stream_control_test$(EXE)
 KEYBOARD_TEST := tests/game_keyboard_test$(EXE)
+SAVES_TEST := tests/save_files_test$(EXE)
+PIXELS_TEST := tests/pixel_scale_test$(EXE)
 
 .PHONY: test-vulkan
 test-vulkan:
@@ -91,9 +99,17 @@ test-vulkan:
 	$(CXX) $(CXXFLAGS) -o tests/test_vulkan$(EXE) tests/test_vulkan.cpp $(LDFLAGS)
 	./tests/test_vulkan$(EXE)
 
-test: $(UNIT_TEST) $(KEYBOARD_TEST)
+test: $(UNIT_TEST) $(KEYBOARD_TEST) $(SAVES_TEST) $(PIXELS_TEST)
 	./$(UNIT_TEST)
 	./$(KEYBOARD_TEST)
+	./$(SAVES_TEST)
+	./$(PIXELS_TEST)
+
+$(PIXELS_TEST): tests/pixel_scale_test.cpp src/pixel_scale.hpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ tests/pixel_scale_test.cpp
+
+$(SAVES_TEST): tests/save_files_test.cpp src/save_files.hpp
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -pthread -o $@ tests/save_files_test.cpp
 
 $(UNIT_TEST): tests/stream_control_test.cpp src/stream_control.hpp
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -pthread -o $@ tests/stream_control_test.cpp
@@ -102,4 +118,4 @@ $(KEYBOARD_TEST): tests/game_keyboard_test.cpp src/game_keyboard.hpp include/lib
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iinclude -pthread -o $@ tests/game_keyboard_test.cpp
 
 clean:
-	rm -f $(TARGET) $(TEST_CORE) $(UNIT_TEST) $(KEYBOARD_TEST) tests/test_vulkan$(EXE)
+	rm -f $(TARGET) $(TEST_CORE) $(WIN_RES) $(UNIT_TEST) $(KEYBOARD_TEST) $(SAVES_TEST) $(PIXELS_TEST) tests/test_vulkan$(EXE)
