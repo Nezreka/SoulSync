@@ -469,7 +469,8 @@ def _find_or_create_album(conn, artist_id: int, title: str, *,
                           release_mbid: Optional[str] = None,
                           release_year: Any = None,
                           file_folder: Optional[str] = None,
-                          album_type_said: bool = True) -> int:
+                          album_type_said: bool = True,
+                          song_id: Optional[str] = None) -> int:
     """``release_mbid``: the MusicBrainz release the file's own tags name
     (MUSICBRAINZ_ALBUMID). Two releases of one name (a standard and a "baby
     punk version") stay two albums, as 3.6.1's standalone scan kept them
@@ -477,11 +478,19 @@ def _find_or_create_album(conn, artist_id: int, title: str, *,
 
     ``release_year`` / ``file_folder``: the tagged year and folder of a file
     known only by its tags. A same-titled row whose files all sit in other
-    folders under another year is another release (#2110)."""
+    folders under another year is another release (#2110).
+
+    ``song_id``: the source's id of the song the album is looked up for."""
     release_mbid = str(release_mbid or "").strip() or None
     release_year = tag_year(release_year)
     provider_id = _clean_provider_id(spotify_album_id)
     namespace = _provider_namespace(provider_id, source)
+    from core.library2 import release_credit
+    song_id = _clean_provider_id(song_id)
+    if song_id and _provider_namespace(song_id, source) == namespace:
+        holding = release_credit.album_with_song(conn, namespace, provider_id, song_id, artist_id)
+        if holding is not None:
+            return holding
     key = release_title_key(title)
     # dd28-09: ``_find_or_create_artist`` happily resolves an ALIAS row, but
     # the album lookup used to scope to that one artist id. A download booked
@@ -516,7 +525,6 @@ def _find_or_create_album(conn, artist_id: int, title: str, *,
                 return row["id"]
         # the release is in the library under another artist: a soundtrack's
         # next song is sung by someone else, and made it a second album
-        from core.library2 import release_credit
         known = release_credit.album_of_release(conn, namespace, provider_id, title)
         if known is not None:
             return known
@@ -669,18 +677,26 @@ def _closest_first(rows: list, title: str, track_number: Optional[int],
                                          track_number is None or _slot(row) != place))
 
 
-def _other_guest_versions(conn, album_id: int, rows: list, title: str, *,
-                          track_number: Optional[int], disc_number: Optional[int],
-                          namespace: Optional[str], provider_id: Optional[str]) -> set:
-    """ids of the rows that are the album's OTHER version of this song: "To
-    the Wilder" when "To the Wilder feat. Elle Fanning" comes in (#2950).
+def _other_songs(conn, album_id: int, rows: list, title: str, *, singer: Optional[str],
+                 track_number: Optional[int], disc_number: Optional[int],
+                 namespace: Optional[str], provider_id: Optional[str]) -> set:
+    """ids of the rows that are another song of the album under this title:
+    the other band's cover on a compilation (``guest_versions.two_songs``), or
+    the album's OTHER version of this song: "To the Wilder" when "To the
+    Wilder feat. Elle Fanning" comes in (#2950).
 
     A row is only that when something says so: the album's tracklist names
     both, or the two sit in different places and are different entries at the
     same provider, or (no tracklist to ask) in different places with the row
     already holding a file."""
-    from core.library2.guest_versions import _tracklists, album_has_both, differ_by_guest
-    found = set()
+    from core.library2.guest_versions import (
+        Song, _singers, _tracklists, album_has_both, album_songs, differ_by_guest, two_songs)
+    if not rows:
+        return set()
+    from core.library2.title_heals import _tracklists as stored_lists
+    song = Song(title, {namespace: provider_id} if namespace and provider_id else {}, _singers([singer]))
+    songs, lists = album_songs(conn, album_id), stored_lists(conn, album_id)
+    found = {row["id"] for row in rows if two_songs(song, songs[row["id"]], lists)}
     for row in rows:
         if not differ_by_guest(row["title"], title):
             continue
@@ -707,7 +723,9 @@ def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
                           spotify_track_id: Optional[str] = None,
                           disc_number: Optional[int] = None,
                           source: Optional[str] = None,
-                          monitored: Optional[int] = None) -> int:
+                          monitored: Optional[int] = None,
+                          singer: Optional[str] = None) -> int:
+    """``singer``: who sings it, where ``artist_id`` is the album's artist"""
     provider_id = _clean_provider_id(spotify_track_id)
     namespace = _provider_namespace(provider_id, source)
     from core.library2.catalogue_identity import provider_alias
@@ -736,8 +754,11 @@ def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
     # an album can hold the song twice though, once with a guest: that one
     # is its own track (#2949, #2950)
     same_song = [row for row in rows if dedup_title_key(row["title"]) == key]
-    others = _other_guest_versions(conn, album_id, same_song, title, track_number=track_number,
-                                   disc_number=disc_number, namespace=namespace, provider_id=provider_id)
+    if singer is None:
+        lead = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (artist_id,)).fetchone()
+        singer = lead[0] if lead else None
+    others = _other_songs(conn, album_id, same_song, title, singer=singer, track_number=track_number,
+                          disc_number=disc_number, namespace=namespace, provider_id=provider_id)
     for row in _closest_first(same_song, title, track_number, disc_number):
         if row["id"] not in others:
             if namespace == "spotify" and provider_id and not row["spotify_id"]:
@@ -1332,7 +1353,7 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
                     track_id = _find_or_create_track(
                         conn, album_id, row["primary_artist_id"], title,
                         track_number=track_number, spotify_track_id=spotify_track_id,
-                        disc_number=disc_number, source=track_identity_source)
+                        disc_number=disc_number, source=track_identity_source, singer=artist_name or "")
             if track_id is None:
                 # Entity gone or absent — heuristic name matching as before.
                 if not title or not artist_name:
@@ -1397,7 +1418,8 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
                     release_mbid=tag_identity.get("release_mbid"),
                     release_year=tag_identity.get("year"),
                     file_folder=os.path.dirname(str(file_path)),
-                    album_type_said=album_type_said)
+                    album_type_said=album_type_said,
+                    song_id=spotify_track_id if track_identity_source == identity_source else None)
                 track_id = _find_or_create_track(
                     conn, album_id, artist_id, title,
                     track_number=track_number, spotify_track_id=spotify_track_id,

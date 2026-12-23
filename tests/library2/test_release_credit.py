@@ -319,7 +319,7 @@ SPOTIFY_ID = "4aawyAB9vmqN3uQ7FjRGTy"
 
 def _wish(song, artist, *, album=SCORE, release_id="900", source="deezer", number=1, album_artists=None):
     release_id = SPOTIFY_ID if source == "spotify" and release_id else release_id
-    data = {"id": f"t-{song}", "name": song, "artists": [{"name": artist, "id": f"a-{artist}"}],
+    data = {"id": f"t-{artist}-{song}", "name": song, "artists": [{"name": artist, "id": f"a-{artist}"}],
             "source": source, "track_number": number,
             "album": {"id": release_id, "name": album, "album_type": "album", "total_tracks": 4}}
     if album_artists:
