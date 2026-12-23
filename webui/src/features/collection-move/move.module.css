@@ -1,0 +1,259 @@
+.panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  color: var(--text-1);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.panel p {
+  margin: 6px 0 0;
+}
+.panel small,
+.panel .note,
+.box .note {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.box,
+.group,
+.stay,
+.running,
+.choices {
+  padding: 14px 16px;
+  background: var(--white-a05);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-card);
+}
+.report {
+  border-color: rgba(var(--accent-rgb), 0.45);
+}
+.alert {
+  padding: 12px 16px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-card);
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.head span {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.head .btn {
+  margin-left: auto;
+}
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.panel input:is([type='checkbox'], [type='radio']),
+.box input[type='checkbox'] {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: rgb(var(--accent-rgb));
+}
+.group ul,
+.before {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line-a10);
+}
+.row details {
+  flex: 1;
+  min-width: 0;
+}
+.row summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  list-style: none;
+}
+.row summary::after {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12.5px;
+  content: 'Details';
+}
+.row [open] summary::after {
+  content: 'Close';
+}
+.what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.what small {
+  flex-basis: 100%;
+}
+.row em {
+  display: block;
+  color: var(--warning);
+  font-style: normal;
+}
+.more {
+  padding: 4px 0 6px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.more b,
+.stay b,
+.box p b {
+  color: var(--text-1);
+}
+.stay p,
+.box details p {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.panel summary,
+.box summary {
+  cursor: pointer;
+}
+.choices {
+  display: grid;
+  gap: 14px;
+}
+.choices fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.choices legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.choices label,
+.before label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.choices small,
+.foot small {
+  display: block;
+}
+.before {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.before small {
+  margin-left: auto;
+  text-align: right;
+}
+/* down to the edge of the dialog: its body has this much room below */
+.foot {
+  position: sticky;
+  bottom: -22px;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  background: rgb(var(--d-0c1019-rgb));
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-card);
+}
+.running {
+  display: grid;
+  gap: 8px;
+}
+.running progress {
+  width: 100%;
+  height: 8px;
+  accent-color: rgb(var(--accent-rgb));
+}
+.now {
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel .btn,
+.box .btn {
+  padding: 9px 16px;
+  background: var(--white-a05);
+  color: var(--text-1);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.panel .btn:hover:not(:disabled),
+.box .btn:hover:not(:disabled) {
+  border-color: rgb(var(--accent-rgb));
+}
+.panel .btn:disabled,
+.box .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.panel .primary {
+  background: rgba(var(--accent-rgb), 0.85);
+  border-color: transparent;
+}
+.panel .link,
+.box .link {
+  padding: 4px 0;
+  background: none;
+  color: var(--text-1);
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.panel :is(button, summary, input):focus-visible,
+.box :is(button, summary, input):focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .foot {
+    bottom: -18px;
+  }
+  .foot small {
+    display: none;
+  }
+  .foot .btn {
+    width: 100%;
+  }
+  .before small {
+    margin-left: 0;
+    text-align: left;
+  }
+  .before label {
+    flex-wrap: wrap;
+  }
+}

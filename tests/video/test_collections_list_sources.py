@@ -25,9 +25,9 @@ class _FakeEngine:
         ids = range(start + 1, min(start + 20, self.curated_total) + 1)
         return _items(ids)
 
-    def trending(self, window="week", kind=None):
+    def trending(self, window="week", kind=None, page=1):
         self.calls.append(("trending", window, kind))
-        return _items(range(900, 910))
+        return _items(range(880 + page * 20, 900 + page * 20))
 
     def keyword_id(self, query):
         self.calls.append(("kwid", query))
@@ -66,6 +66,9 @@ def test_chart_trending_and_unknown():
     fetch, eng = _fetcher()
     out = fetch("tmdb_chart", {"chart": "trending_shows", "limit": 5})
     assert len(out) == 5 and ("trending", "week", "show") in eng.calls
+    # a page is 20: a collection of the top 50 asks for three, and keeps their order
+    top = fetch("tmdb_chart", {"chart": "trending_movies", "limit": 50})
+    assert [m["tmdb_id"] for m in top] == list(range(900, 950))
     assert fetch("tmdb_chart", {"chart": "nope"}) == []
     assert fetch("tmdb_chart", {}) == []
 
@@ -277,6 +280,79 @@ def test_mdblist_fetch_and_user_slug_forms(monkeypatch):
     # bare user/slug form works too (cache returns without a second fetch)
     out2 = fetch("mdblist_list", "linas/imdb-top-250")
     assert len(out2) == 2 and len(http.calls) == 1
+
+
+def test_a_public_mdblist_list_needs_no_key_and_a_mirrored_one_never_uses_it(monkeypatch):
+    import core.video.collections.list_sources as ls
+    monkeypatch.setattr(ls, "_COMMUNITY_CACHE", {})
+    http = _fake_http({
+        "https://mdblist.com/lists/linas/top/json/": ([{"id": 5, "title": "Five", "mediatype": "movie"}], {}),
+        "https://mdblist.com/lists/k0meta/external/15110/json/": ([{"id": 6, "title": "Six"}], {})})
+    monkeypatch.setattr(ls, "_http_json", http)
+    fetch = ls.build_list_fetcher(_SettingsDb(), engine_factory=lambda: None)
+    assert [m["tmdb_id"] for m in fetch("mdblist_list", "https://mdblist.com/lists/linas/top")] == [5]
+    # what kometa's universes are: another site's list, under a number (#2966)
+    keyed = ls.build_list_fetcher(_SettingsDb(mdblist_api_key="k1"), engine_factory=lambda: None)
+    assert [m["tmdb_id"] for m in keyed("mdblist_list", "https://mdblist.com/lists/k0meta/external/15110")] == [6]
+    assert all("apikey" not in c["params"] for c in http.calls)
+
+
+def test_a_long_mdblist_list_is_read_to_its_end(monkeypatch):
+    import core.video.collections.list_sources as ls
+    monkeypatch.setattr(ls, "_COMMUNITY_CACHE", {})
+    asked = []
+
+    def http(url, headers=None, params=None):
+        asked.append(dict(params))
+        first = params.get("offset", 0) == 0
+
+        class R:
+            def json(self):
+                return {"movies": [{"id": 1}, {"id": 2}] if first else [{"id": 3}], "shows": []}
+        r = R()
+        r.headers = {"X-Has-More": "true" if first else "false"}
+        return r
+    monkeypatch.setattr(ls, "_http_json", http)
+    fetch = ls.build_list_fetcher(_SettingsDb(mdblist_api_key="k1"), engine_factory=lambda: None)
+    assert [m["tmdb_id"] for m in fetch("mdblist_list", "a/b")] == [1, 2, 3]
+    assert [a.get("offset") for a in asked] == [None, 2]
+
+
+def test_a_show_on_the_list_is_never_the_movie_with_its_number(monkeypatch):
+    # movies and shows are numbered apart on tmdb: show 1399 is Game of Thrones,
+    # movie 1399 is something else entirely (#2966)
+    import core.video.collections.list_sources as ls
+    monkeypatch.setattr(ls, "_COMMUNITY_CACHE", {})
+    monkeypatch.setattr(ls, "_http_json", _fake_http({
+        "api.trakt.tv/users/a/lists/b/items": ([
+            {"type": "movie", "movie": {"title": "M", "ids": {"tmdb": 11}}},
+            {"type": "show", "show": {"title": "S", "ids": {"tmdb": 1399}}}], {}),
+        "api.mdblist.com/lists/a/b/items": ([
+            {"id": 11, "mediatype": "movie"}, {"id": 1399, "mediatype": "show"}, {"id": 1399, "mediatype": "movie"}], {}),
+        "api.mdblist.com/lists/a/shows/items": ({"movies": [], "shows": [{"id": 1399}]}, {})}))
+
+    class Eng:
+        def list_page(self, _ref, page=1):
+            return [{"kind": "movie", "tmdb_id": 11}, {"kind": "show", "tmdb_id": 1399}], 1
+
+    class Db:
+        def owned_by_tmdb_ids(self, _mt, ids):
+            return [{"id": i, "tmdb_id": i, "server_id": str(i)} for i in ids]
+    fetch = ls.build_list_fetcher(_SettingsDb(trakt_api_key="c", mdblist_api_key="k"), engine_factory=Eng)
+
+    def holds(media_type, **body):
+        res = resolve_collection(Db(), {"media_type": media_type, "kind": "list", "definition": body}, list_fetcher=fetch)
+        return [m["tmdb_id"] for m in res.owned] if res.ok else res.error
+    trakt, mdb = "https://trakt.tv/users/a/lists/b", "https://mdblist.com/lists/a/b"
+    assert holds("movie", source="trakt_list", url=trakt) == [11]
+    assert holds("show", source="trakt_list", url=trakt) == [1399]
+    assert holds("movie", source="tmdb_list", list_id=7) == [11]
+    assert holds("show", source="tmdb_list", list_id=7) == [1399]
+    # both kinds under one number are two titles, not one twice
+    assert holds("movie", source="mdblist_list", url=mdb) == [11, 1399]
+    assert holds("show", source="mdblist_list", url=mdb) == [1399]
+    # nothing of its kind on it: an error, so a sync never empties the collection
+    assert "no titles" in holds("movie", source="mdblist_list", url="https://mdblist.com/lists/a/shows")
 
 
 def test_chart_keys_per_media():

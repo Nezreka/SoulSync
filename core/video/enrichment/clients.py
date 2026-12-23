@@ -1026,7 +1026,7 @@ class TMDBClient:
         return {"results": results, "page": d.get("page") or 1,
                 "total_pages": d.get("total_pages") or 0, "total_results": d.get("total_results") or 0}
 
-    def trending(self, window="week", kind=None):
+    def trending(self, window="week", kind=None, page=1):
         """Trending titles. ``kind`` None = mixed movies + shows (/trending/all — the
         search-idle filler + Discover hero slideshow, hence backdrops via _disc_map).
         ``kind`` 'movie' / 'show' hit the dedicated single-type charts (/trending/movie,
@@ -1038,7 +1038,7 @@ class TMDBClient:
         path = ("/trending/movie/" if kind == "movie"
                 else "/trending/tv/" if kind == "show"
                 else "/trending/all/") + window
-        r = requests.get(self.BASE + path, params={"api_key": self.api_key}, timeout=15)
+        r = requests.get(self.BASE + path, params={"api_key": self.api_key, "page": page}, timeout=15)
         r.raise_for_status()
         forced = kind if kind in ("movie", "show") else None
         return self._disc_map((r.json() or {}).get("results"), forced)[:20]

@@ -238,7 +238,9 @@ def _resolve_list(db, media_type: str, body: Dict[str, Any],
     # list. resolving that as "no members" made a sync-mode collection strip every
     # title off the server during an outage. call it an error so sync leaves the
     # server collection alone and tries again next run.
-    if not any(item.get("tmdb_id") is not None for item in (full or [])):
+    # a list can be of movies and shows, and they share tmdb's numbers (#2966)
+    full = [item for item in full or [] if item.get("kind") in (None, media_type)]
+    if not any(item.get("tmdb_id") is not None for item in full):
         return ResolvedCollection(media_type=media_type,
                                   error=f"list source {source!r} returned no titles")
 

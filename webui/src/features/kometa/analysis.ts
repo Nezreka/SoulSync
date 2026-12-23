@@ -4,6 +4,8 @@ import type { Source } from './files';
 
 import { isBuiltin, similarPack } from './builtins';
 import { ReviewError } from './errors';
+import { isBuilder, isKnown, native, type Media, type Native } from './native';
+import { expand, kindOfLibrary } from './packs';
 import { Budget, fields, fill, list, type Fields, type Template } from './template';
 
 const kinds = [
@@ -23,56 +25,14 @@ const sections: Record<string, Kind[]> = {
   overlay_path: ['overlays'],
   playlist_files: ['playlists'],
 };
-const builders = new Set([
-  'plex_all',
-  'plex_search',
-  'smart_filter',
-  'smart_url',
-  'tmdb_list',
-  'tmdb_collection',
-  'tmdb_discover',
-  'tmdb_movie',
-  'tmdb_show',
-  'imdb_list',
-  'imdb_search',
-  'imdb_id',
-  'trakt_list',
-  'mdblist_list',
-  'letterboxd_list',
-  'plex_collection',
-  'plex_pilots',
-  'plex_watchlist',
-  'tvdb_show',
-  'anidb_id',
-  'mal_list',
+/** settings of a set, a playlist, an overlay or a file. a collection's own are
+ *  in native.ts */
+const KNOWN = new Set([
   'type',
-]);
-const known = new Set([
-  ...builders,
-  'name',
-  'template',
-  'schedule',
-  'sync_mode',
-  'sort_title',
-  'summary',
-  'minimum_items',
-  'url_poster',
-  'file_poster',
-  'url_background',
-  'file_background',
-  'visible_home',
-  'visible_library',
-  'visible_shared',
-  'collection_mode',
-  'collection_order',
-  'builder_level',
   'libraries',
   'sync_to_users',
-  'limit',
-  'filters',
   'enabled',
   'overlay',
-  'variables',
   'default',
   'optional',
   'key_name_override',
@@ -82,19 +42,17 @@ const known = new Set([
   'data',
   'title_format',
 ]);
+const known = (key: string) => KNOWN.has(key) || isKnown(key);
 
-/** Kometa builders Collection Studio has a twin for (list_sources.py) */
-const TWINS: Record<string, string> = {
-  tmdb_collection: 'TMDB franchise',
-  tmdb_list: 'TMDB list',
-  imdb_list: 'IMDb list',
-  trakt_list: 'Trakt list',
-  mdblist_list: 'MDBList list',
+/** why these aren't moved, by the section they're in */
+const NOT_MOVED: Partial<Record<Kind, string>> = {
+  dynamic_collections:
+    'A set: Kometa works out its collections when it runs, so they aren’t listed one by one',
+  playlists: 'A playlist. Only collections are moved for now',
+  overlays: 'An overlay. Kometa draws those on the posters',
+  metadata: 'Changes to titles, not a collection',
+  templates: 'A template: part of other definitions',
 };
-/** settings a Studio collection has too. any other one would be lost */
-const CARRIED = new Set(['name', 'summary', 'sync_mode', 'collection_order', 'url_poster']);
-/** how a definition gets its settings. it isn't one of them */
-const HOW = new Set(['template', 'variables']);
 
 export interface Entry {
   file: string;
@@ -115,13 +73,50 @@ export interface Entry {
   /** settings only a Kometa run decides */
   unsure: string[];
   notes: string[];
-  /** what Collection Studio could make of it. ready: all of it. partly: the
-   *  list, without the settings in `lost`. check: which lists it's made of
-   *  can't be told from here. none: Kometa's to run */
-  move: 'ready' | 'partly' | 'check' | 'none';
+  /** what SoulSync could make of it. ready: all of it. partly: the list, without
+   *  the settings in `lost`. check: what it's made of can't be told from here.
+   *  plex: Plex goes on filling it by itself. none: Kometa's to run */
+  move: 'ready' | 'partly' | 'check' | 'plex' | 'none';
+  /** why it's no more than that */
+  why?: string;
+  /** what it would follow */
   twin?: string;
   lost: string[];
+  /** one that a pack of Kometa's own makes: the pack, and its word for it */
+  builtin?: string;
+  packKey?: string;
+  /** its title in a library of the one kind and of the other, when they differ */
+  titles?: Record<Media, string>;
+  /** made for one kind of library only */
+  only?: Media;
+  /** the kind its library seems to be. compared with Plex, that's known */
+  media?: Media;
 }
+
+/** what a definition comes to in a library of each kind. open: a Kometa run
+ *  can still add to what it's made of */
+export interface Rules {
+  movie: Native;
+  show: Native;
+  open: boolean;
+}
+export function outcome(
+  rules: Rules,
+  media?: Media,
+): Pick<Entry, 'move' | 'why' | 'twin' | 'lost'> {
+  const { movie, show, open } = rules;
+  const best = 'rule' in movie || (!('rule' in show) && movie.because !== 'wrong') ? movie : show;
+  const made = media ? rules[media] : best;
+  if ('rule' in made) {
+    const { label } = made.rule;
+    const lost = made.rule.lost.map(safeLabel);
+    if (!open) return { move: lost.length ? 'partly' : 'ready', twin: label, lost };
+    return { move: 'check', why: OPEN, twin: label, lost };
+  }
+  if (made.because === 'nothing' && open) return { move: 'check', why: OPEN, lost: [] };
+  return { move: made.because === 'plex' ? 'plex' : 'none', why: made.why, lost: [] };
+}
+const OPEN = 'What it’s made of is only settled when Kometa runs';
 /** missing: give it. unreadable: it's here but its YAML is broken. ambiguous:
  *  two files fit. remote: on another site. builtin: Kometa ships it. unknown: asked for as built in,
  *  but Kometa doesn't ship one by that name. unsupported: only Kometa can tell */
@@ -147,6 +142,7 @@ export interface SourceNeed {
   files: number;
   /** the pack of ours closest to a built-in one */
   similar?: string;
+  overlay?: true;
 }
 
 /** what the screen needs to fill a source in, and the report never carries:
@@ -173,6 +169,10 @@ export interface Report {
   entries: Entry[];
   sources: SourceNeed[];
   issues: Issue[];
+  /** libraries where Kometa deletes a collection it has no definition for */
+  deletes: string[];
+  /** Kometa's own packs, and the libraries they're used in */
+  packs: { library: string; pack: string }[];
 }
 export interface PlexCollection {
   name: string;
@@ -180,8 +180,12 @@ export interface PlexCollection {
   server_id: string;
   managed: boolean;
   smart?: boolean;
-  /** Kometa's own label is on it */
+  /** Kometa's own label is on it, and nobody has adopted it */
   kometa?: boolean;
+  labels?: string[];
+  media_type?: Media | null;
+  /** it has a rule or a list of SoulSync's already */
+  follows?: boolean;
   count: number;
 }
 
@@ -264,7 +268,17 @@ export function analyze(sources: Source[]): Report {
   return review(sources).report;
 }
 
-export function review(sources: Source[]): { report: Report; wanted: Wanted[] } {
+const isOff = (v: unknown) => v === false || /^(?:false|no)$/i.test(String(v));
+const isOn = (v: unknown) => v === true || /^(?:true|yes)$/i.test(String(v));
+
+export interface Reviewed {
+  report: Report;
+  wanted: Wanted[];
+  /** beside each entry of the report, and never in it: what SoulSync would
+   *  follow. a report gets shared, and lists are a person's own */
+  rules: (Rules | null)[];
+}
+export function review(sources: Source[]): Reviewed {
   const candidates = sources.filter((s) => /(^|\/)config\.ya?ml$/i.test(s.path));
   if (!candidates.length)
     throw new ReviewError('Include config.yml or config.yaml and its referenced files.');
@@ -280,8 +294,11 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     entries: [],
     sources: [],
     issues: [],
+    deletes: [],
+    packs: [],
   };
   const wanted: Wanted[] = [];
+  const rules: (Rules | null)[] = [];
   const budget = new Budget();
   const asked = new Map<string, SourceNeed>();
   let work = 0;
@@ -297,7 +314,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
   function need(
     place: { kind: SourceNeed['kind']; key: string; label: string; status: SourceStatus },
     from: string,
-    more: { files?: number; similar?: string; want?: Omit<Wanted, 'id'> } = {},
+    more: { files?: number; similar?: string; overlay?: boolean; want?: Omit<Wanted, 'id'> } = {},
   ) {
     const key = place.kind + ':' + place.key;
     let source = asked.get(key);
@@ -310,6 +327,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
         refs: [],
         files: more.files ?? 0,
         ...(more.similar ? { similar: more.similar } : {}),
+        ...(more.overlay ? { overlay: true as const } : {}),
       };
       asked.set(key, source);
       report.sources.push(source);
@@ -337,20 +355,25 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
   }
   const used = new Set<string>();
   const indexed = new Set<string>();
-  function resolve(ref: Fields, file: string, key: string, overlay = false): string[] {
+  function resolve(
+    ref: Fields,
+    file: string,
+    key: string,
+    overlay = false,
+  ): { files: string[]; pack?: string } {
     const from = safeLabel(file) + ' → ' + safeLabel(key);
     const types = ['file', 'folder', 'default', 'pmm', 'url', 'git', 'repo'].filter((k) =>
       ref.has(k),
     );
     if (types.length > 1) {
       issue(file, key, 'It names more than one source. Kometa reads one per entry.');
-      return [];
+      return { files: [] };
     }
     let type = types[0];
     let raw = ref.get(type);
     if (typeof raw !== 'string' || !raw.trim()) {
       issue(file, key, 'It doesn’t name a source.');
-      return [];
+      return { files: [] };
     }
     raw = raw.trim();
     let name = raw as string;
@@ -360,7 +383,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     }
     if (/<<|\$\{/.test(name)) {
       need({ kind: 'file', key: name, label: name, status: 'unsupported' }, from);
-      return [];
+      return { files: [] };
     }
     const bundled = type === 'default' || type === 'pmm';
     const folder = type === 'folder';
@@ -377,7 +400,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
       const open = address ? openURL(address) : null;
       if (type === 'url' && !open) {
         issue(file, key, 'Its address isn’t a web address.');
-        return [];
+        return { files: [] };
       }
       target = open?.place ?? 'remote/repo/' + placeFor(name);
       if (open?.plain) url = open.url.href;
@@ -387,7 +410,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     }
     if (!target || target.length > 400) {
       issue(file, key, 'It doesn’t name a source.');
-      return [];
+      return { files: [] };
     }
     const path = prefix + target;
     const here = (p: string) =>
@@ -433,10 +456,61 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
       {
         files: one ? files.length : 0,
         similar: bundled ? similarPack(bare, overlay) : undefined,
+        overlay,
         want: bundled ? undefined : { target: path, folder, url },
       },
     );
-    return status === 'found' ? files : [];
+    return {
+      files: status === 'found' ? files : [],
+      ...(status === 'builtin' && !overlay ? { pack: bare } : {}),
+    };
+  }
+  /** what one of Kometa's own packs makes, as if it were written out here */
+  function inspectPack(
+    pack: string,
+    library: string,
+    media: Media | undefined,
+    inherited: string[],
+    reference: Fields,
+  ) {
+    for (const made of expand(pack, fields(reference.get('template_variables')))) {
+      step();
+      const record = JSON.stringify([pack, library, made.key]);
+      if (indexed.has(record)) continue;
+      indexed.add(record);
+      const { movie, show } = made.settings;
+      const off =
+        made.off || inherited.some((s) => s.endsWith('· never')) || isOff(reference.get('enabled'));
+      const made_of = { movie: native(movie, 'movie'), show: native(show, 'show'), open: false };
+      const title = made.titles[media ?? made.only ?? 'movie'];
+      report.entries.push({
+        file: 'Kometa · ' + safeLabel(pack),
+        library: safeLabel(library),
+        name: made.known ? safeLabel(title) : safeLabel(made.key),
+        kind: 'collections',
+        matchable: made.known,
+        confirm: true,
+        state: off ? 'Disabled' : 'Referenced',
+        schedules: [
+          ...inherited,
+          ...schedule(movie.get('schedule')).map((s) => 'Definition · ' + s),
+        ],
+        keys: [...movie.keys()],
+        unknown: [],
+        unused: [],
+        unsure: [],
+        notes: made.known ? [] : ['Kometa puts its title together when it runs'],
+        ...outcome(made_of, media ?? made.only),
+        builtin: safeLabel(pack),
+        packKey: safeLabel(made.key),
+        ...(made.titles.movie === made.titles.show
+          ? {}
+          : { titles: { movie: safeLabel(made.titles.movie), show: safeLabel(made.titles.show) } }),
+        ...(made.only ? { only: made.only } : {}),
+        ...(media ? { media } : {}),
+      });
+      rules.push(off ? null : made_of);
+    }
   }
   function inspect(
     file: string,
@@ -444,6 +518,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     kind: Kind,
     inherited: string[],
     reference?: Fields,
+    media?: Media,
   ) {
     step();
     const data = docs.get(file)!;
@@ -468,7 +543,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     if (reference && data.has('external_templates')) {
       for (const ext of list(data.get('external_templates'))) {
         step();
-        for (const path of resolve(fields(ext), file, 'external_templates')) {
+        for (const path of resolve(fields(ext), file, 'external_templates').files) {
           offer(docs.get(path)?.get('templates'), fields(fields(ext).get('template_variables')));
           used.add(JSON.stringify([path, 'templates']));
         }
@@ -511,7 +586,7 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
       const display = safeLabel(literal ? title : name);
       if (!literal) notes.push('Kometa puts its title together when it runs');
       const keys = [...merged.keys()].map(String);
-      const unknown = keys.filter((k) => !known.has(k)).map(safeLabel);
+      const unknown = keys.filter((k) => !known(k)).map(safeLabel);
       const unsure = [...filled.unsure.keys()].map(safeLabel);
       if (variables && !templated) notes.push('File variables need review');
       if (unsure.length || filled.blind) notes.push('Some of it is only settled when Kometa runs');
@@ -536,32 +611,23 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
         ...inherited,
         ...schedule(merged.get('schedule')).map((s) => 'Definition · ' + s),
       ];
-      const activeKeys = keys.filter((k) => known.has(k));
-      if (kind === 'collections' && !filled.blind && !activeKeys.some((k) => builders.has(k)))
-        notes.push('No recognized builder');
+      const activeKeys = keys.filter(known);
+      const makes = keys.some(isBuilder) || merged.has('blank_collection');
+      if (kind === 'collections' && !filled.blind && !makes) notes.push('No recognized builder');
       if (unknown.length) notes.push('Unrecognized settings');
-      // the lists it's certainly made of, and the ones a run adds or doesn't
-      const made = [...filled.set.keys()].filter((k) => builders.has(k));
-      const maybe = [...filled.unsure.keys()].filter((k) => builders.has(k));
-      const source = made[0] ?? maybe.find((k) => TWINS[k]);
-      const twin = source ? TWINS[source] : undefined;
-      const lost = twin
-        ? keys.filter((k) => !builders.has(k) && !CARRIED.has(k) && !HOW.has(k)).map(safeLabel)
-        : [];
-      const open = maybe.length > 0 || filled.blind;
-      // two lists, or one only Kometa has, are Kometa's whatever else is in it
-      const movable =
-        kind === 'collections' &&
-        state === 'Referenced' &&
-        made.length < 2 &&
-        (made.length ? Boolean(twin) : open && (Boolean(twin) || filled.blind));
-      const move = !movable
-        ? 'none'
-        : open
-          ? 'check'
-          : lost.length || unsure.length || (variables && !templated)
-            ? 'partly'
-            : 'ready';
+      const moves = kind === 'collections' && state === 'Referenced' && body instanceof Map;
+      // what a run settles isn't what it's made of, but it can be something to lose
+      const sure = moves
+        ? new Map([...filled.set, ...[...filled.unsure].filter(([k]) => !isBuilder(k))])
+        : null;
+      const made = sure && {
+        movie: native(sure, 'movie'),
+        show: native(sure, 'show'),
+        open: filled.blind || [...filled.unsure.keys()].some(isBuilder),
+      };
+      const what = made
+        ? outcome(made, media)
+        : { move: 'none' as const, lost: [], ...(NOT_MOVED[kind] ? { why: NOT_MOVED[kind] } : {}) };
       report.entries.push({
         file: safeLabel(file),
         library: safeLabel(library),
@@ -576,13 +642,14 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
         unused: filled.unused.map(safeLabel),
         unsure,
         notes,
-        move,
-        ...(movable && twin ? { twin } : {}),
-        lost: movable ? lost : [],
+        ...what,
+        ...(media ? { media } : {}),
       });
+      rules.push(made);
     }
   }
   function walk(config: Fields, library: string) {
+    const media = library ? kindOfLibrary(library, config) : undefined;
     const base = schedule(config.get('enabled') === false ? 'never' : config.get('schedule')).map(
       (s) => 'Library · ' + s,
     );
@@ -592,16 +659,28 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
         const ref = fields(item);
         const label = (library ? library + '.' : '') + key + '[' + i + ']';
         const inherited = [...base, ...schedule(ref.get('schedule')).map((s) => 'File · ' + s)];
-        for (const file of resolve(ref, root.path, label, key.startsWith('overlay'))) {
+        const { files, pack } = resolve(ref, root.path, label, key.startsWith('overlay'));
+        if (pack && kindsForRef.includes('collections')) {
+          report.packs.push({ library: safeLabel(library), pack: safeLabel(pack) });
+          inspectPack(pack, library, media, inherited, ref);
+        }
+        for (const file of files) {
           step();
           const data = docs.get(file)!;
           if (!kindsForRef.some((k) => data.has(k)))
             issue(file, label, 'No corresponding definitions found.');
-          for (const kind of kindsForRef) inspect(file, library, kind, inherited, ref);
+          for (const kind of kindsForRef) inspect(file, library, kind, inherited, ref, media);
           if (data.has('templates')) used.add(JSON.stringify([file, 'templates']));
         }
       }
     }
+    const operations = fields(config.get('operations'));
+    if (
+      library &&
+      (list(operations.get('delete_collections')).some((d) => isOff(fields(d).get('configured'))) ||
+        isOn(operations.get('delete_unconfigured_collections')))
+    )
+      report.deletes.push(safeLabel(library));
     for (const key of [
       'operations',
       'settings',
@@ -634,5 +713,5 @@ export function review(sources: Source[]): { report: Report; wanted: Wanted[] } 
     if (!kinds.some((k) => doc.has(k)))
       issue(file, 'YAML', 'It holds no collections, playlists, overlays or templates.', 'review');
   }
-  return { report, wanted };
+  return { report, wanted, rules };
 }

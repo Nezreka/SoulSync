@@ -1579,17 +1579,39 @@ If your server's list is split up by empty collections, the way Kometa's separat
 
 **On server** lists every collection your server has, SoulSync's, Kometa's or yours. Narrow it by library, smart or regular, who manages it, how many items it holds and title; filters add up, and clicking a badge on a row filters by it. Sort by title, item count, type or who manages it.
 
-Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are. **Delete** names what goes first, and never touches the movies and shows inside.
+Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are: a fixed list of what they hold that day. **Keep up to date** (Plex) finds what they could follow instead, see below. **Delete** names what goes first, and never touches the movies and shows inside.
 
 Adopting and deleting run in the background. The bar at the bottom shows how many are done and which one it's on, and you can leave the page: it keeps going, shows in **Activity**, and the bar is there again when you come back. When it's done you get a list of anything it left alone or couldn't read, with the reason.
+
+### Keep collections up to date
+
+On Plex, a collection somebody else made can get something to follow, and stay the same collection: its poster, name, description, order and place, and everything in it. New titles then get in by themselves every night.
+
+1. Tick collections under **On server** and press **Keep up to date**. SoulSync looks at what each one holds. If that's one franchise, genre, studio, network, director or decade, that's what it will follow.
+2. Look at the plan: what each one would follow and which titles that adds, by name. **Good to go** is ticked. **Look at these first** has the ones where something would really change, and says what.
+3. Choose. **Keep it all, and add what's missing** never takes anything out. **Follow the list exactly** also takes out what isn't on the list. Without **Update them every night** they only change when you press Sync.
+
+Smart collections and empty ones (headings) are left alone. What a collection was is written down before anything changes: **Undo** right after, or **Moved before** later, puts back what it held and followed. Missing titles are never put on your wishlist by this.
 
 ## Reviewing a Kometa setup
 
 **More, Review Kometa configuration** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
 
-The result shows which lists Collection Studio could take over whole, which would lose settings, which only Kometa can run, and which to check because a template decides what they're made of. Templates are filled in the way Kometa does it, so a builder a template offers and a collection doesn't use isn't counted.
+**What's in it** shows which collections SoulSync can follow whole, which would lose settings, which only Kometa can run (open one to see why), and which to check because a template decides what they're made of. **Plex's own** are smart collections and headings: they go on without Kometa. Templates are filled in the way Kometa does it, and the packs Kometa ships are opened up: universes, charts, franchises, streaming, seasonal and *based on* show their collections with your own settings applied (left out, renamed, region, limits).
 
-**Compare with Plex** sorts the collections into in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: open the row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing. It's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
+**Compare with Plex** sorts the collections into in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: open the row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing. Up to here it's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
+
+### Moving from Kometa to SoulSync
+
+**Move to SoulSync** hands the collections that are in Plex already over to SoulSync, one by one or all at once. They stay the same collections: nothing is made twice and nothing is deleted. It works like **Keep collections up to date** above, with the plan first, and an undo. Each one follows the list or rules from your Kometa files, and where those say nothing SoulSync has, SoulSync looks at what's in the collection.
+
+1. Press **Compare with Plex** and confirm the titles that come from a template.
+2. Press **Check**, look at the plan, choose and press **Move**.
+3. Do what it says under **Now take them out of Kometa**: which definitions to delete from your own files, and the lines to paste for Kometa's packs. Until then both of them change the same collections.
+
+If your configuration has Kometa delete collections it has no definition for (\`delete_collections\`), it warns you to turn that off first.
+
+Not yet: label filters (streaming, seasonal, *based on*), a season's start and end, collections of episodes, and Kometa's overlays, playlists and metadata files. Those go on with Kometa.
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 
@@ -2022,6 +2044,8 @@ Base path: \`/api/video\`. **Admin-only** for every method.
 | GET/POST | \`/collections/order\`, \`/collections/order/refresh\` | The server's collections in its own order; read them again |
 | PUT | \`/collections/headings\` | Say whether a server collection is a heading: \`{server_id, heading}\` |
 | POST | \`/collections/{id}/sync\`, \`/collections/sync\`, \`/collections/server/adopt\` | Sync collections to Plex/Jellyfin; adopt existing |
+| POST | \`/collections/convert/plan\`, \`/collections/convert\`, \`/collections/convert/undo\` | Give server collections a rule or list to follow, in place (Plex): look first, do it, put it back |
+| GET | \`/collections/convert/status\`, \`/collections/convert/history\` | How that's going; what can be put back |
 | POST | \`/collections/{id}/wishlist_missing\`, \`/collections/posters/regenerate\` | Wishlist gaps; regenerate posters |
 | GET/PUT | \`/collections/artwork/default\` | The artwork source adopted collections default to |
 | POST | \`/collections/artwork/server/preview\`, \`/collections/artwork/server/refresh\` · GET \`/collections/artwork/server/status\` | Artwork from server: preview, start the background refresh, follow it |

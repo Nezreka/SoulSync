@@ -347,7 +347,7 @@ def test_engine_trending_annotates_library(db):
 
     class Tmdb:
         enabled = True
-        def trending(self, window="week", kind=None):
+        def trending(self, window="week", kind=None, page=1):
             return [{"kind": "movie", "tmdb_id": 1, "title": "Owned"},
                     {"kind": "show", "tmdb_id": 2, "title": "Hot show"}]
     eng = VideoEnrichmentEngine(db, {"tmdb": Tmdb()})

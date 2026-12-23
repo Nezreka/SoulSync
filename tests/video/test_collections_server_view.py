@@ -81,6 +81,22 @@ def test_server_list_marks_managed_and_sorts_foreign_first(tmp_path, monkeypatch
     assert by_name["IMDb Top 250"]["definition_id"] is None
 
 
+def test_server_list_tells_a_rule_from_a_fixed_list(tmp_path, monkeypatch):
+    # what's adopted holds what it held that day until it's given a rule (#2966)
+    client, vdb = _make_client(tmp_path)
+    _ledgered_definition(vdb, "Action", "col1")
+    held, ruled = _ledgered_definition(vdb, "Aliens", "col2"), _ledgered_definition(vdb, "Predators", "col3")
+    for did in (held, ruled):
+        vdb.update_collection_definition(did, kind="list", definition={"source": "static", "tmdb_ids": [1]})
+    vdb.begin_collection_conversion(ruled, server_source="plex", server_id="col3", name="Predators",
+                                    adopted=False, before={}, members=["m1"], after={"kind": "list", "definition": {}})
+    fake = _FakeSource([{"server_id": f"col{n}", "name": str(n), "count": 3, "media_type": "movie",
+                         "section": "Movies"} for n in (1, 2, 3, 4)])
+    monkeypatch.setattr("core.video.collections.sync.get_collection_source", lambda: fake)
+    rows = client.get("/api/video/collections/server").get_json()["collections"]
+    assert {c["name"]: c["follows"] for c in rows} == {"1": True, "2": False, "3": True, "4": False}
+
+
 def test_server_list_detects_kometa_labels(tmp_path, monkeypatch):
     client, vdb = _make_client(tmp_path)
     _ledgered_definition(vdb, "Action", "col1")

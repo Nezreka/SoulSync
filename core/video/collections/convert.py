@@ -66,8 +66,7 @@ _NEEDS = {"tmdb_collection": ("collection_id",), "tmdb_union": ("collections", "
           "imdb_chart": ("chart",), "imdb_list": ("url",), "trakt_list": ("url",),
           "mdblist_list": ("url",), "static": ("tmdb_ids", "tvdb_ids", "imdb_ids")}
 # the lists that need a key of the person's own
-_KEYS = {"trakt_list": ("trakt_api_key", "Trakt Client ID"),
-         "mdblist_list": ("mdblist_api_key", "MDBList API key")}
+_KEYS = {"trakt_list": ("trakt_api_key", "Trakt Client ID")}
 _SHOWN = 30            # titles named in a plan, of each kind
 _ALREADY = "SoulSync keeps it up to date already"
 _RESTORED = ("kind", "definition", "sync_mode", "wishlist_missing", "enabled",
@@ -195,13 +194,21 @@ def _look(db, source, server_id: str) -> dict:
     return {**info, "media_type": info["holds"], "members": [str(m) for m in members], "now": now}
 
 
+def _has_rule(row: dict) -> bool:
+    return row.get("kind") != "list" or (row.get("definition") or {}).get("source") != "static"
+
+
 def _follows(db, row: Optional[dict]) -> bool:
     """It has a rule or a list already. What was adopted holds the fixed list
     of that day; one that was given a fixed list here is done too."""
-    if not row:
-        return False
-    return (row.get("kind") != "list" or (row.get("definition") or {}).get("source") != "static"
-            or db.has_collection_conversion(row["id"]))
+    return bool(row) and (_has_rule(row) or db.has_collection_conversion(row["id"]))
+
+
+def followed(db) -> set:
+    """The same for all of them at once: the ids of the ones that do."""
+    given = {r["definition_id"] for r in db.list_collection_conversions()}
+    return {d["id"] for d in db.list_collection_definitions(with_definition=True)
+            if d["id"] in given or _has_rule(d)}
 
 
 def _library(db, source, look: dict, known: dict) -> Optional[str]:
@@ -530,5 +537,5 @@ def history(db) -> list:
             for r in db.list_collection_conversions()]
 
 
-__all__ = ["plan_one", "convert_one", "undo_one", "suggest", "clean_definition", "history",
+__all__ = ["plan_one", "convert_one", "undo_one", "suggest", "clean_definition", "history", "followed",
            "start_plan", "start_convert", "start_undo", "status", "set_convert_progress_emitter", "Unfit"]

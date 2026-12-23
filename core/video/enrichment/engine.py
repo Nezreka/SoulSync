@@ -573,21 +573,22 @@ class VideoEnrichmentEngine:
         # (deleting a title puts it there): it says so instead of vanishing (#2645)
         return self._stamp_owned(results, drop_ignored=False)
 
-    def trending(self, window="week", kind=None) -> list:
+    def trending(self, window="week", kind=None, page=1) -> list:
         """Trending titles, annotated owned/not. ``window='day'`` is the real-time
         daily chart (the iconic 'Top 10 today' rows); 'week' is the steadier hero/idle
         feed. ``kind`` None = mixed; 'movie'/'show' = the dedicated single-type charts
-        (split 'Top 10 Movies / TV Shows Today'). Order is preserved for rank numbers."""
+        (split 'Top 10 Movies / TV Shows Today'). Order is preserved for rank numbers.
+        20 to a page; a collection of the top 100 asks for five."""
         w = self.workers.get("tmdb")
         if not w or not w.enabled:
             return []
         window = "day" if window == "day" else "week"
         kind = kind if kind in ("movie", "show") else None
-        ck = ("trending", window, kind)
+        ck = ("trending", window, kind, page)
         cached = self._cache_get(ck)
         if cached is None:
             try:
-                cached = w.client.trending(window=window, kind=kind) or []
+                cached = w.client.trending(window=window, kind=kind, page=page) or []
                 self._cache_put(ck, cached, ttl=3600)
             except Exception:
                 logger.exception("video trending failed")

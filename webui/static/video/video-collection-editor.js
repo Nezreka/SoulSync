@@ -1370,7 +1370,22 @@
         var title = host.parentNode.querySelector('.vce-panel-t');
         if (title) title.textContent = ed.kind === 'list' ? 'Source' : 'Rules';
         if (ed.kind === 'list') { renderListBuilder(host); return; }
-        ensureFields(ed.media_type).then(function () { renderSmartBuilder(host); });
+        ensureFields(ed.media_type).then(function () { renderSmartBuilder(host); paintLibrary(host); });
+    }
+
+    // a collection that was given a rule in place keeps to its own library, when
+    // the server has several of that kind. The server puts the mark back on a
+    // definition sent without it, so letting go is sent as ''
+    function paintLibrary(host) {
+        var lib = ed.definition.server_library;
+        if (!lib) return;
+        var row = h('label', 'vce-check', '<input type="checkbox" checked> <span>Only titles in the library ' + esc(lib) + '</span>');
+        row.querySelector('input').addEventListener('change', function (e) {
+            ed.definition.server_library = e.target.checked ? lib : '';
+            ed.dirty = true;
+            schedulePreview();
+        });
+        host.appendChild(row);
     }
 
     function ensureFields(mt) {
@@ -1546,6 +1561,9 @@
     function renderListBuilder(host) {
         var def = ed.definition;
         if (!def.source) def.source = 'tmdb_collection';
+        // what an adopted collection held that day. another source can be tried,
+        // and coming back finds the list again
+        if (def.source === 'static') ed.fixed = def;
         var sources = [
             ['tmdb_collection', 'TMDB franchise (collection id)'],
             ['tmdb_union', 'Universe (several franchises + keywords)'],
@@ -1557,8 +1575,13 @@
             ['trakt_list', 'Trakt list'],
             ['mdblist_list', 'MDBList (community lists, awards…)']
         ];
+        if (ed.fixed) sources.unshift(['static', 'Fixed list (what it held when it was adopted)']);
         var refHTML;
-        if (def.source === 'tmdb_union') {
+        if (def.source === 'static') {
+            var held = ['tmdb_ids', 'tvdb_ids', 'imdb_ids'].reduce(function (n, k) { return n + (def[k] || []).length; }, 0);
+            refHTML = '<p class="vce-note">' + held + (held === 1 ? ' title' : ' titles') + '. Nothing new gets in by itself: ' +
+                'choose a source, or turn it into a filter, to have it follow something.</p>';
+        } else if (def.source === 'tmdb_union') {
             refHTML =
                 '<label class="vce-flabel">TMDB franchise ids</label>' +
                 '<input class="vce-input" data-union-cols placeholder="e.g. 119, 121938 (LOTR + The Hobbit)" value="' + esc((def.collections || []).join(', ')) + '">' +
@@ -1605,7 +1628,7 @@
                 : def.source === 'imdb_list' ? 'https://www.imdb.com/list/ls123456789/'
                 : 'reference';
             var keyNote = def.source === 'trakt_list' ? ' Needs your Trakt Client ID (Settings → Connections → API Configuration).'
-                : def.source === 'mdblist_list' ? ' Needs your MDBList API key (Settings → Connections → API Configuration).' : '';
+                : def.source === 'mdblist_list' ? ' Public lists need no key. For your own private ones add your MDBList API key (Settings → Connections → API Configuration).' : '';
             refHTML =
                 '<label class="vce-flabel">' + refLabel + '</label>' +
                 '<input class="vce-input" data-listref placeholder="' + refPh + '" value="' + esc(def.collection_id || def.list_id || def.url || '') + '">' +
@@ -1617,8 +1640,10 @@
                 sources.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === def.source ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
             '</select>' + refHTML;
         host.querySelector('[data-source-sel]').addEventListener('change', function (e) {
-            var keep = e.target.value;
-            ed.definition = def = { source: keep };   // sources carry different fields — start clean
+            var keep = e.target.value, was = def;
+            // sources carry different fields — start clean, but for what isn't the source's
+            ed.definition = def = keep === 'static' ? ed.fixed : { source: keep };
+            if (was.server_library !== undefined) def.server_library = was.server_library;
             ed.dirty = true;
             renderListBuilder(host);
             schedulePreview();
@@ -1662,6 +1687,7 @@
             ed.dirty = true;
             schedulePreview();
         });
+        paintLibrary(host);
     }
 
     // ── live preview ─────────────────────────────────────────────────────────

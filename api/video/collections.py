@@ -644,9 +644,14 @@ def register_routes(bp):
             if (mt, name.casefold()) in existing:
                 skipped.append(name)
                 continue
+            body = dict(row["definition"]) if isinstance(row.get("definition"), dict) else {}
+            # about a collection on the server it came from: that one's poster is
+            # somebody's choice, and that library may not be here
+            body.pop("keep_server_art", None)
+            if body.get("server_library") not in db.server_library_names(mt):
+                body.pop("server_library", None)
             cid = db.create_collection_definition(
-                name, kind=kind, media_type=mt,
-                definition=row.get("definition") if isinstance(row.get("definition"), dict) else {},
+                name, kind=kind, media_type=mt, definition=body,
                 summary=row.get("summary"), sort_order=row.get("sort_order") or "release",
                 sync_mode="append" if row.get("sync_mode") == "append" else "sync",
                 # always lands off. a shared export shouldn't start downloading
@@ -689,11 +694,15 @@ def register_routes(bp):
             if s.get("server_source") == src.server_name and s.get("server_id"):
                 managed[str(s["server_id"])] = s
         kometa_labels = {"kometa", "pmm", "plex meta manager"}
+        from core.video.collections.convert import followed
+        follows = followed(get_video_db())
         for c in cols:
             m = managed.get(str(c.get("server_id")))
             c["managed"] = bool(m)
             c["definition_id"] = m.get("definition_id") if m else None
             c["definition_name"] = m.get("definition_name") if m else None
+            # adopted ones hold a fixed list until they're given a rule (#2966)
+            c["follows"] = bool(m) and m.get("definition_id") in follows
             # Provenance: Kometa labels its collections ('Kometa'/'PMM'); smart
             # (filter-based) collections are never SoulSync's either.
             labels = {str(x).strip().lower() for x in (c.get("labels") or [])}

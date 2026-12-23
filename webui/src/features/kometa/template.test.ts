@@ -11,6 +11,7 @@ const config = (ref = '{file: tv.yml}') => ({
 });
 const tv = (text: string, ref?: string) =>
   analyze([config(ref), { path: 'tv.yml', text }]).entries.filter((e) => e.kind === 'collections');
+const TRAKT = 'https://trakt.tv/users/me/lists/mine';
 const plex = (name: string, more = {}): PlexCollection => ({
   section: 'TV Shows',
   name,
@@ -59,9 +60,10 @@ it('leaves out the builders a template offers and nobody asked for', () => {
   expect(heists.keys).toEqual(['template', 'imdb_list', 'sync_mode']);
   expect(heists.unused).toEqual(['tvdb_show', 'summary']);
   expect(heists.notes).toEqual([]);
-  // given, it's a second list, and that's Kometa's
-  expect([space.move, space.unused]).toEqual(['none', ['summary']]);
-  expect([action.move, action.unused]).toEqual(['none', ['url_poster']]);
+  // given, it's a show on top of the list. it can't come along by that number
+  expect([space.move, space.lost, space.unused]).toEqual(['partly', ['tvdb_show'], ['summary']]);
+  // a filter of Plex's own needs nobody
+  expect([action.move, action.unused]).toEqual(['plex', ['url_poster']]);
 });
 
 it('works a title out only when it can', () => {
@@ -93,17 +95,19 @@ it('asks for a look when only a run can tell what it is made of', () => {
     tv(`templates: {T: ${template}}\ncollections: {K: {template: {name: T${call}}${own}}}`)[0];
   // a condition decides the second list
   const maybe = one(
-    '{conditionals: {more: {conditions: [{value: 1}]}}, trakt_list: x, tvdb_show: <<more>>}',
+    `{conditionals: {more: {conditions: [{value: 1}]}}, trakt_list: ${TRAKT}, tvdb_show: <<more>>}`,
   );
   expect([maybe.move, maybe.twin, maybe.unsure]).toEqual(['check', 'Trakt list', ['tvdb_show']]);
   // a variable that's given beats its condition
   expect(
-    one('{conditionals: {more: {conditions: [{value: 1}]}}, trakt_list: <<more>>}', ', more: x')
-      .move,
+    one(
+      '{conditionals: {more: {conditions: [{value: 1}]}}, trakt_list: <<more>>}',
+      `, more: ${TRAKT}`,
+    ).move,
   ).toBe('ready');
   // which list it is, is a variable
-  expect(one('{<<site>>_list: x}').move).toBe('check');
-  expect(one('{<<site>>_list: x}', ', site: imdb')).toMatchObject({
+  expect(one('{<<site>>_list: ls123}').move).toBe('check');
+  expect(one('{<<site>>_list: ls123}', ', site: imdb')).toMatchObject({
     move: 'ready',
     twin: 'IMDb list',
   });
@@ -117,20 +121,21 @@ it('asks for a look when only a run can tell what it is made of', () => {
   // a list only Kometa has stays Kometa's, whatever else a run adds
   expect(one('{plex_search: {all: {}}, tvdb_show: <<more>>}').move).toBe('none');
   // what it would lose is still said
-  expect(one('{trakt_list: x}', '', ', filters: {year: 1}')).toMatchObject({
+  expect(one(`{trakt_list: ${TRAKT}}`, '', ', filters: {year: 1}')).toMatchObject({
     move: 'partly',
     lost: ['filters'],
   });
 });
 
 it('takes the settings and variables from where Kometa does', () => {
+  const x = TRAKT;
   const [a, b] = tv(
     `templates:
   One: {optional: [x], trakt_list: <<x>>, summary: first}
   Two: {trakt_list: <<x>>, summary: second, sync_mode: sync}
 collections:
-  A: {template: [{name: One}, {name: Two, x: y}], variables: {x: z}}
-  B: {template: [{name: One, x: }, {name: Two, x: y}], summary: own}`,
+  A: {template: [{name: One}, {name: Two, x: y}], variables: {x: "${x}"}}
+  B: {template: [{name: One, x: }, {name: Two, x: "${x}"}], summary: own}`,
   );
   // "variables" reach every template
   expect([a.move, a.unused]).toEqual(['ready', []]);

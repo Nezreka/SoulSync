@@ -215,7 +215,7 @@ def test_some_are_left_alone_and_say_why(db):
     ("list", {"source": "tmdb_collection"}, "what to follow"),
     ("list", {"source": "tmdb_collection", "collection_id": "aliens"}, "can't be read"),
     ("smart", {"rules": [{"field": "nonsense", "op": "is", "value": 1}]}, ""),
-    ("list", {"source": "mdblist_list", "url": "https://mdblist.com/lists/a/b"}, "MDBList API key"),
+    ("list", {"source": "trakt_list", "url": "https://trakt.tv/users/a/lists/b"}, "Trakt Client ID"),
     ("list", {"source": "tmdb_list", "list_id": 5}, "empty, or can't be read"),
 ])
 def test_what_cannot_be_followed_is_refused_before_anything_changes(db, kind, body, why):
@@ -223,6 +223,16 @@ def test_what_cannot_be_followed_is_refused_before_anything_changes(db, kind, bo
     plex = _library(db, Plex(k1={"members": ["m1"]}))
     r = _put(db, plex, "k1", {"kind": kind, "definition": body})
     assert not r["ok"] and why in r["error"]
+    assert plex.writes == [] and db.list_collection_definitions() == []
+
+
+def test_a_list_with_nothing_in_the_library_is_refused_before_anything_changes(db):
+    _aliens(db)
+    plex = _library(db, Plex(k1={"members": ["m1"]}))
+    item = {"kind": "list", "definition": {"source": "tmdb_list", "list_id": 5}}
+    for r in (convert.plan_one(db, plex, {"server_id": "k1", **item}, fetcher=lambda s, ref: [{"tmdb_id": 999}]),
+              _put(db, plex, "k1", item, lambda s, ref: [{"tmdb_id": 999}])):
+        assert not r["ok"] and r["skipped"] and r["error"] == "nothing in your library matches it"
     assert plex.writes == [] and db.list_collection_definitions() == []
 
 
@@ -299,6 +309,18 @@ def test_undoing_puts_back_what_it_held_and_what_it_followed(db):
     assert plex.collections["k2"]["members"] == ["m2", "m50"]
     assert [c["id"] for c in db.list_collection_definitions()] == [did]
     assert convert.history(db) == []
+
+
+def test_one_that_shares_no_title_with_its_rule_is_never_empty_in_between(db):
+    """Plex drops a collection the moment it's empty, with its poster and text:
+    there and back again, what comes in comes first."""
+    _aliens(db)
+    plex = _library(db, Plex(k1={"members": ["m50"]}))
+    r = _put(db, plex, "k1", _franchise(full=True))
+    assert r["ok"] and plex.collections["k1"]["members"] == ["m1", "m2", "m3"]
+    [row] = db.list_collection_conversions([r["conversion_id"]])
+    assert convert.undo_one(db, plex, row)["ok"] and plex.collections["k1"]["members"] == ["m50"]
+    assert [what for what, _cid, _ids in plex.writes] == ["add", "remove"] * 2
 
 
 def test_undoing_says_what_has_left_the_server_since(db):
@@ -411,6 +433,17 @@ def test_it_only_takes_titles_of_its_own_library(db, known):
     assert plex.listed == ([] if known else ["movie"])
     assert _put(db, plex, "k2", {**COMEDY, "full": True})["ok"]
     assert plex.collections["k2"]["members"] == ["m1"] and plex.listed == ([] if known else ["movie"])
+
+
+def test_a_title_whose_library_is_not_known_yet_stays_in(db):
+    plex = _two_libraries(db)
+    did = _put(db, plex, "k1", {**COMEDY, "full": True})["definition_id"]
+    conn = db._get_connection()
+    conn.execute("UPDATE movies SET library_name=NULL WHERE tmdb_id=3")
+    conn.commit()
+    conn.close()
+    r = sync_collection(db, db.get_collection_definition(did), source=plex, force=True)
+    assert r["ok"] and plex.collections["k1"]["members"] == ["m2", "m3"]
 
 
 def test_a_library_renamed_on_the_server_keeps_its_titles(db):

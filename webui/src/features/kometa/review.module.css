@@ -38,7 +38,7 @@
   display: flex;
   margin-top: 8px;
 }
-.content :is(input:not([hidden]), select, button),
+.content :is(input:not(:where([hidden])), select, button),
 .close {
   padding: 9px 12px;
   background: var(--white-a05);
@@ -97,6 +97,22 @@
 .dropping {
   outline: 2px dashed rgb(var(--accent-rgb));
   outline-offset: 8px;
+}
+.busy:empty {
+  display: none;
+}
+.closers {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .closers {
+    width: 100%;
+  }
+  .closers button {
+    flex: 1;
+    padding-inline: 8px;
+  }
 }
 .start {
   display: grid;
@@ -213,7 +229,7 @@
 }
 .moves {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
 }
 .content .moves button {
@@ -247,6 +263,18 @@
 .content .found button[aria-pressed='true'] {
   background: rgba(var(--accent-rgb), 0.16);
   border-color: rgb(var(--accent-rgb));
+}
+.yaml {
+  max-height: 320px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  overflow: auto;
+  background: var(--white-a05);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-control);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: normal;
 }
 .busy {
   margin-right: auto;
