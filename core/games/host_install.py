@@ -36,6 +36,7 @@ SOURCE_FILES = (
     "src/hw_vulkan.hpp",
     "include/libretro_vulkan.h",
     "src/core_options.hpp",
+    "src/game_keyboard.hpp",
     "include/libretro_host.h",
     "include/libretro.h",
     "include/libretro_min.h",

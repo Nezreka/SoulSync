@@ -38,6 +38,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useStagePcTools({
   isPcRemote,
+  typeInGame = false,
   videoRef,
   sendMouse,
   sendKey,
@@ -46,6 +47,8 @@ export function useStagePcTools({
   onToggleKeyboard,
 }: {
   isPcRemote: boolean;
+  /** an emulated game that takes a keyboard: the keys are typed in it, not a controller's buttons */
+  typeInGame?: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   sendMouse: (msg: PcMousePayload) => void;
   sendKey: (msg: PcKeyPayload) => void;
@@ -102,8 +105,9 @@ export function useStagePcTools({
   }, [isPcRemote, videoRef, releaseAllButtons]);
 
   // Global keyboard passthrough when PC keyboard capture is active.
+  const passKeys = typeInGame || (isPcRemote && keyboardEnabled);
   useEffect(() => {
-    if (!isPcRemote || !keyboardEnabled) {
+    if (!passKeys) {
       releaseAllKeys();
       return;
     }
@@ -152,7 +156,7 @@ export function useStagePcTools({
       releaseAllKeys();
       releaseAllButtons();
     };
-  }, [isPcRemote, keyboardEnabled, releaseAllKeys, releaseAllButtons]);
+  }, [passKeys, releaseAllKeys, releaseAllButtons]);
 
   const toggleKeyboard = useCallback(() => {
     if (onToggleKeyboard) {

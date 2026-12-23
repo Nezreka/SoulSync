@@ -73,7 +73,7 @@ all: $(TARGET)
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) HAS_GL=$(HAS_GL) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h
+$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/game_keyboard.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
 
 test-core: $(TEST_CORE)
@@ -83,6 +83,7 @@ $(TEST_CORE): test_core/test_core.c include/libretro_min.h
 
 # the stream's decisions (audio clock, keyframe gate, rate control), no FFmpeg needed
 UNIT_TEST := tests/stream_control_test$(EXE)
+KEYBOARD_TEST := tests/game_keyboard_test$(EXE)
 
 .PHONY: test-vulkan
 test-vulkan:
@@ -90,11 +91,15 @@ test-vulkan:
 	$(CXX) $(CXXFLAGS) -o tests/test_vulkan$(EXE) tests/test_vulkan.cpp $(LDFLAGS)
 	./tests/test_vulkan$(EXE)
 
-test: $(UNIT_TEST)
+test: $(UNIT_TEST) $(KEYBOARD_TEST)
 	./$(UNIT_TEST)
+	./$(KEYBOARD_TEST)
 
 $(UNIT_TEST): tests/stream_control_test.cpp src/stream_control.hpp
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -pthread -o $@ tests/stream_control_test.cpp
 
+$(KEYBOARD_TEST): tests/game_keyboard_test.cpp src/game_keyboard.hpp include/libretro_host.h include/libretro.h
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iinclude -pthread -o $@ tests/game_keyboard_test.cpp
+
 clean:
-	rm -f $(TARGET) $(TEST_CORE) $(UNIT_TEST) tests/test_vulkan$(EXE)
+	rm -f $(TARGET) $(TEST_CORE) $(UNIT_TEST) $(KEYBOARD_TEST) tests/test_vulkan$(EXE)

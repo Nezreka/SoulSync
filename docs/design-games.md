@@ -223,7 +223,11 @@ step as any other source. Games-specific steps:
   also settles the v1 4:4:4 question: WebRTC H.264 here is 4:2:0; there
   is no 4:4:4 path for browser clients.)
 - **Input**: clients send gamepad state (Gamepad API on desktop/web,
-  native controllers on Android). Keyboard mapping on desktop. Per-profile
+  native controllers on Android). Keyboard mapping on desktop. A core that
+  takes a keyboard says so (`keyboard` in the host's stats): the client then
+  sends `{"type":"key","vk","down","mods"}` on the input channel, the same
+  message a PC's bridge takes, and the host plugs a keyboard into the last
+  free port (`services/emu_host/src/game_keyboard.hpp`). Per-profile
   controller profiles. **Rumble flows back**: the libretro rumble
   interface's weak/strong motor events are sent to the driving client
   over the same DataChannel (Chromium `vibrationActuator`, native

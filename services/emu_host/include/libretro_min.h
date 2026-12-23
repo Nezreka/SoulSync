@@ -16,6 +16,7 @@ extern "C" {
 
 #define RETRO_DEVICE_NONE    0
 #define RETRO_DEVICE_JOYPAD  1
+#define RETRO_DEVICE_KEYBOARD 3
 #define RETRO_DEVICE_ANALOG  5
 
 #define RETRO_DEVICE_ID_JOYPAD_B      0
@@ -47,6 +48,7 @@ extern "C" {
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE                   3
 #define RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY           9
 #define RETRO_ENVIRONMENT_SET_PIXEL_FORMAT               10
+#define RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK          12
 #define RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE     13
 #define RETRO_ENVIRONMENT_GET_VARIABLE                   15
 #define RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE            17
@@ -61,6 +63,10 @@ enum retro_pixel_format {
     RETRO_PIXEL_FORMAT_0RGB1555 = 0,
     RETRO_PIXEL_FORMAT_XRGB8888 = 1,
     RETRO_PIXEL_FORMAT_RGB565   = 2,
+};
+
+struct retro_keyboard_callback {
+    void (*callback)(bool down, unsigned keycode, uint32_t character, uint16_t key_modifiers);
 };
 
 enum retro_rumble_effect {
