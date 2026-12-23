@@ -67,7 +67,7 @@
     }
     // Restore a detail from the URL (popstate / initial load) WITHOUT re-pushing.
     function restoreDetail(r) {
-        if (readSide() !== 'video') { persistSide('video'); applySide('video'); }
+        ensureSide('video');
         document.dispatchEvent(new CustomEvent('soulsync:video-open-detail',
             { detail: { kind: r.kind, id: r.id, source: r.source, _restore: true } }));
     }
@@ -158,7 +158,7 @@
         if (pg) {
             // Back/Forward landed on a video page URL → ensure the video side, show
             // the page; the URL is already correct so don't re-push it.
-            if (readSide() !== 'video') { persistSide('video'); applySide('video'); }
+            ensureSide('video');
             navigate(pg, 'restore');
             _backStack = [];
             updateBackLabels();
@@ -169,7 +169,7 @@
         // shows it for this URL, so nothing is navigated or re-pushed.
         var shared = parseSharedPath(path, window.location.search);
         if (shared) {
-            if (readSide() !== 'video') { persistSide('video'); applySide('video'); }
+            ensureSide('video');
             setActiveNav(shared);
             document.body.setAttribute('data-video-page', shared);
             _backStack = [];
@@ -179,7 +179,7 @@
         // Back/Forward onto a games path (/games/* or /active-downloads?media=games):
         // stay on the games side and highlight the matching sidebar nav button.
         if (isGamesUrl(path, window.location.search)) {
-            if (readSide() !== 'games') { persistSide('games'); applySide('games'); }
+            ensureSide('games');
             syncGamesNavActive();
             return;
         }
@@ -241,6 +241,33 @@
 
     function persistSide(side) {
         try { localStorage.setItem(SIDE_KEY, side); } catch (e) { /* ignore */ }
+    }
+
+    // the side this tab is on. the stored one is only where some tab was last,
+    // so it answers for this tab before the start and never after
+    function currentSide() {
+        var side = document.body.getAttribute('data-side');
+        return side === 'music' || side === 'video' || side === 'games' ? side : readSide();
+    }
+    function ensureSide(side) {
+        persistSide(side);
+        if (document.body.getAttribute('data-side') !== side) applySide(side);
+    }
+
+    // which side an address opens on: its own. a music address used to open on
+    // whichever side was used last, so with video used last a bookmark, a
+    // reload or a new tab on /library showed the video dashboard. only an
+    // address that names no page is left to the last side: the bare one, and
+    // the player, which covers the whole screen.
+    function sideOfAddress(path, search) {
+        if (isGamesUrl(path, search)) return 'games';
+        var clean = (path || '').replace(/\/+$/, '');
+        if (clean === '/video' || parseDetailPath(clean) || parsePagePath(clean) ||
+            parseSharedPath(clean, search)) return 'video';
+        if (clean && !onPlayerPath(clean)) return 'music';
+        var last = readSide();
+        // a side switched off for the server can't be where you start
+        return last !== 'music' && sideOffForServer(last) ? 'music' : last;
     }
 
     function pageMeta(pageId) {
@@ -448,6 +475,10 @@
         // the routed page renders invisibly under the stale video page.
         document.body.setAttribute('data-video-page', 'video-downloads');
         var replace = mode === 'replace' || mode === 'restore';
+        // a reload or Back already on /active-downloads: the React route has the
+        // url, with its view. re-navigating would drop it.
+        var here = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
+        if (mode === 'restore' && here === '/active-downloads') return;
         try {
             var wsr = window.SoulSyncWebRouter;
             if (wsr && typeof wsr.navigateToPage === 'function') {
@@ -475,7 +506,7 @@
     var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, youtube: 1 };
     // video pages that are really a React route on a video tab: navigate()
     // hands them off, so their /video-<page> url never stays in the bar.
-    var HANDED_OFF = { 'video-wishlist': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1 };
+    var HANDED_OFF = { 'video-wishlist': 1, 'video-downloads': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1 };
     function lastVideoWishlistTab() {
         try {
             var t = sessionStorage.getItem('soulsync.videoWishlistTab');
@@ -506,6 +537,11 @@
         if (path === '/settings') return media === 'video' ? 'video-settings' : null;
         // /chat?media=video is the one chat page, opened from the video side
         if (path === '/chat') return media === 'video' ? 'video-chat' : null;
+        // /active-downloads?media=video is the video side's Downloads. the music
+        // side's page has the same Video tab, and there it stays on music
+        if (path === '/active-downloads') {
+            return media === 'video' && currentSide() !== 'music' ? 'video-downloads' : null;
+        }
         if (path !== '/wishlist') return null;
         if (!VIDEO_WISHLIST_TABS[media]) return null;
         try { sessionStorage.setItem('soulsync.videoWishlistTab', media); } catch (e2) { /* ignore */ }
@@ -944,11 +980,15 @@
             (function (btn) {
                 btn.addEventListener('click', function (e) {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                    // the shell's own link handler (shell-bridge.js) has opened it
+                    // already: opening it again was a second history entry
+                    var opened = e.defaultPrevented;
                     e.preventDefault();
                     var href = btn.getAttribute('data-games-path') || '/games';
                     persistSide('games');
                     applySide('games');
                     syncGamesNavActive(href);
+                    if (opened) return;
                     try {
                         var router = window.SoulSyncWebRouter;
                         if (router && typeof router.navigateToHref === 'function') {
@@ -1059,16 +1099,28 @@
             '.video-nav .nav-button[data-video-page="' + DEFAULT_VIDEO_PAGE + '"]');
         if (defaultNav) defaultNav.classList.add('active');
 
-        var bootSide = (bootDetail || bootPage || bootShared) ? 'video' : readSide();
-        // A /games (or /active-downloads?media=games) deep link boots on the games
-        // side whatever was persisted: games is its own section, outside music/video.
-        if (isGamesUrl(BOOT_PATH, BOOT_SEARCH)) bootSide = 'games';
+        var bootSide = sideOfAddress(BOOT_PATH, BOOT_SEARCH);
         // Side access: if the profile is already known at boot (fast path),
         // land straight on the allowed side. When the profile loads later, the
         // profile-apply in init.js force-switches — this just avoids the flash.
         // (games skips the flip: sideAllowed only knows music/video.)
         if (bootSide !== 'games' && !sideAllowed(bootSide)) bootSide = bootSide === 'video' ? 'music' : 'video';
+        // the player only covers the side that was used last, it is none itself
+        if (!onPlayerPath(BOOT_PATH)) persistSide(bootSide);
         applySide(bootSide);
+
+        // the bare address with games used last: its dashboard, not the music
+        // one under the games menu. (video's is opened below)
+        if (bootSide === 'games' && !isGamesUrl(BOOT_PATH, BOOT_SEARCH) && !onPlayerPath(BOOT_PATH)) {
+            whenProfileKnown(function () {
+                // hidden in the meantime, or somebody clicked on: leave it
+                if (currentSide() !== 'games' || onPlayerNow() || isGamesPath()) return;
+                try {
+                    var wsr = window.SoulSyncWebRouter;
+                    if (wsr && typeof wsr.navigateToPage === 'function') wsr.navigateToPage('games', { replace: true });
+                } catch (e) { /* the page under it still works */ }
+            });
+        }
 
         // On the video side without a detail deep link, show the initial page (the
         // page-path deep link if any, else the last-active/default nav). Deferred to
