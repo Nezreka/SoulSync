@@ -383,11 +383,28 @@ def test_remote_routes_admin_only_and_watch_only_spectators(tmp_path, monkeypatc
     assert client.post(f"/api/games/remote/hosts/{pc_id}/pair", json={"pin": "1234"}).status_code == 200
 
     # Admin starts a PC remote session (no bridge binary installed -> honest simulated session).
+    # nothing to watch there, so it isn't in the list
     started = client.post(f"/api/games/remote/hosts/{pc_id}/sessions", json={})
     assert started.status_code == 201
     sid = started.get_json()["session"]["session_id"]
     assert started.get_json()["session"]["can_request_control"] is False
     assert started.get_json()["session"]["can_join_coop"] is False
+    assert client.get("/api/games/remote/sessions").get_json()["sessions"] == []
+
+    class _Running:
+        stdin = stdout = stderr = None
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    sess = lib.remote_hosts.get_session(sid)
+    sess.native_bridge, sess.proc = True, _Running()
 
     # Switch to a NON-ADMIN profile (profile 9): every config/host/launch/driver route is 403!
     who["profile"] = 9

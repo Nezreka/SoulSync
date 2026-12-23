@@ -74,16 +74,24 @@ def test_telemetry_updates_db_bitrate_and_gpu_and_dc_label(tmp_path, monkeypatch
     assert sess["bitrate_kbps"] == 6400
     assert sess["gpu_encode_pct"] == 0.0
 
-    # Live host_stats with NVENC -> gpu_encode_pct = 8.0 and updated bitrate persisted.
+    # NVENC: the share of its time the video chip spends (4.5 ms of encoding
+    # and scaling less 0.5 of scaling, 60 times a second), and the CPU's as measured.
     monkeypatch.setattr(
         lib.sessions,
         "host_stats",
-        lambda sid: {"encoder": "h264_nvenc", "bitrate_kbps": 14500, "emu_fps": 60.0, "target_fps": 60.0},
+        lambda sid: {"encoder": "h264_nvenc", "bitrate_kbps": 14500, "emu_fps": 60.0, "target_fps": 60.0,
+                     "sent_fps": 60.0, "encode_ms": 4.5, "scale_ms": 0.5, "cpu_pct": 3.5},
     )
     lib.sessions.update_telemetry("s-stats", {"rtt_ms": 8.0})
     sess = lib.sessions.get_session("s-stats")
     assert sess["bitrate_kbps"] == 14500
-    assert sess["gpu_encode_pct"] == 8.0
+    assert sess["gpu_encode_pct"] == 24.0
+    assert sess["cpu_cost_pct"] == 3.5
+    # an answer without them leaves the last ones
+    monkeypatch.setattr(lib.sessions, "host_stats", lambda sid: {"encoder": "h264_nvenc"})
+    lib.sessions.update_telemetry("s-stats", {"rtt_ms": 8.0})
+    sess = lib.sessions.get_session("s-stats")
+    assert (sess["bitrate_kbps"], sess["gpu_encode_pct"], sess["cpu_cost_pct"]) == (14500, 24.0, 3.5)
 
 
 # ── P1: TURN multi-URL + HMAC ephemeral credentials + LAN STUN skip ──────────

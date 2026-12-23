@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from flask import jsonify, request
 
+from core.games.core_versions import CoreInUse
 from core.permissions import signed_in
 from core.profile_context import admin_only, get_current_profile_id
 from core.security.step_up import recent_auth
@@ -31,14 +32,13 @@ def register_routes(bp):
     @bp.route("/cores/<core_id>/install", methods=["POST"])
     @admin_only
     def games_core_install(core_id: str):
-        from . import get_games_library, json_object_body
+        from . import get_games_library
 
         lib = get_games_library()
-        body, err = json_object_body()
-        if err is not None:
-            return err
         try:
-            core = lib.cores.install_core(core_id, download_url=body.get("download_url") or None)
+            # libretro's own build and nothing else: a file from anywhere else is
+            # an upload, which asks for the admin's password first
+            core = lib.cores.install_core(core_id)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         except Exception as exc:
@@ -52,7 +52,11 @@ def register_routes(bp):
         from . import get_games_library
 
         lib = get_games_library()
-        if not lib.cores.remove_core(core_id):
+        try:
+            removed = lib.cores.remove_core(core_id)
+        except CoreInUse as exc:
+            return jsonify({"error": str(exc)}), 409
+        if not removed:
             return jsonify({"error": "core not installed"}), 404
         return jsonify({"removed": True, "core_id": core_id})
 

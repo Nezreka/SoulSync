@@ -29,7 +29,13 @@ vi.mock('hls.js', () => ({
 function mount() {
   mock.join.mockResolvedValue({ hls_url: '/stream.m3u8' });
   return render(
-    <GameStream sessionId="one" videoRef={createRef()} videoClass="" placeholderClass="" />,
+    <GameStream
+      sessionId="one"
+      videoRef={createRef()}
+      videoClass=""
+      placeholderClass=""
+      buttonClass=""
+    />,
   );
 }
 afterEach(() => {
@@ -78,6 +84,30 @@ it('shows a denied playlist and retries with a new player', async () => {
   expect(screen.getByText(/access to this stream was denied/i)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
+});
+
+it('comes back by itself a few times before it asks for a hand', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  mount();
+  await waitFor(() => expect(mock.on).toHaveBeenCalled());
+  vi.useFakeTimers();
+  try {
+    const lose = () =>
+      act(() => mock.on.mock.lastCall![1]('error', { fatal: true, details: 'levelLoadError' }));
+    for (const [n, wait] of [1000, 2000, 4000].entries()) {
+      lose();
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(wait - 1));
+      expect(mock.load).toHaveBeenCalledTimes(n + 1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(mock.load).toHaveBeenCalledTimes(n + 2);
+    }
+    lose();
+    expect(screen.getByText('The stream was lost. The game may have ended.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('negotiates only receive tracks and switches to HLS on peer failure', async () => {

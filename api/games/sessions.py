@@ -7,7 +7,12 @@ from flask import Response, jsonify, request, send_file
 from core.games.bios import BiosNotReadyError
 from core.games.clients import ClientCapabilityError
 from core.games.cores import CoreNotInstalledError
-from core.games.sessions import QUICK_ACTIONS, ConcurrencyLimitError, SessionPermissionError
+from core.games.sessions import (
+    QUICK_ACTIONS,
+    ConcurrencyLimitError,
+    SessionNotRunningError,
+    SessionPermissionError,
+)
 from core.permissions import signed_in
 from core.connect.device_access import device_playback
 from core.profile_context import get_current_profile_id
@@ -225,6 +230,8 @@ def register_routes(bp):
                 for s in lib.sessions.list_sessions(active_only=True)
             ]
             return jsonify({"error": str(exc), "code": "concurrency_limit", "sessions": running}), 429
+        except SessionNotRunningError as exc:
+            return jsonify({"error": str(exc), "code": "not_running"}), 409
         except CoreNotInstalledError as exc:
             return jsonify({
                 "error": str(exc),
@@ -294,6 +301,27 @@ def register_routes(bp):
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
 
+    @bp.route("/sessions/<session_id>/resume", methods=["POST"])
+    @device_playback
+    @signed_in
+    def games_session_resume(session_id: str):
+        """a paused game goes on where it stopped"""
+        from . import get_games_library, setup_gate
+
+        lib = get_games_library()
+        gate = setup_gate(lib)
+        if gate is not None:
+            return gate
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
+        try:
+            return jsonify({"session": public_session(lib.sessions.resume_session(session_id))})
+        except SessionNotRunningError as exc:
+            return jsonify({"error": str(exc), "code": "not_running"}), 409
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+
     @bp.route("/sessions/<session_id>/park", methods=["POST"])
     @device_playback
     @signed_in
@@ -360,18 +388,16 @@ def register_routes(bp):
         body, err = json_object_body()
         if err is not None:
             return err
-        raw_axes = body.get("axes") or [0, 0, 0, 0]
-        axes = tuple(int(raw_axes[i]) if i < len(raw_axes) else 0 for i in range(4))
+        try:
+            raw_axes = list(body.get("axes") or ())[:4]
+            axes = tuple(max(-32768, min(32767, int(a))) for a in raw_axes + [0] * (4 - len(raw_axes)))
+            numbers = {k: int(body.get(k, d)) for k, d in (
+                ("slot", 1), ("buttons_mask", 0), ("axis_held_ms", 0), ("seq", 1), ("epoch", 1))}
+        except (TypeError, ValueError):
+            return jsonify({"error": "slot, buttons_mask, axes, seq and epoch must be numbers"}), 400
         try:
             res = get_games_library().sessions.process_input_packet(
-                session_id,
-                profile_id=_profile_id(body),
-                slot=int(body.get("slot", 1)),
-                buttons_mask=int(body.get("buttons_mask", 0)),
-                axes=axes,
-                axis_held_ms=int(body.get("axis_held_ms", 0)),
-                seq=int(body.get("seq", 1)),
-                epoch=int(body.get("epoch", 1)),
+                session_id, profile_id=_profile_id(body), axes=axes, **numbers,
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
@@ -399,8 +425,14 @@ def register_routes(bp):
         denied = _control_denied(lib, session_id, allow_driver=True)
         if denied is not None:
             return denied
+        try:
+            slot = int(body.get("slot", 0))
+        except (TypeError, ValueError):
+            return jsonify({"error": "slot must be a number"}), 400
         host = lib.sessions.get_host(session_id)
-        payload = host.capture_state_bytes() if host else b"state"
+        if host is None or host.has_stopped:
+            return jsonify({"error": "This game isn't running any more.", "code": "not_running"}), 409
+        payload = host.capture_state_bytes()
         if not payload:
             return jsonify({"error": "No save state available. Save in game before exiting."}), 409
         saved = lib.saves.save_state(
@@ -410,9 +442,9 @@ def register_routes(bp):
             core_version_hash=sess["core_version_hash"],
             payload=payload,
             kind="manual",
-            slot=int(body.get("slot", 0)),
+            slot=slot,
             session_id=session_id,
-            label=str(body.get("label") or f"Slot {body.get('slot', 0)}"),
+            label=str(body.get("label") or f"Slot {slot}"),
         )
         return jsonify({
             "state": {
@@ -445,22 +477,29 @@ def register_routes(bp):
         sess = lib.sessions.get_session(session_id)
         if sess is None:
             return jsonify({"error": "session not found"}), 404
+        # the app loads "what's in the slot", the web player one state of its list
+        by_slot = "slot" in body
         try:
-            state_id = int(body.get("state_id"))
+            state_id = int(body["slot"] if by_slot else body.get("state_id"))
         except (TypeError, ValueError):
-            return jsonify({"error": "numeric state_id required"}), 400
+            return jsonify({"error": "a numeric slot or state_id is required"}), 400
+        pid, gid = int(sess["host_profile_id"]), int(sess["game_id"])
+        if by_slot:
+            state_id = lib.saves.state_in_slot(pid, gid, state_id)
+            if state_id is None:
+                return jsonify({"error": "Nothing is saved in this slot yet."}), 404
         res = lib.saves.load_state_checked(
             state_id,
             current_core_id=sess["core_id"],
             current_core_version_hash=sess["core_version_hash"],
-            profile_id=int(sess["host_profile_id"]),
-            game_id=int(sess["game_id"]),
+            profile_id=pid,
+            game_id=gid,
         )
-        if res.get("loaded") and res.get("payload"):
-            host = lib.sessions.get_host(session_id)
-            if host is not None:
-                host.load_state_bytes(res["payload"])
-        return jsonify({k: v for k, v in res.items() if k not in ("payload", "state")})
+        res = lib.sessions.load_into_host(session_id, res)
+        if by_slot and not res["loaded"]:
+            # app 1.0.20 and older read only the status
+            return jsonify({**res, "error": res.get("error") or res.get("toast")}), 409
+        return jsonify(res)
 
     @bp.route("/sessions/<session_id>/telemetry", methods=["POST"])
     @device_playback
@@ -743,6 +782,7 @@ def register_routes(bp):
                            for v in sess["viewers"])):
             host.send_rpc("watch_rtc", viewer=viewer, action="close")
             return jsonify({"error": "Watching this game is not allowed."}), 403
+        lib.sessions.watcher_seen(session_id, pid)
         if action == "renew":
             return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="renew"))
         if action == "ice":
@@ -876,6 +916,7 @@ def register_routes(bp):
         host = get_games_library().sessions.get_host(session_id)
         if host is None:
             return jsonify({"error": "no live stream for this session"}), 404
+        get_games_library().sessions.watcher_seen(session_id, _profile_id(), hls=True)
         playlist = host.hls_playlist_m3u8()
         if playlist is None:
             return jsonify({"error": "Stream starting"}), 503, {"Retry-After": "1", "Cache-Control": "no-store"}

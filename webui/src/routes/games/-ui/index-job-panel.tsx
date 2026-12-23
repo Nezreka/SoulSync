@@ -143,10 +143,13 @@ export function IndexJobPanel({
   job,
   compact = false,
   onOpen,
+  onRetry,
 }: {
   job: GamesJob;
   compact?: boolean;
   onOpen?: () => void;
+  /** the job a retry started, for a page that follows one by its id */
+  onRetry?: (started: GamesJob) => void;
 }) {
   const active = isActiveJob(job.state);
   const rows = indexRows(job);
@@ -200,7 +203,7 @@ export function IndexJobPanel({
       ) : null}
 
       {!compact && active ? <SystemProgress rows={rows} /> : null}
-      {!compact && !active ? <IndexReport job={job} /> : null}
+      {!compact && !active ? <IndexReport job={job} onRetry={onRetry} /> : null}
       {compact && !active && job.summary.files != null ? (
         <span className={styles.sub}>{summaryLine(job)}</span>
       ) : null}
@@ -259,7 +262,7 @@ function SystemProgress({ rows }: { rows: GamesIndexSystemRow[] }) {
   );
 }
 
-function IndexReport({ job }: { job: GamesJob }) {
+function IndexReport({ job, onRetry }: { job: GamesJob; onRetry?: (started: GamesJob) => void }) {
   const queryClient = useQueryClient();
   const report = job.report;
   const summary = report?.summary ?? job.summary;
@@ -273,7 +276,8 @@ function IndexReport({ job }: { job: GamesJob }) {
         job.collection_id as number,
         failed.map((r) => r.folder),
       ),
-    onSuccess: () => {
+    onSuccess: (started) => {
+      onRetry?.(started);
       void queryClient.invalidateQueries({ queryKey: ['games', 'jobs'] });
       void queryClient.invalidateQueries({ queryKey: ['games', 'collections'] });
     },

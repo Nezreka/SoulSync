@@ -500,6 +500,21 @@
   aspect-ratio: 16 / 9;
 }
 
+/* fullscreen: the picture is the screen, and the pointer goes with the controls */
+.viewportWrap:fullscreen {
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+
+.viewportWrap[data-pointer-hidden] {
+  cursor: none;
+}
+
+.viewportWrap[data-pointer-hidden] video {
+  cursor: none;
+}
+
 .viewportVideo {
   display: block;
   width: 100%;
@@ -523,6 +538,11 @@
   padding: 24px;
   color: var(--text-2);
   text-align: center;
+}
+
+.viewportPlaceholder a {
+  color: var(--accent-light-ink);
+  font-weight: 700;
 }
 
 .hudOverlay {

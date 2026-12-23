@@ -48,6 +48,7 @@ import { useActiveGamesJobs } from './use-games-jobs';
 
 type ImportMode = 'organize' | 'connect';
 const MODE_KEY = 'games.import.mode';
+const ROWS = 100;
 
 function savedMode(): ImportMode | null {
   try {
@@ -300,6 +301,8 @@ export function GamesImportPage() {
       void queryClient.invalidateQueries({ queryKey: ['games', 'import', 'unverified'] });
       window.showToast?.('Dismissed unverified entry.', 'info');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const wishlistFromUnverifiedMut = useMutation({
@@ -308,6 +311,8 @@ export function GamesImportPage() {
       void queryClient.invalidateQueries({ queryKey: ['games', 'wishlist'] });
       window.showToast?.('Added game to Wishlist to find a verified DAT copy.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const systemOptions = useMemo(() => {
@@ -320,6 +325,9 @@ export function GamesImportPage() {
     return Array.from(merged.entries()).map(([code, name]) => ({ code, name }));
   }, [dashboard.data]);
 
+  // a folder of thousands drew them all, and again at every tick of a scan
+  const [rowsShown, setRowsShown] = useState(ROWS);
+  useEffect(() => setRowsShown(ROWS), [filter]);
   const filteredScanItems = useMemo(() => {
     const items = scanPreview?.items ?? [];
     if (filter === 'all') return items;
@@ -802,7 +810,7 @@ export function GamesImportPage() {
                   </div>
                 ) : (
                   <div className={styles.list}>
-                    {filteredScanItems.map((item, idx) => {
+                    {filteredScanItems.slice(0, rowsShown).map((item, idx) => {
                       const badge =
                         item.relative_path && item.game_id
                           ? { label: 'Likely match', tone: 'warning' as const }
@@ -868,6 +876,11 @@ export function GamesImportPage() {
                         </div>
                       );
                     })}
+                    {filteredScanItems.length > rowsShown ? (
+                      <Button variant="ghost" onClick={() => setRowsShown((n) => n + ROWS)}>
+                        Show more ({(filteredScanItems.length - rowsShown).toLocaleString()} left)
+                      </Button>
+                    ) : null}
                   </div>
                 )}
               </section>

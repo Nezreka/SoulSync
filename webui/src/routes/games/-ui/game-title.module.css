@@ -1261,8 +1261,13 @@
 
   .listRow {
     grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
     gap: 8px;
     padding: 12px 14px;
+  }
+
+  .listRow .rowMain {
+    justify-self: stretch;
   }
 
   .rowTitle {
@@ -1335,8 +1340,35 @@
 }
 
 .metaDetails > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
   cursor: pointer;
-  list-style-position: inside;
+  list-style: none;
+}
+
+.metaDetails > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* closed or open: there is more under it */
+.metaDetails > summary::before {
+  content: '›';
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-3);
+  transition: transform 0.16s ease;
+}
+
+.metaDetails[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.metaHint {
+  font-size: 13px;
+  color: var(--text-3);
 }
 
 .metaDetails[open] > summary {

@@ -26,8 +26,9 @@ export function gameStageTitle(
   unavailable: GameHostUnavailable | null,
 ): string {
   if (state === 'connecting') return 'Starting the game…';
+  if (state === 'reconnecting') return 'Reconnecting…';
   if (unavailable) return TITLES[unavailable];
-  if (state === 'error') return "The stream couldn't connect";
+  if (state === 'error') return "The stream isn't connected";
   return "The game isn't streaming";
 }
 
@@ -48,7 +49,7 @@ export function GameStageMessage({
 }) {
   return (
     <>
-      <strong role={state === 'connecting' ? 'status' : 'alert'}>
+      <strong role={state === 'connecting' || state === 'reconnecting' ? 'status' : 'alert'}>
         {gameStageTitle(state, unavailable)}
       </strong>
       {state !== 'connecting' && message ? <span>{message}</span> : null}

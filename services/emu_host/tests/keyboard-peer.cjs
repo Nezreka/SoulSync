@@ -76,7 +76,8 @@ async function connect(page, rpc, id, slot, profile) {
     await connect(page, host.rpc, 'player', 0);
 
     await send('player', { type: 'keyboard', open: true }, ...type(0x48, 1), ...type(0x49), ...type(0x49), ...type(0x31, 1));
-    await sleep(900);
+    for (let i = 0; i < 50 && host.keys.length < 8; i++) await sleep(100);
+    await sleep(300); // and no more than those
     const downs = host.keys.filter((k) => k.down);
     assert.equal(downs.map((k) => k.char).join(''), 'Hii!');
     assert.ok(host.keys.every((k) => k.state === (k.down ? 1 : 0)), 'the state agrees with the call');

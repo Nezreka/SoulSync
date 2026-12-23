@@ -193,6 +193,16 @@ def _backup(db_path: str) -> str:
     return dest
 
 
+def _let_go(db_path: str) -> None:
+    """no connection of ours has the file open: neither one kept to be used
+    again nor one that only waits for the cycle collector"""
+    import gc
+
+    from database import connection_pool
+    gc.collect()
+    connection_pool.discard(db_path)
+
+
 def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
                after: Optional[Callable[[], None]] = None,
                still_off: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
@@ -211,9 +221,8 @@ def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
     # a connection nobody uses any more can still be waiting for the cycle
     # collector, and on windows an open handle refuses the delete: collect
     # first, and give a virus scanner's quick look a moment
-    import gc
     import time
-    gc.collect()
+    _let_go(db_path)
     removed = 0
     try:
         for p in files:
@@ -226,7 +235,7 @@ def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
                 except PermissionError:
                     if attempt == 4:
                         raise
-                    gc.collect()
+                    _let_go(db_path)
                     time.sleep(0.2)
             removed += 1
     except OSError as e:
@@ -426,8 +435,7 @@ def _restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dic
     moved: List[str] = []
     tmp = db_path + ".restoring"
     try:
-        import gc
-        gc.collect()
+        _let_go(db_path)
         for suffix in ("", "-wal", "-shm"):
             if os.path.exists(db_path + suffix):
                 os.replace(db_path + suffix, aside + suffix)

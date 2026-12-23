@@ -20,7 +20,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
-import { Badge, Skeleton } from '@/components/primitives';
+import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
@@ -37,7 +38,9 @@ import {
   updateGamesWishlistItem,
 } from '../-games.api';
 import { initialsFor, ownedLabel, ownedState } from '../-games.format';
+import { askFirst } from './ask-first';
 import { ConsoleLogo } from './console-logos';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './games-lists.module.css';
 
@@ -205,7 +208,8 @@ function WishlistInspectorSheet({
   onClose: () => void;
   onSearchOne: (item: GamesWishlistItem) => void;
   searching: boolean;
-  onPickRelease: (item: GamesWishlistItem) => void;
+  /** absent for someone who has to ask for games: the server picks theirs */
+  onPickRelease?: (item: GamesWishlistItem) => void;
   onToggleMonitored: (item: GamesWishlistItem) => void;
   onUpdatePlan: (
     item: GamesWishlistItem,
@@ -247,7 +251,7 @@ function WishlistInspectorSheet({
 
         <div className={styles.sheetHead}>
           <div className={styles.sheetCover}>
-            {art ? <img src={art} alt="" /> : <ConsoleLogo code={item.system} size={34} />}
+            <CoverImg src={art} alt="" fallback={<ConsoleLogo code={item.system} size={34} />} />
           </div>
           <div className={styles.sheetHeadText}>
             <h2 className={styles.sheetTitle}>
@@ -298,9 +302,11 @@ function WishlistInspectorSheet({
           >
             {searching ? 'Searching…' : item.active_download ? 'Downloading' : 'Search now'}
           </Button>
-          <Button variant="secondary" onClick={() => onPickRelease(item)}>
-            Choose release
-          </Button>
+          {onPickRelease ? (
+            <Button variant="secondary" onClick={() => onPickRelease(item)}>
+              Choose release
+            </Button>
+          ) : null}
           <Link
             to="/games/$system/$titleId"
             params={{ system: item.system, titleId: titleRouteId(item) }}
@@ -379,6 +385,7 @@ function WishlistInspectorSheet({
 }
 
 export function GamesWishlistPage() {
+  const picksReleases = usePermMode('games') === 'download';
   const queryClient = useQueryClient();
   const [system, setSystem] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -388,6 +395,7 @@ export function GamesWishlistPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [searchingId, setSearchingId] = useState<number | null>(null);
   const [getTarget, setGetTarget] = useState<GameGetTarget | null>(null);
+  const [sweeping, setSweeping] = useState(false);
 
   const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
   const wishlist = useQuery({
@@ -397,6 +405,9 @@ export function GamesWishlistPage() {
         system: system || undefined,
         status: status === 'all' ? undefined : status,
       }),
+    // searches and downloads go on without this page: show how they end
+    refetchInterval: (query) =>
+      sweeping || query.state.data?.items.some((i) => i.active_download) ? 10_000 : 60_000,
   });
 
   const searchOne = useMutation({
@@ -423,14 +434,26 @@ export function GamesWishlistPage() {
 
   const searchAll = useMutation({
     mutationFn: () => searchAllGamesWishlist(system || undefined),
-    onSuccess: (summary) => {
+    onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
+      if (res.paused) {
+        window.showToast?.(res.paused, 'info');
+        return;
+      }
+      setSweeping(true);
+      window.setTimeout(() => setSweeping(false), 5 * 60_000);
       window.showToast?.(
-        `Searched ${summary.checked} wishlisted game(s): ${summary.grabbed} grabbed, ${summary.not_found} not found.`,
-        summary.grabbed > 0 ? 'success' : 'info',
+        res.busy
+          ? 'A search of your wishlist is already running.'
+          : 'Searching for every missing game. What it finds shows up here.',
+        'info',
       );
     },
-    onError: () => window.showToast?.('Wishlist search could not run.', 'error'),
+    onError: (err) =>
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Wishlist search could not run.',
+        'error',
+      ),
   });
 
   const updateItem = useMutation({
@@ -664,17 +687,15 @@ export function GamesWishlistPage() {
                     key: 'clear',
                     label: 'Clear wishlist',
                     danger: true,
-                    onSelect: () => {
-                      if (
-                        window.confirm(
-                          system
-                            ? `Remove all ${system.toUpperCase()} games from your wishlist?`
-                            : 'Remove every game from your wishlist?',
-                        )
-                      ) {
-                        clearAll.mutate();
-                      }
-                    },
+                    onSelect: () =>
+                      void askFirst({
+                        title: 'Clear your wishlist?',
+                        message: system
+                          ? `Remove all ${system.toUpperCase()} games from your wishlist?`
+                          : 'Remove every game from your wishlist?',
+                        confirmText: 'Clear it',
+                        destructive: true,
+                      }).then((sure) => sure && clearAll.mutate()),
                   },
                 ]}
                 trigger={(props) => (
@@ -826,6 +847,12 @@ export function GamesWishlistPage() {
 
         {wishlist.isPending ? (
           <Skeleton style={{ height: 220, borderRadius: 16 }} />
+        ) : wishlist.isError && !wishlist.data ? (
+          <Notice tone="danger">
+            {wishlist.error instanceof Error
+              ? wishlist.error.message
+              : 'The wishlist could not be read.'}
+          </Notice>
         ) : filteredItems.length === 0 ? (
           <div className={styles.empty}>
             <h2 className={styles.emptyTitle}>
@@ -907,22 +934,27 @@ export function GamesWishlistPage() {
                               onClick={() => setSelectedId(isSelected ? null : item.id)}
                             >
                               <div className={styles.posterArt}>
-                                {art ? (
-                                  <img src={art} alt="" loading="lazy" />
-                                ) : (
-                                  <div className={styles.posterPh}>
-                                    <ConsoleLogo code={item.system} size={40} />
-                                    <span>{initialsFor(item.game_name)}</span>
-                                  </div>
-                                )}
+                                <CoverImg
+                                  src={art}
+                                  alt=""
+                                  loading="lazy"
+                                  fallback={
+                                    <div className={styles.posterPh}>
+                                      <ConsoleLogo code={item.system} size={40} />
+                                      <span>{initialsFor(item.game_name)}</span>
+                                    </div>
+                                  }
+                                />
                                 <div className={styles.posterTop}>
                                   <span className={styles.posterConsolePill}>
                                     <ConsoleLogo code={item.system} size={14} />
                                     {item.system.toUpperCase()}
                                   </span>
-                                  <Badge tone={statusTone(item.status)}>
-                                    {statusLabel(item.status)}
-                                  </Badge>
+                                  <span className={styles.posterStatus}>
+                                    <Badge tone={statusTone(item.status)}>
+                                      {statusLabel(item.status)}
+                                    </Badge>
+                                  </span>
                                 </div>
                               </div>
 
@@ -960,14 +992,16 @@ export function GamesWishlistPage() {
                                     ? 'Downloading'
                                     : 'Search now'}
                               </button>
-                              <button
-                                type="button"
-                                className={styles.posterQuickBtn}
-                                title="Pick a release across Prowlarr and Soulseek"
-                                onClick={() => setGetTarget(toGetTarget(item, true))}
-                              >
-                                Release
-                              </button>
+                              {picksReleases ? (
+                                <button
+                                  type="button"
+                                  className={styles.posterQuickBtn}
+                                  title="Pick a release across Prowlarr and Soulseek"
+                                  onClick={() => setGetTarget(toGetTarget(item, true))}
+                                >
+                                  Release
+                                </button>
+                              ) : null}
                             </div>
                           </article>
                         );
@@ -987,11 +1021,12 @@ export function GamesWishlistPage() {
                             onClick={() => setSelectedId(isSelected ? null : item.id)}
                           >
                             <div className={styles.thumb}>
-                              {art ? (
-                                <img src={art} alt="" loading="lazy" />
-                              ) : (
-                                <ConsoleLogo code={item.system} size={26} />
-                              )}
+                              <CoverImg
+                                src={art}
+                                alt=""
+                                loading="lazy"
+                                fallback={<ConsoleLogo code={item.system} size={26} />}
+                              />
                             </div>
                             <div className={styles.rowMain}>
                               <div className={styles.rowTitleLine}>
@@ -1040,13 +1075,15 @@ export function GamesWishlistPage() {
                                     ? 'Downloading'
                                     : 'Search now'}
                               </Button>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => setGetTarget(toGetTarget(item, true))}
-                              >
-                                Choose release
-                              </Button>
+                              {picksReleases ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => setGetTarget(toGetTarget(item, true))}
+                                >
+                                  Choose release
+                                </Button>
+                              ) : null}
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -1082,7 +1119,9 @@ export function GamesWishlistPage() {
                 onClose={() => setSelectedId(null)}
                 onSearchOne={(it) => searchOne.mutate(it)}
                 searching={searchOne.isPending && searchingId === selectedItem.id}
-                onPickRelease={(it) => setGetTarget(toGetTarget(it, true))}
+                onPickRelease={
+                  picksReleases ? (it) => setGetTarget(toGetTarget(it, true)) : undefined
+                }
                 onToggleMonitored={(it) =>
                   updateItem.mutate({ id: it.id, patch: { monitored: !it.monitored } })
                 }

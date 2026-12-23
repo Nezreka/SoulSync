@@ -896,16 +896,21 @@ def _split_same_named_releases(database: Any, conn: Any) -> Dict[str, int]:
     return {key: value for key, value in stats.items() if value}
 
 
-def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
+def _rehome_track_lead_releases(database: Any, conn: Any, *,
+                                should_stop: Optional[Callable[[], bool]] = None,
+                                ) -> Dict[str, int]:
     """#2142 / #2240: releases filed under a track's lead artist or under
     their whole credit line go back under the artist their files name. one
     full pass per version of the repair, then on every start only the albums
     whose files changed since the last pass (a snapshot arrived, the old
     filing added a file): a full pass reads every live file's snapshot, 45-60
-    s on an 11 GB library (#2372's review). the start runs before the repair
-    worker, so the moved files wait in the follow-up queue (#2229's): the
-    worker hands them to Re-tag and Reorganize as a findings-only run when it
-    is idle. commits."""
+    s on an 11 GB library (#2372's review). the repair worker runs the same
+    pass between its jobs (``_maybe_rehome_releases``), so a snapshot that
+    arrives while the server runs doesn't wait for a restart. the moved files
+    wait in the follow-up queue (#2229's): the worker hands them to Re-tag and
+    Reorganize as a findings-only run when it is idle. a pass that
+    ``should_stop`` cut short says ``stopped`` and leaves the marks where they
+    were, so the next one reads the rest. commits."""
     if get_state(database).get("status") != "done":
         return {}
     from core.library2.release_artist_repair import PASS_VERSION, rehome_track_lead_releases
@@ -939,15 +944,17 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
     conn.commit()
     followed = []
     stats = rehome_track_lead_releases(
-        conn, album_ids=album_ids, commit_each=True,
+        conn, album_ids=album_ids, commit_each=True, should_stop=should_stop,
         on_moved=lambda moved: followed.append(queue_findings_followup(
             conn, moved, reason="release_back_under_album_artist")))
     track_ids = stats.pop("track_ids", [])
-    _remember_rehome_held(conn, album_ids, stats.pop("held", None) or [])
+    held = stats.pop("held", None) or []
     if track_ids:
         stats["files_followed_up"] = sum(followed)
-    _mark_done(cursor, full)
-    _remember_rehome_mark(conn, mark)
+    if not stats.get("stopped"):
+        _remember_rehome_held(conn, album_ids, held)
+        _mark_done(cursor, full)
+        _remember_rehome_mark(conn, mark)
     conn.commit()
     if track_ids:
         logger.info("releases filed under a track's lead moved to their album artist: %s", stats)
@@ -1038,7 +1045,8 @@ def run_deferred_backfills(database: Any, *,
             except sqlite3.Error as exc:
                 logger.warning("same-named releases not split yet: %s", exc)
             try:
-                stats["track_lead_releases"] = _rehome_track_lead_releases(database, conn)
+                stats["track_lead_releases"] = _rehome_track_lead_releases(
+                    database, conn, should_stop=should_stop)
             except sqlite3.Error as exc:
                 logger.warning("releases filed under a track's lead not moved yet: %s", exc)
             # guests an older twin merge dropped from the kept album, once

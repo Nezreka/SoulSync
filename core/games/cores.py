@@ -400,7 +400,6 @@ class GamesCoreManager:
         self,
         core_id: str,
         *,
-        download_url: str | None = None,
         machine: str | None = None,
     ) -> dict[str, Any]:
         """Download and install/update one libretro core into ``cores_dir``."""
@@ -412,15 +411,19 @@ class GamesCoreManager:
                 f"core {spec.core_id!r} requires {spec.arch_floor} server architecture"
             )
 
-        url = download_url or buildbot_url_for(spec)
-        resp = self._http.get(url, timeout=60)
+        resp = self._http.get(buildbot_url_for(spec), timeout=60)
         resp.raise_for_status()
         payload = resp.content
         if not payload:
             raise ValueError(f"empty response downloading {spec.core_id}")
+        try:
+            library = V.checked_library(V.library_in(payload, spec))
+        except ValueError as exc:
+            # an error page or half a file would have become everyone's default
+            raise ValueError(f"The download of {spec.display_name} isn't a core this server can run: {exc}") from exc
         # its own folder, never over the one before: a game held to that one
         # keeps it, and so do the save states made on it
-        V.add(self, spec, V.library_in(payload, spec), source="latest",
+        V.add(self, spec, library, source="latest",
               label=V.built_on(getattr(resp, "headers", None)), make_default=True)
         return next(c for c in self.list_cores(machine=machine) if c["core_id"] == spec.core_id)
 

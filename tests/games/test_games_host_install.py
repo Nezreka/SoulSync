@@ -131,3 +131,14 @@ def test_no_host_is_not_outdated_but_missing(tmp_path, monkeypatch):
     monkeypatch.setattr("core.games.emu_host.resolve_emu_host_binary", lambda: None)
     st = host_install.status()
     assert st["installed"] is False and st["outdated"] is False
+
+
+def test_the_two_hosts_share_one_sound_helper():
+    """each is built from its own folder alone, so it's in both"""
+    from core.games import bridge_install
+
+    ours = (host_install.HOST_DIR / "src/opus_red.hpp").read_bytes().replace(b"\r\n", b"\n")
+    theirs = (bridge_install.BRIDGE_DIR / "src/opus_red.hpp").read_bytes().replace(b"\r\n", b"\n")
+    assert ours == theirs
+    assert "src/opus_red.hpp" in host_install.SOURCE_FILES and "src/opus_red.hpp" in bridge_install.SOURCE_FILES
+    assert "src/bridge_core.hpp" in bridge_install.SOURCE_FILES

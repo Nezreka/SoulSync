@@ -16,9 +16,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 
+import { DialogFrame } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
-import { Badge, Skeleton } from '@/components/primitives';
+import { Badge, Notice, Skeleton } from '@/components/primitives';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
 import type { GamesCompanySearchHit, GamesWatchItem } from '../-games.types';
@@ -32,6 +33,7 @@ import {
   scanSingleGamesWatch,
   searchGamesCatalog,
 } from '../-games.api';
+import { askFirst } from './ask-first';
 import { ConsoleLogo } from './console-logos';
 import styles from './games-lists.module.css';
 import {
@@ -112,14 +114,6 @@ function AddWatchModal({
     return () => clearTimeout(t);
   }, [target]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const studioSearch = useQuery({
     queryKey: ['games', 'watchlist-studio-search', debounced],
     queryFn: () => searchGamesCatalog(debounced, undefined, { includeIgdb: true }),
@@ -130,166 +124,162 @@ function AddWatchModal({
   const companies: GamesCompanySearchHit[] = studioSearch.data?.companies ?? [];
 
   return (
-    <div
-      className={styles.modalBackdrop}
-      role="dialog"
-      aria-modal="true"
+    <DialogFrame
+      open
+      onOpenChange={(open) => !open && onClose()}
       aria-label="Add to Games Watchlist"
-      onClick={onClose}
+      viewportClassName={styles.modalBackdrop}
+      className={styles.modalDialog}
     >
-      <div className={styles.modalDialog} onClick={(e) => e.stopPropagation()}>
-        <div className={styles.modalHead}>
-          <div>
-            <h2 className={styles.modalTitle}>Add to Watchlist</h2>
-            <p className={styles.modalSub}>
-              Search IGDB developers &amp; publishers or add a game series, scene patch watch, or
-              DAT watch.
-            </p>
-          </div>
-          <Button size="sm" variant="ghost" aria-label="Close" onClick={onClose}>
-            ✕
-          </Button>
+      <div className={styles.modalHead}>
+        <div>
+          <h2 className={styles.modalTitle}>Add to Watchlist</h2>
+          <p className={styles.modalSub}>
+            Search IGDB developers &amp; publishers or add a game series, scene patch watch, or DAT
+            watch.
+          </p>
         </div>
+        <Button size="sm" variant="ghost" aria-label="Close" onClick={onClose}>
+          ✕
+        </Button>
+      </div>
 
-        <div className={styles.modalBody}>
-          <form
-            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!target.trim()) return;
-              onAdd({ kind, target: target.trim(), system: system || undefined });
-            }}
-          >
-            <div className={styles.modalFormGrid}>
-              <select
-                className={styles.modalInput}
-                value={kind}
-                onChange={(e) => setKind(e.target.value)}
-                aria-label="Watch kind"
-              >
-                {KINDS.map((k) => (
-                  <option key={k.value} value={k.value}>
-                    {k.singular}
-                  </option>
-                ))}
-              </select>
-              <input
-                className={styles.modalInput}
-                type="text"
-                autoFocus
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="Search studio (e.g. Rockstar North, Square) or enter series…"
-                aria-label="Watch target"
-              />
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <select
-                className={styles.select}
-                value={system}
-                onChange={(e) => setSystem(e.target.value)}
-                aria-label="Watch system"
-                style={{ flex: '1 1 200px' }}
-              >
-                <option value="">All consoles (use Watchlist defaults)</option>
-                {systems.map((entry) => (
-                  <option key={entry.code} value={entry.code}>
-                    {entry.name}
-                  </option>
-                ))}
-              </select>
-              <Button type="submit" variant="primary" disabled={!target.trim() || adding}>
-                {adding ? 'Adding…' : '+ Add watch'}
-              </Button>
-            </div>
-          </form>
-
-          {(kind === 'developer' || kind === 'publisher') && debounced.length >= 2 ? (
-            <div className={styles.studioHitList}>
-              {studioSearch.isFetching ? (
-                <span className={styles.subtitle}>Searching IGDB studios…</span>
-              ) : companies.length > 0 ? (
-                companies.slice(0, 6).map((c) => (
-                  <div key={`${c.igdb_id ?? c.name}`} className={styles.studioHit}>
-                    {c.logo_url ? (
-                      <span className={styles.studioLogoPlate}>
-                        <img src={c.logo_url} alt="" />
-                      </span>
-                    ) : (
-                      <span className={styles.watchIcon} style={{ width: 40, height: 36 }}>
-                        🏢
-                      </span>
-                    )}
-                    <div className={styles.studioHitText}>
-                      <span className={styles.studioHitName}>{c.name}</span>
-                      <span className={styles.studioHitMeta}>
-                        {[
-                          c.parent_name ? `Part of ${c.parent_name}` : null,
-                          c.founded_year ? `Est. ${c.founded_year}` : null,
-                          typeof c.game_count === 'number' && c.game_count > 0
-                            ? `${c.game_count} catalog title${c.game_count === 1 ? '' : 's'}`
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ') || 'IGDB Studio'}
-                      </span>
-                    </div>
-                    <div className={styles.studioHitActions}>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={adding}
-                        onClick={() =>
-                          onAdd({
-                            kind: 'developer',
-                            target: c.name,
-                            system: system || undefined,
-                          })
-                        }
-                      >
-                        + Dev
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={adding}
-                        onClick={() =>
-                          onAdd({
-                            kind: 'publisher',
-                            target: c.name,
-                            system: system || undefined,
-                          })
-                        }
-                      >
-                        + Pub
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className={styles.quickChips}>
-            <span>Quick watchlist:</span>
-            {QUICK_WATCHES.map((q) => (
-              <button
-                key={`${q.kind}-${q.target}`}
-                type="button"
-                className={styles.quickChip}
-                disabled={adding}
-                onClick={() =>
-                  onAdd({ kind: q.kind, target: q.target, system: system || undefined })
-                }
-              >
-                + {q.target}
-              </button>
-            ))}
+      <div className={styles.modalBody}>
+        <form
+          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!target.trim()) return;
+            onAdd({ kind, target: target.trim(), system: system || undefined });
+          }}
+        >
+          <div className={styles.modalFormGrid}>
+            <select
+              className={styles.modalInput}
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+              aria-label="Watch kind"
+            >
+              {KINDS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.singular}
+                </option>
+              ))}
+            </select>
+            <input
+              className={styles.modalInput}
+              type="text"
+              autoFocus
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              placeholder="Search studio (e.g. Rockstar North, Square) or enter series…"
+              aria-label="Watch target"
+            />
           </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <select
+              className={styles.select}
+              value={system}
+              onChange={(e) => setSystem(e.target.value)}
+              aria-label="Watch system"
+              style={{ flex: '1 1 200px' }}
+            >
+              <option value="">All consoles (use Watchlist defaults)</option>
+              {systems.map((entry) => (
+                <option key={entry.code} value={entry.code}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+            <Button type="submit" variant="primary" disabled={!target.trim() || adding}>
+              {adding ? 'Adding…' : '+ Add watch'}
+            </Button>
+          </div>
+        </form>
+
+        {(kind === 'developer' || kind === 'publisher') && debounced.length >= 2 ? (
+          <div className={styles.studioHitList}>
+            {studioSearch.isFetching ? (
+              <span className={styles.subtitle}>Searching IGDB studios…</span>
+            ) : companies.length > 0 ? (
+              companies.slice(0, 6).map((c) => (
+                <div key={`${c.igdb_id ?? c.name}`} className={styles.studioHit}>
+                  {c.logo_url ? (
+                    <span className={styles.studioLogoPlate}>
+                      <img src={c.logo_url} alt="" />
+                    </span>
+                  ) : (
+                    <span className={styles.watchIcon} style={{ width: 40, height: 36 }}>
+                      🏢
+                    </span>
+                  )}
+                  <div className={styles.studioHitText}>
+                    <span className={styles.studioHitName}>{c.name}</span>
+                    <span className={styles.studioHitMeta}>
+                      {[
+                        c.parent_name ? `Part of ${c.parent_name}` : null,
+                        c.founded_year ? `Est. ${c.founded_year}` : null,
+                        typeof c.game_count === 'number' && c.game_count > 0
+                          ? `${c.game_count} catalog title${c.game_count === 1 ? '' : 's'}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'IGDB Studio'}
+                    </span>
+                  </div>
+                  <div className={styles.studioHitActions}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={adding}
+                      onClick={() =>
+                        onAdd({
+                          kind: 'developer',
+                          target: c.name,
+                          system: system || undefined,
+                        })
+                      }
+                    >
+                      + Dev
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={adding}
+                      onClick={() =>
+                        onAdd({
+                          kind: 'publisher',
+                          target: c.name,
+                          system: system || undefined,
+                        })
+                      }
+                    >
+                      + Pub
+                    </Button>
+                  </div>
+                </div>
+              ))
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className={styles.quickChips}>
+          <span>Quick watchlist:</span>
+          {QUICK_WATCHES.map((q) => (
+            <button
+              key={`${q.kind}-${q.target}`}
+              type="button"
+              className={styles.quickChip}
+              disabled={adding}
+              onClick={() => onAdd({ kind: q.kind, target: q.target, system: system || undefined })}
+            >
+              + {q.target}
+            </button>
+          ))}
         </div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }
 
@@ -336,6 +326,8 @@ export function GamesWatchlistPage() {
       void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
       window.showToast?.('Watch removed.', 'info');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const scan = useMutation({
@@ -465,21 +457,31 @@ export function GamesWatchlistPage() {
   const runBatchRemove = async () => {
     const ids = Array.from(selectedIds);
     if (!ids.length) return;
-    if (!window.confirm(`Remove ${ids.length} selected watch${ids.length === 1 ? '' : 'es'}?`)) {
-      return;
-    }
+    const sure = await askFirst({
+      title: 'Remove from your watchlist?',
+      message: `Remove ${ids.length} selected watch${ids.length === 1 ? '' : 'es'}? Games already on your wishlist stay there.`,
+      confirmText: 'Remove',
+      destructive: true,
+    });
+    if (!sure) return;
     setBatchBusy(true);
+    const left = new Set(ids);
     try {
       for (const id of ids) {
         await removeGamesWatch(id);
+        left.delete(id);
       }
-      setSelectedIds(new Set());
       setPickMode(false);
-      void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
       window.showToast?.(`Removed ${ids.length} watch(es).`, 'info');
     } catch {
-      window.showToast?.('Could not remove selected watches.', 'error');
+      window.showToast?.(
+        `Removed ${ids.length - left.size} of ${ids.length}. The rest are still selected.`,
+        'error',
+      );
     } finally {
+      // the ones that went are gone from the list and the selection, however far it got
+      setSelectedIds(left);
+      void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
       setBatchBusy(false);
     }
   };
@@ -686,6 +688,12 @@ export function GamesWatchlistPage() {
 
         {watchlist.isPending ? (
           <Skeleton style={{ height: 180, borderRadius: 16 }} />
+        ) : watchlist.isError && !watchlist.data ? (
+          <Notice tone="danger">
+            {watchlist.error instanceof Error
+              ? watchlist.error.message
+              : 'The watchlist could not be read.'}
+          </Notice>
         ) : items.length === 0 ? (
           <div className={styles.empty}>
             <h2 className={styles.emptyTitle}>Nothing on your Games Watchlist yet</h2>

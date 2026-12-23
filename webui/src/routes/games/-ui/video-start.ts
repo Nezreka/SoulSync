@@ -75,12 +75,13 @@ export function videoStart(
       video.srcObject = stream;
       play();
     },
-    dispose() {
+    /** keepPicture: the last frame stays up while a new connection is made */
+    dispose(keepPicture = false) {
       disposed = true;
       window.clearTimeout(timer);
       element?.removeEventListener('playing', fallback);
       element?.removeEventListener('resize', fallback);
-      if (element?.srcObject === stream) element.srcObject = null;
+      if (!keepPicture && element?.srcObject === stream) element.srcObject = null;
     },
   };
 }

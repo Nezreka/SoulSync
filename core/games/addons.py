@@ -302,6 +302,17 @@ def _record(db, game_id, error):
         conn.commit()
 
 
+# what a launch couldn't install, until the add-ons, the emulator or the server
+# change, or an admin presses Install
+_failed = {}
+
+
+def _rpcs3_build(cores, rows):
+    if cores is None or rows[0]["system_code"] != "ps3":
+        return None
+    return (cores.get_installed_core("rpcs3") or {}).get("version_hash")
+
+
 def _launch_build(db, saves, game_id, cores, settings):
     try:
         _apply(db, saves, game_id, cores, settings, launch=True)
@@ -352,6 +363,9 @@ def _apply(db, saves, game_id, cores, settings, *, addon_id=None, remove=False, 
                 conn.commit()
             rows = _rows(db, game_id)
         selected = [r for r in rows if r["enabled"]]
+        tried = (list(map(_identity, selected)), _rpcs3_build(cores, rows))
+        if launch and _failed.get(game_id) == tried:
+            return  # it'll fail the same way: 20 seconds and a second RPCS3 at every start
         if addon_id is not None:
             requested = next(r for r in rows if r["id"] == addon_id)
             selected = [
@@ -377,6 +391,10 @@ def _apply(db, saves, game_id, cores, settings, *, addon_id=None, remove=False, 
             log.warning("add-on installation failed for game %s: %s", game_id, exc)
             error = str(exc) if isinstance(exc, ValueError) else "Installation failed. Check server logs and disk access."
         _record(db, game_id, error)
+        if error and launch:
+            _failed[game_id] = tried
+        else:
+            _failed.pop(game_id, None)
         if error and not launch:
             raise ValueError(error)
 

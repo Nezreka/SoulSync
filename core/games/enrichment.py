@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -436,6 +437,7 @@ class GamesEnrichment:
     def enrich_catalog(
         self, system: str | None = None, *, force: bool = False,
         only_missing: bool = False, game_ids: list[int] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> dict:
         """Attempt every catalog game (one system's, or all).
 
@@ -456,6 +458,8 @@ class GamesEnrichment:
         else:
             games = self.db.list_games(system_id)
         for game in games:
+            if should_stop is not None and should_stop():
+                break
             if not force and not only_missing and game["enrichment_state"] == STATE_ENRICHED:
                 continue
             summary["attempted"] += 1

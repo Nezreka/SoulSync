@@ -723,8 +723,10 @@
             matched = '/games/requests';
         } else if (curPath.indexOf('/games/issues') === 0) {
             matched = '/games/issues';
-        } else if (/^\/games\/[a-z0-9_-]+(\/[^/]+)?$/i.test(curPath) && curPath.indexOf('/games/play') !== 0
-                   && curPath.indexOf('/games/company') !== 0 && curPath.indexOf('/games/watch') !== 0) {
+        } else if (curPath.indexOf('/games/company') === 0) {
+            // a studio's games, like a console's
+            matched = '/games/library';
+        } else if (/^\/games\/[a-z0-9_-]+(\/[^/]+)?$/i.test(curPath) && curPath.indexOf('/games/play') !== 0 && curPath.indexOf('/games/watch') !== 0) {
             // a console's page or a game's page lives in the library
             matched = '/games/library';
         }

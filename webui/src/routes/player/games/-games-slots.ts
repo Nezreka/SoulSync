@@ -1,5 +1,13 @@
 import type { GamesSaveStateRecord } from '../../games/-games.types';
 
+/** the quick-save slots the player has buttons for */
+export const QUICK_SLOTS = [0, 1, 2, 3] as const;
+
+/** states kept outside of them (what a restored save set aside): loadable too */
+export function keptStates(states: readonly GamesSaveStateRecord[]): GamesSaveStateRecord[] {
+  return states.filter((st) => st.kind === 'manual' && st.slot >= QUICK_SLOTS.length);
+}
+
 /** a quick-save slot's newest manual state: what Load #n loads */
 export function newestSlotState(
   states: readonly GamesSaveStateRecord[],

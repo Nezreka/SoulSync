@@ -4,12 +4,13 @@
  * and Client Capability Matrix (Desktop / Android / Roku).
  */
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 
 import {
   fetchGames1G1R,
@@ -18,12 +19,94 @@ import {
   fetchGamesDashboard,
   fetchGamesDuplicates,
   fetchGamesLrps2Spike,
+  gamesFileCheck,
   migrateGamesFrontend,
 } from '../-games.api';
 import styles from './games.module.css';
 
+const PROBLEMS = [
+  { kind: 'hash_drift', label: 'Changed since they were filed' },
+  { kind: 'missing_on_disk', label: 'Not on the disk any more' },
+  { kind: 'unreadable', label: "Can't be read" },
+] as const;
+
+/** Reads every game file again. The server does it by itself, so leaving the page is fine. */
+function FileCheckSection() {
+  const queryClient = useQueryClient();
+  const queryKey = ['games', 'tools', 'file-check'];
+  const check = useQuery({
+    queryKey,
+    queryFn: () => gamesFileCheck('get'),
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? 2000 : false),
+  });
+  const act = useMutation({
+    mutationFn: (method: 'post' | 'delete') => gamesFileCheck(method),
+    onSuccess: (data) => queryClient.setQueryData(queryKey, data),
+    onError: (err) => {
+      window.showToast?.(err instanceof Error ? err.message : 'That did not work.', 'error');
+    },
+  });
+  const data = check.data;
+  const running = data?.status === 'running';
+  const result = running ? null : data?.result;
+  return (
+    <section className={styles.fieldGroup} data-games-file-check>
+      <div className={styles.wishlistTitleRow}>
+        <h3 className={styles.fieldGroupTitle}>Check every file</h3>
+        {result ? (
+          <Badge tone={result.healthy ? 'success' : 'danger'}>
+            {result.healthy ? 'All good' : 'Problems found'}
+          </Badge>
+        ) : null}
+      </div>
+      <p className={styles.fieldGroupSub}>
+        Reads each game again and compares it with what was filed. A big library takes hours; it
+        carries on when you leave this page.
+      </p>
+      <div className={styles.controls}>
+        <button
+          className={styles.button}
+          type="button"
+          disabled={act.isPending || check.isPending}
+          onClick={() => act.mutate(running ? 'delete' : 'post')}
+        >
+          {running ? 'Stop' : 'Check files'}
+        </button>
+        <span className={styles.recentMeta} aria-live="polite">
+          {running
+            ? data?.total
+              ? `${(data.done ?? 0).toLocaleString()} of ${data.total.toLocaleString()} games`
+              : 'Starting…'
+            : data?.status === 'stopped'
+              ? `Stopped after ${(data.done ?? 0).toLocaleString()} games`
+              : data?.status === 'done'
+                ? `${(data.done ?? 0).toLocaleString()} games checked`
+                : (data?.error ?? '')}
+        </span>
+      </div>
+      {result
+        ? PROBLEMS.filter((p) => result[`${p.kind}_count`] > 0).map((p) => (
+            <div key={p.kind}>
+              <p className={styles.fieldGroupSub}>
+                {p.label}: {result[`${p.kind}_count`].toLocaleString()}
+              </p>
+              <ul className={styles.recentList}>
+                {result[p.kind].slice(0, 20).map((row) => (
+                  <li key={`${row.game_id}-${row.rom_name}`} className={styles.recentRow}>
+                    <span className={styles.recentGame}>{row.rom_name || row.game_name}</span>
+                    <span className={styles.recentMeta}>{row.system}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        : null}
+    </section>
+  );
+}
+
 export function GamesToolsPage() {
-  const [auditVerify, setAuditVerify] = useState(false);
+  const { isAdmin } = useMyPermissions();
   const [g1rSystem, setG1rSystem] = useState('snes');
   const [xmlPath, setXmlPath] = useState('');
   const [migrateSystem, setMigrateSystem] = useState('snes');
@@ -31,8 +114,8 @@ export function GamesToolsPage() {
 
   const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
   const audit = useQuery({
-    queryKey: ['games', 'tools', 'audit', auditVerify],
-    queryFn: () => fetchGamesAudit(auditVerify),
+    queryKey: ['games', 'tools', 'audit'],
+    queryFn: fetchGamesAudit,
   });
   const dupes = useQuery({
     queryKey: ['games', 'tools', 'duplicates'],
@@ -71,26 +154,13 @@ export function GamesToolsPage() {
     <PageFrame>
       <PageHeader
         title="Tools"
-        subtitle="Library audit, 1G1R collapser, deduper, frontend migration, PS2 spike, and client capabilities"
+        subtitle="Check your files, find doubles, and move from another launcher"
       />
       <div className={styles.page}>
         <section className={styles.fieldGroup}>
           <div className={styles.wishlistTitleRow}>
-            <h3 className={styles.fieldGroupTitle}>Library audit &amp; hash integrity</h3>
-            {audit.data ? (
-              <Badge tone={audit.data.healthy ? 'success' : 'danger'}>
-                {audit.data.healthy ? 'Healthy' : 'Issues found'}
-              </Badge>
-            ) : null}
+            <h3 className={styles.fieldGroupTitle}>Library audit</h3>
           </div>
-          <label className={styles.checkboxRow}>
-            <input
-              type="checkbox"
-              checked={auditVerify}
-              onChange={(e) => setAuditVerify(e.target.checked)}
-            />
-            <span>Re-hash filed copies on disk to detect hash drift</span>
-          </label>
           {audit.isPending ? (
             <Skeleton style={{ height: 80, borderRadius: 10 }} />
           ) : audit.data ? (
@@ -105,8 +175,14 @@ export function GamesToolsPage() {
                 </li>
               ))}
             </ul>
+          ) : audit.isError ? (
+            <p className={styles.fieldGroupSub}>
+              {audit.error instanceof Error ? audit.error.message : 'The audit could not be read.'}
+            </p>
           ) : null}
         </section>
+
+        {isAdmin ? <FileCheckSection /> : null}
 
         <section className={styles.fieldGroup}>
           <h3 className={styles.fieldGroupTitle}>1G1R collapser &amp; deduper</h3>
@@ -137,24 +213,18 @@ export function GamesToolsPage() {
         </section>
 
         <section className={styles.fieldGroup}>
-          <h3 className={styles.fieldGroupTitle}>Bring in existing metadata</h3>
+          <h3 className={styles.fieldGroupTitle}>Move from another launcher</h3>
           <p className={styles.fieldGroupSub}>
             Reuse what Batocera, EmulationStation, ES-DE or RomM already scraped: titles,
             descriptions, artwork, videos and manuals, previewed against your library first. The
             source priority, bulk locks and the gaps count are there too.
           </p>
           <Link className={styles.button} to="/games/metadata">
-            Open
+            Choose a folder
           </Link>
-        </section>
-
-        <section className={styles.fieldGroup}>
-          <h3 className={styles.fieldGroupTitle}>
-            Frontend migration (EmulationStation / LaunchBox)
-          </h3>
           <p className={styles.fieldGroupSub}>
-            Reads your existing gamelist.xml or LaunchBox platform XML and hash-verifies every ROM
-            against SoulSync&apos;s DATs before filing.
+            Or file the games themselves from one list file (a gamelist.xml, or a LaunchBox platform
+            XML). Every game is checked against the catalog first.
           </p>
           <div className={styles.controls}>
             <select
@@ -200,9 +270,9 @@ export function GamesToolsPage() {
         {spike.data ? (
           <section className={styles.fieldGroup}>
             <div className={styles.wishlistTitleRow}>
-              <h3 className={styles.fieldGroupTitle}>PS2 (LRPS2) server viability check</h3>
+              <h3 className={styles.fieldGroupTitle}>Can this server run PS2 games?</h3>
               <Badge tone={spike.data.viable ? 'success' : 'warning'}>
-                {spike.data.viable ? 'Ready' : 'Deferred / setup needed'}
+                {spike.data.viable ? 'Yes' : 'Not yet'}
               </Badge>
             </div>
             <p className={styles.fieldGroupSub}>{spike.data.verdict}</p>
@@ -224,7 +294,7 @@ export function GamesToolsPage() {
 
         {clients.data ? (
           <section className={styles.fieldGroup}>
-            <h3 className={styles.fieldGroupTitle}>Client capability matrix</h3>
+            <h3 className={styles.fieldGroupTitle}>What each device can do</h3>
             <table className={styles.romTable}>
               <thead>
                 <tr>

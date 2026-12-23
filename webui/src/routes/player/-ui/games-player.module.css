@@ -9,7 +9,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: calc(var(--u) * 0.75);
-  margin: calc(var(--u) * 1.4) var(--pl-gutter) calc(var(--u) * 0.9);
+  margin: calc(var(--u) * 1.4) 0 calc(var(--u) * 0.9);
 }
 
 .headRow h1 {
@@ -78,7 +78,7 @@
 
 .spotlight {
   position: relative;
-  margin: calc(var(--u) * 0.4) var(--pl-gutter) calc(var(--u) * 2);
+  margin: calc(var(--u) * 0.4) 0 calc(var(--u) * 2);
   border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--pl-line);
@@ -231,13 +231,14 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 13.5), 1fr));
   gap: calc(var(--u) * 0.9);
-  padding: 0 var(--pl-gutter);
 }
 
 .consoleStrip {
   display: flex;
   gap: calc(var(--u) * 0.85);
   overflow-x: auto;
+  /* out to the edges of the screen, like every rail */
+  margin: 0 calc(var(--pl-gutter) * -1);
   padding: calc(var(--u) * 0.25) var(--pl-gutter) calc(var(--u) * 0.6);
   scrollbar-width: thin;
 }
@@ -306,7 +307,7 @@
   display: flex;
   flex-direction: column;
   gap: calc(var(--u) * 0.75);
-  padding: 0 var(--pl-gutter) calc(var(--u) * 1.25);
+  padding-bottom: calc(var(--u) * 1.25);
 }
 
 .toolbarRow {
@@ -387,7 +388,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--pl-card-poster), 1fr));
   gap: calc(var(--u) * 1.25) calc(var(--u) * 1);
-  padding: 0 var(--pl-gutter) calc(var(--u) * 2.5);
+  padding-bottom: calc(var(--u) * 2.5);
 }
 
 .gameCard {
@@ -527,7 +528,7 @@
   display: flex;
   flex-direction: column;
   gap: calc(var(--u) * 0.5);
-  padding: 0 var(--pl-gutter) calc(var(--u) * 2.5);
+  padding-bottom: calc(var(--u) * 2.5);
 }
 
 .gameListRow {
@@ -585,7 +586,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 21), 1fr));
   gap: calc(var(--u) * 1);
-  padding: 0 var(--pl-gutter);
 }
 
 .liveCard {

@@ -328,7 +328,7 @@
 }
 
 .playerSection {
-  margin: 0 var(--pl-gutter) calc(var(--u) * 1.4);
+  margin: 0 0 calc(var(--u) * 1.4);
 }
 
 .playerHead {
