@@ -3082,6 +3082,10 @@ button.statusWarn:disabled {
   margin-bottom: 14px;
 }
 
+.aliasModes input {
+  accent-color: rgb(var(--accent-rgb));
+}
+
 .modal .aliasNextStep {
   margin-top: 10px;
 }
