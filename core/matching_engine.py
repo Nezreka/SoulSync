@@ -1115,12 +1115,18 @@ class MusicMatchingEngine:
                     queries.append(raw_short)
 
             # #2249: Traditional -> Simplified Chinese query variant
-            # (never for a title or name with kana in it: that is Japanese)
-            fold = _fold_traditional_chinese if self._fold_chinese else (lambda text: text)
-            simp_artist = fold(raw_artist)
-            simp_title = fold(raw_short or effective_raw_title)
-            if simp_title != (raw_short or effective_raw_title) or simp_artist != raw_artist:
-                queries.append(f"{simp_artist} {simp_title}".strip())
+            own_title = raw_short or effective_raw_title
+            simp_artist = _fold_traditional_chinese(raw_artist)
+            simp_title = _fold_traditional_chinese(own_title)
+            if simp_title != own_title or simp_artist != raw_artist:
+                if self._fold_chinese:
+                    queries.append(f"{simp_artist} {simp_title}".strip())
+                else:
+                    # kana in the song: it is Japanese, no file has its names
+                    # in their Chinese form. the title by itself still goes
+                    # out, as it is written: it was the only query that found
+                    # 日本総大将, peers leave the singers out (#2971)
+                    simp_title = own_title
                 if len(simp_title) >= 2:
                     queries.append(simp_title)
 

@@ -108,6 +108,21 @@ def test_a_song_with_kana_is_never_searched_in_chinese():
     assert all('千叶' not in q for q in queries)
 
 
+def test_a_song_with_kana_is_still_searched_by_its_title_alone():
+    """it had come along with the chinese variant and went with it. it was the
+    only one of five queries that found this song (#2971)"""
+    from core.downloads.search_queries import automatic_search_queries
+    album = '『ウマ娘 プリティーダービー』WINNING LIVE 17'
+    song = _wanted('日本総大将', ['千葉 梓', '久保早瑠菜'], album)
+    queries = automatic_search_queries(MusicMatchingEngine(), song)
+    assert queries[:2] == ['千葉 梓 日本総大将', '日本総大将']
+    assert all('千叶' not in q for q in queries)
+    # as it is written, not half in chinese
+    assert 'ひまわりの約束' in _queries('ひまわりの約束', ['千葉 梓'], 'ひまわり')
+    # and no more than before: a short title nothing changes in stays with its artist
+    assert '青空' not in _queries('青空', ['みかん'], '青空')
+
+
 def test_a_chinese_song_still_is():
     assert any('爱' in q for q in _queries('愛你', ['張學友'], '愛你'))
 
