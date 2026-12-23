@@ -581,17 +581,30 @@ def _persist_tracklist_tracks(
     from core.library2.importer import dedup_title_key
     listed = Counter(dedup_title_key(str(entry.get("title") or "")) for entry in entries)
     reserved: Dict[int, int] = {}
+    # a title the list has twice (two bands' covers on one compilation): the
+    # row's id or its singer says which entry it is. the first entry used to
+    # take the album's one row, its number and singer with it
+    placed: set = set()
+    if any(count > 1 for key, count in listed.items() if key):
+        from core.library2.guest_versions import album_songs, entry_of
+        songs = album_songs(conn, album_id)
+        for row_id in sorted(songs, key=lambda i: (not songs[i].on_disk, i)):
+            if listed[dedup_title_key(songs[row_id].title)] > 1:
+                idx = entry_of(songs[row_id], entries)
+                if idx is not None:
+                    reserved.setdefault(idx, row_id)
+                    placed.add(row_id)
     for idx, entry in enumerate(entries):
         entry_title = str(entry.get("title") or "").strip()
-        if not entry_title:
+        if not entry_title or idx in reserved:
             continue
         reservation = None
         if listed[dedup_title_key(entry_title)] == 1:
             reservation = _unique_untouched_title_match(
-                conn, album_id, entry_title, set(reserved.values()), any_guest=True)
+                conn, album_id, entry_title, placed | set(reserved.values()), any_guest=True)
         if reservation is None:
             reservation = _unique_untouched_title_match(
-                conn, album_id, entry_title, set(reserved.values()))
+                conn, album_id, entry_title, placed | set(reserved.values()))
         if reservation is not None:
             reserved[idx] = reservation
 
@@ -642,7 +655,7 @@ def _persist_tracklist_tracks(
                  FROM lib2_tracks
                WHERE album_id=? AND COALESCE(disc_number, 1)=? AND track_number=?
                  AND id NOT IN (SELECT value FROM json_each(?))""",
-            (album_id, disc, number, json.dumps(sorted(reserved.values()))),
+            (album_id, disc, number, json.dumps(sorted(placed | set(reserved.values())))),
         ).fetchone()
         if existing is not None and _another_song_at_slot(
                 existing, title, duration,
@@ -726,6 +739,10 @@ def _persist_tracklist_tracks(
             credit_source=_entry_credit_source(entry),
             may_create_artists=_credits_may_mint_artists(al),
         )
+    if placed:
+        # the empty row a wrong fetch once made at the place the file has now
+        from core.library2.dedup_repair import fold_leftover_rows
+        fold_leftover_rows(conn, [album_id])
     changed = created + _trim_excess_fileless_tracks(
         conn, album_id, expected, protect_ids=touched_ids
     )

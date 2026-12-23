@@ -255,6 +255,28 @@ def album_of_release(conn: Any, provider: Optional[str], release_id: Any, title:
     return None
 
 
+def album_with_song(conn: Any, provider: Optional[str], release_id: Any, track_id: Any,
+                    artist_id: Any = None) -> Optional[int]:
+    """the library's album that holds this very song: it carries the provider's
+    id of the release and a track of it the provider's id of the song. two ids
+    that agree need no title and no name, so a song asked for from another of
+    its artists is the one already here. the album with the file first, then
+    ``artist_id``'s own"""
+    from core.library2.provider_ids import indexed_provider_id_sql
+    if not (provider and release_id and track_id):
+        return None
+    album, track = (indexed_provider_id_sql(provider, alias=alias) for alias in ("al", "t"))
+    if not album or not track:
+        return None
+    row = conn.execute(
+        "SELECT al.id FROM lib2_albums al JOIN lib2_tracks t ON t.album_id=al.id"
+        f" WHERE {album}=? AND {track}=? ORDER BY EXISTS(SELECT 1 FROM lib2_track_files f"
+        "  WHERE f.track_id=t.id AND COALESCE(f.file_state,'active')='active') DESC,"
+        " al.primary_artist_id IS ? DESC, al.id LIMIT 1",
+        (str(release_id), str(track_id), artist_id)).fetchone()
+    return int(row[0]) if row else None
+
+
 def ask_again_at(answer: Dict[str, Any]) -> str:
     """when an answer that names nobody is asked for once more"""
     from core.library2.provider_credits import EMPTY_RETRY_DAYS
@@ -318,6 +340,7 @@ def ensure(database: Any, album_ids: Iterable[int], *, limit: int = MAX_LOOKUPS,
     return stored
 
 
-__all__ = ["HeldRelease", "MAX_LOOKUPS", "PERSON", "album_of_release", "ask_again_at", "credited_artists",
-           "credited_to", "ensure", "held_release", "leads_every_track", "owner_named", "record", "refuses",
+__all__ = ["HeldRelease", "MAX_LOOKUPS", "PERSON", "album_of_release", "album_with_song", "ask_again_at",
+           "credited_artists", "credited_to", "ensure", "held_release", "leads_every_track", "owner_named",
+           "record", "refuses",
            "said_by_a_person", "stored_credit", "vouched"]
