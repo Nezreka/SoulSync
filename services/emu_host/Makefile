@@ -74,7 +74,7 @@ all: $(TARGET)
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) HAS_GL=$(HAS_GL) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/game_keyboard.hpp src/pixel_scale.hpp src/save_files.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h $(WIN_RES)
+$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/game_keyboard.hpp src/opus_red.hpp src/pixel_scale.hpp src/save_files.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h $(WIN_RES)
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(WIN_RES) $(LDFLAGS)
 
 # Windows: the whole process speaks UTF-8 (src/utf8.manifest), a core's own

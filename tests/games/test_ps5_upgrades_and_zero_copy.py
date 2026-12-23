@@ -216,10 +216,11 @@ class TestBridgeSourceAndLinuxBuild:
 
     def test_remote_bridge_analog_triggers_and_ps5_haptics_sink(self):
         src = (REPO_ROOT / "services" / "remote_bridge" / "src" / "main.cpp").read_text(encoding="utf-8")
+        core = (REPO_ROOT / "services" / "remote_bridge" / "src" / "bridge_core.hpp").read_text(encoding="utf-8")
         # v2 binary input packet (26 bytes, version 0x02) carries full 0..255 analog L2/R2.
-        assert "data[1] == 0x02u && size >= 26" in src
-        assert "l2 = data[24];" in src
-        assert "r2 = data[25];" in src
+        assert "data[1] == 0x02u && size >= 26" in core
+        assert "l2 = data[24];" in core
+        assert "r2 = data[25];" in core
         assert "chiaki_ctrl_state_.l2_state = l2;" in src
         assert "chiaki_ctrl_state_.r2_state = r2;" in src
 

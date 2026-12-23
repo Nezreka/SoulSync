@@ -446,7 +446,7 @@ def register_routes(bp):
         _, _, _, client_is_lan = _request_net_context()
         return jsonify({
             "session": sess.public(),
-            "watch_ice": lib.settings.ice_servers(client_is_lan=client_is_lan) if sess.native_bridge else None,
+            "watch_ice": lib.settings.ice_servers(client_is_lan=client_is_lan) if sess.running else None,
             "can_request_control": False,
             "can_join_coop": False,
         })

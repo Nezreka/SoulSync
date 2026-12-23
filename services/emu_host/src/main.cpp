@@ -134,6 +134,7 @@ extern "C" {
 #include "hw_gl.hpp"
 #include "cuda_gl_interop.hpp"
 #include "hw_vulkan.hpp"
+#include "opus_red.hpp"
 #include "pixel_scale.hpp"
 #include "save_files.hpp"
 #include "stream_control.hpp"
@@ -437,6 +438,18 @@ public:
         (void)pct;
 #endif
     }
+    void set_test_audio_drop_pct(int pct) {
+#ifdef SOULSYNC_WITH_WEBRTC
+        test_audio_drop_pct_.store(std::clamp(pct, 0, 100));
+        std::lock_guard<std::mutex> lk(mu_);
+        if (audio_loss_) audio_loss_->drop_pct.store(test_audio_drop_pct_.load());
+#else
+        (void)pct;
+#endif
+    }
+    // every sound packet with the one before it (opus_red.hpp), to every
+    // connection that takes it: off while the link is too slow for it
+    static void set_sound_twice(bool on) { sound_twice_.store(on, std::memory_order_relaxed); }
     // test hook: the link after the NACK responder (repairable loss, a bandwidth)
     void set_test_link(int loss_pct, int rate_kbps) {
 #ifdef SOULSYNC_WITH_WEBRTC
@@ -722,28 +735,39 @@ public:
                 shaper_ = shaper;
                 playout_delay_ext_ = video_rtp_cfg_->playoutDelayId != 0;
             } else if (desc.type() == "audio") {
-                int pt = 111;
+                int pt = -1;
+                int red_pt = -1;
                 for (int payload_type : desc.payloadTypes()) {
                     const auto *rm = desc.rtpMap(payload_type);
-                    if (rm && (rm->format == "opus" || rm->format == "OPUS")) {
-                        pt = payload_type;
-                        break;
-                    }
+                    if (!rm) continue;
+                    if (pt < 0 && (rm->format == "opus" || rm->format == "OPUS")) pt = payload_type;
+                    if (red_pt < 0 && rm->format == "red" && rm->clockRate == 48000) red_pt = payload_type;
+                }
+                if (pt < 0) {
+                    pt = 111;
+                    red_pt = -1;
                 }
                 constexpr uint32_t kAudioSsrc = 4202;
                 desc.addSSRC(kAudioSsrc, std::string(kStreamCname), audio_stream_id_, "audio");
                 track->setDescription(desc);
                 auto cfg = std::make_shared<rtc::RtpPacketizationConfig>(
-                    kAudioSsrc, kStreamCname, static_cast<uint8_t>(pt),
+                    kAudioSsrc, kStreamCname, static_cast<uint8_t>(red_pt >= 0 ? red_pt : pt),
                     rtc::OpusRtpPacketizer::DefaultClockRate);
                 auto opus_pkt = std::make_shared<rtc::OpusRtpPacketizer>(cfg);
                 auto sr = std::make_shared<rtc::RtcpSrReporter>(cfg);
                 opus_pkt->addToChain(sr);
+                auto audio_loss = std::make_shared<LossInjector>();
+                audio_loss->drop_pct.store(test_audio_drop_pct_.load());
+                opus_pkt->addToChain(audio_loss);
                 track->setMediaHandler(opus_pkt);
                 std::lock_guard<std::mutex> tlk(mu_);
                 audio_track_ = track;
                 audio_rtp_cfg_ = cfg;
                 audio_sr_ = sr;
+                audio_loss_ = audio_loss;
+                audio_red_ = red_pt >= 0;
+                opus_pt_ = static_cast<uint8_t>(pt);
+                red_.reset();
             }
         });
 
@@ -772,6 +796,9 @@ public:
             {"ok", true},
             {"sdp", local.generateSdp()},
             {"type", local.typeString()},
+            // the newest input packet this host reads (2: how far each trigger
+            // is pulled). a player's page sends the first kind without it
+            {"input_version", 2},
         };
 #endif
     }
@@ -988,6 +1015,12 @@ private:
         audio_rtp_cfg_->timestamp = stamp;
         maybe_report_locked(audio_sr_, last_audio_sr_);
         const auto track = audio_track_;
+        std::vector<uint8_t> pair;
+        if (audio_red_) {
+            pair = red_.pack(data, size, stamp, opus_pt_, sound_twice_.load(std::memory_order_relaxed));
+            data = pair.data();
+            size = pair.size();
+        }
         lk.unlock();
         try {
             track->send(reinterpret_cast<const std::byte *>(data), size);
@@ -1045,6 +1078,7 @@ private:
         h265_cfg_.reset();
         h265_sr_.reset();
         loss_.reset();
+        audio_loss_.reset();
         link_.reset();
         shaper_.reset();
         active_hevc_ = false;
@@ -1069,6 +1103,8 @@ private:
     std::atomic<uint64_t> pli_received_{0};
     std::atomic<uint64_t> frame_acks_{0};
     std::atomic<int> test_drop_pct_{0};
+    std::atomic<int> test_audio_drop_pct_{0};
+    static inline std::atomic<bool> sound_twice_{true};
     std::atomic<int> test_link_loss_{0};
     std::atomic<int> test_link_kbps_{0};
     std::atomic<bool> allow_hevc_{false};
@@ -1087,6 +1123,10 @@ private:
     std::shared_ptr<rtc::RtpPacketizationConfig> h265_cfg_;
     std::shared_ptr<rtc::RtcpSrReporter> h265_sr_;
     std::shared_ptr<LossInjector> loss_;
+    std::shared_ptr<LossInjector> audio_loss_;
+    OpusRed red_;
+    bool audio_red_ = false;
+    uint8_t opus_pt_ = 111;
     std::shared_ptr<LinkEmulator> link_;
     std::shared_ptr<LinkEmulator> shaper_;
     std::chrono::steady_clock::time_point opened_at_{};
@@ -2884,6 +2924,7 @@ public:
         int next = rate_.on_report(peer_idx, loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps(), jitter_ms);
         if (next > 0) media_.set_target_bitrate(next);
         media_.set_audio_loss_pct(rate_.opus_fec_loss_pct(now));
+        WebRtcBridge::set_sound_twice(media_.bitrate_kbps() >= 1500);
     }
 
     void on_wan_offer(size_t peer_idx) {
@@ -2916,8 +2957,9 @@ public:
     // test hook: drop_pct is lost for good (before the NACK responder);
     // link_loss_pct NACK repairs (wifi); link_kbps a bandwidth with a queue
     // (a mobile link); rtt_spikes adds wifi's one-report round-trip spikes
-    void set_test_network(int drop_pct, int link_loss_pct, int link_kbps, bool rtt_spikes) {
+    void set_test_network(int drop_pct, int link_loss_pct, int link_kbps, bool rtt_spikes, int audio_drop_pct = 0) {
         webrtc_.set_test_drop_pct(drop_pct);
+        webrtc_.set_test_audio_drop_pct(audio_drop_pct);
         webrtc_.set_test_link(link_loss_pct, link_kbps);
         test_rtt_spikes_.store(rtt_spikes);
     }
@@ -4552,7 +4594,8 @@ int main(int raw_argc, char **raw_argv) {
         } else if (cmd == "test_network" && soulsync::WebRtcBridge::test_hooks()) {
             // test hook only: a share of the video packets dropped, as a lossy network would
             session.set_test_network(req.value("drop_pct", 0), req.value("link_loss_pct", 0),
-                                     req.value("link_kbps", 0), req.value("rtt_spikes", false));
+                                     req.value("link_kbps", 0), req.value("rtt_spikes", false),
+                                     req.value("audio_drop_pct", 0));
             std::cout << json({{"ok", true}, {"drop_pct", req.value("drop_pct", 0)}}).dump() << std::endl;
         } else if (cmd == "test_stall" && soulsync::WebRtcBridge::test_hooks()) {
             // test hook only: the emulation thread stops this long (a save, a

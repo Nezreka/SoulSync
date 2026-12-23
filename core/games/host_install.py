@@ -30,6 +30,7 @@ HOST_DIR = Path(__file__).resolve().parents[2] / "services" / "emu_host"
 INSTALL_DIR = HOST_DIR / "bin" / "windows-x86_64"
 SOURCE_FILES = (
     "src/main.cpp",
+    "src/opus_red.hpp",
     "src/pixel_scale.hpp",
     "src/save_files.hpp",
     "src/stream_control.hpp",

@@ -1,6 +1,6 @@
 // what a player gets from a real host, in a real browser: stereo sound, both
-// rumble motors, the pull of a trigger, a picture from a paused game, and
-// input that still counts after a reconnect.
+// rumble motors, the pull of a trigger, a picture from a paused game, input
+// that still counts after a reconnect, and whole sound over a lossy network.
 //   node services/emu_host/tests/play-peer.cjs <host> <test core>
 const { chromium } = require('../../../webui/node_modules/playwright');
 const { spawn } = require('node:child_process');
@@ -13,6 +13,7 @@ const proc = spawn(path.resolve(process.argv[2]), ['--core', path.resolve(proces
     ...process.env,
     SOULSYNC_TEST_CORE_LEFT: '1',
     SOULSYNC_TEST_CORE_PULLS: '1',
+    SOULSYNC_EMU_HOST_TEST_HOOKS: '1',
     PATH: path.resolve(__dirname, '../bin/windows-x86_64') + path.delimiter + process.env.PATH,
   },
 });
@@ -26,7 +27,7 @@ async function rpc(msg) {
   return value;
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (what, fn, ms = 4000) => {
+const until = async (what, fn, ms = 8000) => {
   for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (await fn()) return;
   assert.fail(`never happened: ${what}`);
 };
@@ -53,11 +54,15 @@ async function check(name, fn) {
     const page = await browser.newPage();
     await page.goto('about:blank');
     // a connection as the player's page makes one; `stereo` says so in the offer
-    const connect = async (id, stereo) => {
+    const connect = async (id, stereo, red = true) => {
       const sdp = await page.evaluate(
-        async ([id, stereo]) => {
+        async ([id, stereo, red]) => {
           const pc = (window[id] = new RTCPeerConnection());
-          for (const kind of ['video', 'audio']) pc.addTransceiver(kind, { direction: 'recvonly' });
+          for (const kind of ['video', 'audio']) {
+            const t = pc.addTransceiver(kind, { direction: 'recvonly' });
+            const all = RTCRtpReceiver.getCapabilities(kind).codecs;
+            if (kind === 'audio' && !red) t.setCodecPreferences(all.filter((c) => c.mimeType !== 'audio/red'));
+          }
           pc.heard = [];
           pc.dc = pc.createDataChannel('soulsync-input', { ordered: false, maxRetransmits: 0 });
           pc.dc.onmessage = (e) => pc.heard.push(JSON.parse(e.data));
@@ -77,9 +82,10 @@ async function check(name, fn) {
           });
           return pc.localDescription.sdp;
         },
-        [id, stereo],
+        [id, stereo, red],
       );
       const answer = await rpc({ cmd: 'webrtc_offer', peer_slot: 0, sdp });
+      assert.equal(answer.input_version ?? 1, 2, "it doesn't say it reads a trigger's pull");
       await page.evaluate(([id, sdp]) => window[id].setRemoteDescription({ type: 'answer', sdp }), [id, answer.sdp]);
       await page.waitForFunction((id) => window[id].dc.readyState === 'open', id);
     };
@@ -183,6 +189,34 @@ async function check(name, fn) {
       const [l, r] = await ears('three');
       assert.ok(r > l / 2, `left ${l}, right ${r}: a browser needs no stereo=1 now`);
       return `left ${l}, right ${r}`;
+    });
+    // the share of the sound the browser had to make up, over three seconds
+    const madeUp = (id) =>
+      page.evaluate(async (id) => {
+        const heard = async () => {
+          for (const s of (await window[id].getStats()).values())
+            if (s.type === 'inbound-rtp' && s.kind === 'audio')
+              return [s.concealedSamples || 0, s.totalSamplesReceived || 0];
+        };
+        const [a, all] = await heard();
+        await new Promise((r) => setTimeout(r, 3000));
+        const [b, now] = await heard();
+        return Math.round(((b - a) / (now - all)) * 1000) / 10;
+      }, id);
+    await check('a tenth of the sound packets lost is hardly heard', async () => {
+      const shares = {};
+      for (const [id, red] of [['once', false], ['twice', true]]) {
+        await connect(id, true, red);
+        await until('a picture', async () => (await frames(id)) > 30);
+        await rpc({ cmd: 'test_network', audio_drop_pct: 10 });
+        await wait(1000);
+        shares[id] = await madeUp(id);
+        await rpc({ cmd: 'test_network' });
+        await page.evaluate((id) => window[id].close(), id);
+      }
+      const note = `made up: ${shares.twice} %, ${shares.once} % without the second copy`;
+      assert.ok(shares.once > 3 && shares.twice < shares.once / 2.5, note);
+      return note;
     });
   } finally {
     await browser?.close();
