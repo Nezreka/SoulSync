@@ -533,6 +533,7 @@ class LoudnessWorker:
         self._lock = threading.Lock()
         self._priority: "collections.OrderedDict[int, Optional[int]]" = collections.OrderedDict()
         self._cursor = 0
+        self._songs_walked = False
         self._album_cursor = 0
         self._write_cursor = 0
         self._write_idle_until = 0.0
@@ -644,16 +645,22 @@ class LoudnessWorker:
             if self._priority:
                 return self._priority.popitem(last=False)
         with self.db._get_connection() as conn:
-            row = next_backlog_file(conn, self._cursor)
-            if row is None:
-                # every song has its own gain: now the albums without one
-                album_id = next_album_without_gain(conn, self._album_cursor)
-                if album_id is None:
-                    return None
+            if not self._songs_walked:
+                row = next_backlog_file(conn, self._cursor)
+                if row is not None:
+                    self._cursor = int(row["id"])
+                    return int(row["album_id"]), int(row["id"])
+                self._songs_walked = True
+            # every song has its own gain: now the albums without one. the
+            # look that found no more songs isn't repeated for each of them
+            album_id = next_album_without_gain(conn, self._album_cursor)
+            if album_id is not None:
                 self._album_cursor = album_id
                 return album_id, None
-        self._cursor = int(row["id"])
-        return int(row["album_id"]), int(row["id"])
+        # the whole library walked: the next look starts over (new files, retries)
+        self._cursor = self._album_cursor = 0
+        self._songs_walked = False
+        return None
 
     def _run(self) -> None:
         # let the server finish starting before the first ffmpeg
@@ -688,8 +695,6 @@ class LoudnessWorker:
                     continue
                 job = self._next()
                 if job is None:
-                    # the whole library walked: start over later (new files, retries)
-                    self._cursor = self._album_cursor = 0
                     self._sleep(IDLE_SLEEP_S)
                     continue
                 album_id, file_id = job

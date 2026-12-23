@@ -71,6 +71,19 @@ def test_the_worker_takes_albums_after_songs(legacy_db, imported_conn):
     assert (album, None) in seen
 
 
+def test_the_songs_are_walked_once_a_pass_not_for_every_album(legacy_db, monkeypatch):
+    walks, albums = [], [7, 8, 9]
+    monkeypatch.setattr(W, "next_backlog_file", lambda conn, after, now=None: walks.append(after))
+    monkeypatch.setattr(W, "next_album_without_gain",
+                        lambda conn, after: next((a for a in albums if a > after), None))
+    worker = W.LoudnessWorker(legacy_db)
+    assert [worker._next() for _ in range(4)] == [(7, None), (8, None), (9, None), None]
+    assert len(walks) == 1
+    # the next pass looks at everything again
+    assert worker._next() == (7, None)
+    assert walks == [0, 0]
+
+
 @pytest.mark.parametrize("gains, albums", [([-8.0], None), ([-8.0, -4.0], [-6.0, -6.0])])
 def test_a_single_and_a_tagged_album_are_not(imported_conn, gains, albums):
     album, files = _album(imported_conn, [f"/m/{i}.flac" for i in range(len(gains))], gains)
