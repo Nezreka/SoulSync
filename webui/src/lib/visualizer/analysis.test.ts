@@ -122,7 +122,7 @@ describe('frame helpers + options', () => {
     expect(autocycleSeconds('60')).toBe(60);
     expect(autocycleSeconds('off')).toBe(0);
     expect(normalizeTheme('nope')).toBe('aurora');
-    expect(nextTheme('bloom', true)).toBe('barscope');
-    expect(nextTheme('bloom')).toBe('none');
+    expect(nextTheme('milkdrop', true)).toBe('barscope');
+    expect(nextTheme('milkdrop')).toBe('none');
   });
 });

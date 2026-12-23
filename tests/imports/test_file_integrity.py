@@ -443,64 +443,56 @@ def test_zero_length_with_no_expected_duration_is_unchanged(tmp_path, monkeypatc
     assert res.ok is True and called["n"] == 0    # never even decoded
 
 
-# --- tier 2: FLAC decode test (opt-in) -----------------------------------------
+# --- tier 2: does the whole file play? (its verdicts: test_decode_check.py) -----
 
 def _tier1_passes(monkeypatch):
     monkeypatch.setattr(file_integrity, "_check_audio_integrity_tier1",
                         lambda *a, **k: file_integrity.IntegrityResult(ok=True, checks={"size_bytes": 1}))
 
 
-def test_the_flac_decode_is_off_by_default(monkeypatch):
+def _decodes(monkeypatch, fault):
+    asked = []
+    monkeypatch.setattr("core.imports.decode_check.decode_fault",
+                        lambda path, tolerance_s=None: asked.append((path, tolerance_s)) or fault)
+    return asked
+
+
+def test_the_caller_asks_for_the_decode(monkeypatch):
     _tier1_passes(monkeypatch)
-    called = []
-    monkeypatch.setattr(file_integrity, "flac_decode_test", lambda p: called.append(p) or (False, "bad"))
+    asked = _decodes(monkeypatch, "none of it plays")
     assert file_integrity.check_audio_integrity("/music/a.flac").ok is True
-    assert called == []
+    assert asked == []
 
 
-def test_a_flac_with_damaged_frames_is_rejected_when_enabled(monkeypatch):
+@pytest.mark.parametrize("path", ["/music/a.flac", "/music/a.mp3", "/music/a.opus"])
+def test_a_damaged_file_is_rejected_in_every_format(monkeypatch, path):
     _tier1_passes(monkeypatch)
-    monkeypatch.setattr(file_integrity, "flac_decode_test",
-                        lambda p: (False, "FLAC__STREAM_DECODER_ERROR_STATUS_LOST_SYNC"))
-    result = file_integrity.check_audio_integrity("/music/a.flac", verify_flac_decode=True)
+    asked = _decodes(monkeypatch, "0.2s of the sound is damaged")
+    result = file_integrity.check_audio_integrity(path, length_tolerance_s=9.0, verify_decode=True)
     assert result.ok is False
-    assert "FLAC decode test failed" in result.reason
-    assert result.checks["flac_decode"] == "failed"
+    assert result.reason == "The file is damaged: 0.2s of the sound is damaged"
+    assert result.checks == {"size_bytes": 1, "decode": "failed"}
+    assert asked == [(path, 9.0)]
 
 
-def test_a_clean_flac_passes_the_decode(monkeypatch):
+def test_a_clean_file_passes_the_decode(monkeypatch):
     _tier1_passes(monkeypatch)
-    monkeypatch.setattr(file_integrity, "flac_decode_test", lambda p: (True, ""))
-    result = file_integrity.check_audio_integrity("/music/a.flac", verify_flac_decode=True)
-    assert result.ok is True and result.checks["flac_decode"] == "passed"
-
-
-def test_only_flac_files_are_decoded(monkeypatch):
-    _tier1_passes(monkeypatch)
-    called = []
-    monkeypatch.setattr(file_integrity, "flac_decode_test", lambda p: called.append(p) or (True, ""))
-    file_integrity.check_audio_integrity("/music/a.mp3", verify_flac_decode=True)
-    assert called == []
+    _decodes(monkeypatch, None)
+    result = file_integrity.check_audio_integrity("/music/a.flac", verify_decode=True)
+    assert result.ok is True and result.checks["decode"] == "passed"
 
 
 def test_a_tier1_failure_is_not_decoded(monkeypatch):
     monkeypatch.setattr(file_integrity, "_check_audio_integrity_tier1",
                         lambda *a, **k: file_integrity.IntegrityResult(ok=False, reason="too small"))
-    called = []
-    monkeypatch.setattr(file_integrity, "flac_decode_test", lambda p: called.append(p) or (True, ""))
-    result = file_integrity.check_audio_integrity("/music/a.flac", verify_flac_decode=True)
-    assert result.reason == "too small" and called == []
+    asked = _decodes(monkeypatch, None)
+    result = file_integrity.check_audio_integrity("/music/a.flac", verify_decode=True)
+    assert result.reason == "too small" and asked == []
 
 
 def test_without_the_flac_binary_the_decode_fails_open(monkeypatch):
     monkeypatch.setattr(file_integrity.shutil, "which", lambda name: None)
     assert file_integrity.flac_decode_test("/music/a.flac") == (True, "")
-
-
-def test_the_pipeline_passes_the_setting_through():
-    source = (Path(__file__).resolve().parents[2] / "core/imports/pipeline.py").read_text()
-    assert "post_processing.verify_flac_decode" in source
-    assert "verify_flac_decode=" in source
 
 
 @pytest.mark.skipif(not (__import__("shutil").which("flac") and __import__("shutil").which("ffmpeg")),

@@ -169,6 +169,104 @@ describe('the download sheet', () => {
     expect(calls.some((c) => c.url === 'player/offline/wishes')).toBe(false);
   });
 
+  describe('an album to this computer', () => {
+    const song = (n: number, container: string | null = 'flac') => ({
+      item_type: 'track',
+      item_id: String(n),
+      title: `Song ${n}`,
+      size_bytes: 3e7,
+      source: { container },
+    });
+    const ALBUM = {
+      kind: 'audio',
+      title: 'Mezzanine',
+      subtitle: 'Massive Attack · 1998',
+      items: [song(1), song(2), song(3, null)],
+      qualities: [
+        { id: 'original', label: 'Original', total_bytes: 6e7, per_item_bytes: { 'track:1': 3e7 } },
+        { id: '256', label: 'Smaller', total_bytes: 2e7, per_item_bytes: {} },
+      ],
+      rule: null,
+    };
+    const ZIP = 'player/offline/album/9/zip';
+    let clicked: { href: string; download: string }[];
+
+    beforeEach(() => {
+      answers['GET player/offline/plan'] = [ALBUM];
+      answers['POST player/offline/prepare'] = [{ id: 'a1', status: 'ready', url: '/f' }];
+      clicked = [];
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+        function (this: HTMLAnchorElement) {
+          clicked.push({ href: this.getAttribute('href') ?? '', download: this.download });
+        },
+      );
+    });
+
+    async function open(onClose = () => {}) {
+      const { DownloadSheet } = await import('./download-sheet');
+      const { NoticeHost } = await import('./notice');
+      mount(
+        <>
+          <DownloadSheet type="album" id="9" onClose={onClose} />
+          <NoticeHost />
+        </>,
+      );
+      return screen.findByRole('switch', { name: 'One ZIP file' });
+    }
+
+    it('comes as one ZIP, and its songs count as saved here', async () => {
+      answers[`GET ${ZIP}`] = [
+        { success: true, filename: 'Massive Attack - Mezzanine.zip', songs: 2, missing: 1 },
+      ];
+      const onClose = vi.fn();
+      const toggle = await open(onClose);
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByText('Saved by your browser as one ZIP.')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /^Download 3 songs/ }));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(clicked).toEqual([
+        { href: `/api/${ZIP}`, download: 'Massive Attack - Mezzanine.zip' },
+      ]);
+      expect(calls.find((c) => c.url === ZIP)?.body).toEqual({ check: '1' });
+      expect(calls.some((c) => c.url === 'player/offline/prepare')).toBe(false);
+      const { savedFiles } = await import('../-lib/offline');
+      expect(savedFiles().map((f) => [f.item_id, f.group?.id])).toEqual([
+        ['2', '9'],
+        ['1', '9'],
+      ]);
+      expect(
+        screen.getByText(
+          "Saving Massive Attack - Mezzanine.zip. 1 song had no file and isn't in it.",
+        ),
+      ).toBeTruthy();
+    });
+
+    it('comes song by song when the server can not pack it', async () => {
+      answers[`GET ${ZIP}`] = [];
+      const client = await import('@/app/api-client');
+      const real = client.apiClient.get;
+      vi.spyOn(client.apiClient, 'get').mockImplementation(((url: string, opts: never) =>
+        url === ZIP
+          ? { json: () => Promise.reject(new Error('one by one')) }
+          : real(url, opts)) as never);
+      await open();
+      fireEvent.click(screen.getByRole('button', { name: /^Download 3 songs/ }));
+      await waitFor(() => expect(clicked.length).toBe(3));
+      expect(clicked[0].href).toBe('/f');
+    });
+
+    it('stays off once switched off, and is only there for the files as they are', async () => {
+      fireEvent.click(await open());
+      expect(screen.getByText('Saved by your browser, one file at a time.')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /^Download 3 songs/ }));
+      await waitFor(() => expect(clicked.length).toBe(3));
+      expect(calls.some((c) => c.url === ZIP)).toBe(false);
+      expect(localStorage.getItem('ss-offline-album-zip')).toBe('0');
+      fireEvent.click(screen.getByRole('radio', { name: /Smaller/ }));
+      expect(screen.queryByRole('switch', { name: 'One ZIP file' })).toBeNull();
+    });
+  });
+
   it('this computer: prepares, waits for the conversion, then saves the file', async () => {
     answers['POST player/offline/prepare'] = [{ id: 'a1', status: 'converting', progress: 0.4 }];
     answers['GET player/offline/prepare/a1'] = [

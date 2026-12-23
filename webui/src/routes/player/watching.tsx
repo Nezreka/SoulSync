@@ -39,6 +39,8 @@ import { channelByIdTune } from './-ui/playback/tuner';
 import { playItems } from './-ui/playback/use-player';
 import { useSections } from './-ui/sections';
 import s from './-ui/social.module.css';
+import { ListenTogetherButton } from './-ui/social/listen-together';
+import { ListeningParties, openListening } from './-ui/social/listening-parties';
 import wp from './-ui/watch-party.module.css';
 
 export const Route = createFileRoute('/player/watching')({
@@ -1613,7 +1615,12 @@ function WatchingPage() {
     if (!key || key === '|' || consumedSearchRef.current === key) return;
     consumedSearchRef.current = key;
     if (search.party) {
-      setActivePartyId(search.party);
+      const id = search.party;
+      void watchPartyApi
+        .get(id)
+        .then((p) => p.item_type === 'track' && p.status !== 'ended')
+        .catch(() => false)
+        .then((music) => (music ? void openListening(id) : setActivePartyId(id)));
     } else if (search.start) {
       const [kind, ...rest] = search.start.split(':');
       const itemId = rest.join(':');
@@ -1659,7 +1666,9 @@ function WatchingPage() {
   // anyone can watch a live game, with or without Games (the server keeps
   // the age rating); playing and co-op stay with Games
   const liveGames = liveGamesQ.data ?? [];
-  const parties = partiesQ.data ?? [];
+  const all = partiesQ.data ?? [];
+  const parties = all.filter((p) => p.item_type !== 'track');
+  const listening = all.filter((p) => p.item_type === 'track');
   const featuredParty = parties[0] ?? null;
   const extraParties = parties.slice(1);
   const sharing = settings.data?.settings.share_activity ?? true;
@@ -1669,6 +1678,7 @@ function WatchingPage() {
       <div className={wp.pageHead}>
         <PageTitle>Watching now</PageTitle>
         <div className={wp.headActions}>
+          <ListenTogetherButton className={wp.glassBtn} />
           <button
             type="button"
             className={wp.startPartyBtn}
@@ -1688,6 +1698,8 @@ function WatchingPage() {
           </PlayerLink>
         </p>
       ) : null}
+
+      <ListeningParties parties={listening} />
 
       {/* Section 1: Cinema Lounge Spotlight / Active Watch Parties */}
       {featuredParty ? (

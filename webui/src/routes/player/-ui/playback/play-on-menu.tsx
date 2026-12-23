@@ -1,17 +1,23 @@
 /**
  * Wave 4: One-tap "Play on this device or another device" menu on Now Playing.
  * Queries GET /api/player/remote/targets and hands off playback via
- * POST /api/player/remote/<device_id>/command.
+ * POST /api/player/remote/<device_id>/command. your other browsers are in it
+ * too, to drive them from here (other-browser.tsx).
  */
 
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { apiClient } from '@/app/api-client';
+import { apiClient, readJson } from '@/app/api-client';
 
 import type { PlayerState } from '../../-engine/engine';
 
+import { hasOthers } from '../../-engine/driven';
+import { otherBrowsersQuery } from '../../-lib/other-browsers';
+import { notify } from '../notice';
 import { PopMenu } from './menu';
+import { openOtherBrowser } from './other-browser';
+import { getEngine } from './use-player';
 
 interface RemoteTarget {
   device_id: string;
@@ -58,26 +64,34 @@ export function PlayOnMenu({ state }: { state: PlayerState }) {
     refetchInterval: 30_000,
   });
 
+  const browsers = useQuery({ ...otherBrowsersQuery(), enabled: hasOthers() });
   const item = state.item;
   const list = targets.data ?? [];
 
   const handoff = async (target: RemoteTarget) => {
     if (!item) return;
+    const name = target.name || 'That screen';
     try {
-      await apiClient.post(`player/remote/${encodeURIComponent(target.device_id)}/command`, {
-        json: {
-          action: 'play',
-          args: {
-            item_type: item.type,
-            item_id: item.id,
-            position: Math.floor(state.position || 0),
+      await readJson(
+        apiClient.post(`player/remote/${encodeURIComponent(target.device_id)}/command`, {
+          json: {
+            action: 'play_item',
+            args: {
+              item_type: item.type,
+              item_id: item.id,
+              title: item.title,
+              subtitle: item.subtitle,
+              artwork: item.artwork ?? undefined,
+              parent_id: item.parentId,
+              position_ms: Math.floor((state.position || 0) * 1000),
+            },
           },
-        },
-        throwHttpErrors: false,
-      });
+        }),
+      );
       setHandedTo(target.name || 'Device');
-    } catch {
-      /* ignore transient remote failure */
+      getEngine().pause();
+    } catch (e) {
+      notify(e instanceof Error && e.message ? e.message : `${name} didn't answer`, 'error');
     }
   };
 
@@ -101,6 +115,13 @@ export function PlayOnMenu({ state }: { state: PlayerState }) {
           detail: t.now?.title ? `Playing ${t.now.title}` : t.platform || 'Online',
           selected: handedTo === t.name,
           onSelect: () => void handoff(t),
+        })),
+        ...(browsers.data ?? []).map((b) => ({
+          key: b.session,
+          label: b.same_browser ? `${b.name}, another tab` : b.name,
+          detail: `${b.now.playing ? 'Playing' : 'Paused on'} ${b.now.title ?? ''}`,
+          selected: false,
+          onSelect: () => openOtherBrowser(b.session),
         })),
       ]}
     />

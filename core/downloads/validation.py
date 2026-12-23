@@ -14,9 +14,12 @@ from core.downloads import decisions as _decisions
 from core.downloads.decisions import format_duration as _fmt_dur
 from core.downloads.soulseek_identity import match_track
 from core.matching_engine import _romanize_kana_only
+from core.text.normalize import spell_out_umlauts
 from core.imports.file_integrity import (
     _LONGER_VERSION_TOLERANCE_S,
+    _SAME_RECORDING_TOLERANCE_S,
     resolve_duration_tolerance,
+    same_recording,
 )
 # One definition of "could this release satisfy the profile", shared with the
 # album-bundle picker. It lived here and the picker used the probed-file rule
@@ -258,12 +261,17 @@ def _duration_tolerance_seconds(expected_duration_ms):
     return (5.0 if expected_seconds > 600.0 else 3.0), False
 
 
-def _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, candidate_duration_ms):
+def _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, candidate_duration_ms,
+                                                   is_same_recording=False):
     if not expected_duration_ms or not candidate_duration_ms:
         return False
     tolerance, user_pinned = _duration_tolerance_seconds(expected_duration_ms)
     expected_secs = expected_duration_ms / 1000.0
     cand_secs = candidate_duration_ms / 1000.0
+    if is_same_recording and not user_pinned:
+        # the import goes by the store's own length for it then
+        # (file_integrity.duration_reference_for_context)
+        tolerance = max(tolerance, _SAME_RECORDING_TOLERANCE_S)
     if cand_secs > expected_secs and not user_pinned:
         # Longer side on the auto default: post-download integrity grants the
         # 15s longer-version allowance (#937) — a candidate the import would
@@ -360,9 +368,11 @@ def _artist_word_sets(artists, alias_words=()):
     for by its romaji, so a folder spelled "nunununu" names it (#2392)."""
     sets = []
     for artist_name in artists or ():
-        words = set(matching_engine.normalize_string(artist_name).split())
-        if words:
-            sets.append((words - _ARTIST_FILLER_WORDS) or words)
+        # "Die \u00c4rzte" is also filed under "Die Aerzte"
+        for spelled in dict.fromkeys((artist_name, spell_out_umlauts(artist_name))):
+            words = set(matching_engine.normalize_string(spelled).split())
+            if words:
+                sets.append((words - _ARTIST_FILLER_WORDS) or words)
         romaji = _romanize_kana_only(str(artist_name or ''))
         if romaji:
             romaji_words = set(matching_engine.normalize_string(romaji).split())
@@ -683,7 +693,7 @@ def _release_artist_matches(expected_artists, candidate_artist):
     bracket ("(hed) p.e.") still matches as itself; then the groups come off
     one at a time, so "(Nu Metal) (hed) p.e." is still tried as "(hed) p.e."."""
     from difflib import SequenceMatcher
-    from core.matching.artist_aliases import artist_names_match
+    from core.matching.artist_aliases import artist_names_match, symbol_names_match
 
     def similarity(expected, actual):
         wanted = matching_engine.normalize_string(expected).removeprefix('the ')
@@ -691,8 +701,8 @@ def _release_artist_matches(expected_artists, candidate_artist):
         return SequenceMatcher(None, wanted, found).ratio() if wanted and found else 0.0
 
     def matches(name):
-        return any(artist_names_match(artist, name, threshold=0.80,
-                                      similarity=similarity)[0] for artist in expected_artists if artist)
+        return any(artist_names_match(artist, name, threshold=0.80, similarity=similarity)[0]
+                   or symbol_names_match(artist, name) for artist in expected_artists if artist)
 
     if matches(candidate_artist):
         return True
@@ -901,10 +911,15 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         if not has_only_fallback_artist:
             from difflib import SequenceMatcher
             import re as _re
+            from core.matching.artist_aliases import symbol_names_match
             _cand_artist_raw = r.artist or ''
             _cand_artist = matching_engine.normalize_string(_cand_artist_raw)
             _best_artist = 0.0
             for _ea in expected_artists:
+                # "!!!" normalises to nothing: compare it as it is written
+                if symbol_names_match(_ea, _cand_artist_raw):
+                    _best_artist = 1.0
+                    break
                 _ea_norm = matching_engine.normalize_string(_ea)
                 if not _ea_norm:
                     continue
@@ -1028,7 +1043,10 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         # one right-artist version of a different length was lost among them
         if (
             r.username in _strict_duration_sources
-            and _duration_mismatch_exceeds_integrity_tolerance(expected_duration, r.duration or 0)
+            and _duration_mismatch_exceeds_integrity_tolerance(
+                expected_duration, r.duration or 0,
+                same_recording(getattr(spotify_track, 'isrc', None),
+                               (getattr(r, '_source_metadata', None) or {}).get('isrc')))
         ) or _youtube_length_refused(expected_duration, r):
             logger.info(
                 "[%s] Rejecting candidate due to duration mismatch before download: "

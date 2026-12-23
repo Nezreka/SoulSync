@@ -12,6 +12,8 @@ import { mountSettingsHost } from '@/features/settings/host';
 import { mountPersonEditorHost } from '@/features/settings/tabs/people/editor';
 import { mountVideoLibraryTabHost } from '@/features/video-library/host';
 import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
+import { milkdrop } from '@/lib/milkdrop';
+import { installDockOutput } from '@/platform/audio-output';
 import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { ROUTER_ROOT_ID } from '@/platform/shell/route-controllers';
@@ -19,6 +21,12 @@ import {
   canSearchDownloadTask,
   openDownloadTaskSearch,
 } from '@/routes/library/-ui/interactive-search-host';
+import {
+  dbToLinear,
+  inAlbumContext,
+  levelPrefsFrom,
+  songLevelDb,
+} from '@/routes/player/-engine/loudness';
 
 import { createAppQueryClient } from './query-client';
 import { AppRouterProvider, createAppRouter } from './router';
@@ -101,6 +109,13 @@ window.mountServerCollections = async (host, toast) => {
   host.replaceChildren();
   return mount(host, toast);
 };
+// which speakers the dock player plays through (window.SoulSyncAudioOutput)
+installDockOutput();
+// and how loud each song: /player's rules, on the same measurements
+window.SoulSyncLevelling = { dbToLinear, inAlbumContext, levelPrefsFrom, songLevelDb };
+// milkdrop, for the dock player's visuals
+window.SoulSyncMilkdrop = milkdrop;
+window.npv2SyncMilkdrop?.();
 // Collection Studio's Collections page (#2942), inside the vanilla studio too
 window.mountCollectionsGallery = async (host, studio) => {
   const { mount } = await import('@/features/collections-gallery/collections-gallery');

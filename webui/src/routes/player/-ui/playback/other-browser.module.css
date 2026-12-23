@@ -1,0 +1,55 @@
+/* another browser of yours: its bar and its sheet */
+
+.art {
+  flex: none;
+  width: calc(var(--u) * 3);
+  height: calc(var(--u) * 3);
+  border-radius: var(--radius-sm);
+  background: var(--elev-a06);
+  object-fit: cover;
+}
+
+.open {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.where {
+  overflow: hidden;
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.8);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--pl-text);
+  font: inherit;
+  font-size: calc(var(--u) * 0.78);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.where:hover {
+  background: var(--elev-a08);
+}
+
+.volume {
+  justify-content: center;
+  margin: calc(var(--u) * 0.6) 0;
+  color: var(--pl-text-2);
+}
+
+.volume svg {
+  flex: none;
+  width: calc(var(--u) * 1.25);
+  height: calc(var(--u) * 1.25);
+}
+
+.quiet {
+  margin: 0;
+  color: var(--pl-text-2);
+}

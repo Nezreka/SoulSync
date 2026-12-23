@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from datetime import datetime, timezone
@@ -35,6 +36,7 @@ from core.library.expired_cleanup import (
     path_suffix_key,
     rotation_grace_passed,
     select_expired,
+    without_playlists,
 )
 from core.downloads.origin import is_hand_picked
 from core.library.path_resolver import resolve_library_file_path
@@ -152,7 +154,8 @@ def _should_treat_unresolved_as_mapping_error(raw_path, config_manager) -> bool:
     return not os.path.isabs(raw_path)
 
 
-def delete_origin_download(db, entry, config_manager, transfer_folder=None) -> dict:
+def delete_origin_download(db, entry, config_manager, transfer_folder=None, *,
+                           unlink=None) -> dict:
     """Delete one origin-tracked download: the file on disk (resolved through
     the shared resolver), its catalogue row, and the history entry. A file
     that refuses deletion keeps its history row and reports the error. Returns
@@ -163,6 +166,9 @@ def delete_origin_download(db, entry, config_manager, transfer_folder=None) -> d
     nothing left to resolve. A capture or a sync that fails leaves the history
     row in place so the next run retries the whole deletion rather than
     orphaning a catalogue row nobody will ever revisit.
+
+    ``unlink`` takes the file away instead of removing it for good: a person's
+    own delete moves it to the deleted files folder, where it can be restored.
     """
     raw_path = entry.get('file_path') or ''
     file_deleted = False
@@ -199,9 +205,9 @@ def delete_origin_download(db, entry, config_manager, transfer_folder=None) -> d
         )
         if resolved and os.path.isfile(resolved):
             try:
-                os.remove(resolved)
+                (unlink or os.remove)(resolved)
                 file_deleted = True
-            except OSError as e:
+            except (OSError, shutil.Error) as e:
                 error = str(e)
         elif resolved is None and _should_treat_unresolved_as_mapping_error(raw_path, config_manager):
             error = f'Could not locate file: {raw_path}. {_path_mapping_hint(config_manager)}'
@@ -338,8 +344,10 @@ class ExpiredDownloadCleanerJob(RepairJob):
     # Auto-fix flow badge (without it the job mislabels as "Scan Only").
     auto_fix = True
 
-    def _curation_lookup(self, context: JobContext, settings: dict):
+    def _curation_lookup(self, context: JobContext, settings: dict, leaving_names=()):
         """``(curated_track_keys, stale)`` from the stored media-server signals.
+        ``leaving_names`` are playlists being deleted right now: being in the
+        media server's copy of one of those is not a reason to keep a song.
 
         Three outcomes, and the difference between them is the whole safety
         contract (L2-001):
@@ -425,7 +433,8 @@ class ExpiredDownloadCleanerJob(RepairJob):
         min_rating = settings.get('curation_min_rating', 3)
         return (
             {key for key, signals in grouped.items()
-             if is_curated(signals, min_rating=min_rating)},
+             if is_curated(without_playlists(signals, leaving_names) if leaving_names else signals,
+                           min_rating=min_rating)},
             False,
         )
 
@@ -481,8 +490,9 @@ class ExpiredDownloadCleanerJob(RepairJob):
             if name and is_hand_picked(pid, name, album)
         }
 
-    def _protection_facts(self, context: JobContext):
-        """(playlist_membership, watched artist names).
+    def _protection_facts(self, context: JobContext, leaving=frozenset()):
+        """(playlist_membership, watched artist names). ``leaving`` are the ids
+        of mirrors being deleted right now: they protect nothing.
 
         ``playlist_membership`` maps every case-folded playlist name that
         keeps downloads to ``{'unreadable': bool, 'keys': set(), 'rotating':
@@ -555,6 +565,8 @@ class ExpiredDownloadCleanerJob(RepairJob):
                     continue
                 mid = p.get('id')
                 seen_mirror_ids.add(mid)
+                if mid in leaving:
+                    continue
                 keys = self._mirror_track_keys(context, mid, profile_id=pid)
                 names = [p.get('name'), p.get('custom_name')]
                 sname = sync_names.get(mid)
@@ -596,7 +608,7 @@ class ExpiredDownloadCleanerJob(RepairJob):
         except Exception as e:
             logger.debug("expired cleanup: personalized playlists unreadable: %s", e)
         for mid, sname in sync_names.items():
-            if mid in seen_mirror_ids:
+            if mid in seen_mirror_ids or mid in leaving:
                 continue
             # a server sync name with no mirror row read behind it: no
             # membership to check, so it keeps name-level protection.
@@ -616,7 +628,8 @@ class ExpiredDownloadCleanerJob(RepairJob):
 
     def _annotate(self, context: JobContext, settings: dict, candidates,
                   playlist_membership, watched_names, *,
-                  record_exits: bool = True, assume_rotating=(), now=None):
+                  record_exits: bool = True, assume_rotating=(), now=None,
+                  leaving_names=()):
         """Stamp every candidate with the facts the pure core decides on
         (protected, curated, grandfathered, rotated_out). Returns
         ``(curated_keys, signals_stale)``.
@@ -624,6 +637,7 @@ class ExpiredDownloadCleanerJob(RepairJob):
         ``record_exits`` False is the read-only preview: nothing is written.
         ``assume_rotating`` (case-folded names) treats those playlists as
         rotating, so the preview can answer before the toggle is on.
+        ``leaving_names`` are the playlists being deleted right now.
         """
         now = now or datetime.now(timezone.utc)
         # a track still in ANY mirror is kept, not only its origin playlist
@@ -661,7 +675,7 @@ class ExpiredDownloadCleanerJob(RepairJob):
         # picture of those choices, so nothing may be deleted this run — a
         # sweep that silently stopped working must not quietly turn into
         # "nobody likes anything".
-        curated_keys, signals_stale = self._curation_lookup(context, settings)
+        curated_keys, signals_stale = self._curation_lookup(context, settings, leaving_names)
 
         for c in candidates:
             ctx = (c.get('origin_context') or '').strip().casefold()
@@ -681,6 +695,7 @@ class ExpiredDownloadCleanerJob(RepairJob):
                         hand_picked_read = True
                     c['protected'] = (hand_picked is None or ctx in hand_picked
                                       or is_hand_picked(None, ctx) or elsewhere)
+                    c['kept_elsewhere'] = elsewhere
                 else:
                     in_origin = bool(
                         not key  # unidentifiable track — cannot prove it left

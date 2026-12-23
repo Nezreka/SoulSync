@@ -1,0 +1,117 @@
+/* the "In your library" block of the search page: two short lists, side by side */
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+
+.columns[data-solo] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.column {
+  min-width: 0;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 8px 10px;
+  border-top: 1px solid var(--line-a07);
+  transition: background var(--dur-xfast) ease;
+}
+
+.row:first-child {
+  border-top: none;
+}
+
+.row:hover {
+  background: var(--elev-a03);
+}
+
+.play {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.play > :first-child {
+  display: block;
+}
+
+.playIcon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--shadow-a50);
+  color: var(--sp-text);
+  opacity: 0;
+  transition: opacity var(--dur-xfast) ease;
+}
+
+.playIcon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.row:hover .playIcon,
+.play:focus-visible .playIcon {
+  opacity: 1;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.link {
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.rest {
+  display: inline-block;
+  margin-top: 10px;
+}
+
+/* nothing hovers on a touch screen, so the play mark is always there */
+@media (hover: none) {
+  .playIcon {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}

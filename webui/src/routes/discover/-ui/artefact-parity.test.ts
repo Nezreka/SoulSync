@@ -71,6 +71,9 @@ const NEW_IDS = [
   // the moods shelf (sept 29): real mood mixes where a fake pill bar used to be
   'mood-mixes-section',
   'mood-mixes-grid',
+  // songs that belong together by sound, from your own library
+  'sound-mixes-section',
+  'sound-mixes-grid',
   // the discovery inbox (best-in-class phase 6): a section the vanilla never had
   'discover-inbox',
   'discover-inbox-title',

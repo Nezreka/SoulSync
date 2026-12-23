@@ -18,7 +18,9 @@ describe('song radio', () => {
   it('plays the seed first and never twice', () => {
     const q = radioQueue(seed, { kind: 'sonic', tracks: [row(5), row(6), row(7)] });
     expect(q.map((x) => x.id)).toEqual(['5', '6', '7']);
-    expect(q[0]).toBe(seed);
+    expect(q[0]).toMatchObject(seed);
+    // the engine keeps a radio going by this
+    expect(q.every((x) => x.radio)).toBe(true);
   });
 
   it('turns a server row into a playable track', () => {

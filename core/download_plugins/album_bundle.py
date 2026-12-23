@@ -33,6 +33,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from core.quality.release_format import release_revision
 from core.settings import config_manager
+from core.text.normalize import spell_out_umlauts
 from utils.logging_config import get_logger
 
 logger = get_logger("download_plugins.album_bundle")
@@ -182,6 +183,14 @@ def album_title_relevance(candidate_title: str, album_name: str) -> float:
     norm_album = _normalize_release_text(album_name)
     if not norm_album:
         return 1.0
+    spelled_out = spell_out_umlauts(album_name)
+    if spelled_out != album_name:   # "\u00dcber" is also filed as "Ueber"
+        return max(_album_words_in_title(candidate_title, norm_album),
+                   _album_words_in_title(candidate_title, _normalize_release_text(spelled_out)))
+    return _album_words_in_title(candidate_title, norm_album)
+
+
+def _album_words_in_title(candidate_title: str, norm_album: str) -> float:
     norm_title = _normalize_release_text(candidate_title)
     if not norm_title:
         return 0.0
@@ -296,7 +305,8 @@ def _release_has_artist_token(candidate_title: str, artist_name: str) -> bool:
         # the placeholder words never appear. A placeholder carries no
         # identity, so like a missing artist name it means no opinion.
         return True
-    words = _significant_words(normalized)
+    words = _significant_words(normalized) \
+        + _significant_words(_normalize_release_text(spell_out_umlauts(artist_name or "")))
     if not words:
         return True
     title_words = set(_normalize_release_text(candidate_title or "").split())

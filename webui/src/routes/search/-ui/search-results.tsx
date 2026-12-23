@@ -26,8 +26,16 @@ import {
   trackIdentity,
   trackMetaLine,
 } from '../-search.helpers';
+import {
+  hasLibraryHits,
+  type LibraryHits,
+  NO_LIBRARY_HITS,
+  withoutOwnedAlbums,
+  withoutOwnedTracks,
+} from '../-search.library';
 import { useShelfColumns } from '../-search.use-shelf-columns';
 import { ArtistFace, CoverCard, LabelTile, TrackRow } from './compact-item';
+import { LibrarySection } from './library-section';
 import { DownloadIcon, PlayIcon } from './search-icons';
 import styles from './search.module.css';
 import { VideoGrid } from './video-grid';
@@ -56,6 +64,7 @@ export const EMPTY_OWNERSHIP: OwnershipState = {
 /** which slice of the results is showing */
 export type ResultFilter =
   | 'all'
+  | 'library'
   | 'artists'
   | 'albums'
   | 'singles'
@@ -109,6 +118,7 @@ function suppressesLabels(source: string): boolean {
 }
 
 export interface ResultCounts {
+  library: number;
   artists: number;
   albums: number;
   singles: number;
@@ -118,6 +128,7 @@ export interface ResultCounts {
 }
 
 export function resultCounts({
+  library = NO_LIBRARY_HITS,
   dbArtists,
   artists,
   albums,
@@ -126,6 +137,7 @@ export function resultCounts({
   labels,
   activeSource,
 }: {
+  library?: LibraryHits;
   dbArtists: SearchArtist[];
   artists: SearchArtist[];
   albums: SearchAlbum[];
@@ -136,6 +148,7 @@ export function resultCounts({
 }): ResultCounts {
   const split = shelfAlbums(albums);
   return {
+    library: library.albums.length + library.songs.length,
     artists: mergeArtistFaces(dbArtists, artists).length,
     albums: split.albums.length,
     singles: split.singlesAndEps.length,
@@ -159,6 +172,7 @@ export function FilterPills({
 }) {
   const { t } = useTranslation();
   const PILLS: { key: Exclude<ResultFilter, 'all'>; label: string }[] = [
+    { key: 'library', label: t('search.library.title', { defaultValue: 'In your library' }) },
     { key: 'artists', label: t('search.results.artists', { defaultValue: 'Artists' }) },
     { key: 'albums', label: t('search.results.albums', { defaultValue: 'Albums' }) },
     { key: 'singles', label: t('search.results.singlesAndEps', { defaultValue: 'Singles & EPs' }) },
@@ -276,10 +290,11 @@ function Shelf<T>({
 
 export function SearchResults({
   activeSource,
+  library = NO_LIBRARY_HITS,
   dbArtists,
   artists,
-  albums,
-  tracks,
+  albums: foundAlbums,
+  tracks: foundTracks,
   playlists = [],
   labels,
   query = '',
@@ -298,6 +313,8 @@ export function SearchResults({
   onVideoDownload,
 }: {
   activeSource: string;
+  /** the albums and songs you own that match */
+  library?: LibraryHits;
   dbArtists: SearchArtist[];
   artists: SearchArtist[];
   albums: SearchAlbum[];
@@ -336,10 +353,14 @@ export function SearchResults({
       ? t('search.common.download', { defaultValue: 'Download' })
       : t('search.common.request', { defaultValue: 'Request' });
 
+  const all = filter === 'all';
+  // what "In your library" lists on top is not listed again under it. on its
+  // own pill a kind is complete, owned ones and all
+  const albums = all ? withoutOwnedAlbums(foundAlbums, library.albums) : foundAlbums;
+  const tracks = all ? withoutOwnedTracks(foundTracks, library.songs) : foundTracks;
   const { albums: fullAlbums, singlesAndEps } = shelfAlbums(albums);
   const rankedPlaylists = rankPlaylists(playlists, query);
   const shownLabels = suppressesLabels(activeSource) ? [] : labels;
-  const all = filter === 'all';
   const show = (key: Exclude<ResultFilter, 'all'>) => all || filter === key;
   const cap = <T,>(list: T[], key: keyof typeof PREVIEW) =>
     all ? list.slice(0, PREVIEW[key]) : list;
@@ -409,6 +430,14 @@ export function SearchResults({
 
   return (
     <>
+      {show('library') && hasLibraryHits(library) ? (
+        <LibrarySection
+          hits={library}
+          all={all}
+          query={query}
+          onShowAll={() => onFilter('library')}
+        />
+      ) : null}
       {all ? (
         <TopAndTracks
           faces={faces}

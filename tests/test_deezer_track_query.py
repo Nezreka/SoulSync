@@ -7,9 +7,14 @@ The typed searches read the artist from Deezer's own results and then run
 
 from __future__ import annotations
 
+import unicodedata
+
+import pytest
+
 from core.deezer_track_query import (
     exact_title_queries,
     fold,
+    plain_has_exact_title,
     split_query_by_artist,
 )
 
@@ -19,6 +24,36 @@ def test_fold_deletes_apostrophes_so_stripped_and_real_names_agree():
     assert fold("Auli'i Cravalho") == fold("aulii cravalho") == "aulii cravalho"
     assert fold("Auli’i Cravalho") == "aulii cravalho"
     assert fold("Beyoncé") == "beyonce"
+
+
+@pytest.mark.parametrize("typed,folded", [
+    ("हनुमान चालीसा", "हनुमान चालीसा"),
+    ("รักแท้", "รักแท้"),
+    ("ガラス", "ガラス"),
+    (unicodedata.normalize("NFD", "ガラス"), "ガラス"),     # the mark as a character of its own
+    ("ｶﾞﾗｽ", "ガラス"),
+    ("사랑했지만", "사랑했지만"),
+    ("தமிழ் (Live)", "தமிழ் live"),
+    # accents and vowel points still come off where people leave them out
+    ("Mötley Crüe", "motley crue"),
+    ("Кино", "кино"), ("Ёлка", "елка"), ("Ελλάδα", "ελλαδα"),
+    ("حُبّ", "حب"),
+])
+def test_fold_keeps_the_marks_that_are_part_of_a_letter(typed, folded):
+    assert fold(typed) == folded
+
+
+def test_two_words_that_differ_in_a_mark_stay_two_words():
+    assert fold("ガラス") != fold("カラス")                 # glass, crow
+    assert not plain_has_exact_title("aimer ガラス", [("カラス", "Aimer")])
+    assert plain_has_exact_title("aimer ガラス", [("ガラス", "Aimer")])
+
+
+@pytest.mark.parametrize("artist,title", [
+    ("Hariharan", "हनुमान चालीसा"), ("Bodyslam", "รักแท้"), ("米津玄師", "ゴーゴー幽霊船"),
+])
+def test_the_exact_title_search_sends_the_title_as_it_is(artist, title):
+    assert exact_title_queries(f"{artist} {title}", [artist]) == [f'track:"{title}" {artist.lower()}']
 
 
 def test_split_finds_artist_at_start():

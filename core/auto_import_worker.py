@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.audio_files import MUSIC_EXTENSIONS
 from core.imports.album_unit import edition_alternates, sibling_release, tags_agree_with_album
 from core.imports.folder_artist import resolve_folder_artist
 from core.imports.paths import artist_folder_names
@@ -30,7 +31,7 @@ from utils.logging_config import get_logger
 
 logger = get_logger("auto_import")
 
-AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
+AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 DISC_FOLDER_RE = re.compile(r'^(?:disc|cd|disk)\s*(\d+)$', re.IGNORECASE)
 
 

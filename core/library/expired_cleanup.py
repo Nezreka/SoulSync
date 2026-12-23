@@ -185,6 +185,24 @@ def is_curated(signals: Iterable[Any], *, min_rating: int = 3) -> bool:
     return curated
 
 
+def without_playlists(signals: Iterable[Any], names: Iterable[str]) -> list:
+    """The signals, minus "it's in a playlist" where the only playlists are
+    ``names`` (case-folded). Deleting a playlist takes its copy on the media
+    server into account this way, or everything it ever synced would count as
+    wanted by that copy. No names means only playlists that fill themselves.
+    A sweep that didn't record which playlists keeps the signal: not knowing
+    is not a reason to delete."""
+    gone = set(names)
+    out = []
+    for signal in signals or ():
+        held_by = signal.get("playlists") if isinstance(signal, dict) else None
+        if (isinstance(held_by, list) and signal.get("in_playlist")
+                and all(str(n or "").strip().casefold() in gone for n in held_by)):
+            signal = dict(signal, in_playlist=False)
+        out.append(signal)
+    return out
+
+
 def is_expired(
     entry: Dict[str, Any],
     *,

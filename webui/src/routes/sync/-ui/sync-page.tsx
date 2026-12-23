@@ -103,8 +103,12 @@ export function SyncPage() {
   /** Add › Start fresh: bumping one opens that tab's create row */
   const [createMine, setCreateMine] = useState(0);
   const [createRequest, setCreateRequest] = useState(0);
-  const startNew = useCallback((kind: 'user' | 'requests') => {
-    if (kind === 'user') {
+  const [createSmart, setCreateSmart] = useState(0);
+  const startNew = useCallback((kind: 'user' | 'smart' | 'requests') => {
+    if (kind === 'smart') {
+      openTab.current?.('my-playlists');
+      setCreateSmart((n) => n + 1);
+    } else if (kind === 'user') {
       openTab.current?.('my-playlists');
       setCreateMine((n) => n + 1);
     } else {
@@ -378,6 +382,7 @@ export function SyncPage() {
         registerReload={page.registerMirroredReload}
         registerOpenDetail={registerOpenMineDetail}
         createSignal={createMine}
+        smartSignal={createSmart}
       />
     ),
     'request-lists': (

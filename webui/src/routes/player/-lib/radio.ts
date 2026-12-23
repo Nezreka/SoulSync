@@ -1,9 +1,10 @@
 import { apiClient } from '@/app/api-client';
 
 /**
- * a radio from one song, and a sonic adventure between two (the app's track
- * radio and journey, plexamp's): the server's sonic index picks the songs
- * (/api/player/music/radio and /adventure), only ones this profile may play.
+ * a radio from one song or from an album, an artist or a playlist, and a sonic
+ * adventure between two songs (the app's track radio and journey): the
+ * server's sonic index picks the songs (/api/player/music/radio and
+ * /adventure), only ones this profile may play.
  */
 import type { PlayItem } from '../-engine/types';
 
@@ -46,7 +47,35 @@ export function radioItem(t: RadioTrack): PlayItem {
 /** the queue a radio plays: the seed first (never twice), then its songs */
 export function radioQueue(seed: PlayItem, answer: RadioAnswer): PlayItem[] {
   const rest = answer.tracks.filter((t) => String(t.track_id) !== seed.id).map(radioItem);
-  return [seed, ...rest];
+  // marked, so the engine keeps it going when it runs low
+  return [seed, ...rest].map((x) => ({ ...x, radio: true }));
+}
+
+/** how many it goes on with at a time, and the most a request says are in the queue */
+const MORE = 10;
+const KNOWN = 250;
+/** a song nobody has listened to yet is analysed first, and the server says when that takes too long */
+const PATIENCE = 30_000;
+
+/** what to go on with after `recent` (newest first): songs like those, none of `inQueue` */
+export async function moreLike(
+  recent: readonly string[],
+  inQueue: readonly string[],
+): Promise<PlayItem[]> {
+  const ids = (xs: readonly string[]) => xs.filter((x) => /^\d+$/.test(x));
+  const [from, ...before] = ids(recent);
+  if (!from) return [];
+  const answer = await apiClient
+    .get(`player/music/radio/${from}`, {
+      timeout: PATIENCE,
+      searchParams: {
+        count: MORE,
+        recent: before.join(','),
+        exclude: ids(inQueue).slice(-KNOWN).join(','),
+      },
+    })
+    .json<RadioAnswer>();
+  return answer.tracks.filter((t) => String(t.track_id) !== from).map(radioItem);
 }
 
 /** what the toast says */
@@ -67,12 +96,49 @@ export function adventureWords(answer: RadioAnswer): string | null {
 
 export async function fetchRadio(trackId: string, count = 50): Promise<RadioAnswer> {
   return apiClient
-    .get(`player/music/radio/${encodeURIComponent(trackId)}`, { searchParams: { count } })
+    .get(`player/music/radio/${encodeURIComponent(trackId)}`, {
+      timeout: PATIENCE,
+      searchParams: { count },
+    })
     .json<RadioAnswer>();
 }
 
-export async function fetchAdventure(from: string, to: string, steps = 12): Promise<RadioAnswer> {
+/** what a radio starts from besides a song */
+export interface RadioSet {
+  kind: 'album' | 'artist' | 'playlist';
+  id: string;
+}
+
+/** the album, artist or playlist something leads to, by its page */
+export function radioSetOf(href: string | null | undefined): RadioSet | null {
+  const at = /\/player\/music\/(album|artist|playlist)\/(\d+)(?:[/?#]|$)/.exec(href ?? '');
+  return at ? { kind: at[1] as RadioSet['kind'], id: at[2] } : null;
+}
+
+/** its `seed` is the song it opens with, another one each time */
+export async function fetchSetRadio(from: RadioSet, count = 50): Promise<RadioAnswer> {
   return apiClient
-    .get('player/music/adventure', { searchParams: { from, to, steps } })
+    .get(`player/music/radio/${from.kind}/${from.id}`, {
+      timeout: PATIENCE,
+      searchParams: { count },
+    })
+    .json<RadioAnswer>();
+}
+
+/** how long a journey can be, in songs with both ends */
+export const ADVENTURE_LENGTHS = [8, 12, 20, 30] as const;
+
+/** `avoid`: the songs between of the ways already shown, for another way there */
+export async function fetchAdventure(
+  from: string,
+  to: string,
+  steps = 12,
+  avoid: readonly string[] = [],
+): Promise<RadioAnswer> {
+  return apiClient
+    .get('player/music/adventure', {
+      timeout: PATIENCE,
+      searchParams: { from, to, steps, ...(avoid.length ? { avoid: avoid.join(',') } : {}) },
+    })
     .json<RadioAnswer>();
 }

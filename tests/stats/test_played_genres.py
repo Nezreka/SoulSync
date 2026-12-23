@@ -77,7 +77,7 @@ def test_own_vs_play_counts_every_play_of_a_track(db):
 @pytest.mark.parametrize("fn", ["get_genre_breakdown", "get_genre_own_vs_play"])
 def test_both_genre_queries_use_the_shared_played_sql(fn):
     src = inspect.getsource(getattr(MusicDatabase, fn))
-    assert "cursor.execute(self._played_genres_sql(where))" in src
+    assert "cursor.execute(self._played_genres_sql(where" in src
 
 
 def test_played_sql_joins_tracks_once_per_track_not_per_play(db):

@@ -402,6 +402,46 @@ def is_sample_release(title: str, size_bytes) -> bool:
     return 0 < size < _SAMPLE_MAX_BYTES
 
 
+# a music video says so with its resolution and how it was encoded or ripped.
+# neither is enough alone, except x264 and its like, which no audio has
+_VIDEO_RESOLUTION = re.compile(r'(?<![a-z0-9])(?:480|576|720|1080|2160)[pi](?![a-z0-9])', re.I)
+_VIDEO_CODEC = re.compile(r'(?<![a-z0-9])(?:[xh][\s._]?26[45]|hevc|xvid|divx)(?![a-z0-9])', re.I)
+_VIDEO_SOURCE = re.compile(
+    r'(?<![a-z0-9])(?:av1|vp9|avc|web(?:[\s._-]?(?:dl|rip))?|hdtv|blu[\s._-]?ray|bd[\s._-]?rip'
+    r'|dvd[\s._-]?rip|remux|mkv|mp4)(?![a-z0-9])', re.I)
+# the sound of a video file, as much as a music release's own format
+_VIDEO_AUDIO_FORMATS = frozenset({'aac', 'opus'})
+_AUDIO_VIDEO_CATEGORY = 3020
+
+
+def is_video_release(title: str, categories: Optional[Iterable[int]] = None) -> bool:
+    """True for a music video (or a concert film) offered as music.
+
+    An indexer asked for its music category answers with its videos too, that
+    category's parent holds them. A row filed under music alone (3000) is not
+    a video: many indexers know no finer one."""
+    text = str(title or '')
+    formats = formats_in_title(text)
+    codec = _VIDEO_CODEC.search(text)
+    if _VIDEO_RESOLUTION.search(text) and (codec or _VIDEO_SOURCE.search(text)):
+        return not formats - _VIDEO_AUDIO_FORMATS
+    if formats:
+        return False
+    if codec:
+        return True
+    ids = set()
+    for raw in categories or ():
+        try:
+            ids.add(int(raw))
+        except (TypeError, ValueError):
+            continue
+    music = {i for i in ids if i // 1000 == 3}
+    if _AUDIO_VIDEO_CATEGORY in music:
+        # 3000 beside it is only its parent, any other one says audio
+        return music <= {3000, _AUDIO_VIDEO_CATEGORY}
+    return not music and any(i // 1000 in (2, 5) for i in ids)
+
+
 def implied_bitrate_kbps(size_bytes, duration_seconds) -> Optional[float]:
     """Average kbit/s a release carries, or None when it cannot be measured.
 

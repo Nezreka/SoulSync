@@ -30,6 +30,7 @@ from core.prowlarr_client import (
     ProwlarrClient,
     ProwlarrSearchResult,
 )
+from core.quality.release_format import is_video_release
 
 
 PROWLARR_SOURCES = frozenset({"usenet", "torrent"})
@@ -284,11 +285,12 @@ class ProwlarrAcquisitionAdapter:
         query = criteria.text_query.strip()
         if not query:
             raise ValueError("acquisition request has no searchable catalog terms")
-        return await self.client.search(
+        results = await self.client.search(
             query,
             categories=DEFAULT_MUSIC_CATEGORIES,
             indexer_ids=parse_indexer_ids(self._indexer_ids_getter()),
         )
+        return [r for r in results if not is_video_release(r.title, r.categories)]
 
 
 def default_usenet_search_adapter() -> ProwlarrAcquisitionAdapter:

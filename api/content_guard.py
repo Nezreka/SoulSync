@@ -5,7 +5,7 @@ through each one this hooks the app once (register(app)):
 
   hard block (before the route runs, 403 restricted)
     POST /api/library/play        body file_path / track_id
-    GET  /stream/library-audio    ?path= / ?track_id=
+    GET  /stream/library-audio    ?path= / ?track_id= / ?lib2_track_id=
     POST /api/stream/start        playing a soulseek search result: there's
     POST /api/verification/<id>/play, /api/quarantine/<id>/play
                                   no explicit data on a peer's file or an
@@ -259,6 +259,7 @@ def _guard_play():
         tid = data.get("track_id") or data.get("server_track_id") or data.get("legacy_track_id")
     elif path == "/stream/library-audio":
         fp, tid = request.args.get("path"), request.args.get("track_id")
+        lib2_tid = request.args.get("lib2_track_id")
     else:
         return None
     if not _hide_explicit():

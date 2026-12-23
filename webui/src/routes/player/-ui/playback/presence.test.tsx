@@ -22,6 +22,8 @@ const engineState = {
   position: 600,
   duration: 6000,
   live: false,
+  volume: 0.4,
+  muted: false,
   source: { via: 'disk', tookMs: 12, fileId: 31, mime: 'video/mp4' } as Record<
     string,
     unknown
@@ -38,6 +40,8 @@ const engine = {
   getState: () => ({ ...engineState }),
   configure: vi.fn(),
   configureLevelling: vi.fn(),
+  subscribe: () => () => undefined,
+  next: vi.fn(),
   stop: vi.fn(() => {
     engineState.item = null;
     engineState.status = 'idle';
@@ -113,6 +117,16 @@ describe("the profile's settings", () => {
 });
 
 describe('the heartbeat', () => {
+  it("brings another browser's order, and tells at once what came of it", async () => {
+    answers = [
+      { remote: { orders: [{ id: 'a', action: 'next', args: {} }], watched: false, known: false } },
+    ];
+    mount();
+    await waitFor(() => expect(engine.next).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(beats()).toHaveLength(2));
+    expect(beats()[0].remote).toMatchObject({ volume: 40, muted: false });
+  });
+
   it('says a real stall at once, and not a seek', async () => {
     const view = mount();
     await waitFor(() => expect(beats()).toHaveLength(1));

@@ -20,6 +20,7 @@ export const THEMES = [
   { id: 'warp', name: 'Warp', blurb: 'Starfield at light speed' },
   { id: 'nebula', name: 'Nebula', blurb: 'Drifting deep-space clouds' },
   { id: 'bloom', name: 'Bloom', blurb: 'Beat rings expanding out' },
+  { id: 'milkdrop', name: 'MilkDrop', blurb: 'The Winamp classic, 470 presets' },
   { id: 'none', name: 'Off', blurb: 'Just the ambient glow' },
 ] as const;
 

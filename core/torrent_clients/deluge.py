@@ -72,6 +72,7 @@ class DelugeAdapter:
         'tracker_host',
         # when it was added (the games stall clock's backfill)
         'time_added',
+        'private',
     ]
 
     def __init__(self) -> None:
@@ -419,6 +420,7 @@ class DelugeAdapter:
             paused=(item.get('state') or '') == 'Paused',
             added_on=float(item['time_added']) if isinstance(item.get('time_added'), (int, float))
             and item['time_added'] > 0 else None,
+            private=item['private'] if isinstance(item.get('private'), bool) else None,
         )
 
     async def remove(self, torrent_id: str, delete_files: bool = False) -> bool:

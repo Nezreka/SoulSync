@@ -1428,7 +1428,7 @@ def get_my_listening_privacy():
 @bp.route('/api/profiles/me/listening-privacy', methods=['POST'])
 @self_only
 def set_my_listening_privacy():
-    """{share_listening: bool} / {private_session: bool} / {asked: true}.
+    """{share_listening: bool} / {share_plays: bool} / {private_session: bool} / {asked: true}.
     only the caller's own profile: nobody, an admin included, can say yes
     for someone else"""
     try:
@@ -1448,6 +1448,8 @@ def set_my_listening_privacy():
                 logger.debug(f"for-you cache drop failed: {e}")
         elif body.get('asked'):
             privacy.mark_asked(db, pid)
+        if 'share_plays' in body:
+            privacy.set_share_plays(db, pid, bool(body['share_plays']))
         if 'private_session' in body:
             privacy.set_private_session(db, pid, bool(body['private_session']))
         return jsonify({'success': True, **_listening_privacy_payload(pid)})

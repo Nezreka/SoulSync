@@ -129,6 +129,24 @@ describe('library v2 remaining mutation boundaries', () => {
     expect(screen.getByRole('button', { name: reassign })).toBeEnabled();
   });
 
+  it('starts a radio from an album with files, and not from one without', () => {
+    const radio = (window.startSetRadio = vi.fn(async () => true));
+    const album = { id: 7, title: 'Hurry Up Tomorrow' } as React.ComponentProps<
+      typeof AlbumOverflowMenu
+    >['album'];
+    const { unmount } = renderWithQueryClient(
+      <AlbumOverflowMenu album={{ ...album, owns_files: false }} />,
+    );
+    fireEvent.click(screen.getByTitle('More actions'));
+    expect(screen.queryByRole('button', { name: 'Start radio' })).toBeNull();
+    unmount();
+    renderWithQueryClient(<AlbumOverflowMenu album={{ ...album, owns_files: true }} />, false);
+    fireEvent.click(screen.getByTitle('More actions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Start radio' }));
+    expect(radio).toHaveBeenCalledWith('album', 7, 'Hurry Up Tomorrow');
+    delete window.startSetRadio;
+  });
+
   it('does not unlink or open alias linking for read-only profiles', async () => {
     let writes = 0;
     server.use(

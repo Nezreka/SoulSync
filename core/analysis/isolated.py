@@ -10,10 +10,13 @@ So one child process answers analysis requests, one song at a time, over a
 line protocol on its stdin and stdout:
 
 - a crash or a hang fails only the song in flight; the next song starts a
-  fresh child
+  fresh child. a crash gets one more try without the compiled code of the
+  last one (core/analysis/kernel_cache.py)
 - while it works on a song it's registered with the governor, which pauses
-  it like any ffmpeg (paused time doesn't count toward the timeout); an
-  on-demand analysis (an admin's "analyse now") isn't
+  it like any ffmpeg (paused time doesn't count toward the timeout); one
+  somebody waits for (an admin's "analyse now", endless, a radio's first song)
+  isn't, and doesn't queue behind the background's either: it gets a process of
+  its own, ``APART_MAX`` of those at the most
 - its memory is watched: past the cap (``background_work.analysis_memory_mb``,
   2048 by default) it's stopped and restarted, and that song fails with why
 - idle for ``IDLE_EXIT_S`` it exits and hands its memory back; the next song
@@ -30,11 +33,12 @@ import os
 import queue
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-from typing import Any, Dict, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, Optional, Set
 
+from core.analysis import kernel_cache
 from utils.logging_config import get_logger
 
 logger = get_logger("analysis.isolated")
@@ -48,12 +52,27 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 _LOCK = threading.Lock()
 _CHILD: Optional["_Child"] = None
+# the ones that work for somebody who waits. each can take as much memory as
+# the background's, so a third one waits its turn
+APART_MAX = 2
+_APART_ROOM = threading.BoundedSemaphore(APART_MAX)
+_APART: Set["_Child"] = set()
+# one of them stays up a moment for the next: starting one takes longer than a song
+SPARE_S = 60.0
+SPARE_MB = 800
+_SPARE_LOCK = threading.Lock()
+_SPARE: Optional["_Child"] = None
+_SPARE_TURN = 0
 _LAST_USED = 0.0
 _REAPER: Optional[threading.Timer] = None
 
 
 class AnalysisFailed(RuntimeError):
     """the child couldn't analyse this song (it said why, crashed, hung, or ran out of memory)"""
+
+
+class _Crashed(AnalysisFailed):
+    """it died by itself, and may not when it starts clean"""
 
 
 def _memory_cap_mb() -> int:
@@ -73,9 +92,10 @@ def _child_cmd():
 class _Child:
     """the process and a thread reading its replies (a pipe read can't time out on windows)"""
 
-    def __init__(self):
-        env = dict(os.environ)
-        env.setdefault("NUMBA_CACHE_DIR", os.path.join(tempfile.gettempdir(), "soulsync-numba-cache"))
+    def __init__(self, waited_for: bool = False):
+        self._stopped_here = False
+        self._kernels = kernel_cache.claim()
+        env = {**os.environ, "NUMBA_CACHE_DIR": self._kernels.path}
         extra: Dict[str, Any] = {}
         if os.name == "nt":  # like every background job: idle priority on windows
             extra["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
@@ -85,6 +105,8 @@ class _Child:
             text=True, encoding="utf-8", errors="replace")
         self.replies: "queue.Queue[Optional[str]]" = queue.Queue()
         threading.Thread(target=self._read, name="song-analysis-reader", daemon=True).start()
+        self._hurried = False
+        self.hurry(waited_for)
 
     def _read(self) -> None:
         try:
@@ -93,6 +115,19 @@ class _Child:
         except (OSError, ValueError):
             pass
         self.replies.put(None)          # the child is gone
+
+    def hurry(self, on: bool) -> None:
+        """idle priority gets nothing at all on a busy windows server, so a song
+        somebody waits for runs a step above it (still below everything else)"""
+        if os.name != "nt" or on == self._hurried:
+            return
+        try:
+            import psutil
+            psutil.Process(self.pid).nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if on
+                                          else psutil.IDLE_PRIORITY_CLASS)
+            self._hurried = on
+        except Exception:  # noqa: BLE001 - gone, or no psutil: it runs as it is
+            logger.debug("couldn't change the analysis process's priority", exc_info=True)
 
     @property
     def pid(self) -> int:
@@ -109,8 +144,6 @@ class _Child:
             return 0.0
 
     def stop(self) -> None:
-        if not self.alive():
-            return
         try:
             self.proc.stdin.close()     # its read loop ends: a clean exit
         except OSError:
@@ -119,19 +152,42 @@ class _Child:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.kill()
+        self._kernels.release()
 
     def kill(self) -> None:
+        self._stopped_here = True
         try:
             # a stopped (suspended) process dies to a kill too
             self.proc.kill()
             self.proc.wait(timeout=10)
         except Exception as exc:  # noqa: BLE001 - already gone
             logger.debug("song analysis process already gone: %s", exc)
+        self._kernels.release()
+
+    def crashed(self) -> AnalysisFailed:
+        """it's gone in the middle of a song: what to tell whoever asked"""
+        why = "the analysis process crashed on this song"
+        if self._stopped_here:      # the server is going down
+            return AnalysisFailed(why)
+        try:
+            code = self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            code = None
+        # a system out of memory kills it (-9). starting again would only
+        # take the memory again
+        if code == -9:
+            self.kill()
+            return AnalysisFailed(why)
+        self._kernels.forget()
+        self.kill()
+        return _Crashed(why)
 
 
 def _child_locked() -> _Child:
     global _CHILD
-    if _CHILD is None or not _CHILD.alive():
+    if _CHILD is not None and not _CHILD.alive():
+        _drop_locked(kill=True)
+    if _CHILD is None:
         _CHILD = _Child()
     return _CHILD
 
@@ -166,11 +222,74 @@ def _reap_if_idle() -> None:
             _arm_reaper_locked(IDLE_EXIT_S - idle)
 
 
-def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
-            governor: Any = None) -> Dict[str, Any]:
-    """``features.analyze`` on ``path`` in the child. raises AnalysisFailed
-    (with why) when it can't; the server itself never goes down with it"""
+def _take_spare() -> Optional[_Child]:
+    global _SPARE
+    with _SPARE_LOCK:
+        child, _SPARE = _SPARE, None
+    if child is not None and not child.alive():
+        child.kill()
+        return None
+    return child
+
+
+def _keep_spare(child: _Child) -> None:
+    """done with it: it waits for the next one, or goes when there is one
+    waiting already, or it grew too big to keep"""
+    global _SPARE, _SPARE_TURN
+    if child.alive() and child.rss_mb() <= SPARE_MB:
+        with _SPARE_LOCK:
+            if _SPARE is None:
+                _SPARE = child
+                _SPARE_TURN += 1
+                timer = threading.Timer(SPARE_S, _drop_spare, (_SPARE_TURN,))
+                timer.daemon = True
+                timer.start()
+                return
+    child.kill()
+
+
+def _drop_spare(turn: Optional[int] = None) -> None:
+    """``turn``: only if it's still waiting since then"""
+    global _SPARE
+    with _SPARE_LOCK:
+        if turn is not None and turn != _SPARE_TURN:
+            return
+        child, _SPARE = _SPARE, None
+    if child is not None:
+        child.kill()
+
+
+@contextmanager
+def _child(waited_for: bool) -> Iterator[_Child]:
+    """the shared child, in turn. somebody who waits for their song gets one of
+    their own instead of a turn: the governor can hold the background's song
+    for as long as anybody plays something"""
     global _LAST_USED
+    if _LOCK.acquire(blocking=not waited_for):
+        try:
+            child = _child_locked()
+            child.hurry(waited_for)
+            yield child
+        finally:
+            _LAST_USED = time.monotonic()
+            _arm_reaper_locked(IDLE_EXIT_S)
+            _LOCK.release()
+        return
+    with _APART_ROOM:
+        own = _take_spare() or _Child(waited_for=True)
+        _APART.add(own)
+        try:
+            yield own
+        finally:
+            _APART.discard(own)
+            _keep_spare(own)
+
+
+def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
+            governor: Any = None, what: str = "features") -> Dict[str, Any]:
+    """``features.analyze`` on ``path`` in the child, or with ``what`` "endless"
+    ``endless.analyze``. raises AnalysisFailed (with why) when it can't; the
+    server itself never goes down with it"""
     gov = None
     if governed:
         from core.background_work.governor import get_governor
@@ -178,14 +297,21 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
         if getattr(gov, "stopped", False):
             from core.background_work.proc import Stopped
             raise Stopped("the server is stopping")
+    try:
+        return _ask(path, what, gov, timeout)
+    except _Crashed as exc:
+        logger.info("%s, once more with nothing kept from before: %s", exc, os.path.basename(str(path)))
+        return _ask(path, what, gov, timeout)
+
+
+def _ask(path: str, what: str, gov: Any, timeout: float) -> Dict[str, Any]:
     cap = _memory_cap_mb()
-    with _LOCK:
-        child = _child_locked()
+    with _child(waited_for=gov is None) as child:
         try:
-            child.proc.stdin.write(json.dumps({"path": path}) + "\n")
+            child.proc.stdin.write(json.dumps({"path": path, "what": what}) + "\n")
             child.proc.stdin.flush()
         except OSError:
-            _drop_locked(kill=True)
+            child.kill()        # a dead one is replaced for the next song
             raise AnalysisFailed("the analysis process couldn't be reached") from None
         if gov is not None:
             gov.register(JOB, child.pid, "heavy")
@@ -197,11 +323,11 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
                 except queue.Empty:
                     line = ""
                 if line is None:
-                    _drop_locked(kill=True)
                     if gov is not None and getattr(gov, "stopped", False):
+                        child.kill()
                         from core.background_work.proc import Stopped
                         raise Stopped("the server is stopping")
-                    raise AnalysisFailed("the analysis process crashed on this song")
+                    raise child.crashed()
                 if line:
                     break
                 now = time.monotonic()
@@ -209,16 +335,14 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
                     active += now - last
                 last = now
                 if cap and child.rss_mb() > cap:
-                    _drop_locked(kill=True)
+                    child.kill()
                     raise AnalysisFailed(f"analysing this song took more than {cap} MB of memory")
                 if active > timeout:
-                    _drop_locked(kill=True)
+                    child.kill()
                     raise AnalysisFailed(f"analysing this song took longer than {int(timeout)} s")
         finally:
             if gov is not None:
                 gov.unregister(JOB, child.pid)
-            _LAST_USED = time.monotonic()
-            _arm_reaper_locked(IDLE_EXIT_S)
     reply = json.loads(line)
     if "error" in reply:
         raise AnalysisFailed(reply["error"])
@@ -235,6 +359,9 @@ def status() -> Dict[str, Any]:
 
 def shutdown() -> None:
     """the server is going down: no child left behind"""
+    for own in list(_APART):
+        own.kill()
+    _drop_spare()
     with _LOCK:
         _drop_locked(kill=True)
 
@@ -251,13 +378,14 @@ def _json_default(o: Any) -> Any:
 def _serve() -> None:
     # only replies use the real stdout; anything else printed goes to stderr
     out, sys.stdout = sys.stdout, sys.stderr
-    from core.analysis import features
+    from core.analysis import endless, features
     for line in sys.stdin:
         try:
             req = json.loads(line)
             # ffmpeg runs plainly in here: the parent registers this whole
             # process with the governor, which pauses it (and its decode) as one
-            reply = {"result": features.analyze(req["path"], runner=features._plain)}
+            how = endless.analyze if req.get("what") == "endless" else features.analyze
+            reply = {"result": how(req["path"], runner=features._plain)}
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             reply = {"error": str(exc) or type(exc).__name__}
         out.write(json.dumps(reply, default=_json_default) + "\n")

@@ -5517,7 +5517,14 @@ body:has(.download-missing-modal[style*="display: flex"]) .hamburger-btn {
 }
 
 /* and the discover mix modal: on a phone the hamburger sat on its title and
-   the floating buttons on its track list */
+   the floating buttons on its track list. the mix and smart playlist
+   editors: their save button is down there too */
+body:has(#mix-editor) #gsearch-bar,
+body:has(#mix-editor) #gsearch-aura,
+body:has(#mix-editor) #notif-bell-btn,
+body:has(#mix-editor) #helper-float-btn,
+body:has(#mix-editor) #activity-float-btn,
+body:has(#mix-editor) .hamburger-btn,
 body:has(#mix-modal-overlay) #gsearch-bar,
 body:has(#mix-modal-overlay) #gsearch-aura,
 body:has(#mix-modal-overlay) #notif-bell-btn,
@@ -35092,8 +35099,20 @@ div.artist-hero-badge {
     box-shadow: 0 24px 80px var(--shadow-a60);
 }
 .discover-blacklist-modal-header {
-    padding: 20px 24px 12px;
+    padding: 20px 72px 12px 24px;
     position: relative;
+}
+.discover-blacklist-modal-header .watch-all-close {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+}
+/* artists, taste and genres scroll as one: three lists with a scrollbar each
+   left a few rows of any of them */
+.discover-blacklist-modal-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
 }
 .discover-blacklist-modal-header h2 {
     margin: 0 0 4px;
@@ -35179,10 +35198,41 @@ div.artist-hero-badge {
     font-size: 12px;
 }
 .discover-blacklist-modal-list {
-    flex: 1;
-    overflow-y: auto;
     padding: 0 24px;
-    max-height: 300px;
+}
+.discover-blacklist-heading {
+    margin: 20px 0 4px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-1);
+}
+.discover-blacklist-hint {
+    margin: 0 0 10px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--fg-a50);
+}
+.discover-blacklist-modal-list .discover-blacklist-modal-search { padding: 0 0 10px; }
+.discover-genre-picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-bottom: 6px;
+}
+.discover-genre-pick {
+    padding: 6px 12px;
+    border: 1px solid var(--line-a10);
+    border-radius: var(--radius-pill);
+    background: var(--elev-a06);
+    color: var(--fg-a80);
+    font-size: 12.5px;
+    text-transform: capitalize;
+    cursor: pointer;
+}
+.discover-genre-pick:hover:not(:disabled) {
+    border-color: rgba(var(--danger-rgb), 0.6);
+    background: rgba(var(--danger-rgb), 0.14);
+    color: var(--text-1);
 }
 .discover-blacklist-modal-footer {
     padding: 12px 24px;
@@ -69360,7 +69410,12 @@ body.src-modal-open { overflow: hidden; }
     text-transform: uppercase;
     color: var(--fg-a40);
 }
-.as-list { min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 2px; }
+/* the suggestions and the results scroll as one. with a box each, the panel's
+   height came out of the search field and the buttons */
+.as-scroll { min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.as-list { margin: 0 -6px; padding: 0 2px; }
+.as-panel > :not(.as-scroll) { flex-shrink: 0; }
+.as-panel .mm-pill { align-self: flex-start; margin-top: 8px; }
 .as-row {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr) auto auto;
@@ -69525,7 +69580,7 @@ body.src-modal-open { overflow: hidden; }
     color: var(--fg-a70);
 }
 .mm-eyebrow .mm-source-pill { padding: 3px 9px; font-size: 10.5px; letter-spacing: 0.06em; }
-.mm-title { font-size: clamp(26px, 3.4vw, 40px); font-weight: 850; letter-spacing: -0.03em; line-height: 1.05; }
+.mm-title { font-size: clamp(26px, 3.4vw, 40px); font-weight: 850; letter-spacing: -0.03em; line-height: 1.05; padding-bottom: 0.12em; }
 .mm-meta { margin-top: 10px; font-size: 13.5px; color: var(--fg-a70); }
 .mm-source-link {
     color: var(--accent-light-ink);
@@ -69747,8 +69802,71 @@ body.src-modal-open { overflow: hidden; }
 .mm-sort select:hover { color: var(--text-1); background-color: var(--elev-a08); }
 .mm-list { background: rgb(var(--s18-rgb)); padding: 0 0 12px; }
 .mm-list-head { background: rgb(var(--s18-rgb)); margin: 0 12px; padding: 0 22px; }
-.mm-row { height: 56px; margin: 0 12px; padding: 0 22px; border-radius: var(--radius-control); }
+/* a row off screen costs nothing to lay out: playlists run to thousands */
+.mm-row {
+    position: relative;
+    height: 56px;
+    margin: 0 12px;
+    padding: 0 22px;
+    border-radius: var(--radius-control);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
+}
 .mm-row:hover { background: var(--elev-a06); }
+
+/* ticking songs. the box sits in the row's own left margin, and the bar is as
+   tall as the sort line it takes the place of, so nothing moves under the
+   pointer when the first song is ticked */
+.mm-sortbar,
+.mm-selectbar { box-sizing: border-box; min-height: 48px; }
+.mm-selectbar { flex-shrink: 0; padding: 0 12px; background: rgb(var(--s18-rgb)); }
+.mm-select {
+    height: 30px;
+    padding: 0 14px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--elev-a05);
+    color: var(--fg-a70);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.mm-select:hover { background: var(--elev-a08); color: var(--text-1); }
+.mm-select:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.7); outline-offset: 1px; }
+.mm-row-check {
+    position: absolute;
+    top: 50%;
+    left: 4px;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    opacity: 0;
+    transform: translateY(-50%);
+}
+.mm-row:hover .mm-row-check,
+.mm-row-check:focus-visible,
+.mm-list[data-picking] .mm-row-check { opacity: 1; }
+.mm-list[data-picking] .mm-row { cursor: pointer; user-select: none; }
+.mm-row--picked,
+.mm-row--picked:hover { background: rgba(var(--accent-rgb), 0.12); }
+
+.mm-list-more { height: 1px; }
+
+/* when each song was added, where there's room for it */
+.mm-row-added { display: none; color: var(--fg-a45); font-size: 13px; white-space: nowrap; }
+.mm-list-head .mm-row-added { color: inherit; font-size: inherit; }
+@media (min-width: 1181px) {
+    .mm-row-added { display: block; }
+    .mm-list--dated .mm-list-head,
+    .mm-list--dated .mm-row {
+        grid-template-columns: 34px 40px minmax(0, 1.6fr) minmax(0, 1.1fr) 96px 56px 28px;
+    }
+    .mm-list--dated.mm-list--editable .mm-list-head,
+    .mm-list--dated.mm-list--editable .mm-row {
+        grid-template-columns: 34px 40px minmax(0, 1.6fr) minmax(0, 1.1fr) 96px 56px 28px 28px;
+    }
+}
 
 /* the number becomes play-from-here on hover */
 .mm-row-pos { position: relative; display: grid; place-items: center; }

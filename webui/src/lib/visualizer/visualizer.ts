@@ -273,6 +273,7 @@ export class Visualizer {
       c.height = h;
     }
     this.S.q = spec.q;
+    this.S.calm = this.reduceMotion;
   }
 
   private readAudio(t: number, dtIn: number): void {

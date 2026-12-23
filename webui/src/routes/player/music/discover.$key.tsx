@@ -1,20 +1,23 @@
 /**
  * one of soulsync's own playlists: flow, a daily mix, fresh tape, hidden
- * gems… play what's in the library. the songs it found for you that you
- * don't have yet stay in the list, dimmed, and one button puts them on the
- * wishlist: soulsync gets them, and then they play here too.
+ * gems… play it. the songs it found for you that you don't have yet are found
+ * online as they come up, and one button puts them on the wishlist: soulsync
+ * gets them, and then they're yours.
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { useLeftOut } from '@/features/left-out/left-out';
+
 import { runtime } from '../-lib/format';
 import { albumArtwork, remoteImage } from '../-lib/images';
-import { playlistItems, songCount, songFromRow } from '../-lib/playlists';
+import { usePlaysMissing } from '../-lib/missing-songs';
+import { playlistItems, songCount, songFromRow, songPlays } from '../-lib/playlists';
 import { discoverPlaylistQuery, getDiscoverSongs } from '../-player.api';
 import { DownloadButton } from '../-ui/download-button';
-import { DownloadIcon, PlusIcon, ShuffleIcon } from '../-ui/icons';
+import { DownloadIcon, PlusIcon, ShuffleIcon, TasteIcon } from '../-ui/icons';
 import { PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import m from '../-ui/music/music.module.css';
@@ -42,6 +45,8 @@ function DiscoverPlaylistPage() {
   const detail = useQuery({ ...discoverPlaylistQuery(key), enabled: sections.music });
   const [note, setNote] = useState<string | null>(null);
   const [getting, setGetting] = useState(false);
+  const plays = usePlaysMissing();
+  const taste = useLeftOut(detail.data ? { kind: 'mix', name: detail.data.name, key } : null);
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
   if (detail.isLoading)
@@ -50,7 +55,9 @@ function DiscoverPlaylistPage() {
   if (!p) return <NotFound what="Playlist" />;
 
   const back = `/player/music/discover/${key}`;
-  const queue = playlistItems({ id: 0, name: p.name, songs: p.songs }, back);
+  const mix = { id: 0, name: p.name, mixKey: key };
+  const queue = playlistItems({ ...mix, songs: p.songs }, back, plays);
+  const owned = p.songs.some((x) => x.track_id !== null);
   const hidden = p.songs.filter((x) => x.unplayable === 'explicit').length;
   const missing = p.songs.filter((x) => x.unplayable === 'missing');
   const toGet = missing.filter((x) => !x.wanted);
@@ -92,6 +99,7 @@ function DiscoverPlaylistPage() {
           ? 'On your wishlist'
           : 'Not in your library yet',
     song: songFromRow(x),
+    missing: x.track_id === null ? playlistItems({ ...mix, songs: [x] }, back, plays)[0] : null,
   }));
 
   return (
@@ -147,7 +155,7 @@ function DiscoverPlaylistPage() {
                 id={`discover:${key}`}
                 title={p.name}
                 why={
-                  queue.length
+                  owned
                     ? undefined
                     : 'None of these are in your library yet. Get them and they download here.'
                 }
@@ -170,7 +178,7 @@ function DiscoverPlaylistPage() {
                     : `Get the other ${songCount(toGet.length)}`}
               </button>
             ) : null}
-            {queue.length ? (
+            {owned ? (
               <button
                 type="button"
                 className={k.btn}
@@ -182,6 +190,19 @@ function DiscoverPlaylistPage() {
               >
                 <PlusIcon />
                 Add to playlist
+              </button>
+            ) : null}
+            {taste.offered ? (
+              <button
+                type="button"
+                className={k.btn}
+                disabled={taste.busy}
+                title="What you play from it still counts in your history, stats and scrobbles"
+                onClick={() => void taste.toggle()}
+                data-nav
+              >
+                <TasteIcon />
+                {taste.label}
               </button>
             ) : null}
           </div>
@@ -199,9 +220,8 @@ function DiscoverPlaylistPage() {
         showArt
         showAlbum
         onPlay={(index) => {
-          const target = p.songs[index];
-          const at = queue.findIndex((q) => q.id === String(target.track_id));
-          if (at >= 0) playItems(queue, at);
+          if (songPlays(p.songs[index], plays))
+            playItems(queue, p.songs.slice(0, index).filter((x) => songPlays(x, plays)).length);
         }}
       />
     </>

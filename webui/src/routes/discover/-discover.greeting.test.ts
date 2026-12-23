@@ -66,6 +66,9 @@ describe('quickTiles', () => {
   it("puts the hour's mood in, and skips it when that mood doesn't exist", () => {
     const afternoon = quickTiles([], moods, 14).map((t) => (t.kind === 'mix' ? t.mix.key : 'flow'));
     expect(afternoon).toEqual(['flow', 'mood_focus']);
+    // what you really play at this hour beats a guess at it
+    const yours = quickTiles([mix('moment')], moods, 14);
+    expect(yours.map((t) => (t.kind === 'mix' ? t.mix.key : 'flow'))).toEqual(['flow', 'moment']);
     const morning = quickTiles([], moods, 8).map((t) => (t.kind === 'mix' ? t.mix.key : 'flow'));
     expect(morning).toEqual(['flow']);
   });

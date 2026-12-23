@@ -19,12 +19,14 @@ import {
   rotationSummary,
   type RotationPreview,
 } from '../-sync.rotation';
+import { KEEP_OUT, useLeftOut } from '../../../features/left-out/left-out';
 import {
   fetchPlaylistWishlistCount,
   isUserPlaylist,
   LIKED_SOURCE_ID,
   removePlaylistWishlist,
 } from '../../../features/playlists/user-playlists';
+import { isMadeHere } from '../../../features/smart-playlists/smart-playlists';
 import styles from './playlists.module.css';
 
 export interface PlaylistSettingsSheetProps {
@@ -65,6 +67,42 @@ export interface PlaylistSettingsSheetProps {
   onClear?: () => void;
   onDelete: () => void;
   onClose: () => void;
+}
+
+/** its plays count, they just don't shape what you're recommended. not with
+ *  "don't count plays" on: then there is nothing left to keep out */
+function TasteRow({
+  playlistId,
+  name,
+  silent,
+}: {
+  playlistId: number;
+  name: string;
+  silent: boolean;
+}) {
+  const taste = useLeftOut({ kind: 'playlist', name, key: playlistId });
+  if (!taste.offered) return null;
+  return (
+    <div className={styles.row}>
+      <div className={styles.rowText}>
+        <div className={styles.rowTitle}>{KEEP_OUT}</div>
+        <div className={styles.rowDesc}>
+          Songs you play from here still count in your history, stats and scrobbles. They don&apos;t
+          shape your mixes, radio or recommendations
+        </div>
+      </div>
+      <label className={styles.switch}>
+        <input
+          type="checkbox"
+          aria-label={KEEP_OUT}
+          checked={taste.out || silent}
+          disabled={taste.busy || silent}
+          onChange={() => void taste.toggle()}
+        />
+        <span />
+      </label>
+    </div>
+  );
 }
 
 export function PlaylistSettingsSheet({
@@ -303,6 +341,7 @@ export function PlaylistSettingsSheet({
           <>
             <div className={styles.groupLabel}>Listening</div>
             <div className={styles.group}>
+              <TasteRow playlistId={row.id} name={name} silent={Boolean(row.private_plays)} />
               <div className={styles.row}>
                 <div className={styles.rowText}>
                   <div className={styles.rowTitle}>Don&apos;t count plays from this playlist</div>
@@ -571,7 +610,7 @@ export function PlaylistSettingsSheet({
           ) : null}
         </div>
 
-        {!own && onEditSource ? (
+        {!own && !isMadeHere(row) && onEditSource ? (
           <>
             <div className={styles.groupLabel}>Source</div>
             <div className={styles.group}>

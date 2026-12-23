@@ -2552,6 +2552,14 @@
                             </svg>
                             <span>Report a problem</span>
                         </button>
+                        <button type="button" class="np-action-btn hidden" id="np-get-it"
+                            title="Get this song for your library">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />
+                            </svg>
+                            <span>Get it</span>
+                        </button>
                         <button type="button" class="np-action-btn hidden" id="np-add-to-playlist"
                             title="Add this track to one of your playlists">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -2853,6 +2861,36 @@
                         <div class="np-v2-settings-panel np-v2-settings hidden" id="np-v2-settings-panel" role="tabpanel">
                             <h3>Animated background</h3>
                             <div class="np-v2-theme-grid" id="np-v2-theme-grid"></div>
+                            <div class="hidden" id="np-v2-milkdrop">
+                                <div class="np-v2-setting-row">
+                                    <div class="np-v2-setting-label">MilkDrop preset
+                                        <small id="np-v2-milkdrop-name" aria-live="polite"></small>
+                                    </div>
+                                    <div class="np-v2-details-actions">
+                                        <button type="button" class="np-v2-ghost-btn" id="np-v2-milkdrop-fav" aria-label="Favourite preset">♡</button>
+                                        <button type="button" class="np-v2-ghost-btn" id="np-v2-milkdrop-prev" title="Previous preset (Shift+H)">Previous</button>
+                                        <button type="button" class="np-v2-ghost-btn" id="np-v2-milkdrop-next" title="Next preset (H)">Next</button>
+                                    </div>
+                                </div>
+                                <div class="np-v2-setting-row">
+                                    <div class="np-v2-setting-label">Change preset
+                                        <small>On the beat, once the time is up. Some presets flash.</small>
+                                    </div>
+                                    <select class="np-v2-select" id="np-v2-milkdrop-every" aria-label="How often the preset changes">
+                                        <option value="0">Never</option>
+                                        <option value="15">Every 15 seconds</option>
+                                        <option value="30">Every 30 seconds</option>
+                                        <option value="60">Every minute</option>
+                                        <option value="song">With each song</option>
+                                    </select>
+                                </div>
+                                <div class="np-v2-setting-row">
+                                    <div class="np-v2-setting-label">Only favourite presets
+                                        <small>Mark one with the heart first.</small>
+                                    </div>
+                                    <label class="np-v2-switch"><input type="checkbox" id="np-v2-milkdrop-only"><span class="np-v2-slider"></span></label>
+                                </div>
+                            </div>
                             <div class="np-v2-setting-row">
                                 <div class="np-v2-setting-label">Animated background
                                     <small>Windows Media Player-style visuals behind the player.</small>
@@ -2927,12 +2965,24 @@
                             </div>
                             <div id="np-v2-eq-sliders"></div>
                             <div class="np-v2-setting-row">
-                                <div class="np-v2-setting-label">Loudness normalization
-                                    <small>Evens out volume between tracks (gentle compression).</small>
+                                <div class="np-v2-setting-label">Volume levelling
+                                    <small>Plays every song about as loud, from what your library measured.</small>
                                 </div>
                                 <label class="np-v2-switch"><input type="checkbox" id="np-v2-normalize-toggle"><span class="np-v2-slider"></span></label>
                             </div>
+                            <div class="np-v2-setting-row">
+                                <div class="np-v2-setting-label">Compression
+                                    <small>Brings the loud and quiet parts of a song closer together.</small>
+                                </div>
+                                <label class="np-v2-switch"><input type="checkbox" id="np-v2-compress-toggle"><span class="np-v2-slider"></span></label>
+                            </div>
                             <h3>Playback</h3>
+                            <div class="np-v2-setting-row hidden" id="np-v2-output-row">
+                                <div class="np-v2-setting-label">Output
+                                    <small id="np-v2-output-note">The speakers or headphones this browser plays through.</small>
+                                </div>
+                                <select class="np-v2-select" id="np-v2-output" aria-label="Output"></select>
+                            </div>
                             <div class="np-v2-setting-row">
                                 <div class="np-v2-setting-label">Speed
                                     <small>Saved, and restored next time you open the theater.</small>
@@ -2959,6 +3009,12 @@
                                     <option value="10">10 seconds</option>
                                     <option value="15">15 seconds</option>
                                 </select>
+                            </div>
+                            <div class="np-v2-setting-row">
+                                <div class="np-v2-setting-label">Play songs you don't have
+                                    <small>Songs in a playlist or mix that aren't in your library are found online and played.</small>
+                                </div>
+                                <label class="np-v2-switch"><input type="checkbox" id="np-v2-missing-toggle" checked><span class="np-v2-slider"></span></label>
                             </div>
                             <div class="np-v2-setting-row">
                                 <div class="np-v2-setting-label">Keep screen awake
@@ -3540,7 +3596,7 @@
             <div class="media-info">
                 <div class="track-title" id="track-title"><span class="title-text">No track</span></div>
                 <div class="artist-name" id="artist-name">Unknown Artist</div>
-                <span class="player-preview-badge" id="player-preview-badge" hidden>30s preview</span>
+                <span class="player-preview-badge" id="player-preview-badge" hidden>30 s clip</span>
             </div>
             <div class="mini-player-controls">
                 <button class="mini-toggle-btn" id="mini-shuffle-btn" title="Shuffle">

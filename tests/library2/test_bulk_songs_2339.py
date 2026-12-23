@@ -128,3 +128,25 @@ def test_bulk_delete_songs_cleans_sidecars_empty_folders_albums_and_artists_2339
         assert artists == ["Kept Artist"]
         assert albums == ["Partial Album"]
         assert conn.execute("SELECT COUNT(*) FROM lib2_tracks WHERE id=?", (t4,)).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("other", ["02 - Two.aif", "02 - Two.dsf", "02 - Two.oga", "02 - Two.mka",
+                                   "02 - Two.mp4", "02 - Two.mpc"])
+def test_bulk_delete_keeps_the_sidecars_of_any_other_song(app_and_db, other):
+    # the folder still holds a song the library doesn't list, in a format the
+    # old audio list missed: its cover, cue sheet and lyrics stay
+    c, db, transfer = app_and_db
+    folder = transfer / "Artist" / "Album"
+    folder.mkdir(parents=True)
+    gone = folder / "01 - One.flac"
+    kept = [folder / other, folder / "cover.jpg", folder / "Album.cue", folder / "02 - Two.lrc"]
+    for p in (gone, *kept):
+        p.write_bytes(b"data")
+    with db._get_connection() as conn:
+        tid = lib2_seed.track(conn, "Artist", "Album", "One", path=str(gone))
+        conn.commit()
+
+    body = c.post("/api/library/v2/songs/bulk-delete", json={"ids": [tid], "delete_files": True}).get_json()
+    assert body["files_deleted"] == 1
+    assert not gone.exists()
+    assert [p.name for p in kept if not p.exists()] == []

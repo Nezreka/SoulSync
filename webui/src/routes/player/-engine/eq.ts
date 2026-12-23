@@ -6,6 +6,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { outputInUse, subscribeOutput } from '@/platform/audio-output';
+
 export const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export type EqBandFreq = (typeof EQ_BANDS)[number];
 
@@ -133,6 +135,8 @@ export interface EqProfile {
 export interface EqState {
   device: EqDeviceId;
   profiles: Record<EqDeviceId, EqProfile>;
+  /** the profile each output was last heard with, by its id ('' the default) */
+  outputs: Record<string, EqDeviceId>;
 }
 
 const STORAGE_KEY = 'ss-player:eq_v1';
@@ -162,6 +166,7 @@ function defaultState(): EqState {
       car: defaultProfile(),
       studio: defaultProfile(),
     },
+    outputs: {},
   };
 }
 
@@ -199,6 +204,9 @@ function read(): EqState {
         car: sanitizeProfile(parsed.profiles?.car),
         studio: sanitizeProfile(parsed.profiles?.studio),
       },
+      outputs: Object.fromEntries(
+        Object.entries(parsed.outputs ?? {}).filter(([, d]) => EQ_DEVICES.some((x) => x.id === d)),
+      ),
     };
   } catch {
     return defaultState();
@@ -251,6 +259,18 @@ export function setEqDevice(device: EqDeviceId) {
   const st = getEqState();
   save({ ...st, device });
 }
+
+// other speakers or headphones: the profile they were last heard with. ones
+// that are new keep the one that's on
+let output = outputInUse();
+subscribeOutput(() => {
+  const now = outputInUse();
+  if (now === output) return;
+  const st = getEqState();
+  const outputs = { ...st.outputs, [output]: st.device };
+  output = now;
+  save({ ...st, outputs, device: outputs[now] ?? st.device });
+});
 
 export function setEqEnabled(enabled: boolean) {
   const st = getEqState();

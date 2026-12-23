@@ -60,9 +60,11 @@ def lib(mdb):
 
 
 def _sonic(monkeypatch, ids):
+    """the picker answers these, less the ones the profile may not play"""
     from core.analysis import sonic
-    monkeypatch.setattr(sonic, "similar_tracks",
-                        lambda db, tid, **k: [{"track_id": i, "score": 0.9} for i in ids])
+    from core.radio import smart
+    monkeypatch.setattr(sonic, "in_index", lambda db, tid: bool(ids))
+    monkeypatch.setattr(smart, "pick", lambda db, seeds, *, allow, **k: [{"id": i} for i in ids if i in allow(ids)])
 
 
 def _run(mdb, seed, **kw):
@@ -100,6 +102,22 @@ def test_an_unanalysed_song_gets_its_artists_songs(mdb, lib, monkeypatch):
     assert sorted(t["title"] for t in out["tracks"]) == ["Nobody", "Two Slow Dancers", "Washing Machine Heart"]
 
 
+def test_a_radio_that_is_going_carries_on_from_the_last_songs(mdb, lib, monkeypatch):
+    from core.radio import smart
+    seen = {}
+
+    def pick(db, seeds, **k):
+        seen.update(k, seeds=seeds)
+        return []
+    monkeypatch.setattr(smart, "pick", pick)
+    out = _run(mdb, lib["Geyser"], hide_explicit=False, recent=[lib["Kyoto"], lib["ICU"]],
+               exclude=[lib["Nobody"]])
+    assert seen["seeds"] == [lib["Kyoto"], lib["ICU"], lib["Geyser"]] and seen["anchor"] == lib["Geyser"]
+    assert seen["exclude"] == [lib["Nobody"]]
+    # the top-up doesn't bring back what's queued either
+    assert sorted(t["title"] for t in out["tracks"]) == ["Two Slow Dancers", "Washing Machine Heart"]
+
+
 def test_a_thin_sonic_answer_is_topped_up_from_the_artist(mdb, lib, monkeypatch):
     _sonic(monkeypatch, [lib["Kyoto"], lib["ICU"]])
     out = _run(mdb, lib["Geyser"], hide_explicit=False)
@@ -115,11 +133,11 @@ def test_the_count_caps_the_list(mdb, lib, monkeypatch):
 
 
 def test_a_broken_index_still_answers_from_the_artist(mdb, lib, monkeypatch):
-    from core.analysis import sonic
+    from core.radio import smart
 
     def boom(*a, **k):
         raise RuntimeError("no analysis tables yet")
-    monkeypatch.setattr(sonic, "similar_tracks", boom)
+    monkeypatch.setattr(smart, "pick", boom)
     out = _run(mdb, lib["Kyoto"], hide_explicit=False)
     assert out["kind"] == "artist" and len(out["tracks"]) >= 7
 
@@ -144,14 +162,15 @@ def test_the_route_answers_for_a_device(mdb, lib, monkeypatch):
     monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
     from flask import Flask
     app = Flask(__name__)
-    with app.test_request_context("/api/player/music/radio/5?count=7"):
+    with app.test_request_context("/api/player/music/radio/5?count=7&recent=9,8,x&exclude=1,2"):
         fn = AP.music_track_radio
         while hasattr(fn, "__wrapped__"):
             fn = fn.__wrapped__
         resp = fn(5)
     body = resp.get_json()
     assert body["success"] is True and body["kind"] == "sonic"
-    assert seen == {"tid": 5, "scope": "shared", "hide_explicit": True, "count": 7}
+    assert seen == {"tid": 5, "scope": "shared", "hide_explicit": True, "count": 7,
+                    "recent": [9, 8], "exclude": [1, 2], "profile_id": 1}
 
 
 # ── sonic adventure ──────────────────────────────────────────────────────
@@ -208,10 +227,11 @@ def test_the_adventure_route_wires_scope_and_steps(mdb, lib, monkeypatch):
     fn = AP.music_sonic_adventure
     while hasattr(fn, "__wrapped__"):
         fn = fn.__wrapped__
-    with app.test_request_context("/api/player/music/adventure?from=3&to=9&steps=10"):
+    with app.test_request_context("/api/player/music/adventure?from=3&to=9&steps=10&avoid=4,5"):
         body = fn().get_json()
     assert body["success"] is True and body["kind"] == "adventure"
-    assert seen == {"a": 3, "b": 9, "scope": "shared", "hide_explicit": True, "steps": 10}
+    assert seen == {"a": 3, "b": 9, "scope": "shared", "hide_explicit": True, "steps": 10,
+                    "avoid": [4, 5], "profile_id": 1}
     with app.test_request_context("/api/player/music/adventure?from=3"):
         resp = fn()
     assert resp[1] == 400
@@ -280,3 +300,115 @@ def test_a_radio_analyses_its_seed_but_never_a_song_the_profile_cant_play(mdb, l
     done.clear()
     _run(mdb, lib["Explicit"], hide_explicit=True)
     assert done == []
+
+
+# ── from an album, an artist, a playlist ─────────────────────────────────
+
+def _set(mdb, kind, ref, **kw):
+    seed = kw.pop("rng", 1)
+    with mdb._get_connection() as conn:
+        return radio.set_radio(conn, mdb, kind, ref, scope="shared", rng=random.Random(seed), **kw)
+
+
+def _seeds_seen(monkeypatch, answer=()):
+    from core.analysis import sonic
+    from core.radio import smart
+    seen = {}
+
+    def pick(db, seeds, *, allow, **k):
+        seen.update(k, seeds=list(seeds))
+        return [{"id": i} for i in answer if i in allow(answer)]
+    monkeypatch.setattr(sonic, "in_index", lambda db, tid: True)
+    monkeypatch.setattr(smart, "pick", pick)
+    return seen
+
+
+def _titles(out):
+    return [t["title"] for t in out["tracks"]]
+
+
+def test_an_albums_radio_opens_with_one_of_its_songs_and_counts_them_alike(mdb, lib, monkeypatch):
+    punisher = ["Kyoto", "Garden Song", "Savior Complex", "Chinese Satellite", "Halloween", "Moon Song",
+                "ICU", "I Know The End"]
+    seen = _seeds_seen(monkeypatch, [lib[t] for t in ("Geyser", "Nobody", "Two Slow Dancers")])
+    with mdb._get_connection() as conn:
+        album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id = ?", (lib["Kyoto"],)).fetchone()[0]
+    out = _set(mdb, "album", album, hide_explicit=True, count=20)
+    # every song of it this profile may play, and each as much as the next
+    assert sorted(seen["seeds"]) == sorted(lib[t] for t in punisher) and seen["even"] is True
+    assert out["seed"]["track_id"] == seen["seeds"][0] and out["kind"] == "sonic"
+    assert _titles(out)[:3] == ["Geyser", "Nobody", "Two Slow Dancers"]
+    openers = {_set(mdb, "album", album, hide_explicit=True, rng=n)["seed"]["title"] for n in range(20)}
+    assert len(openers) > 3
+
+
+def test_a_thin_radio_from_an_album_goes_on_with_its_own_songs(mdb, lib, monkeypatch):
+    _sonic(monkeypatch, [])
+    with mdb._get_connection() as conn:
+        album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id = ?", (lib["Geyser"],)).fetchone()[0]
+    out = _set(mdb, "album", album, hide_explicit=False)
+    assert out["kind"] == "artist"
+    assert sorted([out["seed"]["title"], *_titles(out)]) == ["Geyser", "Nobody", "Two Slow Dancers",
+                                                             "Washing Machine Heart"]
+
+
+def test_an_artists_radio_starts_from_what_you_play_most_of_theirs(mdb, lib, monkeypatch):
+    seen = _seeds_seen(monkeypatch)
+    monkeypatch.setattr(radio, "ARTIST_TOP", 2)
+    _x(mdb, "UPDATE lib2_tracks SET play_count = 9 WHERE id IN (?, ?)", (lib["ICU"], lib["Kyoto"]))
+    _set(mdb, "artist", lib["phoebe"], hide_explicit=False)
+    assert sorted(seen["seeds"]) == sorted([lib["ICU"], lib["Kyoto"]])
+
+
+def _playlist(mdb, *titles, profile=1):
+    return mdb.mirror_playlist("spotify", f"x{titles}", "Mixed", [
+        {"track_name": t, "artist_name": a, "album_name": "", "position": n}
+        for n, (t, a) in enumerate(titles)], profile_id=profile)
+
+
+def test_a_playlists_radio_is_this_profiles_and_leaves_blocked_artists_out(mdb, lib, monkeypatch):
+    seen = _seeds_seen(monkeypatch)
+    pid = _playlist(mdb, ("Geyser", "Mitski"), ("Kyoto", "Phoebe Bridgers"), ("Not Here", "Nobody Known"))
+    _set(mdb, "playlist", pid, hide_explicit=False)
+    assert sorted(seen["seeds"]) == sorted([lib["Geyser"], lib["Kyoto"]])
+    _x(mdb, "UPDATE lib2_artists SET name_key = 'mitski' WHERE id = ?", (lib["mitski"],))
+    mdb.add_blocklist_entry(1, "artist", "Mitski")
+    _set(mdb, "playlist", pid, hide_explicit=False)
+    assert seen["seeds"] == [lib["Kyoto"]]
+    # someone else's playlist has no radio here
+    assert _set(mdb, "playlist", pid, hide_explicit=False, profile_id=2) == {
+        "kind": "none", "seed": None, "tracks": []}
+
+
+def test_a_broken_index_still_answers_with_the_albums_songs(mdb, lib, monkeypatch):
+    from core.radio import smart
+
+    def boom(*a, **k):
+        raise RuntimeError("no analysis tables yet")
+    monkeypatch.setattr(smart, "pick", boom)
+    with mdb._get_connection() as conn:
+        album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id = ?", (lib["Geyser"],)).fetchone()[0]
+    assert len(_set(mdb, "album", album, hide_explicit=False)["tracks"]) == 3
+
+
+def test_the_set_route_wires_the_profile_through(mdb, lib, monkeypatch):
+    import api.player as AP
+    seen = {}
+
+    def fake(conn, db, kind, ref, **kw):
+        seen.update(kw, kind=kind, ref=ref)
+        return {"kind": "sonic", "seed": None, "tracks": []}
+    monkeypatch.setattr(radio, "set_radio", fake)
+    monkeypatch.setattr("core.player.sources.music._scope", lambda: "shared")
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    monkeypatch.setattr(AP, "_profile", lambda: 4)
+    from flask import Flask
+    app = Flask(__name__)
+    fn = AP.music_set_radio
+    while hasattr(fn, "__wrapped__"):
+        fn = fn.__wrapped__
+    with app.test_request_context("/api/player/music/radio/album/5?count=7"):
+        assert fn("album", 5).get_json() == {"success": True, "kind": "sonic", "seed": None, "tracks": []}
+    assert seen == {"kind": "album", "ref": 5, "scope": "shared", "hide_explicit": True, "count": 7, "profile_id": 4}
+    with app.test_request_context("/api/player/music/radio/movie/5"):
+        assert fn("movie", 5)[1] == 400

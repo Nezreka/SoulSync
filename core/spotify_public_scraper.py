@@ -9,6 +9,9 @@ import logging
 import hashlib
 import requests
 
+from core.http_error_status import http_error_status
+from core.playlists import source_state
+
 # 'soulsync.*' so these lines land in app.log (the bare module name isn't captured).
 logger = logging.getLogger('soulsync.spotify_public')
 
@@ -80,6 +83,7 @@ def scrape_spotify_embed(spotify_type: str, spotify_id: str) -> dict:
         response = requests.get(embed_url, headers=headers, timeout=20)
         response.raise_for_status()
     except requests.RequestException as e:
+        source_state.note_status(http_error_status(e))
         logger.error(f"Failed to fetch Spotify embed: {e}")
         return {'error': f'Failed to fetch Spotify page: {str(e)}'}
 

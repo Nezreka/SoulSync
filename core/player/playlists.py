@@ -42,7 +42,9 @@ def _tiles(raw: Any) -> List[str]:
 
 def summary(p: Dict[str, Any]) -> Dict[str, Any]:
     """a playlist on a shelf"""
+    from core.playlists import source_state
     from core.playlists.naming import effective_mirrored_name
+    from core.playlists.smart import is_smart
     from core.playlists.user_playlists import is_liked_playlist, is_user_playlist
     yours = is_user_playlist(p)
     return {
@@ -52,6 +54,8 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
         "kind": "yours" if yours else "mirrored",
         "liked": is_liked_playlist(p),
         "source": p.get("source"),
+        # filled by its own rules: yours, but the rules pick the songs
+        "smart": is_smart(p),
         "owner": None if yours else (p.get("owner") or None),
         "track_count": int(p.get("track_count") or 0),
         "image_url": p.get("image_url") or None,
@@ -60,13 +64,19 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
         # shared with you by someone else: your role on it and whose it is
         "role": p.get("shared_role") or "owner",
         "shared_by": p.get("shared_by") or None,
+        # why its service won't hand it over any more, None when it reads fine
+        "source_problem": source_state.shown(p),
     }
 
 
 def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     """the profile's playlists: yours (Liked Songs first, newest edit next),
     then mirrored (newest first). request lists are a download tool, not
-    something to listen to, so they stay out."""
+    something to listen to, so they stay out. ``pinned`` and ``position`` say
+    how this profile arranged them; the order here doesn't change for it."""
+    from core.playlists.shelf_order import stamp
+    from core.playlists.smart import refresh_soon
+    refresh_soon(db, int(profile_id))
     rows = db.get_mirrored_playlists(profile_id=int(profile_id), is_request_list=False,
                                      backfill_covers=False) or []
     rows = list(rows) + _shared(db, profile_id)
@@ -76,6 +86,7 @@ def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     yours.sort(key=lambda p: not p["liked"])
     mirrored = sorted((p for p in shelf if p["kind"] == "mirrored"),
                       key=lambda p: str(p["updated_at"] or ""), reverse=True)
+    stamp(db, profile_id, shelf)
     return {"yours": yours, "mirrored": mirrored}
 
 
@@ -160,7 +171,10 @@ def _forget_matches() -> None:
     _matches.clear()
 
 
-def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: bool, playlist_id: int):
+def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: bool, playlist_id: int,
+             strict: bool = False):
+    """``strict``: a lookup that fails raises, for a caller that acts on
+    what's missing"""
     import time
     key = (str(getattr(db, "database_path", id(db))), str(scope), bool(hide_explicit),
            tuple((r.get("track_name"), r.get("artist_name"), r.get("album_name"),
@@ -178,12 +192,16 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
                       hide_explicit=hide_explicit)
         from core.subsonic.library import stamped_tracks
         ids: List[Optional[int]] = stamped_tracks(conn, rows)
+        whole = True
         # the rest by name, in a few batched lookups
         todo = [n for n, tid in enumerate(ids) if tid is None]
         try:
             found = lib.find_tracks([(rows[n].get("track_name") or "", rows[n].get("artist_name") or "",
                                       rows[n].get("album_name") or "") for n in todo])
         except Exception:  # noqa: BLE001 - unmatched songs never sink the list
+            if strict:
+                raise
+            whole = False
             logger.warning("playlist %s: matching songs by name failed", playlist_id, exc_info=True)
             found = [None] * len(todo)
         for n, tid in zip(todo, found, strict=True):
@@ -206,10 +224,22 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
             explicit = {n for n, t in maybe.items() if t and t in open_ok}
         facts = _facts(conn, [i for i in ids if i in ok])
     out = (ids, ok, explicit, facts)
+    if not whole:
+        # half an answer isn't kept: the next open asks again
+        return out
     if len(_matches) >= _MATCH_MAX:
         _matches.pop(next(iter(_matches)))
     _matches[key] = (time.monotonic(), out)
     return out
+
+
+def in_library(db: Any, rows: List[Dict[str, Any]], *, playlist_id: int) -> List[bool]:
+    """for each of a playlist's rows: does the server have the song, in
+    anybody's library. raises when that can't be read"""
+    from core.library_scope import library_scope
+    with library_scope(None):
+        ids, ok, _, _ = _matched(db, rows, scope=None, hide_explicit=False, playlist_id=playlist_id, strict=True)
+    return [tid is not None and tid in ok for tid in ids]
 
 
 def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
@@ -253,6 +283,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
             "duration_ms": length,
             "image_url": r.get("image_url") or None,
             "added_at": r.get("added_at"),
+            # which row it is, for the batch edits (remove, move, copy)
+            "key": r.get("source_track_id") or None,
             # playable: in this profile's library and not hidden from it
             "track_id": tid if playable else None,
             # why it can't play: "explicit" (hidden for this profile) or "missing"
@@ -262,7 +294,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
         with db._get_connection() as conn:
             face = collab._profiles(conn, [owner]).get(owner) or {}
         p = {**p, "shared_role": role, "shared_by": face.get("name")}
-    out = summary(p)
+    from core.playlists.shelf_order import stamp
+    out = stamp(db, profile_id, [summary(p)])[0]
     out.update({"songs": songs, "duration_ms": total_ms, "hides_explicit": bool(hide_explicit),
                 "playable_count": sum(1 for s in songs if s["track_id"] is not None)})
     return out

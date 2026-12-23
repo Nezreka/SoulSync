@@ -408,6 +408,7 @@ ACTIONS: list[dict] = [
      ]},
     {"type": "metasync_refresh_charts", "label": "Refresh MetaSync Charts", "icon": "bar-chart", "description": "Fetch the SoulSync network's weekly charts from MetaSync and match them, ready to open. Never syncs or downloads.", "available": True},
     {"type": "refresh_mix_recipes", "label": "Renew Mix Recipes", "icon": "refresh", "description": "Build your mix recipes again now, so any trigger can renew them (a weekday, after a scan, after a sync). Their own schedules keep working too.", "available": True},
+    {"type": "refresh_smart_playlists", "label": "Renew Smart Playlists", "icon": "refresh", "description": "Check your smart playlists against your library again now, so any trigger can renew them (after a scan, after a sync, at a time). Songs that stopped fitting leave, ones that fit now come in.", "available": True},
     {"type": "scan_library", "label": "Scan Library", "icon": "refresh", "description": "Trigger media server library scan", "available": True},
     {"type": "refresh_mirrored", "label": "Refresh Mirrored Playlist", "icon": "copy", "description": "Re-fetch playlist from source and update mirror", "available": True,
      "config_fields": [

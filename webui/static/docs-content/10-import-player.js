@@ -132,6 +132,10 @@ Click the sidebar player to open the **Now Playing modal** — a full-screen exp
 
 ![Now Playing view with large album art and ambient glow](player-nowplaying.jpg)
 
+**Visuals** move to the music behind Now Playing: eighteen of them, in the sidebar player's **Settings** tab and under the visuals button of the web player. **V** goes to the next one.
+
+**MilkDrop** is one of them, the Winamp classic with 470 presets. It moves to another preset by itself on the beat: every 15 or 30 seconds, every minute, with each song, or never. **H** is the next preset and **Shift+H** the one before. Mark the ones you like and turn on **Only favourites** to stay with those. It's downloaded the first time you pick it (about 0.8 MB) and needs WebGL 2; without that you see Aurora. Some presets flash, so pick another visual if that bothers you. With reduced motion on it runs slower and calmer.
+
 **When a video ends with nothing after it**, the player goes back to its page after 10 seconds: an episode to its show, on that season with the episode picked out; a movie to its page; a YouTube video to its channel, on that video. The end screen says where it's going ("Back to Lost in 7"). Press any key, click or tap in that time and it stays on the end screen, so **Watch again** and the stars are still there. A video with no page (a home video, a YouTube video with no channel) just closes and leaves you where you played it. Something queued, or the next episode with autoplay on, plays as before, and the Live Guide never stops. Back from the page goes where you were before you pressed play. It works the same in the web player, the Android phone and TV app, and on Roku.
 
 **Watched or unwatched, at any level.** The **⋯** menu (or a right-click or long press on a card) marks a film, an episode, a season, a whole show, a YouTube video, an audiobook, a podcast episode or a whole podcast, or a home video watched or unwatched; a YouTube channel's page marks all its videos. The label follows the check: something watched offers **Mark unwatched**, and a show part way through offers both. Either way it starts from the beginning next time and leaves Continue Watching, and the resume point on your Plex or Jellyfin account goes too. The phone, TV and Roku apps have the same marks.
@@ -166,18 +170,38 @@ An \`[offset:]\` line in LRC lyrics is honoured, so lyrics that run early or lat
             title: 'Queue & Smart Radio',
             lede: 'Manage the queue, or let Smart Radio keep the music going.',
             body: `
-Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, or clear all.
+Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, clear what was played, or clear all.
 
-**Smart Radio** mode (toggle in the queue header) automatically adds similar tracks when the queue runs out, based on genre, mood, style, and artist similarity. Playback continues seamlessly.
+**Play when it's ready.** While a song or an album downloads, its download window has a button: **Play when it's ready**, or **Add to queue when it's ready** while something plays. An album starts with its first song and the rest follow in order as they come in, with the songs you had already in their places. It never cuts off what's playing. Close the window and a note offers it once more; press the button again to take it back.
 
-In the player (\`/player\`), every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways to keep going:
+**Songs you don't have play too.** A playlist or a mix plays all its songs: one that isn't in your library is found online when its turn comes, in full when title, artist and length fit, else as a 30 second clip. It says **Not in your library** (or **30 s clip**), and **Get it** downloads it. The next one is looked for while the song before it plays; one nobody has is skipped. Nothing is saved to your library by playing it. It's for profiles that may search music, and a profile that hides explicit songs only hears clips that aren't explicit. **Play songs you don't have** in either player's settings turns it off.
 
-- **Start radio** plays the songs that sound like this one, picked from the sonic index the background song analysis builds. A song the analysis hasn't reached yet gets its artist's songs instead, and the note says so. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
-- **Sonic adventure** asks for a song to end on, then plays the journey: the songs between sound like the way from one to the other. If one of the two songs hasn't been analysed yet, or isn't yours to play, it says so instead.
+**Smart Radio** mode (toggle in the queue header) adds songs when the queue runs out: ones that sound like what just played, by artists like it, weighed by what you play. It follows where you've gone, so skipping about changes where it heads.
 
-**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** randomizes the next track from the remaining queue.
+It's the same radio everywhere: the sidebar player, \`/player\`, stations and music apps. The songs come in an order that flows, one artist never twice in a row, nobody you blocked, and no Christmas songs in July.
+
+In the player (\`/player\`), the music keeps going: when your queue is about to run out, songs like the last few you heard are added. Turn that off with **Keep the music going** in the player's settings. An album, an artist and a playlist have **Start radio** too, on their page and in their menu: a few of its songs set the direction. Every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways:
+
+- **Start radio** plays the songs that sound like this one, by artists like its own, and never ends. A song the analysis hasn't reached is analysed on the spot. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
+- **Sonic adventure** asks for a song to end on and shows the way there first: the songs between sound like the way from one to the other. Pick how long it is, ask for **Another way**, then play it or keep it as a playlist. If one of the two songs can't be analysed, or isn't yours to play, it says so instead.
+
+**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. In \`/player\` one more press makes it an **endless song**: it jumps between moments of itself that sound alike, on the beat, and never ends. The first time SoulSync has to listen through the song, and it plays on meanwhile. A song that's very short or very long, has no steady beat, or never comes back to anything it played before just repeats, and a note says why. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
+
+**Shuffling the library** plays everything that matches, not the first few hundred: the whole library, a search, a letter, one artist or only your lossless songs. More songs are added as you go, and none comes back until all of them have played.
 
 ![The queue list inside Now Playing](player-queue.jpg)
+
+## Your other browsers
+
+Playing something in another tab, or on another computer of yours? The player shows it in a bar at the bottom while nothing plays here, and in the devices menu at any time. Open it to pause, skip, seek, change its volume, see its queue and jump to a song. **Move it here** stops it there and goes on here from the same moment.
+
+You only see your own profile's browsers. A channel or a listening party can't be moved, and the guest profile has none of this.
+
+## Listen together
+
+**Listen together** in the menu of an album, a playlist or a mix, or in the player while music plays, starts a listening party: everyone hears the same song at the same moment, each on their own device. Pick who to invite, and who adds songs: only you, everyone, or others suggest and you take what you like. Who's listening, the queue and a chat are one press away.
+
+Music that's running shows under **Listening together** on the watching page, for anyone who may join. Pausing on your own only pauses you: press play and you're back where everyone is. If the host leaves, somebody else takes over. A song a profile isn't allowed to hear stays silent for that profile, without its name.
 `
         },
         {
@@ -205,6 +229,12 @@ To stop the background measuring, turn off **Measure loudness in the background*
 **Level video loudness** does the same for films and videos: the video Loudness maintenance job measures each file's main audio in the background, and very quiet or very loud videos play at one level.
 
 Opus files get their gain as R128 tags (RFC 7845), which Opus players read; older REPLAYGAIN tags in Opus files are still read. Subsonic apps (Symfonium, Feishin and others) get the same gains. Stats for nerds shows the level applied to what's playing. Levelling is off while casting: the TV plays the file as it is.
+
+**The sidebar player levels too.** **Volume levelling** in its settings plays every song at the gain your library measured, with the target you set above. **Compression** beside it is a different thing: it evens out the quiet and loud parts inside a song, handy late at night, and it's off until you turn it on.
+
+## Headphones or speakers
+
+**The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer in \`/player\` remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
 `
         },
         {
@@ -267,13 +297,32 @@ A video that already has thumbnails (Jellyfin's, at any size) is counted done an
             title: 'Song Analysis',
             lede: 'Tempo, key, waveform and where each song really starts and ends, for the whole library.',
             body: `
-Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. New songs go first and a song you play jumps the queue.
+Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. It also learns what each song sounds like, which radio, sound mixes, suggestions and smart playlists go by.
+
+What matters first: new songs, then the songs people here play, the latest first, then the ones in playlists, then the rest. A song you play jumps the queue, and a song whose file was swapped for another is analysed again.
 
 A tempo or key already tagged in the file wins: on a test of 400 songs the tags agreed with the music services 98% of the time, the analysis 67% (87% allowing half and double tempo). The services' tempo comes next, and the analysis fills the rest. Both answers are kept with where each came from.
 
 **Writing tags:** a confident tempo or key can be written into a file that is missing it. By default only files added from now on are written; you can include your whole library or switch it off. A hand-tagged file or album is never touched, and a tag already there is never replaced.
 
 **Analyse now** on a song runs straight away, even while the background work is paused for a stream.
+`
+        },
+        {
+            id: 'player-discord',
+            title: 'Discord Status',
+            lede: "Show the song you're playing on your Discord profile.",
+            body: `
+Your Discord profile can say **Listening to** with the song, who it's by, the album's cover and how far in it is. It works for the web player, the sidebar player, the apps and the TVs, and it's off until you turn it on: **Settings, Playback, Discord status** in the player.
+
+Discord only listens to programs on the computer it runs on, so there are two ways:
+
+- **Discord on SoulSync's own computer**: for when you sit at the computer SoulSync runs on. One switch, for an admin. It shows one profile. A SoulSync in Docker can't reach the Discord outside it, so use the other way there.
+- **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
+
+**The name it shows.** Discord says SoulSync. An admin who wants another name makes an application with it in [Discord's developer portal](https://discord.com/developers/applications) (it's free) and pastes its **Application ID** in the same settings. Everyone on the server uses it, and an empty box goes back to SoulSync's own.
+
+Nothing shows in a private session, or for songs from a playlist that doesn't count plays (played in a browser). Pausing takes the status off. Another music app (Subsonic) only says when a song starts, so its status stays until the song would be over. The cover comes from Deezer or Apple, never from your server. In Discord, **Settings, Activity Privacy** has to allow sharing your activity.
 `
         },
         {
@@ -294,6 +343,8 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 | \`↓\` | Volume down |
 | \`M\` | Mute / Unmute |
 | \`Escape\` | Close Now Playing modal |
+
+With Ctrl, Cmd or Alt held a key is your browser's: Ctrl+F still searches the page.
 
 **Media Session API** — SoulSync integrates with your OS media controls (lock screen, system tray) for play/pause, next/previous, and seek.
 `
@@ -462,6 +513,8 @@ The button opens the download sheet:
 - **Whole things in one go**: a season, a show, an album, a playlist, a book, or a podcast's newest episodes.
 - **Fits**: for a phone, the sheet says how much room is left under its storage limit.
 
+**An album is one ZIP** on this computer: the songs named \`01 Title.flac\` and the cover, in the album's folder. It's written while it's sent, so it starts at once. Turn **One ZIP file** off to get the songs as separate files. A smaller copy always comes as separate files, and so does an album whose files only your media server can reach.
+
 When you pick **This computer**, the server gets the file ready (a smaller copy shows its progress while it's made) and then your browser downloads it. When you pick a phone, the download waits for it: the phone picks it up the next time the app is open and online.
 
 Subtitles and chapter marks come along in a smaller copy, so an offline episode plays like a streamed one.
@@ -531,7 +584,7 @@ On a GPU the file is decoded, scaled and encoded on the card. HDR tone mapping a
 
 **Docker**: Intel and AMD need the card passed in: \`devices: - /dev/dri:/dev/dri\` in docker-compose.yml. The image has the drivers and joins the card's group itself. NVIDIA needs the NVIDIA Container Toolkit on the host and \`runtime: nvidia\` (or the \`deploy\` GPU block); both are in the compose file, commented. On a Raspberry Pi 5 there is no hardware encoder: copies and sound-only conversions are cheap, full conversions are slow.
 
-**Songs a browser can't play**: ALAC, AIFF, WMA, APE, WavPack, DSD and the like are converted once and kept, so they play and seek like any song and start at once next time. Lossless stays lossless (FLAC, same sample rate and bit depth). An AAC .m4a, MP3, FLAC, Opus or WAV is never touched. The first play says **Getting the song ready** for a second or two, and the next songs in the queue are got ready ahead.
+**Songs a browser can't play**: ALAC, AIFF, WMA, APE, WavPack, DSD and the like are converted once and kept, so they play and seek like any song and start at once next time. Lossless stays lossless (FLAC, same sample rate and bit depth). An AAC .m4a, MP3, FLAC, Opus or WAV is never touched. The first play says **Getting the song ready** for a second or two, and the next songs in the queue are got ready ahead. On an iPhone, an iPad and in Safari a FLAC comes in an MP4, the same sound untouched, because Safari can't find its place in a plain one: skipping to a minute lands on that minute.
 
 - **Songs converted for browsers** says how many are kept and how much room they take. Pick the most it may use (5 GB to start); the songs played longest ago go first.
 - **Empty it** removes every converted song. Each is converted again the next time it plays.

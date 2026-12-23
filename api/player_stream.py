@@ -681,15 +681,16 @@ def _request_device_id():
         return None
 
 
-def _song_for_browser(source):
+def _song_for_browser(source, mp4=False):
     """a song file a browser can't play as it is (alac, aiff, wma...): its
     conversion (core/player/song_convert). None for everything else, and
-    for a song from the media server (not a file here)"""
+    for a song from the media server (not a file here). ``mp4``: flac goes in
+    an mp4, for a browser that can't seek in it otherwise"""
     if source.mode != "file" or not source.path:
         return None
     try:
         from core.player import song_convert as SC
-        song = SC.look(source.path)
+        song = SC.look(source.path, mp4)
     except Exception:  # noqa: BLE001 - can't tell: the file as it is, as before
         logger.debug("couldn't check whether %s plays in a browser", source.path, exc_info=True)
         return None
@@ -701,18 +702,22 @@ def _offer_song_conversion(out, source):
     now in the background so it's ready (or nearly) when the player asks.
     no ffmpeg: the player says so"""
     from core.player import song_convert as SC
-    song = _song_for_browser(source)
+    mp4 = SC.wants_mp4(request)
+    song = _song_for_browser(source, mp4)
     if song is None:
         return
     if not SC.available():
+        if song.plan.optional:
+            return
         out["verdict"] = {"verdict": "no", "audio": song.plan.source,
                           "reasons": [f"{song.plan.source} doesn't play in a browser"]}
         out["transcode_unavailable"] = "SoulSync can't find ffmpeg, so it can't convert this song."
         return
     ready = SC.kick(song)
-    out["url"] = out["url"] + ("&" if "?" in out["url"] else "?") + "convert=1"
+    out["url"] = out["url"] + ("&" if "?" in out["url"] else "?") + "convert=1" + ("&flac=mp4" if mp4 else "")
     out["mime"] = song.plan.mime
-    out["converted"] = song.plan.public(ready)
+    if not song.plan.optional:
+        out["converted"] = song.plan.public(ready)
 SPEEDTEST_MAX = 8 * 1024 * 1024
 
 
@@ -1097,13 +1102,14 @@ def _send_source(item_type, source):
         if item_type == "track" and request.args.get("convert"):
             # a browser asked: a song it can't play comes from its converted
             # copy, made now if it isn't yet (the player says it's getting it ready)
-            song = _song_for_browser(source)
+            from core.player import song_convert as SC
+            song = _song_for_browser(source, SC.wants_mp4(request))
             if song is not None:
-                from core.player import song_convert as SC
                 try:
                     path, mime = str(SC.ready_path(song)), song.plan.mime
                 except SC.Failed as e:
-                    return jsonify({"success": False, "error": "convert_failed", "message": str(e)}), 503
+                    if not song.plan.optional:
+                        return jsonify({"success": False, "error": "convert_failed", "message": str(e)}), 503
         try:
             # conditional: Range requests get 206, so the player can seek
             resp = send_file(path, mimetype=mime, conditional=True, as_attachment=False)

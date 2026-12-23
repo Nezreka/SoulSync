@@ -149,6 +149,9 @@ OPTED_IN = {
     "player.keyword_titles": A.PLAYBACK,
     "player.player_playlists": A.PLAYBACK,
     "player.player_playlist": A.PLAYBACK,
+    # pinned playlists and the profile's own order of them
+    "player.player_pin_playlist": A.PLAYBACK,
+    "player.player_order_playlists": A.PLAYBACK,
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
@@ -161,8 +164,21 @@ OPTED_IN = {
     "player.artist_top_tracks": A.PLAYBACK,
     # radio from a song (core/player/radio.py): the app's Start radio
     "player.music_track_radio": A.PLAYBACK,
+    # and from an album, an artist or a playlist
+    "player.music_set_radio": A.PLAYBACK,
     # a sonic adventure between two songs (the app's Sonic adventure)
     "player.music_sonic_adventure": A.PLAYBACK,
+    # a song played on a tv or phone is a play, like one in the browser: its
+    # own history, and its own scrobbles once it has counted
+    "library_log_play": A.PLAYBACK,
+    "library_log_play_eligible": A.PLAYBACK,
+    # songs of a queue that aren't in the library (api/player_missing.py)
+    "player_missing.find_missing_song": A.PLAYBACK,
+    "player_missing.missing_song_audio": A.PLAYBACK,
+    # don't learn my taste from this: the profile's own list
+    "discover_routes.list_left_out": A.PLAYBACK,
+    "discover_routes.add_left_out": A.PLAYBACK,
+    "discover_routes.remove_left_out": A.PLAYBACK,
     "player.get_player_settings": A.PLAYBACK,
     "player.put_player_settings": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,
@@ -254,6 +270,10 @@ OPTED_IN = {
     "player_remote.remote_targets": A.PLAYBACK,
     "player_remote.remote_inbox": A.PLAYBACK,
     "player_remote.remote_command": A.PLAYBACK,
+    # its own profile's browsers, nobody else's (core/player/browsers.py)
+    "player_remote.remote_browsers": A.PLAYBACK,
+    "player_remote.remote_browser": A.PLAYBACK,
+    "player_remote.remote_browser_command": A.PLAYBACK,
     # one music queue across devices (api/player_queue.py): the app continues from here
     "player_queue.save_queue": A.PLAYBACK,
     "player_queue.queue_elsewhere": A.PLAYBACK,
@@ -370,6 +390,8 @@ OPTED_IN = {
     "player.update_watch_party_state": A.PLAYBACK,
     "player.post_watch_party_chat": A.PLAYBACK,
     "player.delete_watch_party": A.PLAYBACK,
+    "player_listening.add_party_songs": A.PLAYBACK,
+    "player_listening.change_party_song": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
     # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
     "player.collection_placement": A.PLAYBACK,

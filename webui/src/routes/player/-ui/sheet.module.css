@@ -99,6 +99,7 @@
 
 .foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: calc(var(--u) * 0.6);
   padding: calc(var(--u) * 0.9) calc(var(--u) * 1.3);
@@ -116,6 +117,7 @@
   color: var(--pl-text);
   font: inherit;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--dur-fast) ease;
 }
@@ -135,7 +137,7 @@
 
 .btnDanger {
   background: var(--danger);
-  color: var(--pl-text);
+  color: var(--pl-bg);
 }
 
 .btnDanger:hover {

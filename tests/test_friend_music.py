@@ -131,6 +131,7 @@ def test_nothing_personal_is_a_route(linked, songs):
     _share(music=True)
     for path in (f"/api/player/music/artist/{songs['artist']}/top", "/api/player/music/listening",
                  "/api/player/music-channels", f"/api/player/music/radio/{songs['clean']}", "/api/user-playlists",
+                 f"/api/player/music/radio/album/{songs['album']}",
                  f"{V2}/artists/{songs['artist']}/your-plays", f"{V2}/artists/{songs['artist']}/history",
                  f"{V2}/artists/ids", f"{V2}/songs/ids", f"/api/player/music/album/{songs['album']}/more"):
         assert _ask(path).status_code == 404, path

@@ -17,6 +17,8 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+from core.http_error_status import http_error_status
+from core.playlists import source_state
 from utils.logging_config import get_logger
 
 logger = get_logger("playlists.itunes_link")
@@ -293,7 +295,11 @@ def _fetch_apple_music_playlist(url, playlist_id, country):
 
     country = (country or 'us').lower()
     api_url = f"https://amp-api.music.apple.com/v1/catalog/{country}/playlists/{playlist_id}"
-    playlist_resp = _apple_music_amp_get(session, page_text_provider, web_headers, url, api_url, {'l': 'en-US'})
+    try:
+        playlist_resp = _apple_music_amp_get(session, page_text_provider, web_headers, url, api_url, {'l': 'en-US'})
+    except requests.HTTPError as e:
+        source_state.note_status(http_error_status(e))
+        raise
     playlist_payload = playlist_resp.json()
     playlist_item = (playlist_payload.get('data') or [{}])[0]
     playlist_attrs = playlist_item.get('attributes') or {}

@@ -722,6 +722,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
 
     def get_playlist_tracks(self, playlist_id: str, progress_cb=None) -> Optional[dict]:
         """Fetch full playlist details with tracks via public API (ARL cookies grant private access)."""
+        from core.deezer_throttle import is_quota_error
         try:
             resp = self._api_get(
                 f'https://api.deezer.com/playlist/{playlist_id}',
@@ -739,15 +740,20 @@ class DeezerDownloadClient(DownloadSourcePlugin):
             # Paginate if needed
             while len(raw_tracks) < total_tracks:
                 idx = len(raw_tracks)
-                page_resp = self._api_get(
-                    f'https://api.deezer.com/playlist/{playlist_id}/tracks',
-                    params={'index': idx, 'limit': 400},
-                    timeout=15
-                )
-                page_resp.raise_for_status()
-                page_data = page_resp.json()
+                for _ in range(3):  # _api_get sits out a used up quota before the next try
+                    page_resp = self._api_get(
+                        f'https://api.deezer.com/playlist/{playlist_id}/tracks',
+                        params={'index': idx, 'limit': 400},
+                        timeout=15
+                    )
+                    page_resp.raise_for_status()
+                    page_data = page_resp.json()
+                    if not is_quota_error(page_data):
+                        break
                 if 'error' in page_data:
-                    break
+                    # half of it would be imported as if it was all of it
+                    logger.error(f"Deezer playlist {playlist_id} stopped at {idx} of {total_tracks}: {page_data['error']}")
+                    return None
                 page_tracks = page_data.get('data', [])
                 if not page_tracks:
                     break
@@ -999,6 +1005,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
                 'track_id': track_id,
                 'artist_id': str(artist_obj.get('id') or '') or None,
                 'album_id': str(album_obj.get('id') or '') or None,
+                'isrc': item.get('isrc'),
             },
         )
         # Stamp CD-quality FLAC (16/44.1) so lossless ranks correctly.

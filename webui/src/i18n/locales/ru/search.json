@@ -277,6 +277,17 @@
       "trackCount_one": "{{total}} трек",
       "trackCount_other": "{{total}} трека"
     },
+    "library": {
+      "albums": "Ваши альбомы",
+      "moreAlbums": "Ещё альбомы в вашей библиотеке",
+      "moreSongs": "Ещё песни в вашей библиотеке",
+      "nothingToPlay": "В альбоме {{album}} нечего воспроизвести",
+      "playFailed": "Не удалось воспроизвести {{album}}",
+      "playNamed": "Воспроизвести {{name}}",
+      "songs": "Ваши песни",
+      "title": "В вашей библиотеке",
+      "tracksOf": "{{have}} из {{total}} треков"
+    },
     "manualModal": {
       "albumArtist": "Исполнитель альбома",
       "albumLabel": "Альбом",
@@ -393,6 +404,7 @@
       "lookupFailed": "Не удалось найти ссылку/ID.",
       "noMatchForLink": "По этой ссылке ничего не найдено.",
       "noResults": "Нет результатов",
+      "nothingElseFor": "Больше ничего по запросу «{{query}}»",
       "nothingFor": "Ничего по запросу «{{query}}»",
       "recent": "Недавние",
       "remove": "Убрать",

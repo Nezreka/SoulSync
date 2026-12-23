@@ -25,6 +25,7 @@ import { isSelfCredit, movieCard, onceByTmdb, showCard } from '../-lib/rails';
 import { personQuery, studioCollectionsQuery } from '../-player.api';
 import { BackIcon, ChevronIcon, PlayIcon } from './icons';
 import { Art, CardRail, HScroll, styles as s } from './kit';
+import { isKeyCombo } from './playback/clicked-button';
 import { inPlayer, VideoDialog } from './trailer';
 
 export function DetailLayout({ main, side }: { main: ReactNode; side: ReactNode }) {
@@ -217,6 +218,7 @@ export function Lightbox({
   const go = (step: number) => onIndex((index + step + images.length) % images.length);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (isKeyCombo(event)) return;
       if (event.key === 'Escape') onClose();
       else if (event.key === 'ArrowRight') go(1);
       else if (event.key === 'ArrowLeft') go(-1);

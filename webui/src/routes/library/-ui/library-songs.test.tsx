@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
+import { AddToPlaylistHost, closeAddToPlaylist } from '@/features/playlists/add-to-playlist';
 import { createTestQueryClient } from '@/test/query-client';
 import { createShellBridge } from '@/test/shell-bridge';
 
@@ -67,6 +68,9 @@ let capped = false;
 let songPages = 0;
 let artistRows: { id: number; name: string }[] = [{ id: 1, name: 'Morgan Wallen' }];
 let copiesRows: LibrarySong[] = [];
+/** every id the filters match, for "select all matching" */
+let matching: number[] = [];
+let songsFail = false;
 /** the disk refuses the delete: the route answers success with a failed item */
 let fileDeleteFails = false;
 /** a search whose request never answers, to see the list while it loads */
@@ -79,7 +83,10 @@ function stubFetch() {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       const method = (input instanceof Request ? input.method : init?.method) || 'GET';
-      const sent = input instanceof Request && method !== 'GET' ? await input.clone().text() : '';
+      const sent =
+        input instanceof Request && method !== 'GET'
+          ? await input.clone().text()
+          : String(init?.body ?? '');
       requested.push({ url, method, ...(sent ? { body: JSON.parse(sent) } : {}) });
       let body: unknown = {};
       if (holdSearch && url.includes(`search=${holdSearch}`)) {
@@ -108,6 +115,20 @@ function stubFetch() {
         };
       } else if (url.includes('/file-delete') || url.includes('/file-remove')) {
         body = { success: true, operation: { id: 'op', status: 'completed', items: [] } };
+      } else if (url.includes('/api/library/v2/songs/ids')) {
+        body = { success: true, ids: matching, total: matching.length, capped: false };
+      } else if (songsFail && url.includes('/api/library/v2/songs')) {
+        body = { success: false, error: 'database is busy' };
+      } else if (matching.length && url.includes('owned_only=1')) {
+        // the matches themselves, a page at a time as the server gives them
+        const asked = new URL(url, 'http://x').searchParams;
+        const limit = Number(asked.get('limit'));
+        const page = Number(asked.get('page'));
+        body = {
+          success: true,
+          songs: matching.slice((page - 1) * limit, page * limit).map((id) => song({ id })),
+          pagination: { page, limit, has_next: page * limit < matching.length },
+        };
       } else if (url.includes('/api/library/v2/songs')) {
         const page = Number(new URL(url, 'http://x').searchParams.get('page') ?? 1);
         body = {
@@ -171,6 +192,8 @@ beforeEach(() => {
   songPages = 0;
   artistRows = [{ id: 1, name: 'Morgan Wallen' }];
   copiesRows = [];
+  matching = [];
+  songsFail = false;
   fileDeleteFails = false;
   holdSearch = '';
   canWrite = true;
@@ -255,6 +278,30 @@ describe('the Songs view', () => {
     await waitFor(() => expect(songCalls().length).toBeGreaterThan(1));
   });
 
+  it.each([
+    ['Delete Files Too', true],
+    ['Remove from Library', false],
+  ])('several songs at once: %s', async (button, files) => {
+    renderPage('/library?section=songs');
+    const boxes = await screen.findAllByLabelText('Select You Proof');
+    boxes.forEach((box) => fireEvent.click(box));
+    fireEvent.click(await screen.findByText('Delete…'));
+    fireEvent.click(await screen.findByText(button));
+    await waitFor(() =>
+      expect(requested).toContainEqual({
+        url: expect.stringContaining('/api/library/v2/songs/bulk-delete'),
+        method: 'POST',
+        body: { ids: [1, 2], delete_files: files, blacklist: false, cleanup_empty: true },
+      }),
+    );
+    // asked before anything went: which playlists have them
+    expect(requested).toContainEqual({
+      url: '/api/library/v2/playlists-holding',
+      method: 'POST',
+      body: { track_ids: [1, 2] },
+    });
+  });
+
   it('a song with two copies deletes only the file its row shows', async () => {
     // a FLAC + MP3 pair is one row; 3.6.1 removed that row's file, never both
     songs = [song({ id: 1, title: 'You Proof', copies: 2, file_ids: [10, 11], file_id: 11 })];
@@ -271,6 +318,8 @@ describe('the Songs view', () => {
       }),
     );
     expect(requested.some((r) => r.url.includes('file_ids=10'))).toBe(false);
+    // it still plays from the other file, so there's nothing to warn about
+    expect(requested.some((r) => r.url.includes('playlists-holding'))).toBe(false);
     songs = PROOF;
   });
 
@@ -421,34 +470,40 @@ describe('best in class: playing', () => {
     delete window.playTrackList;
   });
 
-  it('Shuffle with nothing filtered draws from the whole library, not the first 500', async () => {
+  it('Shuffle plays the whole library, and says when nothing is there', async () => {
     songs = THREE;
-    const playTrackList = vi.fn(async () => ({}));
-    window.playTrackList = playTrackList as never;
+    const shuffle = vi.fn(async () => ({ status: 'played' }));
+    const toast = vi.fn();
+    window.shuffleLibraryView = shuffle;
+    window.showToast = toast;
     renderPage('/library?section=songs');
     await screen.findByText('You Proof');
+    expect(screen.getByText('Shuffle').title).toBe('Shuffle your whole library');
     fireEvent.click(screen.getByText('Shuffle'));
-    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
-    const last = songCalls().at(-1)!.url;
-    expect(last).toContain('/api/library/v2/songs/shuffle');
-    expect(new URL(last, 'http://x').searchParams.get('count')).toBe('500');
-    delete window.playTrackList;
+    await waitFor(() => expect(shuffle).toHaveBeenCalledWith({}, 'Your songs'));
+    expect(toast).not.toHaveBeenCalled();
+    shuffle.mockResolvedValue({ status: 'empty' });
+    await waitFor(() =>
+      expect((screen.getByText('Shuffle') as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByText('Shuffle'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Nothing here to play', 'info'));
+    delete window.shuffleLibraryView;
   });
 
-  it('Shuffle on a filtered view shuffles what the filter shows', async () => {
+  it('Shuffle on a filtered view plays everything the filters show', async () => {
     songs = THREE;
-    const playTrackList = vi.fn(async () => ({}));
-    window.playTrackList = playTrackList as never;
-    renderPage('/library?section=songs&dupes=true');
-    await screen.findByText('You Proof');
+    const shuffle = vi.fn(async () => ({ status: 'played' }));
+    window.shuffleLibraryView = shuffle;
+    renderPage('/library?section=songs&dupes=true&quality=lossless&letter=y&q=proof');
+    await screen.findByText(/Proof/);
+    expect(screen.getByText('Shuffle').title).toBe('Shuffle all of these songs');
     fireEvent.click(screen.getByText('Shuffle'));
-    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
-    expect(songCalls().at(-1)!.url).not.toContain('/songs/shuffle');
-    expect(lastSongsParams().get('dupes')).toBe('1');
-    expect(lastSongsParams().get('limit')).toBe('500');
-    // a queue is files: never the unowned hits a search can list
-    expect(lastSongsParams().get('owned_only')).toBe('1');
-    delete window.playTrackList;
+    await waitFor(() => expect(shuffle).toHaveBeenCalled());
+    expect(shuffle.mock.calls).toEqual([
+      [{ search: 'proof', letter: 'y', dupes: '1', quality: 'lossless' }, 'Songs matching "proof"'],
+    ]);
+    delete window.shuffleLibraryView;
   });
 
   it('#2548: no page numbers, the next page joins the list as you scroll', async () => {
@@ -528,6 +583,104 @@ describe('best in class: choosing songs', () => {
     delete window.playTrackList;
   });
 
+  describe('select all matching', () => {
+    const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    const queued = (fn: ReturnType<typeof vi.fn>) =>
+      (fn.mock.calls[0]![0] as { lib2_track_id: number }[]).map((t) => t.lib2_track_id);
+
+    /** three songs on screen, ``n`` that match, all of them ticked */
+    async function selectAll(n: number) {
+      songs = THREE;
+      songTotal = n;
+      matching = upTo(n);
+      renderPage('/library?section=songs&songSort=artist');
+      await screen.findByText('You Proof');
+      fireEvent.click(screen.getByLabelText('Select Hangin On'));
+      fireEvent.click(screen.getByText(`Select all ${n.toLocaleString()} matching`));
+      await screen.findByText(`${n.toLocaleString()} selected`);
+    }
+
+    it('Play and Add to queue take every match, in the order shown', async () => {
+      const playTrackList = vi.fn(async () => ({}));
+      const addTracksToQueue = vi.fn();
+      window.playTrackList = playTrackList as never;
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(1200);
+      fireEvent.click(screen.getByText('▶ Play'));
+      await waitFor(() => expect(playTrackList).toHaveBeenCalled());
+      expect(queued(playTrackList)).toEqual(upTo(1200));
+      expect(lastSongsParams().get('sort')).toBe('artist');
+      fireEvent.click(await screen.findByText('Add to queue'));
+      await waitFor(() => expect(addTracksToQueue).toHaveBeenCalled());
+      expect(queued(addTracksToQueue)).toEqual(upTo(1200));
+      expect(window.showToast).not.toHaveBeenCalled();
+      delete window.playTrackList;
+      delete window.addTracksToQueue;
+    });
+
+    it('leaves out a song unticked afterwards', async () => {
+      const addTracksToQueue = vi.fn();
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(600);
+      fireEvent.click(row(2));
+      await screen.findByText('599 selected');
+      fireEvent.click(screen.getByText('Add to queue'));
+      await waitFor(() => expect(addTracksToQueue).toHaveBeenCalled());
+      expect(queued(addTracksToQueue)).toEqual(upTo(600).filter((id) => id !== 2));
+      delete window.addTracksToQueue;
+    });
+
+    it('Like likes every match', async () => {
+      await selectAll(600);
+      fireEvent.click(screen.getByText('♥ Like'));
+      await waitFor(() =>
+        expect(window.showToast).toHaveBeenCalledWith('Liked 600 songs', 'success'),
+      );
+      // all of them, so the same button takes them back
+      expect(screen.getByText('Unlike')).toBeTruthy();
+    });
+
+    it('Add to playlist hands the picker every match', async () => {
+      await selectAll(600);
+      render(<AddToPlaylistHost />);
+      fireEvent.click(screen.getByText('Add to playlist'));
+      const picker = await screen.findByRole('dialog', { name: 'Add to playlist' });
+      expect(within(picker).getByText('600 songs')).toBeTruthy();
+      act(() => closeAddToPlaylist());
+    });
+
+    it('past the cap it says how many it takes', async () => {
+      const addTracksToQueue = vi.fn();
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(5600);
+      fireEvent.click(screen.getByText('Add to queue'));
+      await waitFor(() => expect(addTracksToQueue).toHaveBeenCalled());
+      expect(queued(addTracksToQueue)).toEqual(upTo(5000));
+      expect(window.showToast).toHaveBeenCalledWith(
+        '5,600 songs selected, using the first 5,000',
+        'info',
+      );
+      delete window.addTracksToQueue;
+    });
+
+    it('says so when the songs will not load, and does nothing', async () => {
+      const addTracksToQueue = vi.fn();
+      window.addTracksToQueue = addTracksToQueue;
+      await selectAll(600);
+      songsFail = true;
+      fireEvent.click(screen.getByText('Add to queue'));
+      await waitFor(() =>
+        expect(window.showToast).toHaveBeenCalledWith(
+          "Couldn't load the selected songs: database is busy",
+          'error',
+        ),
+      );
+      expect(addTracksToQueue).not.toHaveBeenCalled();
+      expect(screen.getByText('600 selected')).toBeTruthy();
+      delete window.addTracksToQueue;
+    });
+  });
+
   it('the heart likes a song, and says so', async () => {
     songs = THREE;
     renderPage('/library?section=songs');
@@ -535,10 +688,12 @@ describe('best in class: choosing songs', () => {
     const heart = screen.getByLabelText('Like You Proof');
     fireEvent.click(heart);
     await waitFor(() =>
-      expect(requested).toContainEqual({
-        url: expect.stringContaining('/api/user-playlists/liked'),
-        method: 'POST',
-      }),
+      expect(requested).toContainEqual(
+        expect.objectContaining({
+          url: expect.stringContaining('/api/user-playlists/liked'),
+          method: 'POST',
+        }),
+      ),
     );
     expect(screen.getByLabelText('Unlike You Proof').getAttribute('aria-pressed')).toBe('true');
   });

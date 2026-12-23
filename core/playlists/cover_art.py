@@ -538,6 +538,8 @@ SOURCE_LABELS = {
     "listenbrainz": "ListenBrainz playlist",
     "metasync": "SoulSync Charts",
     "soulsync_discovery": "SoulSync mix",
+    "soulsync_smart": "Smart playlist",
+    "soulsync_mix": "SoulSync mix",
     "newpipe": "NewPipe playlist",
 }
 

@@ -129,6 +129,9 @@ class TorrentStatus:
     # say (aria2). the games stall clock starts from it for a download that
     # was already stuck before the clock was stored
     added_on: Optional[float] = None
+    # a private tracker's torrent, as the client says it. None when the client
+    # doesn't say (aria2, qbittorrent before 5.0).
+    private: Optional[bool] = None
 
 
 def top_name(path) -> str:
@@ -158,7 +161,9 @@ class AdoptedRef(str):
     """A torrent ref for a torrent the client ALREADY had.
 
     Still a plain str to every caller. One that cares (the audiobook grab) can
-    tell the user the existing download was picked up rather than added.
+    tell the user the existing download was picked up rather than added. It can
+    be the user's own torrent, so a caller that cleans up after itself must
+    leave this one alone.
     """
 
 
@@ -311,6 +316,11 @@ class ReleaseRejected(Exception):
         self.reason = reason
 
 
+class WrongContents(ReleaseRejected):
+    """The torrent's file list says it can't hold what was asked for. The
+    reason is a whole sentence, it has nothing to do with the profile."""
+
+
 async def add_torrent_smart(
     adapter: "TorrentClientAdapter",
     url_or_magnet: str,
@@ -349,7 +359,8 @@ async def add_torrent_smart(
     narrowed to those files; one the client already held is never narrowed
     (it may be the user's), the picked files are only switched back on.
     ``selection`` (a dict) is filled with ``keep``, ``sizes`` and ``applied``
-    so the caller can import only what it asked for.
+    so the caller can import only what it asked for, and with ``private`` when
+    the .torrent is a private tracker's.
     """
     from utils.logging_config import get_logger
     logger = get_logger('torrent.add')
@@ -394,6 +405,10 @@ async def add_torrent_smart(
         return done
 
     if file_bytes is not None:
+        from core.quality.torrent_contents import torrent_is_private
+        private = torrent_is_private(file_bytes)
+        if private and selection is not None:
+            selection['private'] = True
         keep = None
         if pick_files is not None:
             from core.quality.torrent_contents import torrent_files
@@ -401,20 +416,19 @@ async def add_torrent_smart(
             if listed:
                 try:
                     keep = pick_files(listed)
+                except ReleaseRejected:   # the song isn't in it
+                    raise
                 except Exception as e:
                     logger.warning("Torrent file pick failed, downloading it whole: %s", e)
                     keep = None
             if keep and selection is not None:
                 selection['keep'] = list(keep)
                 selection['sizes'] = {name: size for name, size in listed if name in keep}
-            from core.quality.torrent_contents import torrent_is_private
-            if keep and torrent_is_private(file_bytes):
+            if keep and private:
                 # a private tracker counts a partial download as a hit and run:
                 # the whole torrent downloads, and the import still takes only
                 # the picked files (the plugin reads selection['private'])
                 logger.info("Torrent is private: downloading all of it, importing only %s", keep[0])
-                if selection is not None:
-                    selection['private'] = True
                 keep = None
         if verify_files is not None:
             from core.quality.torrent_contents import torrent_file_names

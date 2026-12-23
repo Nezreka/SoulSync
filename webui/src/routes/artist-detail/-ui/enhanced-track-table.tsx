@@ -233,6 +233,7 @@ export function EnhancedTrackTable({
       {deleting ? (
         <SmartDeleteDialog
           copy={TRACK_DELETE_COPY}
+          what={{ track_ids: [Number(deleting.id)] }}
           onChoose={(choice) => void performDelete(choice as DeleteTrackChoice)}
           onClose={() => setDeleting(null)}
         />

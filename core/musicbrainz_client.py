@@ -1009,13 +1009,16 @@ class MusicBrainzClient:
                 raise
             return None
     
-    def get_release(self, mbid: str, includes: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+    def get_release(self, mbid: str, includes: Optional[List[str]] = None,
+                    raise_on_error: bool = False) -> Optional[Dict[str, Any]]:
         """
         Get full release details by MusicBrainz ID
         
         Args:
             mbid: MusicBrainz ID of the release
             includes: Optional list of additional data to include
+            raise_on_error: Raise server and transport failures so callers can
+                distinguish them from a genuine 404. A 404 still returns None.
             
         Returns:
             Release data or None if not found
@@ -1035,6 +1038,10 @@ class MusicBrainzClient:
             return response.json()
             
         except Exception as e:
+            if raise_on_error:
+                if http_error_status(e) == 404:
+                    return None
+                raise
             logger.error(f"Error fetching release {mbid}: {e}")
             return None
     

@@ -28,8 +28,10 @@ logger = get_logger("player.discovery")
 
 SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("made", "Made for you"),
+    ("sounds", "Sounds of your library"),
     ("fresh", "New for you"),
     ("picks", "Picks"),
+    ("people", "People here"),
     ("listenbrainz", "ListenBrainz"),
 )
 
@@ -335,6 +337,20 @@ def _moods(db: Any, pid: int) -> List[Dict[str, Any]]:
     return out
 
 
+def _sounds(db: Any, pid: int) -> List[Dict[str, Any]]:
+    """the sound mixes, as the discover side last drew them"""
+    from core.personalized.sound_mixes import CURATED_KEY
+    payload = _stored_payload(db, pid, CURATED_KEY) or {}
+    out = []
+    for mix in payload.get("mixes") or []:
+        m = re.match(r"^sound_([a-z0-9]+)$", str(mix.get("key") or ""))
+        tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
+        if m and tracks:
+            out.append(_card(f"sound-{m.group(1)}", mix.get("name") or "Sound mix", mix.get("subtitle") or "",
+                             "sounds", tracks, owned=True, updated_at=payload.get("generated_at")))
+    return out
+
+
 def _picks(db: Any, pid: int) -> List[Dict[str, Any]]:
     """hidden gems, popular picks, discovery shuffle and the other stored
     picks: the snapshots the sync side keeps. read only (the manager's GET
@@ -403,6 +419,12 @@ def _listenbrainz(db: Any, pid: int, only: Optional[int] = None) -> List[Dict[st
 
 
 # ── made from listening history (on open) ────────────────────────────────
+
+def _people(db: Any, pid: int, only: Optional[str] = None) -> List[Dict[str, Any]]:
+    """what other people here play, for the ones who chose to show it"""
+    from core.player.people import playlists
+    return [_card(key, name, blurb, "people", tracks) for key, name, blurb, tracks in playlists(db, pid, only)]
+
 
 def _has_history(db: Any, pid: int) -> bool:
     from core.listening_scope import listening_owner
@@ -507,8 +529,16 @@ def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
             cards.setdefault(key, card)
     if "on-repeat" not in cards or "repeat-rewind" not in cards:
         _warm_for_you_bg(db, pid)
-    order = {"on-repeat": 0, "repeat-rewind": 1}
-    return sorted(cards.values(), key=lambda c: (order.get(c["key"], 2), c["key"]))
+    order = {"moment": 0, "on-repeat": 1, "repeat-rewind": 2, "rediscover": 3}
+    return sorted(cards.values(), key=lambda c: (order.get(c["key"], 4), c["key"]))
+
+
+def _moment_key(key: str) -> Optional[str]:
+    """this shelf's key ("era-1990-trip-hop") as core/personalized/moments.py
+    writes it, None when it isn't one of its mixes"""
+    from core.personalized.moments import is_key
+    own = re.sub(r"^era-(\d{4})-", r"era_\1_", re.sub(r"^best-", "best_", key))
+    return own if is_key(own) else None
 
 
 def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
@@ -517,6 +547,13 @@ def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
     from core.personalized import for_you as F
     owner = listening_owner(db, pid)
     m = re.match(r"^blend-(\d+)$", key)
+    if _moment_key(key):
+        from core.personalized.moments import one
+        made = one(db, pid, _moment_key(key))
+        if not made:
+            return None
+        card = _for_you_card(key, made["name"], made["subtitle"], made["tracks"])
+        return _keep_for_you(db, pid, key, card)
     if key not in _FOR_YOU and not m:
         return None
     if m:
@@ -544,7 +581,10 @@ def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         name, blurb = f"{names.get(int(pid), 'You')} + {them}", f"A blend of what you and {them} play"
     else:
         name, blurb = _FOR_YOU[key]
-    card = _for_you_card(key, name, blurb, [_owned_row(r) for r in rows])
+    return _keep_for_you(db, pid, key, _for_you_card(key, name, blurb, [_owned_row(r) for r in rows]))
+
+
+def _keep_for_you(db: Any, pid: int, key: str, card: Dict[str, Any]) -> Dict[str, Any]:
     if len(_for_you_seen) >= 64:
         _for_you_seen.pop(next(iter(_for_you_seen)))
     _for_you_seen[(_db_key(db), int(pid), key)] = (time.monotonic(), card)
@@ -631,10 +671,11 @@ def _flow_tiles(db: Any, pid: int, *, hide_explicit: bool = False) -> List[str]:
     clean = " AND COALESCE(t.explicit, 0) = 0" if hide_explicit else ""
     try:
         owner = listening_owner(db, pid)
+        from core.personalized.left_out import plays_from
         with db._get_connection() as conn:
             rows = conn.execute(
                 "SELECT t.album_id, COUNT(*) AS n FROM ("
-                " SELECT lib2_track_id, played_at FROM listening_history"
+                f" SELECT lib2_track_id, played_at FROM {plays_from(conn)}"
                 " WHERE profile_id = ? AND lib2_track_id IS NOT NULL"
                 " ORDER BY played_at DESC LIMIT 500) h"
                 " JOIN lib2_tracks t ON t.id = h.lib2_track_id"
@@ -662,10 +703,12 @@ _FAMILIES: Tuple[Tuple[str, Callable[[Any, int], List[Dict[str, Any]]]], ...] = 
     ("daily-", _daily),
     ("for-you", _for_you_shelf),
     ("mood-", _moods),
+    ("sound-", _sounds),
     ("curated-", _curated),
     ("listening-mix", _listening_mix),
     ("seasonal-", _seasonal),
     ("picks-", _picks),
+    ("person-", _people),
     ("lb-", _listenbrainz),
 )
 
@@ -739,7 +782,7 @@ def _find(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         if not _has_history(db, pid):
             return None
         card = _card("flow", "Flow", "Your songs, nonstop", "made", _flow_tracks(db, pid), owned=True)
-    elif key in _FOR_YOU or key.startswith("blend-"):
+    elif key in _FOR_YOU or key.startswith("blend-") or _moment_key(key):
         card = _for_you_open(db, pid, key)
     elif key.startswith("lb-"):
         try:
@@ -747,6 +790,8 @@ def _find(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         except ValueError:
             return None
         card = next(iter(_listenbrainz(db, pid, only=only)), None)
+    elif key.startswith("person-"):
+        card = next(iter(_people(db, pid, only=key)), None)
     else:
         card = None
         for prefix, family in _FAMILIES:

@@ -53,6 +53,8 @@ def _sweep_player_profile_data(profile_id: int) -> None:
         lineup.forget_profile(get_player_database(), profile_id)
         settings.forget(profile_id)
         presence.forget_profile(profile_id)
+        from core.playback import playing
+        playing.forget(profile_id)
         from core.player import social
         social.forget_profile(get_player_database(), profile_id)
     except Exception:   # noqa: BLE001 - sweep is additive, never fatal

@@ -3,12 +3,14 @@
  * phones), in what quality (sizes from the server's plan), and for shows,
  * playlists and podcasts the smart part (keep the next few ready, delete
  * what's been watched, keep a playlist in step). this computer prepares each
- * file on the server and hands it to the browser; a phone gets a wish it
- * picks up the next time it's online.
+ * file on the server and hands it to the browser, or a whole album at once as
+ * a ZIP; a phone gets a wish it picks up the next time it's online.
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
+
+import { apiClient } from '@/app/api-client';
 
 import {
   bytes,
@@ -21,7 +23,10 @@ import {
   qualityWord,
   rememberedQuality,
   rememberQuality,
+  rememberSaved,
+  reportThisComputer,
   saveRule,
+  saveToComputer,
   sendWish,
   THIS,
   type Device,
@@ -45,6 +50,23 @@ export function ruleTarget(type: GroupType, id: string): { type: RuleType; id: s
 }
 
 const KEEP_STEPS = [1, 3, 5];
+
+const ZIP_KEY = 'ss-offline-album-zip';
+/** an album comes as one ZIP until this browser was told otherwise */
+function zipWanted(): boolean {
+  try {
+    return localStorage.getItem(ZIP_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+function rememberZip(on: boolean) {
+  try {
+    localStorage.setItem(ZIP_KEY, on ? '1' : '0');
+  } catch {
+    // not kept: asked for again next time
+  }
+}
 
 function Toggle({
   label,
@@ -152,6 +174,11 @@ export function DownloadSheet({
   const working = mine.filter((j) => j.status !== 'done' && j.status !== 'failed');
 
   const [busy, setBusy] = useState(false);
+  const [zip, setZip] = useState(zipWanted);
+  // the files as they are, for the browser: a converted copy and a phone's
+  // songs are made one by one
+  const canZip = type === 'album' && !target && items.length > 1 && picked?.id === 'original';
+  const asZip = canZip && zip;
   const free = p?.free_bytes ?? target?.free_bytes ?? null;
   const limit = p?.limit_bytes ?? target?.limit_bytes ?? null;
   const short = free != null && total > free ? total - free : 0;
@@ -168,9 +195,52 @@ export function DownloadSheet({
   })();
   const canGo = !busy && !!picked && (keeping || todo.length > 0 || (smart && !!rule));
 
+  /** false when the server can't pack this one: its songs come one by one */
+  const saveZip = async () => {
+    if (!p) return false;
+    setBusy(true);
+    try {
+      const path = `player/offline/album/${encodeURIComponent(id)}/zip`;
+      const made = await apiClient
+        .get(path, { searchParams: { check: '1' } })
+        .json<{ filename: string; songs: number; missing: number }>();
+      saveToComputer(`/api/${path}`, made.filename);
+      const group = { type, id, title: p.title, subtitle: p.subtitle, artwork: p.artwork };
+      for (const it of todo) {
+        if (!it.source?.container) continue;
+        rememberSaved({
+          item_type: it.item_type,
+          item_id: it.item_id,
+          quality: 'original',
+          size_bytes: sizeOf(it.item_type, it.item_id),
+          title: it.title,
+          subtitle: it.subtitle ?? p.title,
+          artwork: it.artwork ?? p.artwork,
+          saved_at: new Date().toISOString(),
+          group,
+        });
+      }
+      void reportThisComputer().catch(() => {});
+      notify(
+        made.missing
+          ? `Saving ${made.filename}. ${countWords(made.missing, 'audio')} had no file and ${made.missing === 1 ? "isn't" : "aren't"} in it.`
+          : `Saving ${made.filename}.`,
+      );
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const go = async () => {
     if (!p || !picked) return;
     rememberQuality(p.kind, picked.id);
+    if (asZip && (await saveZip())) {
+      onClose();
+      return;
+    }
     if (!target) {
       saveLocally(
         todo.map((it) => ({
@@ -275,7 +345,11 @@ export function DownloadSheet({
                 : `Fits: ${bytes(free) || '0 B'} free${limit ? ` under your ${bytes(limit)} limit` : ''}`}
             </span>
           ) : !target ? (
-            <span className={d.fits}>Saved by your browser, one file at a time.</span>
+            <span className={d.fits}>
+              {asZip
+                ? 'Saved by your browser as one ZIP.'
+                : 'Saved by your browser, one file at a time.'}
+            </span>
           ) : null}
         </div>
       }
@@ -343,6 +417,20 @@ export function DownloadSheet({
           </div>
         )}
       </div>
+
+      {canZip ? (
+        <div className={d.section}>
+          <Toggle
+            label="One ZIP file"
+            help="All the songs and the cover in one download."
+            on={zip}
+            onChange={(on) => {
+              setZip(on);
+              rememberZip(on);
+            }}
+          />
+        </div>
+      ) : null}
 
       {smart && rt ? (
         <div className={d.section}>

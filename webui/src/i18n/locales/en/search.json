@@ -233,6 +233,17 @@
       "single": "Single",
       "trackCount": "{{total}} tracks"
     },
+    "library": {
+      "albums": "Your albums",
+      "moreAlbums": "More albums in your library",
+      "moreSongs": "More songs in your library",
+      "nothingToPlay": "Nothing in {{album}} to play",
+      "playFailed": "Could not play {{album}}",
+      "playNamed": "Play {{name}}",
+      "songs": "Your songs",
+      "title": "In your library",
+      "tracksOf": "{{have}} of {{total}} tracks"
+    },
     "manualModal": {
       "albumArtist": "Album artist",
       "albumLabel": "Album",
@@ -345,6 +356,7 @@
       "lookupFailed": "Link/ID lookup failed.",
       "noMatchForLink": "No match for that link.",
       "noResults": "No results",
+      "nothingElseFor": "Nothing else for “{{query}}”",
       "nothingFor": "Nothing for “{{query}}”",
       "recent": "Recent",
       "remove": "Remove",

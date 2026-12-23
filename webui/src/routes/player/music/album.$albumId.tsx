@@ -22,6 +22,7 @@ import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit'
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import m from '../-ui/music/music.module.css';
+import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems } from '../-ui/playback/use-player';
@@ -236,6 +237,9 @@ function AlbumPage() {
               }
               why="None of this album's tracks are on disk."
             />
+            {queue.length && !sections.visiting ? (
+              <RadioButton from={{ kind: 'album', id: String(a.id) }} title={a.title} />
+            ) : null}
             <RateButton
               kind="album"
               id={String(id)}

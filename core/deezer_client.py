@@ -14,6 +14,7 @@ from utils.logging_config import get_logger
 from core.metadata.artist_album_cache import get_cached_artist_album_items, store_artist_album_items
 from core.metadata.cache import get_metadata_cache
 from core.matching.artist_aliases import split_artist_credit
+from core.playlists import source_state
 from core.worker_utils import artist_name_matches
 
 logger = get_logger("deezer_client")
@@ -2035,6 +2036,25 @@ class DeezerClient:
             logger.error(f"Error getting preview for track {track_id}: {e}")
             return None
 
+    def _playlist_page(self, playlist_id: str, index: int) -> Dict[str, Any]:
+        """one more page of a playlist's songs. a used up quota clears in a few
+        seconds, so that's waited out and asked again"""
+        from core.deezer_throttle import is_quota_error, note_quota_exceeded, wait_for_slot
+        page: Dict[str, Any] = {}
+        for _ in range(3):
+            wait_for_slot()
+            response = self.session.get(
+                f"{self.BASE_URL}/playlist/{playlist_id}/tracks",
+                params={'index': index, 'limit': 400},
+                timeout=15
+            )
+            response.raise_for_status()
+            page = response.json()
+            if not is_quota_error(page):
+                break
+            note_quota_exceeded()
+        return page
+
     @rate_limited
     def get_playlist(self, playlist_id, progress_cb=None) -> Optional[Dict[str, Any]]:
         """
@@ -2063,26 +2083,26 @@ class DeezerClient:
 
             data = response.json()
             if 'error' in data:
+                error = data['error'] if isinstance(data['error'], dict) else {}
+                if error.get('code') == 800:  # "no data"
+                    source_state.note(source_state.HIDDEN)
+                elif error.get('type') == 'OAuthException':
+                    source_state.note(source_state.PRIVATE)
                 logger.error(f"Deezer API error getting playlist {playlist_id}: {data['error']}")
                 return None
 
             total_tracks = data.get('nb_tracks', 0)
             raw_tracks = data.get('tracks', {}).get('data', [])
+            incomplete = False
 
             # Paginate if we didn't get all tracks
             while len(raw_tracks) < total_tracks:
                 index = len(raw_tracks)
                 logger.debug(f"Paginating playlist {playlist_id} tracks at index {index}")
-                page_response = self.session.get(
-                    f"{self.BASE_URL}/playlist/{playlist_id}/tracks",
-                    params={'index': index, 'limit': 400},
-                    timeout=15
-                )
-                page_response.raise_for_status()
-
-                page_data = page_response.json()
+                page_data = self._playlist_page(playlist_id, index)
                 if 'error' in page_data:
                     logger.warning(f"Error paginating playlist tracks at index {index}: {page_data['error']}")
+                    incomplete = True
                     break
 
                 page_tracks = page_data.get('data', [])
@@ -2146,12 +2166,16 @@ class DeezerClient:
                 'image_url': data.get('picture_xl') or data.get('picture_big') or data.get('picture_medium', ''),
                 'owner': data.get('creator', {}).get('name', ''),
                 'tracks': tracks,
+                # deezer refused a page (its quota, mostly). an empty page isn't
+                # that: its count includes songs it won't list
+                'incomplete': incomplete,
             }
 
             logger.info(f"Fetched playlist '{result['name']}' with {len(tracks)} tracks")
             return result
 
         except Exception as e:
+            source_state.note_status(http_error_status(e))
             logger.error(f"Error getting playlist {playlist_id}: {e}")
             return None
 

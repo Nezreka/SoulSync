@@ -157,7 +157,15 @@ _MIRROR_GATE_MARKERS = (
     # same admin-bypass semantics as mirrored_playlist_visible.
     "_owned_mirrored_playlist(",
     "_mirror_scope_profile_id(",
+    # the deletes share one helper, held to the same scope below
+    "_delete_playlists(",
 )
+
+
+def test_the_shared_delete_is_scoped_to_the_profile():
+    body = re.search(r"def _delete_playlists\(database, ids\):((?:\n(?!def |@bp).*)*)", _MPL).group(1)
+    assert "scope = _mirror_scope_profile_id()" in body
+    assert "delete_mirrored_playlist(pid, profile_id=scope)" in body
 
 
 def _by_id_mirrored_routes():

@@ -44,8 +44,8 @@ function playerHarness(
     'document',
     `
     ${globals}
-    let npQueue = [], npQueueIndex = 0, npRepeatMode = 'off', npRadioMode = false;
-    const npCancelCrossfade = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {}, npSetPlayContext = () => {}, npScheduleQueuePrefetch = () => {};
+    let npQueue = [], npQueueIndex = 0, npRepeatMode = 'off', npRadioMode = false, npShuffleOn = false;
+    const npNotePlayed = () => {}, npTopUpQueue = () => {}, npPrepareMissing = () => {}, npCancelCrossfade = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {}, npSetPlayContext = () => {}, npScheduleQueuePrefetch = () => {};
     const clearQueue = () => { npQueue = []; };
     const npPrepareQueueTracks = tracks => tracks.map(t => ({ ...t, is_library: true }));
     const stopStream = async () => {};

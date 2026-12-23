@@ -53,3 +53,19 @@ def test_the_view_suffix_and_method_names():
     assert API.method_name("/rest/ping.view") == "ping"
     assert API.method_name("/rest/getAlbum") == "getAlbum"
     assert API.is_rest_path("/rest/x") and not API.is_rest_path("/api/rest")
+
+
+def test_scan_status_says_what_the_server_is_doing(monkeypatch):
+    from types import SimpleNamespace as N
+
+    from api import database_admin
+    ctx = N(lib=N(snap=lambda: N(albums=[N(songs=3), N(songs=9)])))
+    for state, scanning in ((None, False), ({"status": "idle"}, False), ({"status": "running"}, True)):
+        monkeypatch.setattr(database_admin, "db_update_state", state)
+        assert API.METHODS["getScanStatus"](ctx) == {"scanStatus": {"scanning": scanning, "count": 12}}
+
+
+def test_whose_plays_an_app_is_told(monkeypatch):
+    from types import SimpleNamespace as N
+    monkeypatch.setattr("core.listening_scope.listening_owner", lambda db, pid: 1 if pid == 4 else pid)
+    assert [API._own_plays(N(db=None, profile_id=p)) for p in (1, 4, 7)] == [None, None, 7]

@@ -89,7 +89,7 @@ export interface AddPlaylistSheetProps {
    */
   onRoute: (tab: string, url?: string) => void;
   /** Start fresh: a new playlist made here, or a new request list. */
-  onNew?: (kind: 'user' | 'requests') => void;
+  onNew?: (kind: 'user' | 'smart' | 'requests') => void;
   onClose: () => void;
 }
 
@@ -473,6 +473,22 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
                 <span>
                   <span className={styles.tileName}>New playlist</span>
                   <span className={styles.tileDesc}>Yours to edit, in My Playlists</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={styles.tile}
+                onClick={() => {
+                  onNew('smart');
+                  onClose();
+                }}
+              >
+                <span className={styles.badge} aria-hidden="true">
+                  +
+                </span>
+                <span>
+                  <span className={styles.tileName}>New smart playlist</span>
+                  <span className={styles.tileDesc}>Fills itself from your library</span>
                 </span>
               </button>
               <button

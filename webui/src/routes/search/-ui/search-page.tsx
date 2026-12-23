@@ -51,6 +51,7 @@ import {
   shouldSearch,
   sourceLabel,
 } from '../-search.helpers';
+import { hasLibraryHits, NO_LIBRARY_HITS } from '../-search.library';
 import { ALL_SOURCES } from '../-search.unified';
 import { useArtistImages } from '../-search.use-artist-images';
 import {
@@ -62,12 +63,14 @@ import {
   useSearchController,
 } from '../-search.use-controller';
 import { useLibraryCheck } from '../-search.use-library-check';
+import { useLibraryHits } from '../-search.use-library-hits';
 import { useVideoDownloads } from '../-search.use-video-downloads';
 import {
   libraryScopesQueryOptions,
   libraryV2UiPreferencesQueryOptions,
 } from '../../library/-library-v2.api';
 import { BasicSearch } from './basic-search';
+import { LibrarySection } from './library-section';
 import { PlaylistPreviewModal } from './playlist-preview-modal';
 import { SearchBar } from './search-bar';
 import { ClockIcon } from './search-icons';
@@ -195,6 +198,16 @@ export function SearchPage() {
   }, [state.query, state.activeSource]);
 
   const ownership = useLibraryCheck(shown.albums, shown.tracks);
+  // your own albums and songs for the same words. a pasted link is one exact
+  // thing, and videos and raw files are other searches
+  const library = useLibraryHits(
+    state.query,
+    !dismissed &&
+      !soulseekActive &&
+      state.activeSource !== 'youtube_videos' &&
+      !isIdLookupQuery(state.query),
+  );
+  const owned = hasLibraryHits(library);
   const artistImages = useArtistImages(
     shown.db_artists,
     shown.artists,
@@ -415,6 +428,7 @@ export function SearchPage() {
   const onLabelHref = (label: SearchLabel) => labelDetailPath(label.id ?? '', label.name);
 
   const counts = resultCounts({
+    library,
     dbArtists: results.db_artists,
     artists: results.artists,
     albums: results.albums,
@@ -692,6 +706,19 @@ export function SearchPage() {
             ) : null}
 
             <div id="enhanced-dropdown" className={open ? undefined : 'hidden'}>
+              {/* the library answers first: shown while the source still looks,
+                  and when the source has nothing */}
+              {owned && (view === 'loading' || view === 'empty') ? (
+                <div className={styles.results}>
+                  <LibrarySection
+                    hits={library}
+                    all={filter !== 'library'}
+                    query={state.query}
+                    onShowAll={() => setFilter('library')}
+                  />
+                </div>
+              ) : null}
+
               {view === 'loading' ? (
                 <div className={styles.state} id="enhanced-loading" role="status">
                   <div className={styles.skeletons} aria-hidden="true">
@@ -740,12 +767,17 @@ export function SearchPage() {
               {view === 'empty' ? (
                 <div className={styles.state} id="enhanced-empty">
                   <p className={styles.stateTitle}>
-                    {query.trim()
-                      ? t('search.page.nothingFor', {
-                          defaultValue: 'Nothing for “{{query}}”',
-                          query: query.trim(),
+                    {owned
+                      ? t('search.page.nothingElseFor', {
+                          defaultValue: 'Nothing else for “{{query}}”',
+                          query: query.trim() || state.query,
                         })
-                      : t('search.page.noResults', { defaultValue: 'No results' })}
+                      : query.trim()
+                        ? t('search.page.nothingFor', {
+                            defaultValue: 'Nothing for “{{query}}”',
+                            query: query.trim(),
+                          })
+                        : t('search.page.noResults', { defaultValue: 'No results' })}
                   </p>
                   <p className={styles.stateText}>
                     {t('search.page.emptyHint', {
@@ -785,6 +817,8 @@ export function SearchPage() {
 
                 <SearchResults
                   activeSource={state.activeSource}
+                  // hidden, not gone, while a source looks: listed once then
+                  library={view === 'results' ? library : NO_LIBRARY_HITS}
                   dbArtists={results.db_artists}
                   artists={results.artists}
                   albums={results.albums}

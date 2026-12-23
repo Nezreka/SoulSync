@@ -79,15 +79,29 @@ describe('resolvePlaylist', () => {
 });
 
 describe('playPlaylist', () => {
-  it('plays it as the queue, named for the playlist, and says what will download', async () => {
+  it('plays it as the queue, named for the playlist, and says how many you do not have', async () => {
     expect(await playPlaylist([T(1), T(2), T(3)], 'Vibes')).toBe(true);
     const [rows, name] = vi.mocked(window.playTrackList!).mock.calls[0];
     expect((rows as { title: string }[]).map((r) => r.title)).toEqual(['t1', 't2', 't3']);
     expect(name).toBe('Vibes');
     expect(window.showToast).toHaveBeenCalledWith(
+      "Playing Vibes. 2 songs aren't in your library",
+      'success',
+    );
+    window.isQueueAutoDownloadEnabled = () => true;
+    await playPlaylist([T(1), T(2), T(3)], 'Vibes');
+    delete window.isQueueAutoDownloadEnabled;
+    expect(window.showToast).toHaveBeenLastCalledWith(
       'Playing Vibes. 2 songs will download first',
       'success',
     );
+  });
+
+  it('sends the length along, which finds a song that is not here', () => {
+    expect(toResolvePairs([{ ...T(1), duration_ms: 200_000 }])[0]).toMatchObject({
+      title: 't1',
+      duration_ms: 200_000,
+    });
   });
 
   it('shuffle plays every song, in another order', async () => {

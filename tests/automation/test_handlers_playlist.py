@@ -259,6 +259,43 @@ class TestRefreshMirrored:
         assert result['refreshed'] == '0'
         assert db.mirror_calls == []  # nothing got pushed to DB
 
+    def test_a_kept_mix_is_left_alone(self):
+        # a mix you kept is a copy of that day: nothing to pull, no error
+        db = _StubDB(playlists=[
+            {'id': 1, 'name': 'Night drive (2026-12-01)', 'source': 'soulsync_mix',
+             'source_playlist_id': 'recipe-3-2026-12-01T00:00:00'},
+        ])
+        lines: List[str] = []
+        deps = _build_deps(get_database=lambda: db,
+                           update_progress=lambda *a, **k: lines.append(k.get('log_line') or ''))
+        result = auto_refresh_mirrored({'all': True}, deps)
+        assert (result['refreshed'], result['errors']) == ('0', '0')
+        assert db.mirror_calls == []
+        assert not any('failed' in line.lower() for line in lines)
+
+    def test_an_empty_refresh_keeps_the_songs(self):
+        # #1656's rule on the refresh path: an adapter that turns an error
+        # into an empty list must not wipe the mirror
+        db = _StubDB(
+            playlists=[{'id': 7, 'name': 'Mine', 'source': 'spotify',
+                        'source_playlist_id': 'spot-id', 'profile_id': 1}],
+            playlist_tracks={7: [{'source_track_id': 'a'}, {'source_track_id': 'b'}]},
+        )
+        deps = _build_deps(get_database=lambda: db,
+                           spotify_client=_StubSpotifyClient(_StubSpotifyPlaylist(tracks=[])))
+        result = auto_refresh_mirrored({'playlist_id': '7'}, deps)
+        assert db.mirror_calls == []
+        assert (result['refreshed'], result['errors']) == ('0', '1')
+        assert 'came back empty' in result['_error_messages'][0]
+
+    def test_an_empty_refresh_of_an_empty_mirror_is_fine(self):
+        db = _StubDB(playlists=[{'id': 7, 'name': 'Mine', 'source': 'spotify',
+                                 'source_playlist_id': 'spot-id', 'profile_id': 1}])
+        deps = _build_deps(get_database=lambda: db,
+                           spotify_client=_StubSpotifyClient(_StubSpotifyPlaylist(tracks=[])))
+        result = auto_refresh_mirrored({'playlist_id': '7'}, deps)
+        assert (result['refreshed'], result['errors']) == ('1', '0')
+
     def test_soulsync_discovery_ssd_mirror_regenerates(self):
         # #1724 end-to-end: a Discovery mirror made by Refresh & Mirror
         # carries source_playlist_id='ssd_discovery_shuffle'. The refresh
@@ -450,7 +487,7 @@ class TestRefreshMirrored:
         assert result['errors'] == '0'  # skip, not error
         assert db.mirror_calls == []
         assert any(
-            p.get('log_type') == 'skip' and 'Tidal not authenticated' in p.get('log_line', '')
+            p.get('log_type') == 'skip' and 'Sign in to Tidal again' in p.get('log_line', '')
             for p in progress
         )
 

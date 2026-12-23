@@ -111,6 +111,17 @@ SYSTEM_AUTOMATIONS = [
         'action_type': 'metasync_refresh_charts',
         'initial_delay': 420,  # 7 minutes after startup
     },
+    # smart playlists keep themselves filled from the library, every
+    # profile's. a check is a second or less, and writes only when a
+    # playlist's songs changed; with none made it's one small query
+    {
+        'name': 'Renew Smart Playlists',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 1, 'unit': 'hours'},
+        'action_type': 'refresh_smart_playlists',
+        'action_config': {'all_profiles': True},
+        'initial_delay': 900,  # 15 minutes after startup
+    },
     # a mirrored playlist's tracks were read once, when it was added, and only
     # an automation the user built re-read them: songs added on Spotify later
     # never arrived (#2308). once a day every mirror with a source behind it

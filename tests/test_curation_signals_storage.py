@@ -88,6 +88,27 @@ def test_signals_round_trip(db):
     assert grouped[KEY][0]["user"] == "alice"
 
 
+def test_which_playlists_hold_it_round_trips(db):
+    db.replace_curation_signals("navidrome", "alice", [
+        {"track_key": KEY, "in_playlist": True, "playlists": ["Mix"]},
+        {"track_key": "b/2.flac", "in_playlist": True, "playlists": []},
+        {"track_key": "c/3.flac", "in_playlist": True},
+    ])
+    grouped = db.get_curation_signals_by_track_key()
+    assert [grouped[k][0]["playlists"] for k in (KEY, "b/2.flac", "c/3.flac")] == [["Mix"], [], None]
+
+
+def test_a_table_from_before_playlist_names_gets_the_column(db):
+    with db._get_connection() as conn:
+        conn.execute("ALTER TABLE curation_signals DROP COLUMN playlists")
+        conn.execute("INSERT INTO curation_signals (server, user_key, track_key, in_playlist) "
+                     "VALUES ('plex', 'home', 'a/1.flac', 1)")
+        conn.commit()
+    again = type(db)(database_path=str(db.database_path))
+    again._initialize_database()
+    assert again.get_curation_signals_by_track_key()["a/1.flac"][0]["playlists"] is None
+
+
 def test_replacing_a_users_signals_drops_the_old_ones(db):
     """Unstarring must actually remove protection — a merge would keep a
     track protected forever after one accidental star."""

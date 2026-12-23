@@ -235,6 +235,7 @@ def test_a_converted_tracks_stream_url_carries_convert_before_the_token(route, m
 
     class Plan:
         needed = True
+        optional = False
         mime = "audio/flac"
         source = "ALAC"
 
@@ -247,7 +248,7 @@ def test_a_converted_tracks_stream_url_carries_convert_before_the_token(route, m
     src = Source("file", "audio/alac", path="/music/song.m4a", duration=200.0,
                  verdict={"verdict": "yes"}, extra={}, private={})
     monkeypatch.setattr(P, "resolve", lambda t, i, part=None: src)
-    monkeypatch.setattr(SC, "look", lambda path: Song())
+    monkeypatch.setattr(SC, "look", lambda path, mp4=False: Song())
     monkeypatch.setattr(SC, "available", lambda: True)
     monkeypatch.setattr(SC, "kick", lambda song: True)
     body = client.get("/api/player/playable/track/9").get_json()

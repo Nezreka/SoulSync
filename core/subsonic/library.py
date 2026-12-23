@@ -363,7 +363,7 @@ class Library:
     def __init__(self, conn, *, db_key: str, scope: Any, hide_explicit: bool,
                  starred: Optional[Dict[Tuple[str, int], str]] = None,
                  ratings: Optional[Dict[Tuple[str, int], int]] = None,
-                 bridge: Optional[Any] = None):
+                 bridge: Optional[Any] = None, own_plays: Optional[int] = None):
         self.conn = conn
         self.db_key = db_key
         self.scope = scope
@@ -372,6 +372,9 @@ class Library:
         self.ratings = ratings or {}
         # bridge(source, path) -> marker or None, for songs on a media server
         self.bridge = bridge
+        # whose plays the counts are: a profile with listening of its own sees
+        # its own. None: the server's (the shared pile, core/listening_scope)
+        self.own_plays = own_plays
         self._overrides = _has_overrides(conn)
 
     # the snapshot
@@ -380,6 +383,15 @@ class Library:
 
     def _hidden(self, t="t", al="al") -> str:
         return f" AND NOT {track_explicit_sql(t, al, self._overrides)}" if self.hide_explicit else ""
+
+    def _mine(self, ids: Sequence[int], *, albums: bool = False) -> Dict[int, Tuple[int, Any]]:
+        """{song or album id: (plays, last played)} of this profile's own"""
+        key = "t.album_id" if albums else "t.id"
+        return {int(r[0]): (int(r[1]), r[2]) for r in self.conn.execute(
+            f"""SELECT {key}, COUNT(*), MAX(h.played_at) FROM lib2_tracks t
+                  CROSS JOIN listening_history h ON h.lib2_track_id = t.id
+                 WHERE {key} IN (SELECT value FROM json_each(?)) AND +h.profile_id = ?
+                 GROUP BY {key}""", (json.dumps([int(i) for i in ids]), int(self.own_plays or 0))).fetchall()}
 
     # ── songs ──
     def song_rows(self, track_ids: Sequence[int]) -> List[Dict[str, Any]]:
@@ -403,6 +415,10 @@ class Library:
                  WHERE t.id IN (SELECT value FROM json_each(:ids)) AND {owned_track_sql('t')}{self._hidden()}""",
             {"ids": json.dumps(ids)}).fetchall()
         by = {int(r["id"]): dict(r) for r in rows}
+        if self.own_plays is not None:
+            mine = self._mine(list(by))
+            for tid, r in by.items():
+                r["play_count"], r["last_played"] = mine.get(tid, (0, None))
         # each song's ReplayGain, for clients that level (OpenSubsonic replayGain)
         try:
             from core import loudness
@@ -474,6 +490,9 @@ class Library:
             "artists": ([{"id": sid(ARTIST, c["id"]), "name": c["name"]} for c in credits] if credits
                         else [{"id": sid(ARTIST, r["artist_id"]), "name": r.get("artist_name") or ""}]
                         if r.get("artist_id") is not None and not r.get("track_artist") else None),
+            "albumArtists": ([{"id": sid(ARTIST, r["artist_id"]), "name": r.get("artist_name") or ""}]
+                             if r.get("artist_id") is not None else None),
+            "displayAlbumArtist": r.get("artist_name") or None,
             "explicitStatus": "explicit" if r.get("is_explicit") else "",
             "starred": self.starred.get((TRACK, tid)),
             "userRating": self.ratings.get((TRACK, tid)),
@@ -514,6 +533,10 @@ class Library:
             if not d["songs"] or (self.hide_explicit and d["is_explicit"]):
                 continue
             by[int(d["id"])] = d
+        if self.own_plays is not None:
+            mine = self._mine(list(by), albums=True)
+            for aid, d in by.items():
+                d["plays"], d["last_played"] = mine.get(aid, (0, None))
         return [by[i] for i in ids if i in by]
 
     def album_id3(self, d: Dict[str, Any]) -> Dict[str, Any]:
