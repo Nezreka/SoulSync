@@ -992,8 +992,9 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
         # 1. Generate multiple search queries (like GUI's generate_smart_search_queries)
         artist_name = track.artists[0] if track.artists else None
         track_name = track.name
-        from core.downloads.search_queries import automatic_search_queries
-        search_queries = automatic_search_queries(deps.matching_engine, track)
+        from core.downloads.search_queries import automatic_search_queries, linked_artist_names
+        search_queries = automatic_search_queries(
+            deps.matching_engine, track, linked_artist_names(artist_name))
         # Where we're about to look, for the live status payload (#1156). The
         # chain label is what the orchestrator will actually walk; the hybrid
         # fallback loop below overwrites it with the specific source it tries.

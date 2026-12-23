@@ -121,16 +121,19 @@ def _normalize_type(raw: Any) -> str:
 
 
 def _existing_release_index(conn, artist_id: int) -> Dict[str, List[Dict[str, Any]]]:
-    """Index the artist's current lib2 releases by normalized title."""
+    """Index the artist's current lib2 releases by normalized title: an alias
+    that files under its main artist finds the ones that moved there (#2948)."""
+    from core.library2.alias_filing import family
+    holders = family(conn, artist_id)
     rows = conn.execute(
-        """SELECT al.id, al.title, al.album_type, al.origin, al.spotify_id,
+        f"""SELECT DISTINCT al.id, al.title, al.album_type, al.origin, al.spotify_id,
                   al.external_ids, al.musicbrainz_release_group_id,
                   al.monitored, al.release_date, al.year,
                   al.expected_track_count, al.track_count,
                   (SELECT COUNT(*) FROM lib2_tracks t WHERE t.album_id = al.id) AS track_rows
              FROM lib2_album_artists aa JOIN lib2_albums al ON al.id = aa.album_id
-            WHERE aa.artist_id = ?""",
-        (artist_id,),
+            WHERE aa.artist_id IN ({','.join('?' for _ in holders)})""",
+        holders,
     ).fetchall()
     index: Dict[str, List[Dict[str, Any]]] = {}
     for r in rows:
@@ -941,6 +944,8 @@ def _expand_artist_discography(
         cursor.execute(
             "UPDATE lib2_artists SET discography_synced_at=CURRENT_TIMESTAMP WHERE id=?",
             (artist_id,))
+        from core.library2.alias_filing import settle
+        settle(conn, artist_id)  # an update credits the alias again (#2948)
         conn.commit()
     # perf25-04: releases that just appeared are not covered by the last
     # precache run.  Warm them (and the artist itself) in the background so the

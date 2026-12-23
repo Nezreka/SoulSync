@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 from typing import Any, Dict, Optional
 
 from utils.logging_config import get_logger
@@ -321,6 +322,8 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
     already did it with more knowledge -- an import that carries a release id
     and has decided this is a different release of the same name (#1299).
     """
+    from core.library2.alias_filing import filing_id
+    artist_id = filing_id(cursor, artist_id)  # the server still says the alias's name (#2948)
     mapped_id = resolve_mapping(cursor, "album", server_source, server_id)
     row = ((mapped_id,) if mapped_id is not None else cursor.execute(
         "SELECT id FROM lib2_albums WHERE server_source=? AND server_id=? AND (? OR"
@@ -691,6 +694,33 @@ def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
     return info
 
 
+def _taken_out_by_user(cursor, paths: tuple, path: str) -> bool:
+    """you removed this file from the library and chose to keep it on disk.
+    the media server still lists it, and the next scan brought it right back
+    (#2946). a file put there since is a new one and comes in as always; so
+    does anything you import yourself, that never asks this."""
+    try:
+        row = cursor.execute(
+            "SELECT MAX(o.completed_at) FROM lib2_file_delete_items i"
+            " JOIN lib2_file_delete_operations o ON o.id=i.operation_id"
+            " WHERE o.mode='database_only' AND i.status='removed'"
+            f" AND i.resolved_path IN ({','.join('?' * len(paths))})"
+            # what happened to the row last: a later delete or an import counts
+            f" AND EXISTS (SELECT 1 FROM lib2_track_files f WHERE f.path IN ({','.join('?' * len(paths))})"
+            "              AND f.file_state='deleted')", (*paths, *paths)).fetchone()
+    except sqlite3.OperationalError:
+        return False  # nothing was ever removed: the tables come with the first
+    if not row or not row[0]:
+        return False
+    try:
+        from datetime import datetime, timezone
+        removed = datetime.fromisoformat(str(row[0])).replace(tzinfo=timezone.utc).timestamp()
+        info = os.stat(path)
+        return max(info.st_mtime, info.st_ctime) <= removed
+    except (OSError, ValueError):
+        return True
+
+
 def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
                        server_source: str, server_info: Optional[Dict[str, Any]] = None) -> bool:
     """Bring a listed file the catalogue lacks in through the import writer.
@@ -719,6 +749,10 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
     if cursor.execute(
             f"SELECT 1 FROM lib2_track_files WHERE path IN ({','.join('?' * len(known))})"
             " AND COALESCE(file_state,'active')<>'deleted' LIMIT 1", known).fetchone():
+        return False
+    if _taken_out_by_user(cursor, known, path):
+        logger.info("%s scan left out %s: you removed it from the library and kept the file",
+                    server_source, path)
         return False
     from core.library2.library_roots import load_roots
     from core.library2.autolink import link_download_into_library_v2

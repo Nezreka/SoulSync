@@ -623,6 +623,9 @@ _ADDED_COLUMNS = (
     # romaji name with distinct Deezer/Spotify catalog entries).
     ("lib2_artists", "canonical_artist_id",
      "ALTER TABLE lib2_artists ADD COLUMN canonical_artist_id INTEGER"),
+    # #2948: the alias's music, now and later, is its main artist's
+    ("lib2_artists", "files_under_main",
+     "ALTER TABLE lib2_artists ADD COLUMN files_under_main INTEGER NOT NULL DEFAULT 0"),
     # §48: rich-metadata-edit parity — style/mood exist on the legacy albums/
     # tracks tables (and already on lib2_artists) but had no lib2 destination
     # column, so neither the importer nor the metadata-override store could

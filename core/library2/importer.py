@@ -140,7 +140,9 @@ def release_title_key(title: str) -> str:
     import unicodedata
 
     text = unicodedata.normalize("NFKC", str(title or "")).casefold()
-    return " ".join(part for part in re.split(r"\W+", text) if part)
+    # "_" too: it stands for a character a folder name couldn't hold
+    # ("Soundtrack_Deluxe Edition" was "Soundtrack/Deluxe Edition", #2946)
+    return " ".join(part for part in re.split(r"[\W_]+", text) if part)
 
 
 _SPOTIFY_ID_RE = re.compile(r"^[0-9A-Za-z]{22}$")
@@ -2721,10 +2723,12 @@ def link_single_album_duplicates(cursor) -> int:
     no longer passes is removed.
     """
     from core.library2.duplicate_relationship import same_recording
+    from core.library2.guest_versions import album_has_both
 
     cursor.execute(
         """
         SELECT t.id AS track_id, t.title AS title, al.album_type AS album_type,
+               t.album_id AS album_id,
                ar.name AS artist_name, t.duration, t.isrc, t.musicbrainz_id
         FROM lib2_tracks t
         JOIN lib2_albums al ON al.id = t.album_id
@@ -2745,7 +2749,11 @@ def link_single_album_duplicates(cursor) -> int:
         if not album_tracks or not single_tracks:
             continue
         for single in single_tracks:
-            canonical = next((r for r in album_tracks if same_recording(single, r)), None)
+            # an album with both "Song" and "Song (feat. X)" gives the single
+            # the one it is named after, never the other (#2950)
+            canonical = next((r for r in album_tracks if same_recording(single, r)
+                              and not album_has_both(cursor, r["album_id"], single["title"], r["title"])),
+                             None)
             if canonical is None:
                 continue
             cursor.execute(
@@ -2768,10 +2776,11 @@ def prune_unverified_single_links(cursor) -> int:
     touched. Returns how many links were removed. Does not commit.
     """
     from core.library2.duplicate_relationship import same_recording
+    from core.library2.guest_versions import album_has_both
 
     rows = cursor.execute(
-        """SELECT s.id AS track_id, s.duration, s.isrc, s.musicbrainz_id,
-                  c.duration AS c_duration, c.isrc AS c_isrc,
+        """SELECT s.id AS track_id, s.duration, s.isrc, s.musicbrainz_id, s.title,
+                  c.title AS c_title, c.album_id AS c_album_id, c.duration AS c_duration, c.isrc AS c_isrc,
                   c.musicbrainz_id AS c_musicbrainz_id
              FROM lib2_tracks s
              JOIN lib2_albums sal ON sal.id = s.album_id AND sal.album_type = 'single'
@@ -2783,7 +2792,8 @@ def prune_unverified_single_links(cursor) -> int:
     for row in rows:
         target = {"duration": row["c_duration"], "isrc": row["c_isrc"],
                   "musicbrainz_id": row["c_musicbrainz_id"]}
-        if not same_recording(row, target):
+        if (not same_recording(row, target)
+                or album_has_both(cursor, row["c_album_id"], row["title"], row["c_title"])):
             cursor.execute("UPDATE lib2_tracks SET canonical_track_id=NULL WHERE id=?",
                            (row["track_id"],))
             removed += 1

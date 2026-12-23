@@ -68,8 +68,10 @@ def entity_search_queries(lib2_context: Mapping[str, Any], matching_engine: Any)
     """A track's automatic-download query ladder; ``artist release`` for a
     release."""
     if lib2_context.get("track_title"):
-        from core.downloads.search_queries import automatic_search_queries
-        return automatic_search_queries(matching_engine, _target_track(lib2_context))
+        from core.downloads.search_queries import automatic_search_queries, linked_artist_names
+        track = _target_track(lib2_context)
+        return automatic_search_queries(
+            matching_engine, track, linked_artist_names(track.artists[0] if track.artists else None))
     query = " ".join(f"{lib2_context.get('artist_name') or ''} {lib2_context.get('album_name') or ''}".split())
     return [query] if query else []
 

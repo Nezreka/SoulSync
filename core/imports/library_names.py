@@ -18,6 +18,8 @@ the way the importer finds it.
     spelling on the artist page wants that spelling, and the importer files
     a same-named download under that artist. Only when exactly one library
     artist goes by that name, so two Nirvanas are never guessed between.
+  * by an alias linked on the artist page with its music moved (#2948,
+    core.library2.alias_filing): the main artist's name.
   * by another spelling of the name (#2222), when no library artist goes by
     the source's: itunes says "Δέσποινα Βανδή", the library holds "Despina
     Vandi" (the greek romanized, or a musicbrainz alias the library stored,
@@ -205,6 +207,15 @@ def _resolve(conn, name: str, ids: Dict[str, str]) -> Optional[str]:
         if clause:
             hits |= {int(r[0]) for r in conn.execute(
                 f"SELECT id FROM lib2_artists WHERE {clause}", (value,))}  # noqa: S608 - clause from a fixed map
+
+    # an alias whose music is its main artist's (#2948): said by whoever
+    # linked them, so the id or the name is enough
+    from core.library2.alias_filing import filing_name
+    named = hits or _going_by(conn, name)
+    if hits or (len(named) == 1 and not _different(_stored_ids(conn, named).get(named[0], {}), ids)):
+        main = filing_name(conn, named)
+        if main:
+            return main if main != name else None
 
     if not hits:
         # by name: only a pin changes anything, and only when one library

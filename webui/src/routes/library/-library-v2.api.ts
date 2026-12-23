@@ -413,18 +413,25 @@ export async function fetchLibraryV2ArtistAliases(
 
 /** §40: mark ``artistId`` as an alias of ``aliasOfId`` — the same real artist
  *  under a different, unlinked provider identity. Both rows keep their own
- *  albums/tracks (soft link, nothing is reassigned or deleted). */
-export async function linkLibraryV2ArtistAlias(artistId: number, aliasOfId: number): Promise<void> {
-  await lib2Json(
+ *  albums/tracks (soft link), unless ``moveMusic`` (#2948): then they become
+ *  the main artist's, like whatever comes in under the alias from now on.
+ *  Answers how many albums moved. No file is touched. */
+export async function linkLibraryV2ArtistAlias(
+  artistId: number,
+  aliasOfId: number,
+  moveMusic = false,
+): Promise<number> {
+  const payload = await lib2Json<Ok & { moved_albums?: number | null }>(
     apiClient.post(`library/v2/artists/${artistId}/link-alias`, {
-      json: { alias_of: aliasOfId },
+      json: moveMusic ? { alias_of: aliasOfId, move_music: true } : { alias_of: aliasOfId },
     }),
     'Link failed',
   );
+  return payload.moved_albums ?? 0;
 }
 
 /** §40: detach ``artistId`` from its canonical artist, if any — it becomes a
- *  standalone entry again (its own albums are untouched either way). */
+ *  standalone entry again, with the music that was moved from it. */
 export async function unlinkLibraryV2ArtistAlias(artistId: number): Promise<void> {
   await lib2Json(apiClient.delete(`library/v2/artists/${artistId}/link-alias`), 'Unlink failed');
 }

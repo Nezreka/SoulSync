@@ -13649,6 +13649,7 @@ class MusicDatabase:
         """
         from core.library_scope import current_library_scope
         from core.library2.sql_util import owner_clause
+        from core.library2.guest_versions import album_has_both
         from core.text.normalize import normalize_key
         from core.wishlist.library_match import _same_title
 
@@ -13743,6 +13744,8 @@ class MusicDatabase:
                 """, part)
                 found = [dict(row) for row in cursor.fetchall()
                          if _same_title(title, row['title'], row['album_title'], allow_subtitles=True)]
+                found = [row for row in found
+                         if not album_has_both(conn, row['album_id'], title, row['title'])]
                 # Provider credits can live only in the native junction. A
                 # specific file/track credit wins; otherwise primary credits
                 # replace an album artist (compilations), while featured-only
@@ -14660,7 +14663,17 @@ class MusicDatabase:
             best_confidence = 0.0
             _want_album = self._normalize_for_comparison(prefer_album) if prefer_album else ''
 
+            from core.library2.guest_versions import differ_by_guest, is_other_song
+
             def _better(conf, trk):
+                if conf >= confidence_threshold and is_other_song(self, title, trk):
+                    # the album has "Song" and "Song (feat. X)": owning one is
+                    # not owning the other (#2949)
+                    return False
+                if (best_match is not None and conf == best_confidence
+                        and differ_by_guest(title, best_match.title)
+                        and not differ_by_guest(title, trk.title)):
+                    return True
                 if not _want_album or best_match is None:
                     return conf > best_confidence
                 new_on = self._on_album(trk, _want_album)
@@ -14818,7 +14831,7 @@ class MusicDatabase:
                         playlist and counted the real track as owned, so
                         it was never wishlisted or downloaded."""
                         _title_score, _title_passed = self._score_title_similarity(title, db_track)
-                        if not _title_passed:
+                        if not _title_passed or is_other_song(self, title, db_track):
                             return None
                         if _placeholder_artist(db_track.track_artist) and _placeholder_artist(db_track.artist_name):
                             # No usable artist evidence anywhere on the
