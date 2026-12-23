@@ -2,6 +2,8 @@
 from contextlib import closing
 import json
 
+import pytest
+
 from core.repair_jobs.base import JobContext
 from tests.library2.test_native_duplicate_review import library  # noqa: F401
 
@@ -1192,3 +1194,95 @@ def test_an_older_merge_gets_its_dropped_guest_back_once(library):
         conn.execute("DELETE FROM lib2_album_artists WHERE album_id=? AND artist_id=?", (albums[0], guest))
         assert restore_merged_album_credits(conn) == 0
         assert conn.execute("SELECT COUNT(*) FROM lib2_album_artists WHERE artist_id=?", (guest,)).fetchone()[0] == 0
+
+
+def _listed_pair(library, *, listings=(("d1", "d2", "d3"), ("d1", "d2", "d3")), numbered=(True, False)):
+    """one release a provider sells under two album ids (RELAXER: Deezer
+    321064057 and 902096092), nothing per track known: no ISRC, no track id"""
+    from core.library2.provider_snapshots import record_provider_snapshot
+    db = library[0]
+    with closing(db._get_connection()) as conn:
+        artist = conn.execute("INSERT INTO lib2_artists(name) VALUES('Quartz Fields')").lastrowid
+        albums = []
+        for index, listing in enumerate(listings):
+            release = f"90{index}"
+            album = conn.execute("""INSERT INTO lib2_albums(primary_artist_id,title,album_type,origin,monitored,
+                track_count,expected_track_count,tracklist_status,external_ids,musicbrainz_id)
+                VALUES(?,'Loosen','album','library',1,3,3,'ready',?,'mb')""",
+                (artist, json.dumps({"deezer": release, "audiodb": "77"}))).lastrowid
+            conn.execute("INSERT INTO lib2_album_artists(album_id,artist_id,role) VALUES(?,?,'primary')", (album, artist))
+            for number in (1, 2, 3):
+                track = conn.execute("""INSERT INTO lib2_tracks(album_id,title,track_number,disc_number,duration,monitored)
+                    VALUES(?,?,?,1,?,1)""", (album, f"Part {number}", number, 200000 + number)).lastrowid
+                conn.execute("INSERT INTO lib2_track_artists(track_id,artist_id,role,position) VALUES(?,?,'primary',0)",
+                             (track, artist))
+            record_provider_snapshot(
+                conn, provider="deezer", entity_type="album", entity_id=album, scope="tracklist",
+                provider_entity_id=release, parser_version="t", is_complete=True,
+                payload={"tracks": [{"title": f"Part {i}", "track_number": i if numbered[index] else None,
+                                     "external_ids": {"deezer": track_id} if track_id else {}}
+                                    for i, track_id in enumerate(listing, 1)]})
+            albums.append(album)
+        conn.commit()
+    return albums
+
+
+def test_two_album_ids_of_one_provider_with_the_same_recordings_are_one_release(library):
+    from core.library2.catalogue_duplicates import auto_merge_proven
+    albums = _listed_pair(library)
+    details = _twin_pair(library, albums)
+    assert details["blocked_reasons"] == [] and details["auto_merge_eligible"] is True
+    assert auto_merge_proven(library[0])["merged"] == 1
+    with closing(library[0]._get_connection()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM lib2_tracks t JOIN lib2_albums a ON a.id=t.album_id"
+                            " WHERE a.title='Loosen'").fetchone()[0] == 3
+        assert {json.loads(r[0]).get("deezer") for r in conn.execute(
+            "SELECT external_ids FROM lib2_release_editions")} >= {"900", "901"}
+
+
+@pytest.mark.parametrize("listings", [
+    (("d1", "d2", "d3"), ("e1", "e2", "e3")),   # the clean and the explicit album, or another master
+    (("d1", "d2", "d3"), ("d1", "d2", "e3")),
+    (("d1", "d2", "d3"), ("d2", "d1", "d3")),
+    (("d1", "d2", "d3"), ("d1", "d2")),
+    ((None, None, None), (None, None, None)),
+])
+def test_equal_titles_and_lengths_are_no_proof_against_the_providers_lists(library, listings):
+    """same titles, lengths, MusicBrainz and AudioDB id: so are a clean and an
+    explicit copy whose flags nobody stored"""
+    details = _twin_pair(library, _listed_pair(library, listings=listings))
+    assert details["merge_eligible"] is False and details["auto_merge_eligible"] is False
+    assert any("different recordings" in r for r in details["blocked_reasons"]) is (listings[0][0] is not None)
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE lib2_albums SET explicit=(id=?1) WHERE id IN (?1,?2)",
+    "UPDATE lib2_tracks SET isrc='GB' || album_id WHERE album_id IN (?1,?2) AND track_number=2",
+    "UPDATE lib2_tracks SET duration=260000 WHERE album_id=?1 AND ?2 AND track_number=2",
+    # the row was matched to another release since: its list is not this one's
+    "UPDATE lib2_albums SET external_ids='{\"deezer\": \"5\", \"audiodb\": \"77\"}' WHERE id=?1 AND ?2",
+])
+def test_a_contradiction_outweighs_the_same_listing(library, change):
+    albums = _listed_pair(library)
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute(change, albums)
+        conn.commit()
+    assert _twin_pair(library, albums)["auto_merge_eligible"] is False
+
+
+def test_merging_all_reviews_merges_the_proven_pairs_and_leaves_the_rest(library):
+    """"Review Merge all" answered with a toast and did nothing. a finding filed
+    before the proof existed counts too: the pair is judged as it is today"""
+    from core.repair_worker import RepairWorker
+    ark_pair(library)                        # equal ISRC, unproven release
+    albums = _listed_pair(library)           # one release under two Deezer ids
+    worker = RepairWorker.__new__(RepairWorker)
+    worker.db = library[0]
+    answers = {}
+    for finding in scan(library)[1]:
+        old = {**finding["details"], "merge_eligible": False, "auto_merge_eligible": False, "snapshot": "old",
+               "_fix_action": "merge-proven"}
+        answers[finding["details"]["albums"][0]["title"]] = worker._execute_fix(
+            "native_duplicate_releases", "album", finding["entity_id"], None, old)
+    assert answers["Loosen"]["success"] is True and _albums_left(library[0], albums) == 1
+    assert answers["Ark"]["needs_you"] == "unproven_release" and answers["Ark"]["skipped_by_design"] is True

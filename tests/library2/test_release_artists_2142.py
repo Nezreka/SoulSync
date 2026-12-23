@@ -836,72 +836,196 @@ def test_unsplit_multi_artist_lead_credit_still_rehomes_but_featured_only_does_n
     assert owners[feat_album] == "Lartiste"
 
 
-def test_repair_worker_rehomes_after_tag_snapshot_and_retires_stale_retag_findings(
-        legacy_db, imported_conn, monkeypatch):
-    """Runtime healing without a restart: once Library Re-tag (or any tag
-    reader) persists albumartist = Various Artists onto a misfiled track-lead
-    album, RepairWorker._maybe_rehome_releases heals the album, retires the
-    stale pending library_retag finding, queues follow-ups, and skips future
-    ticks until lib2_track_files changes again."""
+@pytest.mark.parametrize("state", ["done", "waiting_for_source"])
+def test_the_worker_heals_what_a_job_just_read_without_a_restart(legacy_db, imported_conn, monkeypatch,
+                                                                 state):
+    """a snapshot a job stored makes a filing provable: the release moves
+    right after that job, the finding that would write the old artist is
+    settled, its files go to Re-tag and Reorganize, and the next tick has
+    nothing to do. an install
+    that never had a legacy library stays ``waiting_for_source`` for good and
+    is healed like any other"""
     from core.library2 import bootstrap
     from core.library2 import release_artist_repair as R
     from core.library2.various_artists_guard import take_findings_followups
     from core.repair_worker import RepairWorker
 
-    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": state})
+    monkeypatch.setattr(R, "fetch_tag_snapshot", lambda *_a, **_k: None)
     worker = RepairWorker(legacy_db)
-
-    communards = _artist(imported_conn, "The Communards")
-    alb = _album(imported_conn, communards, "Best Of Compilation")
-    trk = _track(imported_conn, alb, "Never Can Say Goodbye", [(communards, "primary")],
-                 owned=False)
-    path = "/app/Transfer/The Communards/Best Of Compilation/02 - Never Can Say Goodbye.flac"
+    singer = _artist(imported_conn, "Track Lead")
+    album = _album(imported_conn, singer, "Best Of Compilation")
+    track = _track(imported_conn, album, "Song", [(singer, "primary")], owned=False)
+    path = "/app/Transfer/Track Lead/Best Of Compilation/02 - Song.flac"
     imported_conn.execute(
         "INSERT INTO lib2_track_files(track_id, path, is_primary, tags_json, updated_at)"
-        " VALUES(?,?,1,'{}','2030-01-01 00:00:00')", (trk, path))
+        " VALUES(?,?,1,'{}','2030-01-01 00:00:00')", (track, path))
     imported_conn.commit()
 
-    # Initial pass sees blank tags_json on a non-shared, non-compilation row:
-    # nothing moves yet, watermark settles at 2030-01-01.
-    monkeypatch.setattr(R, "fetch_tag_snapshot", lambda *_a, **_k: None)
-    worker._maybe_rehome_releases(force=True)
-    assert imported_conn.execute(
-        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
-        " WHERE al.id=?", (alb,)).fetchone()[0] == "The Communards"
+    def owner():
+        return imported_conn.execute(
+            "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+            " WHERE al.id=?", (album,)).fetchone()[0]
 
-    # Now Library Re-tag reads the file, stores albumartist=Various Artists,
-    # and files a bogus pending finding proposing Various Artists -> The Communards.
+    worker._maybe_rehome_releases(force=True)
+    assert owner() == "Track Lead"
     imported_conn.execute(
-        "UPDATE lib2_track_files SET tags_json=?, updated_at='2030-01-02 00:00:00'"
-        " WHERE track_id=?", (json.dumps({"albumartist": "Various Artists"}), trk))
+        "UPDATE lib2_track_files SET tags_json=?, updated_at='2030-01-02 00:00:00' WHERE track_id=?",
+        (json.dumps({"albumartist": "Various Artists"}), track))
     _findings_table(imported_conn)
     finding_id = imported_conn.execute(
         "INSERT INTO repair_findings(job_id, finding_type, severity, entity_type, entity_id,"
         " file_path, title, description, status)"
         " VALUES('library_retag','library_retag','info','track',?,?,'Tags out of date',"
-        " 'Album artist: Various Artists -> The Communards','pending')",
-        (f"lib2:{trk}", path)).lastrowid
+        " 'Album artist: Various Artists -> Track Lead','pending')",
+        (f"lib2:{track}", path)).lastrowid
     imported_conn.commit()
 
-    stats = worker._maybe_rehome_releases(force=True)
-    assert stats and stats["albums_moved"] == 1
-    assert stats["retag_findings_retired"] == 1
-    assert worker._followups_next == 0.0
-    assert imported_conn.execute(
-        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
-        " WHERE al.id=?", (alb,)).fetchone()[0] == "Various Artists"
-    finding = imported_conn.execute(
-        "SELECT status, user_action FROM repair_findings WHERE id=?", (finding_id,)).fetchone()
-    assert tuple(finding) == ("resolved", "obsolete")
+    assert worker._maybe_rehome_releases(force=True)["albums_moved"] == 1
+    assert owner() == "Various Artists" and worker._followups_next == 0.0
+    assert tuple(imported_conn.execute("SELECT status, user_action FROM repair_findings WHERE id=?",
+                                       (finding_id,)).fetchone()) == ("resolved", "obsolete")
     assert take_findings_followups(imported_conn) == {
         "library_retag": [path], "library_reorganize": [path]}
-
-    # Subsequent tick with no new file updates short-circuits without invoking
-    # the healer again.
-    calls = []
-    monkeypatch.setattr(R, "rehome_track_lead_releases", lambda *a, **k: calls.append(1) or {})
+    monkeypatch.setattr(R, "rehome_track_lead_releases", lambda *a, **k: pytest.fail("nothing changed"))
     assert worker._maybe_rehome_releases(force=True) == {}
-    assert calls == []
+
+
+def test_the_idle_worker_asks_the_provider_and_heals_in_one_go(legacy_db, imported_conn, monkeypatch):
+    """a tracklist that names other leads than the filed artist: the healer
+    asks for the release's artist through the fetcher, at most so many a
+    tick, and an album still unasked is read again though nothing changed"""
+    from core.library2 import album_versions, bootstrap, provider_credits, release_credit
+    from core.repair_worker import RepairWorker
+    from tests.library2.test_release_credit import SCORE, _owner, _soundtrack_per_singer
+
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "waiting_for_source"})
+    monkeypatch.setattr(provider_credits, "ONLINE_REFRESH", True)
+    monkeypatch.setattr(release_credit, "MAX_LOOKUPS", 2)
+    monkeypatch.setattr(album_versions, "fetch_release_facts", lambda provider, release_id: {
+        "title": SCORE, "artists": [{"name": "The Composer", "id": "77"}]})
+    rows = _soundtrack_per_singer(imported_conn)
+    imported_conn.commit()
+    worker = RepairWorker(legacy_db)
+    worker.enabled = True
+
+    assert "albums_moved" not in worker._maybe_rehome_releases(force=True)   # a job's end asks no one
+    worker._rehome_next = 0.0
+    assert worker._maybe_rehome_releases() == {
+        "albums_checked": 2, "albums_moved": 1, "albums_merged": 1, "files_followed_up": 2}
+    worker._rehome_next = 0.0
+    assert worker._maybe_rehome_releases()["albums_merged"] == 1
+    left = {_owner(imported_conn, album) for album, _t in rows.values()} - {None}
+    assert left == {"The Composer"}
+    worker._rehome_next = 0.0
+    assert worker._maybe_rehome_releases() == {}
+
+
+@pytest.fixture
+def asking(legacy_db, imported_conn, monkeypatch):
+    """an idle worker over a library whose releases wait for their provider.
+    ``answers``: what it says by release id, ``asked`` and ``read``: whom the
+    worker asked and which albums each pass read"""
+    from types import SimpleNamespace
+    from core.library2 import album_versions, bootstrap, provider_credits, release_credit
+    from core.library2 import release_artist_repair as R
+    from core.repair_worker import RepairWorker
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "waiting_for_source"})
+    monkeypatch.setattr(provider_credits, "ONLINE_REFRESH", True)
+    monkeypatch.setattr(release_credit, "MAX_LOOKUPS", 2)
+    asked, answers, read, real = [], {}, [], R.rehome_track_lead_releases
+
+    def facts(provider, release_id):
+        asked.append((provider, release_id))
+        return answers.get(release_id)
+
+    def spy(conn, **kw):
+        read.append(kw["album_ids"])
+        return real(conn, **kw)
+    monkeypatch.setattr(album_versions, "fetch_release_facts", facts)
+    monkeypatch.setattr(R, "rehome_track_lead_releases", spy)
+    worker = RepairWorker(legacy_db)
+    worker.enabled = True
+
+    def idle():
+        worker._rehome_next = 0.0
+        return worker._maybe_rehome_releases()
+    return SimpleNamespace(conn=imported_conn, asked=asked, answers=answers, read=read, idle=idle)
+
+
+def _mixes(conn, count, *, provider="deezer", first_id=900):
+    """``count`` mixes filed under a performer; their source knows the host"""
+    from tests.library2.test_release_credit import _row
+    albums = []
+    for number in range(count):
+        singer = _artist(conn, f"Performer {provider} {number}")
+        albums.append(_row(conn, singer, f"Mix {first_id + number}", first_id + number, "Cut",
+                           [(singer, "primary")],
+                           [("Cut", [f"Performer {provider} {number}"]), ("Other", ["The Host"])],
+                           provider=provider)[0])
+    # no two files stored in the same second: a mark's own second is read again
+    conn.execute("UPDATE lib2_track_files SET updated_at=datetime('2030-01-01', '+' || id || ' seconds')")
+    conn.commit()
+    return albums
+
+
+def _the_host_has(*release_ids):
+    return {str(i): {"title": f"Mix {i}", "artists": ["The Host"]} for i in release_ids}
+
+
+def test_an_idle_minute_reads_only_the_albums_it_asked_about(asking):
+    """a 72,000 album library had 4,400 releases waiting. read again in full
+    every minute, twice, that was 20 seconds of work a minute for two hours"""
+    albums = _mixes(asking.conn, 12)
+    asking.answers.update(_the_host_has(*range(900, 912)))
+    asking.idle()
+    assert asking.read == [None, albums[:2]]          # the version's full pass, then the two it asked about
+    asking.conn.execute("DELETE FROM lib2_albums WHERE id=?", (albums[2],))   # gone while it waited
+    asking.conn.commit()
+    for _minute in range(6):
+        asking.idle()
+    # what the last answers and the newest file changed, or the next two: never the whole queue
+    assert max(len(scope) for scope in asking.read[1:]) <= 4
+    assert asking.asked == [("deezer", str(n)) for n in range(900, 912) if n != 902]
+    assert {_filed(asking.conn, album) for album in albums if album != albums[2]} == {"The Host"}
+    assert asking.idle() == {} and asking.idle() == {}
+
+
+def test_a_service_that_is_down_does_not_hold_up_the_others(asking):
+    """the first in the queue were always the ones it could not ask about"""
+    from core import outage
+    down, up = _mixes(asking.conn, 3), _mixes(asking.conn, 2, provider="discogs", first_id=50)
+    asking.answers.update(_the_host_has(900, 901, 902, 50, 51))
+    outage.get("deezer").trip("timed out")
+    asking.idle()
+    assert [_filed(asking.conn, album) for album in up] == ["The Host"] * 2
+    assert asking.asked == [("discogs", "50"), ("discogs", "51")]
+    asked = len(asking.read)
+    assert asking.idle() is not None and asking.idle() == {}
+    assert len(asking.read) <= asked + 1              # nothing to ask: nothing is read again
+    outage.reset_all()
+    asking.idle()
+    asking.idle()
+    assert [_filed(asking.conn, album) for album in down] == ["The Host"] * 3
+
+
+def test_an_empty_answer_is_asked_for_again_by_itself(asking):
+    """it can be an outage nobody noticed. nothing about the album changes, so
+    without its own date it was never asked about again"""
+    album, = _mixes(asking.conn, 1)
+    asking.idle()
+    asking.idle()
+    assert asking.asked == [("deezer", "900")] and _filed(asking.conn, album) == "Performer deezer 0"
+    reads = len(asking.read)
+    assert asking.idle() == {} and len(asking.read) == reads      # and not looked at before its time
+    asking.answers.update(_the_host_has(900))
+    for table, column in (("library_provider_snapshots", "fetched_at"), ("lib2_release_rehome_to_ask", "due")):
+        asking.conn.execute(f"UPDATE {table} SET {column}='2020-01-01T00:00:00.000000+00:00'")
+    asking.conn.commit()
+    asking.idle()
+    assert len(asking.asked) == 2 and _filed(asking.conn, album) == "The Host"
+    asking.idle()
+    assert asking.idle() == {}
 
 
 # --- the repair next to everything else that runs ------------------------------
@@ -1088,6 +1212,33 @@ def test_two_lanes_never_repair_at_the_same_time(idle_worker):
     idle_worker._rehome_next = 0.0
     assert idle_worker._maybe_rehome_releases()["albums_moved"] == 1
     assert not repair_worker._REHOME_TURN.locked()
+
+
+def test_an_idle_pass_at_a_slow_provider_gives_way_to_a_jobs_end(idle_worker, monkeypatch):
+    """the idle pass asks up to 40 providers. a job ending on the side lane
+    waited for the last of them"""
+    import threading
+    import time
+    from core.library2 import bootstrap
+    order, sides = [], []
+
+    def repair(_db, _conn, *, should_stop, lookups, **_kw):
+        if not lookups:
+            order.append("job's end")
+            return {}
+        sides.append(threading.Thread(target=idle_worker._maybe_rehome_releases, kwargs={"force": True}))
+        sides[0].start()
+        patience = time.monotonic() + 10
+        while not should_stop() and time.monotonic() < patience:
+            time.sleep(0.01)
+        order.append("idle gave way" if should_stop() else "idle finished")
+        return {"stopped": True}
+    monkeypatch.setattr(bootstrap, "_rehome_track_lead_releases", repair)
+
+    assert idle_worker._maybe_rehome_releases() == {"stopped": True}
+    sides[0].join(10)
+    assert order == ["idle gave way", "job's end"]
+    assert not idle_worker._rehome_wanted
 
 
 def test_a_change_that_lands_during_a_pass_is_read_by_the_next(idle_worker, imported_conn,

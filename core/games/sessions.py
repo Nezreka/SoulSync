@@ -774,6 +774,10 @@ class GamesSessionManager:
                 options.update(still_offered(declared, core_info.get("settings") or {}))
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
+        # the admin's number in the core's own setting is the one asked for
+        if spec.own_run_ahead in options:
+            chosen = options[spec.own_run_ahead]
+            req_ra = int(chosen) if chosen.isdigit() else 0
 
         # a PS2 game has its own memory card, unless the admin set the core to
         # one card for every game: that one is in its system folder
@@ -818,6 +822,7 @@ class GamesSessionManager:
             high_quality=self.settings.high_quality_stream,
             core_options=options,
             roster=roster,
+            runs_ahead_itself=bool(spec.own_run_ahead),
         )
         host.save_file = save_file
 

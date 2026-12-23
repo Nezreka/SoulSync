@@ -52,6 +52,9 @@ class CoreSpec:
     arch_floor: str = "any"  # "any" | "x86_64"
     supports_run_ahead: bool = True
     default_run_ahead_frames: int = 1
+    # the core's own setting for running ahead. its states aren't exact, so the
+    # game host can't do it from outside: the game's picture stays black
+    own_run_ahead: str = ""
     libretro_stem: str = ""
     notes: str = ""
     # draws through OpenGL / Vulkan (RETRO_ENVIRONMENT_SET_HW_RENDER), never
@@ -72,6 +75,7 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         osi_approved=True,
         supports_run_ahead=True,
         default_run_ahead_frames=2,
+        own_run_ahead="bsnes_run_ahead_frames",
         libretro_stem="bsnes_libretro",
     ),
     CoreSpec(

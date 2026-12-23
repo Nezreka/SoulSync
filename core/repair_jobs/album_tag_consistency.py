@@ -11,12 +11,17 @@ The library is the truth, not the majority of the files:
   listed with the library's value (Re-tag's own comparison,
   ``retag.stored_differences``); applying hands exactly those tags to Re-tag's
   writer.
-* one release the library holds as several albums (same title and artist,
-  or #2072's compilation filed under each performer): applying gives their
-  files the same album tags (the majority's), so a media server shows one
-  album, as #2072 did. That is the one write left outside Re-tag: the
-  library still holds several albums, so Re-tag has nothing to write there.
-  Settling which release they are in the library is its own change.
+* one release filed once per performer (#2072's compilation): applying files
+  it under one artist in the library (``release_artist_repair.file_under``)
+  and Re-tag writes what the library says then. Written to the files alone,
+  the next Re-tag put the performers back. Whose release it is, its provider
+  says (``release_credit``); what the files say is a guess, marked as one and
+  never applied by a run nobody looks at.
+* one release the library holds as several albums of one artist: applying
+  gives their files the same album tags (the majority's), so a media server
+  shows one album, as #2072 did. That is the one write left outside Re-tag:
+  the library still holds several albums, so Re-tag has nothing to write
+  there. Settling which release they are in the library is its own change.
 
 For one album the job has no tag codec of its own.
 
@@ -238,7 +243,8 @@ def release_folder(path):
 
 
 def folder_split_album_artist(tags):
-    """The album artist a folder of same-titled files should share, or None.
+    """The album artist a folder of same-titled files should share, or None:
+    a guess from the files, for when no provider names one.
 
     A compilation ripped with no album artist tag lands on the server as one
     album per track artist (#2072: Wipeout Pulse as sixteen one-track albums).
@@ -255,6 +261,18 @@ def folder_split_album_artist(tags):
     seen = {(t.get('albumartist_tag') or t.get('artist_tag') or '').casefold() for t in tags}
     seen.discard('')
     return VARIOUS_ARTISTS if len(seen) >= 3 else None
+
+
+def _named_owner(context, album_ids):
+    """whose release the providers say the pieces are; one nobody asked yet is
+    asked now. None: only the files are left to guess from"""
+    from core.library2 import release_credit
+    with closing(context.db._get_connection()) as conn:
+        owner, waiting = release_credit.owner_named(conn, album_ids)
+    if waiting and release_credit.ensure(context.db, waiting, should_stop=context.check_stop):
+        with closing(context.db._get_connection()) as conn:
+            owner, _still = release_credit.owner_named(conn, album_ids)
+    return owner
 
 
 class _Piece:
@@ -751,12 +769,14 @@ class AlbumTagConsistencyJob(RepairJob):
                 if len(years) > 1 or len({t['rg_tag'] for t in tags if t.get('rg_tag')}) > 1:
                     continue
                 result.scanned += 1
-                album_artist = folder_split_album_artist(tags)
+                owner = _named_owner(context, album_ids)
+                album_artist = owner['name'] if owner else folder_split_album_artist(tags)
                 if not album_artist or not context.create_finding:
                     continue
-                outliers = [t for t in tags if (t.get('albumartist_tag') or '') != album_artist]
-                if not outliers:
-                    continue
+                filed = {s['file_id']: str(s.get('album_artist_name') or s.get('artist_name') or '')
+                         for s in members}
+                outliers = [t for t in tags if (t.get('albumartist_tag') or '') != album_artist
+                            or filed[t['file_id']].casefold() != album_artist.casefold()]
                 variants = sorted({t.get('albumartist_tag') or MISSING for t in tags},
                                   key=lambda v: (v == MISSING, v))
                 inconsistencies = [{'field': 'albumartist', 'canonical': album_artist,
@@ -779,10 +799,16 @@ class AlbumTagConsistencyJob(RepairJob):
                     title=f'Split by artist on your server: {album_title}',
                     description=(
                         f'{len(album_ids)} albums named "{album_title}" {where} under '
-                        f'{len(artists)} different album artists. Unify Tags sets the album '
-                        f'artist to "{album_artist}" on every file so the server shows one album.'),
+                        f'{len(artists)} different album artists. '
+                        + (f'{source_label(owner["provider"])} lists the release as "{album_artist}". '
+                           if owner else
+                           f'No source says whose release it is: "{album_artist}" is a guess from the files. ')
+                        + f'Unify Tags files it under "{album_artist}" in the library and writes '
+                          'that album artist to every file, so the server shows one album.'),
                     details={'album_id': f'lib2:{album_ids[0]}', 'album_ids': album_ids,
                         'server_split': True, 'folder_split': True, 'split_evidence': kind,
+                        'owner': owner or {'name': album_artist, 'id': None, 'provider': None},
+                        'guessed_owner': owner is None,
                         'shared_release_id': ({'source': shared_id[0], 'id': shared_id[1]}
                                               if kind == 'catalogue' and shared_id else None),
                         'split_catalogue_state': state, 'library_v2_native': True,

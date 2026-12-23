@@ -12,7 +12,9 @@ bad tags would be made worse. The findings page can approve them all at once.
 """
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, artist_scoped_subjects
+from core.repair_jobs.base import (
+    JobContext, JobResult, RepairJob, artist_scoped_subjects, close_clean_findings,
+)
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.use_file_tags")
@@ -65,6 +67,8 @@ class UseFileTagsJob(RepairJob):
         'what the files say. Reads the tags of every file and compares them with the '
         'Library: track title, track and disc number, the album a track is on, and the '
         'album\'s year, release date and genre.\n\n'
+        'What Library Re-tag would leave alone is no difference here either: extra '
+        'genres in a file, or the date the release first came out.\n\n'
         'Each album that differs becomes one finding listing what would change. '
         'Approving it saves those values as manual edits, the same as the Edit dialogs, '
         'so enrichment does not put the old value back, and moves a track whose tag '
@@ -120,12 +124,14 @@ class UseFileTagsJob(RepairJob):
                     log_type='info')
             try:
                 track_ids = sorted({int(s['track_id']) for s in subjects})
-                plan = tags_to_library.plan(context.db, track_ids)
+                plan = tags_to_library.plan(context.db, track_ids, like_retag=True)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Use File Tags failed on album %s: %s", album_id, exc, exc_info=True)
                 result.errors += 1
                 continue
             lines = describe_plan(plan)
+            if not lines and not plan['counts']['unreadable']:
+                close_clean_findings(context.db, self.job_id, 'file_tags_differ', 'album', [f'lib2:{album_id}'])
             if not lines or not context.create_finding:
                 result.skipped += 1
                 continue

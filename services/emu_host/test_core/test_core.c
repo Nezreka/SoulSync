@@ -31,6 +31,10 @@
  *   SOULSYNC_TEST_CORE_PULLS=1    says on stderr how far L2 and R2 are pulled
  *   SOULSYNC_TEST_CORE_STACK_KB=n the sound comes with n KB of stack left, as
  *                                 from bsnes's chips (n up to 60)
+ *   SOULSYNC_TEST_CORE_OWN_AHEAD=1 runs ahead by itself, as bsnes does: says on
+ *                                 stderr how far, each frame of it costs its
+ *                                 time, and a state loaded in its first second
+ *                                 leaves it black for good
  * START rumbles both motors (strong 48000, weak 16000) for as long as it's held */
 enum { MODE_DEFAULT = 0, MODE_LATENCY, MODE_AV, MODE_BUSY };
 static int g_mode = MODE_DEFAULT;
@@ -39,6 +43,7 @@ static int g_slow_ms = 0;
 static int g_left = 0;
 static int g_pulls = 0;
 static int g_stack_kb = 0;
+static int g_own_ahead = 0, g_ahead = 0, g_broken = 0;
 static uint32_t g_rng = 0x12345678u;
 
 static retro_environment_t        g_env   = NULL;
@@ -165,6 +170,7 @@ void retro_init(void) {
         const char *stack = getenv("SOULSYNC_TEST_CORE_STACK_KB");
         g_stack_kb = stack ? atoi(stack) : 0;
         if (g_stack_kb > 60) g_stack_kb = 60;
+        g_own_ahead = getenv("SOULSYNC_TEST_CORE_OWN_AHEAD") != NULL;
     }
     if (g_env) {
         bool dupe = true;
@@ -180,10 +186,24 @@ void retro_init(void) {
     }
 }
 
+static void read_own_ahead(void) {
+    struct retro_variable var = { "bsnes_run_ahead_frames", NULL };
+    if (g_env && g_env(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) g_ahead = atoi(var.value);
+    fprintf(stderr, "test runs ahead %d\n", g_ahead);
+    fflush(stderr);
+}
+
 void retro_deinit(void) {}
 
 bool retro_load_game(const struct retro_game_info *game) {
     (void)game;
+    if (g_own_ahead && g_env) {
+        static const struct retro_variable vars[] = {
+            { "bsnes_run_ahead_frames", "Internal Run-Ahead; OFF|1|2|3|4" }, { NULL, NULL },
+        };
+        g_env(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)vars);
+        read_own_ahead();
+    }
     return true;
 }
 
@@ -201,6 +221,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info) {
 
 void retro_run(void) {
     if (g_poll) g_poll();
+    bool changed = false;
+    if (g_own_ahead && g_env && g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_own_ahead();
     if (g_input) {
         if (getenv("SOULSYNC_TEST_P2_AXES")) {
             static int reported = 0;
@@ -249,12 +271,12 @@ void retro_run(void) {
         LARGE_INTEGER f, a, b;
         QueryPerformanceFrequency(&f);
         QueryPerformanceCounter(&a);
-        do { QueryPerformanceCounter(&b); } while ((b.QuadPart - a.QuadPart) * 1000 < (LONGLONG)g_slow_ms * f.QuadPart);
+        do { QueryPerformanceCounter(&b); } while ((b.QuadPart - a.QuadPart) * 1000 < (LONGLONG)g_slow_ms * (1 + g_ahead) * f.QuadPart);
 #else
         struct timespec a, b;
         clock_gettime(CLOCK_MONOTONIC, &a);
         do { clock_gettime(CLOCK_MONOTONIC, &b); }
-        while ((b.tv_sec - a.tv_sec) * 1000.0 + (b.tv_nsec - a.tv_nsec) / 1e6 < g_slow_ms);
+        while ((b.tv_sec - a.tv_sec) * 1000.0 + (b.tv_nsec - a.tv_nsec) / 1e6 < g_slow_ms * (1 + g_ahead));
 #endif
     }
     if (g_mode != MODE_DEFAULT) {
@@ -297,7 +319,7 @@ void retro_run(void) {
                 y >= g_state.box_y - 12 && y <= g_state.box_y + 12) {
                 r = 0xFFu; g = 0xFFu; b = 0x20u;
             }
-            g_fb[y * FB_W + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+            g_fb[y * FB_W + x] = g_broken ? 0 : ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
         }
     }
     if (g_video) {
@@ -324,6 +346,7 @@ bool retro_serialize(void *data, size_t size) {
 }
 bool retro_unserialize(const void *data, size_t size) {
     if (!data || size < sizeof(struct core_state)) return false;
+    if (g_own_ahead && g_state.frame > 0 && g_state.frame < 60) g_broken = 1;
     memcpy(&g_state, data, sizeof(struct core_state));
     return true;
 }

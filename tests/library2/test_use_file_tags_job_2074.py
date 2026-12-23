@@ -4,6 +4,8 @@ album's own Use file tags."""
 
 from __future__ import annotations
 
+import pytest
+
 from core.repair_jobs.base import JobContext
 from core.repair_jobs.use_file_tags import UseFileTagsJob, describe_plan
 from core.repair_worker import RepairWorker
@@ -97,3 +99,76 @@ def test_describe_plan_leads_with_the_album_then_moves_then_tracks():
         'album title becomes "Nine Lives"', 'genre becomes "Rock, Hard Rock"',
         '1 track moves to "Nine Lives"', '"Crazy": track # becomes "3"']
     assert describe_plan({"albums": [], "tracks": []}) == []
+
+
+def _library(lib, **values):  # noqa: F811
+    lib["conn"].execute(f"UPDATE lib2_albums SET {', '.join(f'{k}=?' for k in values)} WHERE id=?",
+                        (*values.values(), lib["album"]))
+    lib["conn"].commit()
+
+
+@pytest.mark.parametrize("library,said", [
+    # one genre whose name has a slash, and the same genres in another order
+    ({"genres": '["Rap/Hip Hop"]'}, {"genre": "Rap/Hip Hop"}),
+    ({"genres": '["Rock", "Hard Rock"]'}, {"genre": "Hard Rock, Rock"}),
+    # Re-tag leaves the file its extra genres, so the two agree
+    ({"genres": '["Rock"]'}, {"genre": "Rock; Glam Rock"}),
+    # the file names the first release, which the library knows as such
+    ({"year": 2024, "release_date": "2024-02-09", "original_release_date": "2021-02-05"}, {"year": "2021-02-05"}),
+    ({"year": 2024, "release_date": "2024-02-09", "original_release_date": "2021-02-05"}, {"year": "2021"}),
+    ({"year": 2024, "album_type": "compilation", "original_release_date": "2021-02-05"}, {"year": "2021"}),
+    # a year padded to the first of January says no day
+    ({"year": 2009, "release_date": "2009-06-16"}, {"year": "2009-01-01"}),
+])
+def test_what_retag_calls_settled_is_no_finding_the_other_way(lib, monkeypatch, library, said):  # noqa: F811
+    """both jobs compare the same file with the same album: a file Re-tag has
+    just written, or leaves alone, must not come back as "file tags differ\""""
+    _library(lib, **library)
+    _wire(lib, monkeypatch, {name: {**value, **said} for name, value in SAME.items()})
+    assert _scan(lib)[1] == []
+
+
+@pytest.mark.parametrize("library,said,change", [
+    ({"genres": '["Pop"]'}, {"genre": "Rap/Hip Hop"}, 'genre becomes "Rap/Hip Hop"'),
+    ({"genres": "[]"}, {"genre": "Rock"}, 'genre becomes "Rock"'),
+    ({"year": 2009, "release_date": "2009-01-01"}, {"year": "2009-06-16"}, 'release date becomes "2009-06-16"'),
+    ({"year": 2001, "release_date": "2001-09-03"}, {"year": "2002-01-01"}, 'year becomes "2002"'),
+    ({"year": 2024, "release_date": "2024-02-09", "original_release_date": "2021-02-05"}, {"year": "2019-05-05"},
+     'release date becomes "2019-05-05"'),
+])
+def test_what_really_differs_stays_a_finding(lib, monkeypatch, library, said, change):  # noqa: F811
+    _library(lib, **library)
+    _wire(lib, monkeypatch, {name: {**value, **said} for name, value in SAME.items()})
+    lines = _scan(lib)[1][0]["details"]["changes"]
+    assert change in lines and not any("-01-01" in line for line in lines)
+
+
+def test_the_albums_own_action_still_takes_every_genre_and_the_finding_only_what_it_showed(lib, monkeypatch):  # noqa: F811
+    from core.library2 import tags_to_library
+    _library(lib, genres='["Rock"]')
+    _wire(lib, monkeypatch, {name: {**value, "year": "2005", "genre": "Rock; Glam Rock"}
+                             for name, value in SAME.items()})
+    ids = list(lib["tracks"].values())
+    assert [c["field"] for c in tags_to_library.plan(lib["db"], ids)["albums"][0]["changes"]] == ["year", "genres"]
+    finding = _scan(lib)[1][0]
+    assert finding["details"]["changes"] == ['year becomes "2005"']
+    assert _worker(lib)._fix_file_tags_differ("album", finding["entity_id"], None, finding["details"])["success"]
+    from core.library2.metadata_overrides import get_field_overrides
+    assert set(get_field_overrides(lib["conn"], entity_type="release_group", entity_id=lib["album"])) == {"year"}
+
+
+def test_a_finding_whose_difference_is_gone_is_closed(lib, monkeypatch):  # noqa: F811
+    conn = lib["conn"]
+    conn.execute("CREATE TABLE IF NOT EXISTS repair_findings(id INTEGER PRIMARY KEY, job_id TEXT, finding_type TEXT,"
+                 " entity_type TEXT, entity_id TEXT, status TEXT, user_action TEXT, resolved_at TEXT, updated_at TEXT)")
+    conn.executemany("INSERT INTO repair_findings(job_id,finding_type,entity_type,entity_id,status)"
+                     " VALUES('use_file_tags','file_tags_differ','album',?,'pending')",
+                     [(f"lib2:{lib['album']}",), ("lib2:999",)])
+    conn.commit()
+    status = lambda: [r[0] for r in conn.execute("SELECT status FROM repair_findings ORDER BY id")]  # noqa: E731
+    _wire(lib, monkeypatch, {**SAME, "Crazy": {"error": "unreadable"}})
+    _scan(lib)
+    assert status() == ["pending", "pending"]
+    _wire(lib, monkeypatch, SAME)
+    _scan(lib)
+    assert status() == ["resolved", "pending"]

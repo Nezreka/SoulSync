@@ -6,7 +6,7 @@ import os
 
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, file_path_in_scope, get_scope_file_paths,
+    JobContext, JobResult, RepairJob, close_clean_findings, file_path_in_scope, get_scope_file_paths,
     scope_findings_only,
 )
 from utils.logging_config import get_logger
@@ -33,21 +33,7 @@ def _close_settled(db, tracks: list) -> None:
                   or t.get("collision")}
     settled = [f"lib2:{track_id}" for track_id in
                {t.get("track_id") for t in tracks} - open_plans if track_id]
-    if not settled:
-        return
-    conn = db._get_connection()
-    try:
-        conn.execute(
-            "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
-            "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
-            "WHERE job_id = 'library_reorganize' AND finding_type = 'path_mismatch' "
-            "AND status = 'pending' AND entity_type = 'track' "
-            f"AND entity_id IN ({','.join('?' for _ in settled)})", settled)
-        conn.commit()
-    except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
-        logger.debug("[Library Reorganize] closing settled findings failed: %s", exc)
-    finally:
-        conn.close()
+    close_clean_findings(db, 'library_reorganize', 'path_mismatch', 'track', settled)
 
 
 def _preview_every_library(context, album_id: int) -> dict:

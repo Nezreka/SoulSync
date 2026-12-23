@@ -475,18 +475,26 @@ def merge_candidates(conn: Any, album_id: int, source: str, release_id: str, *,
 
 
 def _twin_track(track: Dict[str, Any], kept: List[Dict[str, Any]], album_title: Any,
-                artist_name: Any) -> Optional[Dict[str, Any]]:
-    """the kept album's row for the same song: the same position and the same
-    song (the leftover fold's test), else the one row with its title."""
+                artist_name: Any, two_songs: Callable[[Any, Any], Optional[bool]]) -> Optional[Dict[str, Any]]:
+    """the kept album's row for the same song: the one that is the same entry
+    of the release, else the same position and the same song (the leftover
+    fold's test), else the one row with its title. never the row of another
+    song that shares the title (``guest_versions.two_songs``)."""
     from core.library2.dedup_repair import _same_song
     from core.library2.recording_links import normalize_title
+    key = normalize_title(track["title"] or "")
+    named = [row for row in kept if key and normalize_title(row["title"] or "") == key]
+    said = {row["id"]: two_songs(track["id"], row["id"]) for row in named}
+    for row in named:
+        if said[row["id"]] is False:
+            return row
+    kept = [row for row in kept if not said.get(row["id"])]
     for row in kept:
         if (track["track_number"] is not None and row["track_number"] == track["track_number"]
                 and row["disc"] == track["disc"]
                 and _same_song(track, row, album_title, artist_name)):
             return row
-    key = normalize_title(track["title"] or "")
-    named = [row for row in kept if key and normalize_title(row["title"] or "") == key]
+    named = [row for row in named if not said[row["id"]]]
     return named[0] if len(named) == 1 else None
 
 
@@ -509,7 +517,9 @@ def merge_album_into(conn: Any, keep_id: int, other_id: int) -> Dict[str, int]:
         _carry_folded_track, _delete_placeholder_track, _move_overrides)
     from core.library2.editions import album_release_ids, sync_default_edition
     from core.library2.entity_history import record_entity_merge
+    from core.library2.guest_versions import album_songs, two_songs
     from core.library2.provider_ids import provider_only
+    from core.library2.title_heals import _tracklists
     from core.library2.track_files import elect_primary_file
     from core.library2.wanted import recompute_wanted_for_entity
 
@@ -531,8 +541,11 @@ def merge_album_into(conn: Any, keep_id: int, other_id: int) -> Dict[str, int]:
         "SELECT profile_id FROM lib2_monitor_rules WHERE entity_type='album' AND entity_id IN (?,?)",
         (keep_id, other_id)) if r[0] is not None}
     stats = {"tracks_moved": 0, "tracks_folded": 0}
+    songs = {**album_songs(conn, keep_id), **album_songs(conn, other_id)}
+    lists = _tracklists(conn, keep_id)
     for track in [dict(r) for r in conn.execute(track_sql, (other_id,))]:
-        twin = _twin_track(track, kept, keep["title"], keep["artist_name"])
+        twin = _twin_track(track, kept, keep["title"], keep["artist_name"],
+                           lambda one, two: two_songs(songs[one], songs[two], lists))
         if twin is None:
             cursor.execute("UPDATE lib2_tracks SET album_id=?, updated_at=CURRENT_TIMESTAMP"
                            " WHERE id=?", (keep_id, track["id"]))
@@ -667,14 +680,16 @@ def stamp_version(conn: Any, album_id: int, source: str, version: Dict[str, Any]
 
 
 def fetch_release_facts(source: str, release_id: str) -> Optional[Dict[str, Any]]:
-    """title, date, type and track count of one release, from its source."""
+    """title, date, type, track count and credited artists of one release,
+    from its source."""
     from core.metadata.album_tracks import _build_album_info, get_album_for_source
     raw = get_album_for_source(source, release_id)
     if not raw:
         return None
     info = _build_album_info(raw, release_id, source=source)
     return {"title": info.get("name"), "date": info.get("release_date"),
-            "album_type": info.get("album_type"), "track_count": info.get("total_tracks")}
+            "album_type": info.get("album_type"), "track_count": info.get("total_tracks"),
+            "artists": info.get("artists") or []}
 
 
 def apply_version(database: Any, album_id: int, source: str, release_id: str, *,
