@@ -903,11 +903,13 @@ def is_settled(database: Any) -> bool:
     return get_state(database).get("status") in {"done", "waiting_for_source"}
 
 
-def rehome_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only: bool = False,
-                    should_stop: Optional[Callable[[], bool]] = None) -> Dict[str, int]:
+def _rehome_track_lead_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only: bool = False,
+                                should_stop: Optional[Callable[[], bool]] = None,
+                                ) -> Dict[str, int]:
     """releases filed under someone who only sings on them (#2142) or under
     their whole credit line (#2240) go back under their own artist
-    (``release_artist_repair``). the start and the repair worker call this.
+    (``release_artist_repair``). the start and the repair worker, between its
+    jobs, call this.
 
     one full pass per version of the repair, then only the albums whose files
     or provider answers changed since the last pass, and those that were kept
@@ -916,7 +918,9 @@ def rehome_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only:
     ``changed_only``: nothing at all when neither moved on. ``lookups``: how
     many waiting albums' providers to ask now (none at the start). the moved
     files wait in the follow-up queue (#2229's), which the worker hands to
-    Re-tag and Reorganize as a findings-only run when it is idle. commits."""
+    Re-tag and Reorganize as a findings-only run when it is idle. a pass that
+    ``should_stop`` cut short says ``stopped`` and leaves the marks where they
+    were, so the next one reads the rest. commits."""
     if not is_settled(database):
         return {}
     from core.library2 import release_credit
@@ -942,21 +946,27 @@ def rehome_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only:
                 scope = sorted(changed | again)
     totals: Dict[str, int] = {}
     track_ids: List[int] = []
-    asked = scope == []   # nothing changed: no pass, only the marks
+    asked = read_all = scope == []   # nothing changed: no pass, only the marks
     followed: List[int] = []
     # one transaction a release, its follow-up with it: 376 merges in one
     # held the write lock for over 20 minutes, and a restart undid them all
     conn.commit()
     while scope != []:
         stats = rehome_track_lead_releases(
-            conn, album_ids=scope, commit_each=True,
+            conn, album_ids=scope, commit_each=True, should_stop=should_stop,
             on_moved=lambda moved: followed.append(queue_findings_followup(
                 conn, moved, reason="release_back_under_album_artist")))
         track_ids += stats.pop("track_ids", None) or []
         waiting = stats.pop("waiting", None) or []
-        _remember_rehome_again(conn, scope, [*(stats.pop("held", None) or []), *waiting])
+        held = stats.pop("held", None) or []
+        stopped = stats.pop("stopped", False)
         for key, value in stats.items():
             totals[key] = totals.get(key, 0) + value
+        if stopped:
+            totals["stopped"] = True
+            break
+        _remember_rehome_again(conn, scope, [*held, *waiting])
+        read_all = True
         conn.commit()
         if asked or not waiting or not lookups or not release_credit.ensure(
                 database, waiting, limit=lookups, should_stop=should_stop):
@@ -964,9 +974,10 @@ def rehome_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only:
         scope, asked = waiting, True
     if track_ids:
         totals["files_followed_up"] = sum(followed)
-    _mark_done(cursor, full)
-    conn.executemany("INSERT OR REPLACE INTO lib2_upgrade_repairs(name, applied_at) VALUES(?, ?)",
-                     [(name, mark) for name, mark in marks.items() if mark])
+    if read_all:
+        _mark_done(cursor, full)
+        conn.executemany("INSERT OR REPLACE INTO lib2_upgrade_repairs(name, applied_at) VALUES(?, ?)",
+                         [(name, mark) for name, mark in marks.items() if mark])
     conn.commit()
     if track_ids:
         logger.info("releases moved to their own artist: %s", totals)
@@ -1065,7 +1076,8 @@ def run_deferred_backfills(database: Any, *,
             except sqlite3.Error as exc:
                 logger.warning("same-named releases not split yet: %s", exc)
             try:
-                stats["track_lead_releases"] = rehome_releases(database, conn)
+                stats["track_lead_releases"] = _rehome_track_lead_releases(
+                    database, conn, should_stop=should_stop)
             except sqlite3.Error as exc:
                 logger.warning("releases filed under a track's lead not moved yet: %s", exc)
             # guests an older twin merge dropped from the kept album, once

@@ -104,7 +104,7 @@ def test_the_start_commits_each_release_with_its_follow_up(legacy_db, imported_c
 
     monkeypatch.setattr(release_artist_repair, "_apply", apply_then_look)
     with pytest.raises(KeyboardInterrupt):
-        bootstrap.rehome_releases(legacy_db, imported_conn)
+        bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
     imported_conn.rollback()
     assert [queued for _a, queued, _t in seen] == [0, 1, 2, 3, 4]
     assert seen[-1][0] < seen[0][0]
@@ -113,7 +113,7 @@ def test_the_start_commits_each_release_with_its_follow_up(legacy_db, imported_c
 
     # the next start does the rest
     monkeypatch.setattr(release_artist_repair, "_apply", real)
-    bootstrap.rehome_releases(legacy_db, imported_conn)
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
     assert imported_conn.execute("SELECT COUNT(DISTINCT path) FROM lib2_findings_followups"
                                  ).fetchone()[0] == 20
 
@@ -137,5 +137,5 @@ def test_another_writer_between_a_releases_reads_and_writes_does_not_stop_it(
         return real(conn, *args)
 
     monkeypatch.setattr(release_artist_repair, "_rehome", someone_writes_first)
-    stats = bootstrap.rehome_releases(legacy_db, imported_conn)
+    stats = bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
     assert stats["albums_moved"] + stats["albums_merged"] == 20

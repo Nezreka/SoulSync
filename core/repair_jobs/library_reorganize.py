@@ -6,7 +6,7 @@ import os
 
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, file_path_in_scope, get_scope_file_paths,
+    JobContext, JobResult, RepairJob, close_clean_findings, file_path_in_scope, get_scope_file_paths,
     scope_findings_only,
 )
 from utils.logging_config import get_logger
@@ -20,6 +20,20 @@ def _track_in_scope(track: dict, allowed) -> bool:
     return any(file_path_in_scope(track.get(key), allowed)
                for key in ("source_db_path", "current_path_abs", "current_path")
                if track.get(key))
+
+
+def _close_settled(db, tracks: list) -> None:
+    """A file a scoped run found in place has nothing left to move, but an
+    open finding from before still names the old target: applied, it moved the
+    file out of the right folder (a release the library had under the wrong
+    artist, #2142). A library-wide run closes them album by album
+    (``mark_album_placed``)."""
+    open_plans = {t.get("track_id") for t in tracks
+                  if not (t.get("matched") and t.get("file_exists") and t.get("unchanged"))
+                  or t.get("collision")}
+    settled = [f"lib2:{track_id}" for track_id in
+               {t.get("track_id") for t in tracks} - open_plans if track_id]
+    close_clean_findings(db, 'library_reorganize', 'path_mismatch', 'track', settled)
 
 
 def _preview_every_library(context, album_id: int) -> dict:
@@ -233,6 +247,7 @@ class LibraryReorganizeJob(RepairJob):
             # since the queue moves whole albums (review 5 R5-I-5)
             partial = False
             if not library_wide:
+                _close_settled(context.db, tracks)
                 in_scope = [t for t in mismatched if _track_in_scope(t, allowed)]
                 partial = len(in_scope) < len(mismatched)
                 mismatched = in_scope

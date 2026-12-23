@@ -211,7 +211,7 @@ def test_a_file_that_joins_a_listed_song_is_handed_to_the_projection_jobs(legacy
     _says(imported_conn, album, SCORE, "The Composer")
     imported_conn.commit()
     path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?", (track,)).fetchone()[0]
-    assert bootstrap.rehome_releases(legacy_db, imported_conn)["albums_merged"] == 1
+    assert bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)["albums_merged"] == 1
     assert imported_conn.execute("SELECT track_id FROM lib2_track_files WHERE path=?",
                                  (path,)).fetchone()[0] == listed
     assert take_findings_followups(imported_conn) == {"library_retag": [path], "library_reorganize": [path]}

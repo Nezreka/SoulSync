@@ -86,7 +86,8 @@ def get_scope_artist_ids(context: Any) -> Optional[frozenset]:
     return frozenset(out)
 
 
-def close_clean_findings(db: Any, job_id: str, finding_type: str, entity_ids: List[str]) -> None:
+def close_clean_findings(db: Any, job_id: str, finding_type: str, entity_type: str,
+                         entity_ids: List[str]) -> None:
     """What a pass found nothing wrong with has nothing left to fix. Its open
     finding stayed open forever: a check that changed (a joiner or a curly
     apostrophe no longer counts) left thousands of rows nobody could act on."""
@@ -97,9 +98,9 @@ def close_clean_findings(db: Any, job_id: str, finding_type: str, entity_ids: Li
         conn.execute(
             "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
             "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
-            "WHERE job_id = ? AND status = 'pending' AND finding_type = ? "
+            "WHERE job_id = ? AND status = 'pending' AND finding_type = ? AND entity_type = ? "
             f"AND entity_id IN ({','.join('?' for _ in entity_ids)})",
-            [job_id, finding_type, *entity_ids])
+            [job_id, finding_type, entity_type, *entity_ids])
         conn.commit()
     except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
         logger.debug("[%s] resolving clean findings failed: %s", job_id, exc)

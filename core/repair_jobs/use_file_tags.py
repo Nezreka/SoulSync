@@ -131,7 +131,7 @@ class UseFileTagsJob(RepairJob):
                 continue
             lines = describe_plan(plan)
             if not lines and not plan['counts']['unreadable']:
-                close_clean_findings(context.db, self.job_id, 'file_tags_differ', [f'lib2:{album_id}'])
+                close_clean_findings(context.db, self.job_id, 'file_tags_differ', 'album', [f'lib2:{album_id}'])
             if not lines or not context.create_finding:
                 result.skipped += 1
                 continue

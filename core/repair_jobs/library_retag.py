@@ -45,7 +45,7 @@ _BATCH = 100
 
 
 def _resolve_clean(db, job_id: str, track_ids: list) -> None:
-    close_clean_findings(db, job_id, 'library_retag', [f"lib2:{t}" for t in track_ids])
+    close_clean_findings(db, job_id, 'library_retag', 'track', [f"lib2:{t}" for t in track_ids])
 
 
 def judged_files(subjects) -> dict:

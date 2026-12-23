@@ -1038,6 +1038,11 @@ def _findings_put_back():
         pass
 
 
+#: one release repair at a time: a job ending on the side lane asks for one
+#: while the worker's own idle pass may be at it
+_REHOME_TURN = threading.Lock()
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -2306,7 +2311,7 @@ class RepairWorker:
             # Re-tag discovering albumartist = Various Artists or a duo name
             # on a track-lead split album), heal the catalogue before finish
             # notifications or _apply_safe_after_scan see stale findings.
-            if (self._maybe_rehome_releases(after_job=True) or {}).get('files_followed_up'):
+            if (self._maybe_rehome_releases(force=True) or {}).get('files_followed_up'):
                 self._maybe_queue_findings_followups()
 
         duration = time.time() - start_time
@@ -2465,35 +2470,59 @@ class RepairWorker:
             logger.warning("Fill empty tags pass failed: %s", exc, exc_info=True)
             return None
 
-    def _maybe_rehome_releases(self, *, after_job: bool = False) -> Optional[dict]:
-        """The release healer at runtime (``bootstrap.rehome_releases``): tag
-        snapshots and tracklists keep arriving while the app runs, and a
-        release filed under the wrong artist waited for a restart while Re-tag
-        filed findings about it. Once a minute while idle, and right after a
-        job (without asking providers) so its findings are about the healed
-        catalogue. Two index reads when nothing changed. Never raises."""
+    def _maybe_rehome_releases(self, *, force: bool = False) -> Optional[dict]:
+        """The release healer at runtime: tag snapshots and tracklists keep
+        arriving while the app runs, and a release filed under the wrong
+        artist waited for a restart while Re-tag filed findings about it. Two
+        index reads when nothing changed.
+
+        On its own (once a minute) it runs only while the worker is on, asks
+        the providers of albums still waiting for one, and gives way the
+        moment a job is queued, like ``_maybe_fill_tags``. With ``force``,
+        right after a job, it asks nobody and runs to its end: that job's safe
+        fixes are applied next and must not see the findings it settles. It
+        never runs beside the start's own passes. Never raises."""
         now = time.monotonic()
-        if not after_job and now < getattr(self, '_rehome_next', 0.0):
+        if getattr(self, '_rehome_next', None) is None:
+            # not in the rush of a start: the start's pass goes first
+            self._rehome_next = now + 120
+        if not force and now < self._rehome_next:
             return None
         self._rehome_next = now + 60
-        if self._held or self.db is None:
+        if self._held or self.db is None or not (force or self.enabled):
+            return None
+        from core.library2.migration_gate import local_migration_active
+
+        def stop() -> bool:
+            if self._stop_event.is_set() or self._held or local_migration_active():
+                return True
+            if force:
+                return False
+            with self._force_run_lock:
+                return bool(self._force_run_queue) or not self.enabled
+
+        if not _REHOME_TURN.acquire(blocking=force):
             return None
         try:
-            from core.library2.bootstrap import rehome_releases
+            from core.library2.bootstrap import _rehome_track_lead_releases
             from core.library2.release_credit import MAX_LOOKUPS
+            if local_migration_active():
+                return None
             conn = self.db._get_connection()
             try:
-                stats = rehome_releases(self.db, conn, changed_only=True,
-                                        lookups=0 if after_job else MAX_LOOKUPS,
-                                        should_stop=self._stop_event.is_set)
+                stats = _rehome_track_lead_releases(
+                    self.db, conn, changed_only=True, lookups=0 if force else MAX_LOOKUPS, should_stop=stop)
             finally:
                 conn.close()
             if stats.get('files_followed_up'):
                 self._followups_next = 0.0   # hand the files on now, not in a minute
+                _findings_put_back()
             return stats
         except Exception as exc:  # noqa: BLE001 - the next tick tries again
             logger.warning("Release artist repair failed: %s", exc)
             return None
+        finally:
+            _REHOME_TURN.release()
 
     def _maybe_queue_findings_followups(self) -> int:
         """Files a library repair changed the catalogue under (#2229), handed

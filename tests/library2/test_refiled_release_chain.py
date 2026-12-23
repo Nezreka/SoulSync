@@ -83,7 +83,7 @@ def _pending(lib, kind="library_retag"):
 def test_a_healed_release_reaches_its_files_in_every_mode_and_stays(lib, owner, said, mode, auto):
     lib.settings.update(mode=mode, auto_apply=auto)
     paths = _release(lib, said, owner=owner)
-    lib.worker._maybe_rehome_releases(after_job=True)
+    lib.worker._maybe_rehome_releases(force=True)
     assert _albums(lib, "Score") == [(owner, 4)]
 
     from core.library2.various_artists_guard import take_findings_followups
@@ -106,7 +106,7 @@ def test_a_healed_release_reaches_its_files_in_every_mode_and_stays(lib, owner, 
 
     for job in (LibraryRetagJob(), AlbumTagConsistencyJob(), LibraryRetagJob()):
         _run(lib, job)
-    assert lib.worker._maybe_rehome_releases(after_job=True).get("albums_moved") is None
+    assert lib.worker._maybe_rehome_releases(force=True).get("albums_moved") is None
     assert _pending(lib) == [] and _pending(lib, "album_tag_inconsistency") == []
     assert _albums(lib, "Score") == [(owner, 4)]
     assert [FLAC(p)["albumartist"] for p in paths] == [[owner]] * 4
