@@ -37,6 +37,7 @@ import {
   startGameSession,
   swapGameDisc,
 } from '@/routes/games/-games.api';
+import { stateName } from '@/routes/games/-games.format';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 import { GameHudLines } from '@/routes/games/-ui/game-hud';
 import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
@@ -59,7 +60,7 @@ import { Badge, Empty, PlayerLink, styles as k } from '../-ui/kit';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
 import { useGameControllers } from '../-ui/use-game-controllers';
-import { newestSlotState, slotLoadReason } from './-games-slots';
+import { keptStates, newestSlotState, QUICK_SLOTS, slotLoadReason } from './-games-slots';
 
 interface PlaySearch {
   session?: string;
@@ -881,7 +882,7 @@ function PlayerGamePlayPage() {
                   <span>Your profile</span>
                 </div>
                 <div className={st.slotGrid}>
-                  {[0, 1, 2, 3].map((slot) => (
+                  {QUICK_SLOTS.map((slot) => (
                     <button
                       key={slot}
                       type="button"
@@ -892,7 +893,7 @@ function PlayerGamePlayPage() {
                       Save #{slot + 1}
                     </button>
                   ))}
-                  {[0, 1, 2, 3].map((slot) => {
+                  {QUICK_SLOTS.map((slot) => {
                     const state = slotState(slot);
                     const why = slotLoadReason(state);
                     return (
@@ -910,6 +911,18 @@ function PlayerGamePlayPage() {
                     );
                   })}
                 </div>
+                {keptStates(savesQ.data?.states ?? []).map((state) => (
+                  <button
+                    key={state.id}
+                    type="button"
+                    className={st.slotBtn}
+                    title={slotLoadReason(state)}
+                    disabled={!state.compatible || loadSlotMut.isPending}
+                    onClick={() => loadSlotMut.mutate(state.id)}
+                  >
+                    Load “{stateName(state)}”
+                  </button>
+                ))}
                 {sess && sess.disc_count > 1 ? (
                   <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                     {Array.from({ length: sess.disc_count }, (_, idx) => (

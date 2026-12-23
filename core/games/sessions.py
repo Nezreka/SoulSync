@@ -1329,7 +1329,7 @@ class GamesSessionManager:
                 core_id=sess["core_id"],
                 core_version_hash=sess["core_version_hash"],
                 payload=snapshot_bytes,
-                label=f"Before handoff to profile {guest_profile_id}",
+                label="Before the handoff",
                 async_flush=True,
             )
 
@@ -1344,8 +1344,7 @@ class GamesSessionManager:
         self.post_chat(
             session_id,
             guest_profile_id,
-            f"Control passed to profile {guest_profile_id}"
-            + (" (insurance snapshot saved)" if snapshot_bytes else ""),
+            "has the controller now",  # after their name, like everything they say
             kind="system",
         )
         return {"accepted": True, "latency": latency, "session": updated}

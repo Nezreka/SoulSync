@@ -99,9 +99,10 @@ def test_every_temp_folder_the_server_makes_is_known():
     made = {}
     for top in ("core", "api"):
         for path in (ROOT / top).rglob("*.py"):
-            for prefix in re.findall(r"""(?:mkdtemp|TemporaryDirectory)\(prefix=f?["']([^"']+)["']\)""",
-                                     path.read_text(encoding="utf-8")):
-                made[prefix] = path.name
+            for args in re.findall(r"(?:mkdtemp|TemporaryDirectory)\(([^()]*)\)", path.read_text(encoding="utf-8")):
+                prefix = re.search(r"""prefix=f?["']([^"']+)["']""", args)
+                if prefix and "dir=" not in args:  # with a dir it's next to what it works on
+                    made[prefix[1]] = path.name
     assert len(made) > 10
     for prefix, where in made.items():
         if prefix not in stay:

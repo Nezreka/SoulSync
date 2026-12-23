@@ -372,6 +372,16 @@ class GamesSaveManager:
             current_core_version_hash=current_core_version_hash,
         )
 
+    def state_in_slot(self, profile_id: int, game_id: int, slot: int) -> int | None:
+        """the id of the quick save a slot holds, None when it's empty"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM game_save_states WHERE profile_id = ? AND game_id = ? AND kind = 'manual' "
+                "AND slot = ? ORDER BY id DESC LIMIT 1",
+                (int(profile_id), int(game_id), int(slot)),
+            ).fetchone()
+        return int(row["id"]) if row else None
+
     def list_states(
         self,
         profile_id: int,

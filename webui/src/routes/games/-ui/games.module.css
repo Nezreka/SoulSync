@@ -540,6 +540,11 @@
   text-align: center;
 }
 
+.viewportPlaceholder a {
+  color: var(--accent-light-ink);
+  font-weight: 700;
+}
+
 .hudOverlay {
   position: absolute;
   top: 12px;

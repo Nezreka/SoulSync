@@ -32,7 +32,7 @@ FIRST_S, EVERY_S = 300, 6 * 3600
 # are meant to stay (segments, trailers, compiled kernels) aren't here
 _OURS = re.compile(
     r"(?:ss_cast_hls_|soulsync_hls_[\w-]{1,12}_|soulsync-whisper-vocals-|soulsync-m4b-|soulsync-autosync-|"
-    r"soulsync-subarc-|soulsync_chd_verify_|soulsync_7z_(?:file|scan)_|soulsync_chdman_dl_|ss_games_set_|"
+    r"soulsync-subarc-|soulsync_chd_verify_|soulsync_7z_(?:(?:file|scan)_)?|soulsync_sheet_|soulsync_chdman_dl_|ss_games_set_|"
     r"ss_gputest_|ss-ml-|sample_render_)[a-z0-9_]{8}")
 VOD_FOLDER = "soulsync_hls_vod"         # core/player/hls_vod.py: a folder of them
 _VOD = re.compile(r"hls_[0-9a-f]{12}")

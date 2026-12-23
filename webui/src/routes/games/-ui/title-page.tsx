@@ -56,7 +56,7 @@ import {
   startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
-import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.format';
+import { formatBytes, initialsFor, ownedLabel, ownedState, stateName } from '../-games.format';
 import { GameAddons } from './addons';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
 import { GameEmulator } from './core-manager';
@@ -1489,12 +1489,14 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                     {savesQuery.data.states.map((st) => (
                       <div key={st.id} className={styles.listRow}>
                         <Badge tone={st.compatible ? 'success' : 'warning'}>
-                          {st.kind === 'instant_resume' ? 'Instant Resume' : `Slot ${st.slot}`}
+                          {st.kind === 'instant_resume'
+                            ? 'Where you left off'
+                            : st.kind === 'manual'
+                              ? 'Save state'
+                              : 'Checkpoint'}
                         </Badge>
                         <div className={styles.rowMain}>
-                          <div className={styles.rowTitle}>
-                            {st.label || `Save State #${st.slot}`}
-                          </div>
+                          <div className={styles.rowTitle}>{stateName(st)}</div>
                           <div className={styles.rowSub}>
                             <span>Core: {st.core_id}</span>
                             <span>{formatBytes(st.size)}</span>

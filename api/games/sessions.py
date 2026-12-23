@@ -477,18 +477,29 @@ def register_routes(bp):
         sess = lib.sessions.get_session(session_id)
         if sess is None:
             return jsonify({"error": "session not found"}), 404
+        # the app loads "what's in the slot", the web player one state of its list
+        by_slot = "slot" in body
         try:
-            state_id = int(body.get("state_id"))
+            state_id = int(body["slot"] if by_slot else body.get("state_id"))
         except (TypeError, ValueError):
-            return jsonify({"error": "numeric state_id required"}), 400
+            return jsonify({"error": "a numeric slot or state_id is required"}), 400
+        pid, gid = int(sess["host_profile_id"]), int(sess["game_id"])
+        if by_slot:
+            state_id = lib.saves.state_in_slot(pid, gid, state_id)
+            if state_id is None:
+                return jsonify({"error": "Nothing is saved in this slot yet."}), 404
         res = lib.saves.load_state_checked(
             state_id,
             current_core_id=sess["core_id"],
             current_core_version_hash=sess["core_version_hash"],
-            profile_id=int(sess["host_profile_id"]),
-            game_id=int(sess["game_id"]),
+            profile_id=pid,
+            game_id=gid,
         )
-        return jsonify(lib.sessions.load_into_host(session_id, res))
+        res = lib.sessions.load_into_host(session_id, res)
+        if by_slot and not res["loaded"]:
+            # app 1.0.20 and older read only the status
+            return jsonify({**res, "error": res.get("error") or res.get("toast")}), 409
+        return jsonify(res)
 
     @bp.route("/sessions/<session_id>/telemetry", methods=["POST"])
     @device_playback

@@ -127,6 +127,12 @@
   color: var(--pl-text-3);
 }
 
+.viewportPlaceholder a {
+  color: var(--accent-light-ink);
+  font-size: calc(var(--u) * 0.9);
+  font-weight: 700;
+}
+
 .overlayTopLeft {
   position: absolute;
   top: calc(var(--u) * 0.75);

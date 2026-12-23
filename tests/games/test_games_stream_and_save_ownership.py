@@ -117,6 +117,35 @@ def test_a_session_loads_only_its_own_players_state_of_its_game(tmp_path, monkey
     assert client.post("/api/games/sessions/s3/load-state", json={"state_id": mine["id"]}).get_json()["loaded"] is True
 
 
+def test_a_slot_loads_what_was_saved_in_it(tmp_path, monkeypatch):
+    """the app asks for the slot, and the route knew only state ids: Load on
+    a TV said nothing was saved, whatever was"""
+    client, lib, games, who = _app(tmp_path, monkeypatch)
+    names = list(games)
+    kirby, other = games[names[0]], games[names[1]]
+    _session(lib, kirby, "s5", host=7)
+    _running(lib, "s5")
+    who["profile"] = 7
+    load = lambda **body: client.post("/api/games/sessions/s5/load-state", json=body)  # noqa: E731
+    _state(lib, 8, kirby)  # another player's slot 0, and this player's of another game
+    _state(lib, 7, other)
+    lib.saves.save_state(profile_id=7, game_id=kirby, core_id="bsnes", core_version_hash="v1",
+                         payload=b"left off", kind="instant_resume")
+    assert load(slot=0).status_code == 404  # none of those is this slot
+    taken = []
+    monkeypatch.setattr(lib.sessions._hosts["s5"].__class__, "load_state_bytes",
+                        lambda _self, payload: taken.append(payload) or True)
+    assert client.post("/api/games/sessions/s5/save-state", json={"slot": 0}).status_code == 201
+    res = load(slot=0)
+    assert res.status_code == 200 and res.get_json()["loaded"] is True
+    assert len(taken) == 1
+    # saved with another version of the emulator: refused, and in words
+    _state(lib, 7, kirby, ver="v2")
+    res = load(slot=0)
+    assert res.status_code == 409 and res.get_json()["loaded"] is False and res.get_json()["error"]
+    assert load(slot="x").status_code == 400 and load().status_code == 400
+
+
 def test_saving_a_state_is_for_the_host_or_driver(tmp_path, monkeypatch):
     client, lib, games, who = _app(tmp_path, monkeypatch)
     _session(lib, games["Kirby Super Star (USA)"], "s4", host=7)

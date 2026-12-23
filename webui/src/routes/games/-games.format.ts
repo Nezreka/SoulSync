@@ -4,7 +4,7 @@
  * React and fetching so it unit-tests directly.
  */
 
-import type { GamesLibraryItem, GamesMetadata } from './-games.types';
+import type { GamesLibraryItem, GamesMetadata, GamesSaveStateRecord } from './-games.types';
 
 export type OwnedState = 'owned' | 'partial' | 'missing';
 
@@ -78,6 +78,14 @@ export function initialsFor(name: string): string {
   const title = name.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
   const words = title.match(/[\p{L}\p{N}][^\s]*/gu) ?? name.match(/\S+/g) ?? ['?'];
   return (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase();
+}
+
+/** a save state by the name the player knows it: their quick saves are #1 to #4 */
+export function stateName(st: Pick<GamesSaveStateRecord, 'kind' | 'slot' | 'label'>): string {
+  if (st.kind === 'instant_resume') return 'Instant Resume';
+  // a slot is saved under its number from 0 ("Slot 0")
+  if (!st.label || /^Slot \d+$/.test(st.label)) return `Slot ${st.slot + 1}`;
+  return st.label;
 }
 
 /** Bytes as the rom list shows them: exact under a KB, else one decimal. */
