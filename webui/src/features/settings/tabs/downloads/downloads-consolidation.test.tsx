@@ -361,6 +361,8 @@ describe('Library Downloads and Sources with sides off (#2973)', () => {
     await waitFor(() => expect(document.getElementById('libdl-card-music')).not.toBeNull());
     expect(document.querySelectorAll('[id^="libdl-card-"]')).toHaveLength(1);
     expect(document.body.textContent).toContain('1 library shown');
+    expect(document.getElementById('stg-libdl-filter')).toBeNull();
+    expect(document.querySelector<HTMLElement>('[data-audiobook-options]')!.hidden).toBe(true);
   });
 });
 

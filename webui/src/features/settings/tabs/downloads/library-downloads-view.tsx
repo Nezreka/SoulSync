@@ -12,7 +12,7 @@ import { useSidesOff } from '@/platform/features';
 
 import type { SettingsStore } from '../../settings-store';
 
-import { KindSwitch } from '../../kinds';
+import { KindSwitch, shownKinds } from '../../kinds';
 import { nav } from '../../nav';
 import {
   Btn,
@@ -57,6 +57,14 @@ import {
 import { nameOf } from './words';
 
 type MediaFilter = 'all' | 'music' | 'audiobooks' | 'video' | 'games';
+
+const FILTERS: Array<{ value: MediaFilter; label: string }> = [
+  { value: 'all', label: 'All libraries' },
+  { value: 'music', label: 'Music' },
+  { value: 'audiobooks', label: 'Audiobooks' },
+  { value: 'video', label: 'Movies & TV' },
+  { value: 'games', label: 'Games' },
+];
 
 const VIDEO_SOURCES: Array<[string, string]> = [
   ['soulseek', 'Soulseek'],
@@ -345,13 +353,8 @@ export function LibraryDownloadsView({
           id="stg-libdl-filter"
           label="Filter libraries by media type"
           value={filter}
-          options={[
-            { value: 'all', label: 'All libraries' },
-            { value: 'music', label: 'Music' },
-            { value: 'audiobooks', label: 'Audiobooks' },
-            { value: 'video', label: 'Movies & TV' },
-            { value: 'games', label: 'Games' },
-          ]}
+          // with music alone, all of them is music
+          options={shownKinds(FILTERS, filter, off).length > 2 ? FILTERS : []}
           panel="library-downloads-list"
           onChange={(next) => setFilter(next as MediaFilter)}
         />
@@ -689,7 +692,10 @@ export function LibraryDownloadsView({
 
           {/* Always mounted in DOM so Settings Key Guard & Search find #audiobook-torrent-category
               and #audiobook-prowlarr-categories regardless of active filter */}
-          <div hidden={filter !== 'all' && filter !== 'audiobooks'} data-audiobook-options="">
+          <div
+            hidden={off.includes('audiobooks') || (filter !== 'all' && filter !== 'audiobooks')}
+            data-audiobook-options=""
+          >
             <Card
               title="Audiobook category defaults"
               hint="Default downloader category and Prowlarr Newznab search category IDs used by Audiobooks"

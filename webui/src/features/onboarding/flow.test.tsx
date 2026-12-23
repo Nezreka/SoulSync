@@ -42,6 +42,19 @@ describe('a server set to music only (#2973)', () => {
     delete window.SOULSYNC_MUSIC_ONLY;
   });
 
+  it('is welcomed to a home for music', () => {
+    const lead = () => {
+      useOnboarding.getState().begin({});
+      const { container, unmount } = render(<Onboarding />);
+      const said = within(container).getByText(/^One home for your music/).textContent;
+      unmount();
+      return said;
+    };
+    expect(lead()).toContain('music, movies, TV and YouTube. Setup takes');
+    window.SOULSYNC_MUSIC_ONLY = true;
+    expect(lead()).toContain('One home for your music. Setup takes');
+  });
+
   it("isn't asked what it's for", async () => {
     window.SOULSYNC_MUSIC_ONLY = true;
     const st = useOnboarding.getState();
