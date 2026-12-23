@@ -913,10 +913,11 @@ def _rehome_track_lead_releases(database: Any, conn: Any, *, lookups: int = 0, c
 
     one full pass per version of the repair, then only the albums whose files
     or provider answers changed since the last pass, and those that were kept
-    by a lock or still wait for their provider: a full pass reads every live
-    file's snapshot, 45-60 s on an 11 GB library (#2372's review).
-    ``changed_only``: nothing at all when neither moved on. ``lookups``: how
-    many waiting albums' providers to ask now (none at the start). the moved
+    by a lock: a full pass reads every live file's snapshot, 45-60 s on an 11
+    GB library (#2372's review). ``changed_only``: nothing at all when neither
+    moved on. ``lookups``: how many of the albums that wait for their provider
+    to ask about now (none at the start), and only those are read again: a
+    72,000 album library has 4,400 of them. the moved
     files wait in the follow-up queue (#2229's), which the worker hands to
     Re-tag and Reorganize as a findings-only run when it is idle. a pass that
     ``should_stop`` cut short says ``stopped`` and leaves the marks where they
@@ -929,49 +930,57 @@ def _rehome_track_lead_releases(database: Any, conn: Any, *, lookups: int = 0, c
     from core.library2.various_artists_guard import queue_findings_followup
     cursor = conn.cursor()
     full = f"track_lead_releases_rehomed_v{PASS_VERSION}"
-    conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_AGAIN} (album_id INTEGER PRIMARY KEY)")
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_HELD} (album_id INTEGER PRIMARY KEY)")
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_TO_ASK}"
+                 " (album_id INTEGER PRIMARY KEY, provider TEXT NOT NULL, due TEXT NOT NULL)")
     marks = {name: conn.execute(newest).fetchone()[0] for name, (newest, _since) in _REHOME_MARKS.items()}
     scope = None
     if _done_once(cursor, full):
         since = dict(conn.execute(
             "SELECT name, applied_at FROM lib2_upgrade_repairs WHERE name IN (?,?)", tuple(marks)).fetchall())
-        again = {row[0] for row in conn.execute(f"SELECT album_id FROM {_REHOME_AGAIN}")}
-        if changed_only and not again and all(since.get(n) == mark for n, mark in marks.items() if mark):
-            return {}
-        if since.get(_REHOME_SEEN):
+        held = {row[0] for row in conn.execute(f"SELECT album_id FROM {_REHOME_HELD}")}
+        if changed_only and not held and all(since.get(n) == mark for n, mark in marks.items() if mark):
+            if not lookups or not _rehome_to_ask(conn, 1):
+                return {}
+            scope = []
+        elif since.get(_REHOME_SEEN):
             # >=: a file stored in the same second as the last pass's mark
             changed = {row[0] for name, (_newest, albums) in _REHOME_MARKS.items()
                        for row in conn.execute(albums, (since.get(name) or "",))}
-            if len(changed | again) <= _REHOME_SCOPE_MAX:   # else one full pass
-                scope = sorted(changed | again)
+            if len(changed | held) <= _REHOME_SCOPE_MAX:   # else one full pass
+                scope = sorted(changed | held)
     totals: Dict[str, int] = {}
     track_ids: List[int] = []
-    asked = read_all = scope == []   # nothing changed: no pass, only the marks
     followed: List[int] = []
-    # one transaction a release, its follow-up with it: 376 merges in one
-    # held the write lock for over 20 minutes, and a restart undid them all
-    conn.commit()
-    while scope != []:
+
+    def read(albums: Optional[List[int]]) -> bool:
+        """one pass over these (None: all), False when it was cut short"""
         stats = rehome_track_lead_releases(
-            conn, album_ids=scope, commit_each=True, should_stop=should_stop,
+            conn, album_ids=albums, commit_each=True, should_stop=should_stop,
             on_moved=lambda moved: followed.append(queue_findings_followup(
                 conn, moved, reason="release_back_under_album_artist")))
-        track_ids += stats.pop("track_ids", None) or []
-        waiting = stats.pop("waiting", None) or []
-        held = stats.pop("held", None) or []
+        track_ids.extend(stats.pop("track_ids", None) or [])
+        kept, to_ask = stats.pop("held", None) or [], stats.pop("to_ask", None) or {}
+        stats.pop("waiting", None)
         stopped = stats.pop("stopped", False)
         for key, value in stats.items():
             totals[key] = totals.get(key, 0) + value
         if stopped:
             totals["stopped"] = True
-            break
-        _remember_rehome_again(conn, scope, [*held, *waiting])
-        read_all = True
+            return False
+        _remember_rehome_again(conn, albums, kept, to_ask)
         conn.commit()
-        if asked or not waiting or not lookups or not release_credit.ensure(
-                database, waiting, limit=lookups, should_stop=should_stop):
-            break
-        scope, asked = waiting, True
+        return True
+
+    # one transaction a release, its follow-up with it: 376 merges in one
+    # held the write lock for over 20 minutes, and a restart undid them all
+    conn.commit()
+    read_all = scope == [] or read(scope)   # []: nothing changed, only the marks
+    if read_all and lookups:
+        asked = _rehome_to_ask(conn, lookups)
+        if asked:
+            release_credit.ensure(database, asked, limit=lookups, should_stop=should_stop)
+            read(asked)
     if track_ids:
         totals["files_followed_up"] = sum(followed)
     if read_all:
@@ -1010,21 +1019,37 @@ _REHOME_MARKS = {
 _REHOME_SCOPE_MAX = 10000
 
 
-#: the albums to read again though nothing changed: a lock kept them, or their
-#: provider was not asked yet
-_REHOME_AGAIN = "lib2_release_rehome_held"
+#: the albums to read again though nothing changed: a lock kept them
+_REHOME_HELD = "lib2_release_rehome_held"
+#: the albums whose provider is still to be asked, and when (``due`` '': now, a
+#: time: it named nobody, which may have been an outage)
+_REHOME_TO_ASK = "lib2_release_rehome_to_ask"
 
 
-def _remember_rehome_again(conn: Any, scope: Any, albums: Iterable[int]) -> None:
-    """``albums`` of this pass's scope (None: all) in place of the ones the
-    scope read"""
-    if scope is None:
-        conn.execute(f"DELETE FROM {_REHOME_AGAIN}")
-    else:
-        conn.executemany(f"DELETE FROM {_REHOME_AGAIN} WHERE album_id=?",
-                         [(int(a),) for a in scope])
-    conn.executemany(f"INSERT OR IGNORE INTO {_REHOME_AGAIN}(album_id) VALUES(?)",
-                     [(int(a),) for a in albums])
+def _remember_rehome_again(conn: Any, scope: Any, held: Iterable[int], to_ask: Dict[int, tuple]) -> None:
+    """what this pass's scope (None: all) left open, in place of what was
+    remembered of the albums it read"""
+    for table, rows in ((_REHOME_HELD, [(int(a),) for a in held]),
+                        (_REHOME_TO_ASK, [(int(a), *when) for a, when in to_ask.items()])):
+        if scope is None:
+            conn.execute(f"DELETE FROM {table}")
+        else:
+            conn.executemany(f"DELETE FROM {table} WHERE album_id=?", [(int(a),) for a in scope])
+        for row in rows:
+            conn.execute(f"INSERT OR REPLACE INTO {table} VALUES({','.join('?' for _ in row)})", row)
+
+
+def _rehome_to_ask(conn: Any, limit: int) -> List[int]:
+    """the next albums to ask a provider about, none of one that takes no
+    calls: a service that is down for hours must not hold up the others"""
+    from core.library2.release_credit import refuses
+    providers = [row[0] for row in conn.execute(f"SELECT DISTINCT provider FROM {_REHOME_TO_ASK}")
+                 if not refuses(row[0])]
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    return [row[0] for row in conn.execute(
+        f"SELECT album_id FROM {_REHOME_TO_ASK} WHERE due<=?"
+        " AND provider IN (SELECT value FROM json_each(?)) ORDER BY due, album_id LIMIT ?",
+        (now, json.dumps(providers), int(limit)))]
 
 
 def run_deferred_backfills(database: Any, *,

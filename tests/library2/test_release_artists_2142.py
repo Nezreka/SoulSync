@@ -921,6 +921,113 @@ def test_the_idle_worker_asks_the_provider_and_heals_in_one_go(legacy_db, import
     assert worker._maybe_rehome_releases() == {}
 
 
+@pytest.fixture
+def asking(legacy_db, imported_conn, monkeypatch):
+    """an idle worker over a library whose releases wait for their provider.
+    ``answers``: what it says by release id, ``asked`` and ``read``: whom the
+    worker asked and which albums each pass read"""
+    from types import SimpleNamespace
+    from core.library2 import album_versions, bootstrap, provider_credits, release_credit
+    from core.library2 import release_artist_repair as R
+    from core.repair_worker import RepairWorker
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "waiting_for_source"})
+    monkeypatch.setattr(provider_credits, "ONLINE_REFRESH", True)
+    monkeypatch.setattr(release_credit, "MAX_LOOKUPS", 2)
+    asked, answers, read, real = [], {}, [], R.rehome_track_lead_releases
+
+    def facts(provider, release_id):
+        asked.append((provider, release_id))
+        return answers.get(release_id)
+
+    def spy(conn, **kw):
+        read.append(kw["album_ids"])
+        return real(conn, **kw)
+    monkeypatch.setattr(album_versions, "fetch_release_facts", facts)
+    monkeypatch.setattr(R, "rehome_track_lead_releases", spy)
+    worker = RepairWorker(legacy_db)
+    worker.enabled = True
+
+    def idle():
+        worker._rehome_next = 0.0
+        return worker._maybe_rehome_releases()
+    return SimpleNamespace(conn=imported_conn, asked=asked, answers=answers, read=read, idle=idle)
+
+
+def _mixes(conn, count, *, provider="deezer", first_id=900):
+    """``count`` mixes filed under a performer; their source knows the host"""
+    from tests.library2.test_release_credit import _row
+    albums = []
+    for number in range(count):
+        singer = _artist(conn, f"Performer {provider} {number}")
+        albums.append(_row(conn, singer, f"Mix {first_id + number}", first_id + number, "Cut",
+                           [(singer, "primary")],
+                           [("Cut", [f"Performer {provider} {number}"]), ("Other", ["The Host"])],
+                           provider=provider)[0])
+    # no two files stored in the same second: a mark's own second is read again
+    conn.execute("UPDATE lib2_track_files SET updated_at=datetime('2030-01-01', '+' || id || ' seconds')")
+    conn.commit()
+    return albums
+
+
+def _the_host_has(*release_ids):
+    return {str(i): {"title": f"Mix {i}", "artists": ["The Host"]} for i in release_ids}
+
+
+def test_an_idle_minute_reads_only_the_albums_it_asked_about(asking):
+    """a 72,000 album library had 4,400 releases waiting. read again in full
+    every minute, twice, that was 20 seconds of work a minute for two hours"""
+    albums = _mixes(asking.conn, 12)
+    asking.answers.update(_the_host_has(*range(900, 912)))
+    asking.idle()
+    assert asking.read == [None, albums[:2]]          # the version's full pass, then the two it asked about
+    asking.conn.execute("DELETE FROM lib2_albums WHERE id=?", (albums[2],))   # gone while it waited
+    asking.conn.commit()
+    for _minute in range(6):
+        asking.idle()
+    # what the last answers and the newest file changed, or the next two: never the whole queue
+    assert max(len(scope) for scope in asking.read[1:]) <= 4
+    assert asking.asked == [("deezer", str(n)) for n in range(900, 912) if n != 902]
+    assert {_filed(asking.conn, album) for album in albums if album != albums[2]} == {"The Host"}
+    assert asking.idle() == {} and asking.idle() == {}
+
+
+def test_a_service_that_is_down_does_not_hold_up_the_others(asking):
+    """the first in the queue were always the ones it could not ask about"""
+    from core import outage
+    down, up = _mixes(asking.conn, 3), _mixes(asking.conn, 2, provider="discogs", first_id=50)
+    asking.answers.update(_the_host_has(900, 901, 902, 50, 51))
+    outage.get("deezer").trip("timed out")
+    asking.idle()
+    assert [_filed(asking.conn, album) for album in up] == ["The Host"] * 2
+    assert asking.asked == [("discogs", "50"), ("discogs", "51")]
+    asked = len(asking.read)
+    assert asking.idle() is not None and asking.idle() == {}
+    assert len(asking.read) <= asked + 1              # nothing to ask: nothing is read again
+    outage.reset_all()
+    asking.idle()
+    asking.idle()
+    assert [_filed(asking.conn, album) for album in down] == ["The Host"] * 3
+
+
+def test_an_empty_answer_is_asked_for_again_by_itself(asking):
+    """it can be an outage nobody noticed. nothing about the album changes, so
+    without its own date it was never asked about again"""
+    album, = _mixes(asking.conn, 1)
+    asking.idle()
+    asking.idle()
+    assert asking.asked == [("deezer", "900")] and _filed(asking.conn, album) == "Performer deezer 0"
+    reads = len(asking.read)
+    assert asking.idle() == {} and len(asking.read) == reads      # and not looked at before its time
+    asking.answers.update(_the_host_has(900))
+    for table, column in (("library_provider_snapshots", "fetched_at"), ("lib2_release_rehome_to_ask", "due")):
+        asking.conn.execute(f"UPDATE {table} SET {column}='2020-01-01T00:00:00.000000+00:00'")
+    asking.conn.commit()
+    asking.idle()
+    assert len(asking.asked) == 2 and _filed(asking.conn, album) == "The Host"
+    asking.idle()
+    assert asking.idle() == {}
+
+
 # --- the repair next to everything else that runs ------------------------------
 
 def _unread_split(conn, host, performer, title):

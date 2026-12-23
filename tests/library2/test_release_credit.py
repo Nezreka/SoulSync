@@ -197,6 +197,26 @@ def test_a_credit_line_the_filed_artist_leads_makes_no_new_artist(imported_conn,
     assert _owner(imported_conn, album) == line
 
 
+@pytest.mark.parametrize("line", ["Big & Small", "Big | Small"])
+@pytest.mark.parametrize("row_exists", [True, False])
+def test_a_list_its_first_artist_has_already_stays_there(imported_conn, line, row_exists):
+    """a two artist line with an id of its own at the source, and Big and
+    Small artists of the library: it reads a list there, and a release filed
+    under the whole line is its first artist's (#2240). it is theirs already"""
+    for name in ("Big", "Small"):
+        own = _album(imported_conn, _artist(imported_conn, name), f"{name} Alone")
+        _track(imported_conn, own, "Solo", [])
+    if row_exists:   # a leftover with no release of its own
+        _artist(imported_conn, line)
+    big = imported_conn.execute("SELECT id FROM lib2_artists WHERE name='Big'").fetchone()[0]
+    album, _t = _row(imported_conn, big, "Bad Dreams", 900, "Bad Dreams", [(big, "primary")],
+                     [("Bad Dreams", [line])], tag="Big")
+    _says(imported_conn, album, "Bad Dreams", {"name": line, "id": "5"})
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert _owner(imported_conn, album) == "Big"
+    assert bool(imported_conn.execute("SELECT 1 FROM lib2_artists WHERE name=?", (line,)).fetchone()) is row_exists
+
+
 def test_a_credit_line_from_a_source_that_only_has_a_string_names_no_new_artist(imported_conn):
     """apple gives "Headliner, Friend & Other" as one name: the kernel reads
     it, and a line nothing explains is nobody's"""
@@ -301,6 +321,57 @@ def test_the_fetcher_asks_by_id_once_and_keeps_an_empty_answer(legacy_db, import
                           " WHERE scope='release_credit'")
     assert C.stored_credit(imported_conn, ids[2], release) is None
     assert C.stored_credit(imported_conn, ids[0], release)["artists"]
+
+
+@pytest.mark.parametrize("how", ["fails", "paused", "goes down"])
+def test_an_outage_is_no_answer(legacy_db, imported_conn, how):
+    """"names nobody" hands a release to its files' tags. a service that is
+    down names nobody either: that is not stored, it is not asked for the
+    rest of the pass, and the other services still are"""
+    from core import outage
+    rows = _soundtrack_per_singer(imported_conn)
+    ids = sorted(album for album, _t in rows.values())
+    host = _artist(imported_conn, "Host")
+    ids.append(_row(imported_conn, host, "Mix", 55, "Cut", [(host, "primary")], [("Cut", ["Guest"])],
+                    provider="discogs")[0])
+    imported_conn.commit()
+    asked = []
+
+    def lookup(provider, release_id):
+        asked.append(provider)
+        if provider == "discogs":
+            return {"title": "Mix", "artists": ["Guest"]}
+        if how == "fails":
+            outage.get("deezer").record_failure("timed out")
+        else:
+            outage.get("deezer").trip("timed out")
+        return None
+
+    if how == "paused":
+        outage.get("deezer").trip("timed out")
+    assert C.ensure(legacy_db, ids, lookup=lookup) == 1
+    assert asked == ([] if how == "paused" else ["deezer"]) + ["discogs"]
+    assert plan_waiting(imported_conn) == ids[:3]
+    # it is back: asked again, and what it says counts
+    outage.reset_all()
+    assert C.ensure(legacy_db, ids, lookup=lambda *_: {"title": SCORE, "artists": ["The Composer"]}) == 3
+    assert plan_waiting(imported_conn) == []
+
+
+def test_spotifys_ban_is_no_answer(legacy_db, imported_conn, monkeypatch):
+    rows = _soundtrack_per_singer(imported_conn)
+    ids = sorted(album for album, _t in rows.values())
+    imported_conn.commit()
+    monkeypatch.setattr("core.spotify_client._is_globally_rate_limited", lambda: True)
+    assert C.refuses("spotify") and not C.refuses("deezer")
+    monkeypatch.setattr(C, "refuses", lambda provider: provider == "deezer")
+    assert C.ensure(legacy_db, ids, lookup=lambda *_: pytest.fail("asked during a ban")) == 0
+
+
+def plan_waiting(conn):
+    stats = {}
+    plan_rehomes(conn, stats=stats)
+    return stats["waiting"]
 
 
 def test_a_rematched_album_forgets_the_old_releases_answer(imported_conn):

@@ -255,18 +255,45 @@ def album_of_release(conn: Any, provider: Optional[str], release_id: Any, title:
     return None
 
 
+def ask_again_at(answer: Dict[str, Any]) -> str:
+    """when an answer that names nobody is asked for once more"""
+    from core.library2.provider_credits import EMPTY_RETRY_DAYS
+    return (datetime.fromisoformat(answer["fetched_at"])
+            + timedelta(days=EMPTY_RETRY_DAYS)).isoformat(timespec="microseconds")
+
+
+def refuses(provider: str) -> bool:
+    """the provider takes no call now: paused after an outage
+    (``core/outage``), or Spotify's ban for asking too much"""
+    from core import outage
+    if outage.blocked(provider):
+        return True
+    if provider != "spotify":
+        return False
+    from core.spotify_client import _is_globally_rate_limited
+    return _is_globally_rate_limited()
+
+
+def _unheard(provider: str) -> bool:
+    """the call that brought nothing failed: that says nothing of the release"""
+    from core import outage
+    return bool(outage.get(provider).snapshot()["failures_in_a_row"]) or refuses(provider)
+
+
 def ensure(database: Any, album_ids: Iterable[int], *, limit: int = MAX_LOOKUPS,
            lookup: Optional[Callable[[str, str], Optional[Dict[str, Any]]]] = None,
            should_stop: Optional[Callable[[], bool]] = None) -> int:
     """ask each album's provider whose release it holds and store the answer,
     at most ``limit`` of them. no transaction is open while a provider is
-    asked. answers how many were stored"""
+    asked. one that is down is not asked again in this pass, and its silence
+    is not stored: "names nobody" hands the release to the files' tags.
+    answers how many were stored"""
     from core.library2 import provider_credits
     if lookup is None:
         if not provider_credits.ONLINE_REFRESH:
             return 0
         from core.library2.album_versions import fetch_release_facts as lookup
-    stored = 0
+    stored, down = 0, set()
     for album_id in list(album_ids)[:limit]:
         if should_stop is not None and should_stop():
             break
@@ -275,7 +302,12 @@ def ensure(database: Any, album_ids: Iterable[int], *, limit: int = MAX_LOOKUPS,
                 release = held_release(conn, album_id)
                 if release is None or stored_credit(conn, album_id, release) is not None:
                     continue
+            if release.provider in down or refuses(release.provider):
+                continue
             facts = lookup(release.provider, release.release_id) or {}
+            if not facts and _unheard(release.provider):
+                down.add(release.provider)
+                continue
             with closing(database._get_connection()) as conn:
                 record(conn, album_id, release.provider, release.release_id,
                        title=facts.get("title"), artists=facts.get("artists") or ())
@@ -286,6 +318,6 @@ def ensure(database: Any, album_ids: Iterable[int], *, limit: int = MAX_LOOKUPS,
     return stored
 
 
-__all__ = ["HeldRelease", "MAX_LOOKUPS", "PERSON", "album_of_release", "credited_artists", "credited_to",
-           "ensure", "held_release", "leads_every_track", "owner_named", "record",
+__all__ = ["HeldRelease", "MAX_LOOKUPS", "PERSON", "album_of_release", "ask_again_at", "credited_artists",
+           "credited_to", "ensure", "held_release", "leads_every_track", "owner_named", "record", "refuses",
            "said_by_a_person", "stored_credit", "vouched"]

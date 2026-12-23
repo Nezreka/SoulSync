@@ -277,18 +277,20 @@ def plan_rehomes(
     target (whose it is), reason ('provider', 'track_lead' or
     'whole_credit') and locked (the user locked whose album it is: never
     moved by the repair). ``stats['waiting']``: the albums whose provider has
-    to be asked first."""
+    to be asked first. ``stats['to_ask']``: those, and the ones it named nobody
+    for, each with its provider and the time before which not to ask ('': now)."""
     from core.imports.compilation import is_various_artists_name
     from core.library2.artist_aliases import resolve_alias_group
     from core.library2.artist_merges import _alias_names, _artist_folder, _name_key, _same_name
     from core.library2.autolink import _find_or_create_artist
     from core.library2.importer import release_title_key
     from core.library2.release_credit import (
-        credited_artists, held_release, leads_every_track, said_by_a_person, stored_credit)
+        ask_again_at, credited_artists, held_release, leads_every_track, said_by_a_person, stored_credit)
 
     stats = stats if stats is not None else {}
     stats.setdefault("file_reads", 0)
     waiting = stats.setdefault("waiting", [])
+    to_ask = stats.setdefault("to_ask", {})
 
     def stopped(step: int = 0) -> bool:
         # asked now and then in the loops over the whole library
@@ -383,6 +385,8 @@ def plan_rehomes(
         release = held_release(conn, album_id)
         if release and (proposal or not leads_every_track(release, artist_name, aliases)):
             answer = stored_credit(conn, album_id, release)
+            if answer is None or not answer["artists"]:
+                to_ask[album_id] = (release.provider, ask_again_at(answer) if answer else "")
             if answer is None:
                 waiting.append(album_id)
                 continue
@@ -459,6 +463,9 @@ def _provider_proposal(conn, album, release, credited, aliases, tagged, resolve_
         return None
     if existing is None and leads_with(first["name"], str(album["artist_name"] or "")):
         return None  # "Soprano/Tenor/Conductor": a credit line makes no new artist
+    lead = _credit_lead(conn, first["name"])
+    if lead and same_act(str(album["artist_name"] or ""), lead, aliases):
+        return None  # "Alec King & Danrell": the library reads a list there, and it is its first artist's (#2240)
     return {"target": first["name"], "identity": identity, "reason": "provider"}
 
 
@@ -627,7 +634,7 @@ def rehome_track_lead_releases(
     the attempt for the album's page (``locks.blocks``). answers the counts,
     the moved tracks (``track_ids``, for the projection jobs), the albums a
     lock kept (``held``) and those whose provider has to be asked first
-    (``waiting``). ``on_moved`` hears each release's tracks, in the same
+    (``waiting``; ``to_ask`` says whom and when). ``on_moved`` hears each release's tracks, in the same
     savepoint as its move. does not commit, unless ``commit_each``: then each
     snapshot it fetches and each release is its own transaction, so thousands
     of file reads or hundreds of moves don't hold the write lock from the
