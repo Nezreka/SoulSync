@@ -50,6 +50,15 @@ def _parts() -> list[str]:
     return [f"{int(n)}/{of}" for n in numbers]
 
 
+def test_every_part_of_the_page_tests_runs():
+    """vitest cuts its own files into the parts; the workflow has to start all"""
+    text = (WORKFLOWS / "build-and-test.yml").read_text(encoding="utf-8")
+    job = text.split("\n  webui-tests:\n")[1].split("\n  webui-perf:\n")[0]
+    numbers = [int(n) for n in re.search(r"part: \[([\d, ]+)\]", job).group(1).split(",")]
+    of = int(re.search(r"npm test -- --shard=\$\{\{ matrix\.part \}\}/(\d+)", job).group(1))
+    assert numbers == list(range(1, of + 1))
+
+
 def test_every_test_file_is_in_exactly_one_part():
     ran = sum((_runs(shard) for shard in _parts()), Counter())
     left_out = {str(p.relative_to(ROOT)) for p in _test_files(ROOT / "tests") - set(ran)}
