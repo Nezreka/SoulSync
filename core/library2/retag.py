@@ -189,9 +189,17 @@ def _policy_diff(file_tags, db_data, options):
                                and (options['cover_art'] == 'replace' or not file_tags.get('has_cover_art')))
         elif key == 'lyrics' and options['lyrics'] == 'skip':
             item['changed'] = False
-        elif options['mode'] == 'fill_missing' and item.get('file_value') not in ('', None, '0'):
+        elif options['mode'] == 'fill_missing' and not _nothing_there(key, item.get('file_value')):
             item['changed'] = False
     return diff
+
+
+def _nothing_there(key, value) -> bool:
+    """the file has no value to keep. a bpm of 0.0 (or 9999) is none (#2954)"""
+    if key == 'bpm':
+        from core.library2.tag_cache import plausible_bpm
+        return plausible_bpm(value) is None
+    return value in ('', None, '0')
 
 
 def _lyrics_for_row(row):

@@ -307,7 +307,10 @@ def test_a_child_that_died_between_songs_is_replaced(fake):
 
 def _gone(pid):
     psutil = pytest.importorskip("psutil")
-    return not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:    # also when it ends between the two questions
+        return True
 
 
 def test_however_many_wait_only_two_processes_work_for_them(fake, monkeypatch):

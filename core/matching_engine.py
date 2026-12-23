@@ -1390,6 +1390,8 @@ class MusicMatchingEngine:
         Uses full-string similarity matching (like Soularr) instead of substring matching
         to prevent false positives like "Girls" matching "Girls Girls Girls".
         """
+        if getattr(slskd_track, 'artist_unreadable', False):
+            slskd_track.artist_unreadable = False   # said again below, for this artist
         # Normalize the Spotify track info once for efficiency
         spotify_title_norm = self.normalize_string(spotify_track.name)
         spotify_artists_norm = [self.normalize_string(a) for a in spotify_track.artists]
@@ -1579,6 +1581,8 @@ class MusicMatchingEngine:
             and self._artist_is_unreadable(spotify_track, album_name, slskd_track.filename))
         if artist_unknown:
             artist_score = 0.5
+            # downloads/validation.py asks for the artist's name in the path too
+            slskd_track.artist_unreadable = True
 
         # 5. Special handling for short titles (high false positive risk)
         # Titles like "Run", "Love", "Girls", "Stay" need stricter artist matching.

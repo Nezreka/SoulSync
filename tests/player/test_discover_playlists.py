@@ -564,3 +564,25 @@ def test_nobodys_blend_outlives_their_answer(mdb, page, monkeypatch):
     assert _for_you_keys(mdb) == ["blend-2"]
     D.forget_for_you()
     assert _for_you_keys(mdb) == []
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_blend_made_while_somebody_stops_sharing_is_dropped(mdb, page, monkeypatch, stopped):
+    import threading
+    started, go = threading.Event(), threading.Event()
+
+    def build(db, pid):
+        started.set()
+        assert go.wait(10)
+        return {"mixes": [{"key": "blend_2", "name": "You + Sam", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}]}
+
+    monkeypatch.setattr("core.personalized.for_you.build_for_you", build)
+    D._warm_for_you_bg(mdb, 1)
+    warmer = next(t for t in threading.enumerate() if t.name == "for-you-warm-1")
+    assert started.wait(10)
+    if stopped:
+        D.forget_for_you()
+    go.set()
+    warmer.join(10)
+    kept = [key for _, cards in D._for_you_shelves.values() for key in cards]
+    assert kept == ([] if stopped else ["blend-2"])

@@ -1142,6 +1142,13 @@ def _artist_aliases(name):
     return _resolve_expected_artist_aliases(name)
 
 
+def _unreadable(row) -> bool:
+    """the matcher took this file for its album folder, title and length: the
+    artist is written in another script than the folders, so a missing name
+    says nothing (#2958)"""
+    return bool(getattr(row, 'artist_unreadable', False))
+
+
 def _segments_name(filename, words) -> bool:
     for segment in re.split(r'[/\\]', str(filename or '')):
         seg_words = _segment_words(segment) if segment else set()
@@ -1156,12 +1163,16 @@ def _rescue_by_artist_alias(results, accepted, spotify_track, max_q):
     Only files whose path names the alias are rescored, each as if the
     request had named the artist that way. Returns the alias word sets, for
     the path gate after the quality filter. Looked up only when something
-    was refused, so a clean search never asks.
+    was refused, so a clean search never asks. A file taken without its
+    artist's name is asked again as well: under an alias it may name him, and
+    is worth more then.
     """
     artists = list(getattr(spotify_track, 'artists', None) or [])
     if not artists or matching_engine is None:
         return []
-    taken = {id(r) for r in accepted}
+    there = {id(r) for r in accepted}
+    unread = {id(r): getattr(r, 'confidence', None) for r in accepted if _unreadable(r)}
+    taken = there - set(unread)
     leftovers = [r for r in results or ()
                  if id(r) not in taken
                  and getattr(r, 'username', None) not in _STREAMING_USERNAMES
@@ -1192,10 +1203,15 @@ def _rescue_by_artist_alias(results, accepted, spotify_track, max_q):
         except AttributeError:
             continue
         for row in matching_engine.find_best_slskd_matches_enhanced(alias_track, named):
-            if id(row) not in taken:
+            if id(row) not in taken and not _unreadable(row):
                 taken.add(id(row))
-                accepted.append(row)
+                if id(row) not in there:
+                    accepted.append(row)
                 logger.info("[Soulseek] %s accepted under the artist's alias %r", row.filename, alias)
+    for row in accepted:
+        if id(row) in unread and id(row) not in taken:
+            # no alias named him: as it was taken
+            row.confidence, row.artist_unreadable = unread[id(row)], True
     return word_sets
 
 
@@ -1359,20 +1375,30 @@ def _match_filename_candidates(results, spotify_track, profile_id=None, why=None
         # the artist only those are ranked; when none does, nothing changes
         # (the check below turns them away and says why).
         _named = _results_naming_the_artist(initial_candidates, spotify_track, alias_words)
-        _pool = _named or initial_candidates
+        _named_ids = {id(c) for c in _named}
+        _unread = [c for c in initial_candidates if _unreadable(c) and id(c) not in _named_ids]
+        _pool = _named or _unread or initial_candidates
         quality_filtered_candidates = soulseek.filter_results_by_quality_preference(
             _pool, profile_id=profile_id)
         if why is not None:
             _note_soulseek_quality_drops(
                 _pool, quality_filtered_candidates, soulseek, why)
-            if _named:
-                _named_ids = {id(c) for c in _named}
-                for _c in initial_candidates:
-                    if id(_c) not in _named_ids:
-                        _note(why, _c, 'artist_mismatch',
-                              f"no folder or filename names "
-                              f"{', '.join(map(str, spotify_track.artists or []))}",
-                              getattr(_c, 'confidence', None))
+            _pool_ids = {id(c) for c in _pool}
+            for _c in initial_candidates:
+                if id(_c) not in _pool_ids:
+                    _note(why, _c, 'artist_mismatch',
+                          "another copy names the artist" if _named and _unreadable(_c) else
+                          f"no folder or filename names "
+                          f"{', '.join(map(str, spotify_track.artists or []))}",
+                          getattr(_c, 'confidence', None))
+        if _named and _unread and not quality_filtered_candidates:
+            # the copies that name him are all in a quality this profile doesn't
+            # take: the ones in the album's own folder are next (#2958)
+            quality_filtered_candidates = soulseek.filter_results_by_quality_preference(
+                _unread, profile_id=profile_id)
+            if why is not None:
+                _note_soulseek_quality_drops(
+                    _unread, quality_filtered_candidates, soulseek, why)
 
         # IMPORTANT: Respect empty results from quality filter
         # If user has strict quality requirements (e.g., FLAC-only with fallback disabled),
@@ -1447,7 +1473,7 @@ def _match_filename_candidates(results, spotify_track, profile_id=None, why=None
         # This prevents false positives where a short artist name like "Sia" accidentally
         # matches inside a folder name like "Enthusiastic" — by checking words within
         # individual segments rather than a flat substring of the entire path.
-        artist_found = _path_names_an_artist(candidate.filename, artist_word_sets)
+        artist_found = _unreadable(candidate) or _path_names_an_artist(candidate.filename, artist_word_sets)
 
         if artist_found:
             verified_candidates.append(candidate)
