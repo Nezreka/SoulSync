@@ -172,7 +172,7 @@ def _various_off(artists: list) -> bool:
 _SENTINEL_ALBUM_IDS = {'explicit_album', 'from_sync_modal', ''}
 
 
-def _album_id_source(source: Any) -> str:
+def album_id_source(source: Any) -> str:
     """the track's own metadata source, when it names one. anything else
     (a download source, a stray label) is ignored so the primary is used."""
     from core.metadata.registry import METADATA_SOURCE_PRIORITY
@@ -219,7 +219,7 @@ def backfill_album_context_from_source(
     # the album id belongs to the source the track came from. a deezer search
     # result on a spotify-primary install carries a deezer album id, asking the
     # primary with it finds nothing (#1605)
-    source = _album_id_source(album_source) or primary_source
+    source = album_id_source(album_source) or primary_source
     if not source or source == 'spotify':
         return False
     album_id = album_context.get('id')
@@ -323,6 +323,7 @@ def hydrate_download_metadata(
 
 __all__ = [
     'ResolvedTrackMetadata',
+    'album_id_source',
     'hydrate_download_metadata',
     'backfill_album_context_from_source',
 ]
