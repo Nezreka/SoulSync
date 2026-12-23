@@ -29277,6 +29277,13 @@ def start_runtime_services():
             except Exception as _coll_err:
                 logger.error("Player collections warm-up not started: %s", _coll_err)
 
+        # what older versions stored on every wished-for track, dropped once (#2649)
+        try:
+            from core.wishlist.stored import start_slimming as _start_wishlist_slimming
+            _start_wishlist_slimming(get_database)
+        except Exception as _slim_err:
+            logger.error("Wishlist slimming not started: %s", _slim_err)
+
         # #2783: a side switched on or off somewhere no switch announces (a
         # profile deleted, a template edited) is picked up within a minute
         _sides.start_reconciler()

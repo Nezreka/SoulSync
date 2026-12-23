@@ -56,7 +56,7 @@ def localize_reason(reason: Any) -> Any:
     for pattern, key, names in _REASON_PATTERNS:
         match = pattern.match(label)
         if match:
-            return {**reason, "label": tr(key, **dict(zip(names, match.groups())))}
+            return {**reason, "label": tr(key, **dict(zip(names, match.groups(), strict=True)))}
     return reason
 
 
