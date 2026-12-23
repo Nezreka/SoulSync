@@ -20,6 +20,7 @@ import {
   fetchControllerProfiles,
   fetchGameChat,
   fetchGameSession,
+  fetchProfileNames,
   isRemoteGameSession,
   leaveGameCoop,
   openGameHelp,
@@ -32,6 +33,7 @@ import {
   saveGameSessionState,
   swapGameDisc,
 } from '../-games.api';
+import { seatNames } from '../-games.seats';
 import { GameHudLines } from './game-hud';
 import { GameStageMessage } from './game-stage-message';
 import styles from './games.module.css';
@@ -59,6 +61,14 @@ const REBINDABLE_BUTTONS: ReadonlyArray<readonly [string, number]> = [
   ['Right', 7],
 ];
 
+/** where the controller is, in a handoff */
+const WHO_HAS_IT: Record<string, string> = {
+  HOST_DRIVING: 'You have the controller',
+  HELP_OPEN: 'Waiting for help',
+  PREFLIGHT_LOCKED: 'Someone is getting ready',
+  GUEST_DRIVING: 'Someone else has it',
+};
+
 export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -85,6 +95,13 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     queryFn: () => fetchGameChat(sessionId),
     refetchInterval: 3000,
   });
+
+  const namesQuery = useQuery({
+    queryKey: ['games', 'profile-names'],
+    queryFn: fetchProfileNames,
+    staleTime: 60_000,
+  });
+  const profileNames = namesQuery.data ?? new Map<number, string>();
 
   const activeSystemCode = sessionQuery.data?.session.system_code ?? '';
   useEffect(() => {
@@ -662,7 +679,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
           <section className={styles.panelCard}>
             <div className={styles.wishlistTitleRow}>
               <strong>Help &amp; Handoff</strong>
-              <Badge tone="neutral">{sess.handoff_state}</Badge>
+              <Badge tone="neutral">{WHO_HAS_IT[sess.handoff_state] ?? sess.handoff_state}</Badge>
             </div>
             <div className={styles.actionRow}>
               <button
@@ -705,10 +722,10 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 {sess.coop_available ? `Up to ${sess.max_players}P co-op` : '1P only'}
               </Badge>
             </div>
-            {Object.entries(sess.slots).map(([slot, info]) => (
+            {Object.entries(seatNames(sess.slots, profileNames)).map(([slot, name]) => (
               <div key={slot} className={styles.recentRow}>
                 <span>
-                  P{slot} — Profile {info.profile_id} ({info.client_kind})
+                  P{slot}: {name}
                 </span>
                 {slot !== '1' ? (
                   <button
@@ -752,7 +769,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             <ul className={styles.chatList}>
               {messages.map((m) => (
                 <li key={m.id} className={styles.chatRow}>
-                  <b>P{m.profile_id}:</b> {m.body}
+                  <b>{profileNames.get(m.profile_id) ?? 'Someone'}:</b> {m.body}
                 </li>
               ))}
             </ul>

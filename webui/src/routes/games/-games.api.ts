@@ -1023,6 +1023,14 @@ export async function fetchWatchedSession(sessionId: string): Promise<GameSessio
   return remoteAsGame(session);
 }
 
+/** the profiles' names by id, for who's playing and who's chatting */
+export async function fetchProfileNames(): Promise<Map<number, string>> {
+  const { profiles } = await readJson<{ profiles?: Array<{ id: number; name: string }> }>(
+    apiClient.get('profiles'),
+  );
+  return new Map((profiles ?? []).map((p) => [p.id, p.name]));
+}
+
 export async function pauseGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/pause`, { json: {} }),

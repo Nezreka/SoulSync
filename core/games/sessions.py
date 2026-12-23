@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from core.games.bios import stage_verified_bios
-from core.games.clients import normalize_client_kind, require_play_capable
+from core.games.clients import ClientCapabilityError, normalize_client_kind, require_play_capable
 from core.games.cores import GamesCoreManager
 from core.games.emu_host import EmuHostHandle, reason_code, spawn_emu_host
 from core.games.organization import clean_game_title, maybe_write_multidisc_m3u, sanitize_component
@@ -241,12 +241,16 @@ class GamesSessionManager:
         # joins it instead of racing it to a second emulator
         self._start_lock = threading.RLock()
         self._watch_lock = threading.Lock()
-        # (session, profile) -> when it last asked for the picture, and
+        # (session, profile, screen) -> when it last asked for the picture, and
         # whether it's watching (False once it left)
-        self._watch_seen: dict[tuple[str, int], tuple[float, bool]] = {}
+        self._watch_seen: dict[tuple[str, int, str | None], tuple[float, bool]] = {}
         self._processes: dict[str, Any] = {}  # psutil's handle on each host
         self._controller_lock = threading.RLock()
         self._monitoring_players: set[str] = set()
+        # by session, who (profile, screen) isn't in their co-op seat any more:
+        # the seat when their connection went away (seat_back), None when they
+        # left it or were removed
+        self._left_seats: dict[str, dict[tuple[int, str | None], dict | None]] = {}
         _MANAGERS.add(self)
 
     def streaming_count(self) -> int:
@@ -430,7 +434,7 @@ class GamesSessionManager:
         with self._lock:
             self._hosts.pop(session_id, None)
         for kept in (self._stats_samples, self._last_host_stats, self._stats_logged,
-                     self._slow_reported, self._processes):
+                     self._slow_reported, self._processes, self._left_seats):
             kept.pop(session_id, None)
         with self._watch_lock:
             for key in [k for k in self._watch_seen if k[0] == session_id]:
@@ -601,6 +605,7 @@ class GamesSessionManager:
         host_profile_id: int = 1,
         client_kind: str = "desktop",
         instant_resume: bool = True,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         """Start (or Instant-Resume) a server-hosted play session.
 
@@ -617,6 +622,7 @@ class GamesSessionManager:
                 try:
                     if host is not None and host.paused:
                         self.resume_session(running)
+                    self._hosted_from(running, screen)
                     logger.info("game %s already running for profile %s: joining session %s",
                                 game_id, host_profile_id, running[:8])
                     return self._start_answer(running, host, resumed_from="running", toast=None)
@@ -629,6 +635,7 @@ class GamesSessionManager:
                 host_profile_id=host_profile_id,
                 client_kind=client_kind,
                 instant_resume=instant_resume,
+                screen=screen,
             )
 
     def _unpack_first(self, game_id: int, profile_id: int) -> None:
@@ -681,6 +688,7 @@ class GamesSessionManager:
         host_profile_id: int,
         client_kind: str,
         instant_resume: bool,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         kind = require_play_capable(client_kind)
         perms = self.get_permissions(host_profile_id)
@@ -860,6 +868,7 @@ class GamesSessionManager:
                 "client_kind": kind,
                 "local": True,
                 "connected_at": _utc_now(),
+                "screen": screen,
             }
         }
         init_bitrate_kbps = int(target_bitrate_kbps)
@@ -925,22 +934,61 @@ class GamesSessionManager:
             },
         }
 
+    # A profile can be signed in on several devices (every kid on "Kids"), so a
+    # player is a profile on a screen: the paired device or browser asking, as
+    # api/games/sessions.py names it. None when it can't be told apart.
     @staticmethod
-    def _peer_slot(sess: dict, profile_id: int) -> int:
+    def _seat_of(sess: dict, profile_id: int, screen: str | None) -> int | None:
+        """the co-op seat this screen was given"""
+        for key, player in sess["slots"].items():
+            if (screen and int(key) > 1 and not player.get("local")
+                    and player.get("profile_id") == profile_id and player.get("screen") == screen):
+                return int(key)
+        return None
+
+    def _peer_slot(self, sess: dict, profile_id: int, screen: str | None = None) -> int:
+        """whose connection this is: 0 the host's own, else the seat it was given"""
+        seat = self._seat_of(sess, profile_id, screen)
+        if seat:
+            return seat
+        if profile_id == sess["driver_profile_id"] != sess["host_profile_id"]:
+            return 1
+        if screen and (profile_id, screen) in self._left_seats.get(sess["id"], ()):
+            # on the host's own profile it would take over the host's picture
+            raise SessionPermissionError("You're not in this game any more. Join it again to play on.")
         if profile_id == sess["host_profile_id"]:
             return 0
-        if profile_id == sess["driver_profile_id"]:
-            return 1
         for key, player in sess["slots"].items():
-            if int(key) > 1 and not player.get("local") and player.get("profile_id") == profile_id:
+            if (int(key) > 1 and not player.get("local") and player.get("profile_id") == profile_id
+                    and not (screen and player.get("screen"))):
                 return int(key)
         raise ValueError("No controller is assigned to this profile.")
+
+    @_controller_change
+    def _hosted_from(self, session_id: str, screen: str | None) -> None:
+        """the game is on this screen now: it started it, or took it over from
+        another device on the same profile"""
+        if not screen:
+            return
+        sess = self.get_session(session_id)
+        first = (sess or {}).get("slots", {}).get("1")
+        if not first or first.get("screen") == screen:
+            return
+        seat = self._seat_of(sess, int(sess["host_profile_id"]), screen)
+        if seat:
+            self.leave_coop_slot(session_id, slot=seat, actor_profile_id=int(sess["host_profile_id"]))
+            sess = self.get_session(session_id) or sess
+        self._left_seats.get(session_id, {}).pop((int(sess["host_profile_id"]), screen), None)
+        slots = {**sess["slots"], "1": {**first, "screen": screen}}
+        with self.db.connect() as conn:
+            conn.execute("UPDATE game_sessions SET slots_json = ? WHERE id = ?", (json.dumps(slots), session_id))
+            conn.commit()
 
     def negotiate_webrtc_offer(
         self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True,
         native_sync: bool = False, profile_id: int | None = None, client_address: str = "",
         host_header: str = "", client_ip: str = "", via_cloudflare: bool = False,
-        pixel_scale: bool = False,
+        pixel_scale: bool = False, screen: str | None = None,
     ) -> dict[str, Any]:
         """the host's answer, made reachable across Docker, Tailscale, and WAN NAT (#2852):
         ``client_address`` / ``host_header`` tell us how the device reached SoulSync."""
@@ -951,7 +999,7 @@ class GamesSessionManager:
         res = self._negotiate_webrtc_offer(
             session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
             native_sync=native_sync, profile_id=profile_id, ports=self.settings.stream_udp_ports,
-            client_is_lan=lan, wan=wan, pixel_scale=pixel_scale,
+            client_is_lan=lan, wan=wan, pixel_scale=pixel_scale, screen=screen,
         )
         return self.reachable_answer(
             res, client_address, host_header=host_header, client_ip=client_ip, via_cloudflare=via_cloudflare,
@@ -998,6 +1046,7 @@ class GamesSessionManager:
         self, session_id: str, *, sdp: str, sdp_type: str, audio_sync: bool,
         native_sync: bool, profile_id: int | None, ports: tuple[int, int] | None,
         client_is_lan: bool = False, wan: bool = False, pixel_scale: bool = False,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -1006,7 +1055,9 @@ class GamesSessionManager:
         if host is None:
             raise ValueError("session is not running")
         ice = self.settings.ice_servers(client_is_lan=client_is_lan)
-        slot = self._peer_slot(sess, profile_id) if profile_id is not None else 0
+        slot = self._peer_slot(sess, profile_id, screen) if profile_id is not None else 0
+        if not slot and profile_id == sess["host_profile_id"]:
+            self._hosted_from(session_id, screen)
         if slot:
             if not host.player_rtc:
                 raise ValueError("Update the game host to support remote controllers.")
@@ -1024,7 +1075,8 @@ class GamesSessionManager:
         )
 
     def add_webrtc_ice(
-        self, session_id: str, *, candidate: str, mid: str = "", profile_id: int | None = None
+        self, session_id: str, *, candidate: str, mid: str = "", profile_id: int | None = None,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         host = self.get_host(session_id)
         if host is None:
@@ -1033,7 +1085,7 @@ class GamesSessionManager:
             sess = self.get_session(session_id)
             if not sess:
                 raise ValueError("session not found")
-            slot = self._peer_slot(sess, profile_id)
+            slot = self._peer_slot(sess, profile_id, screen)
             if slot:
                 if not host.player_rtc:
                     raise ValueError("Update the game host to support remote controllers.")
@@ -1293,7 +1345,7 @@ class GamesSessionManager:
         if sess is None:
             raise ValueError("session not found")
         if int(guest_profile_id) == int(sess["host_profile_id"]):
-            raise ValueError("host cannot accept their own help request")
+            raise ValueError("It's your own profile's game. Press Play on it to play it here, or join co-op.")
         if any(p.get("profile_id") == guest_profile_id for p in sess["slots"].values()):
             raise ValueError("Leave your co-op slot before taking control.")
         host = self.get_host(session_id)
@@ -1531,7 +1583,7 @@ class GamesSessionManager:
                                 if slot == 1:
                                     self.guest_disconnect(sid, guest_profile_id=pid)
                                 else:
-                                    self.leave_coop_slot(sid, slot=slot, actor_profile_id=pid)
+                                    self.leave_coop_slot(sid, slot=slot, actor_profile_id=pid, lost=True)
             except Exception:
                 logger.exception("Remote controller monitor failed for %s", sid[:8])
             with self._controller_lock:
@@ -1548,7 +1600,10 @@ class GamesSessionManager:
         slot: int | None = None,
         client_kind: str = "desktop",
         local: bool = False,
+        screen: str | None = None,
     ) -> dict[str, Any]:
+        """A seat for another player. Several devices on one profile are each a
+        player of their own; one asking again gets the seat it has."""
         kind = require_play_capable(client_kind)
         if not local:
             perms = self.get_permissions(profile_id)
@@ -1562,16 +1617,25 @@ class GamesSessionManager:
             raise ValueError("This game is single-player only (Watch / Handoff only; no co-op slots).")
 
         slots = dict(sess["slots"])
-        if local and profile_id != sess["host_profile_id"]:
+        first = (slots.get("1") or {}).get("screen")
+        if local and (profile_id != sess["host_profile_id"] or (screen and first and screen != first)):
             raise SessionPermissionError("Only the host can add a local controller.")
-        if not local and (profile_id in (sess["host_profile_id"], sess["driver_profile_id"])
-                          or any(v["profile_id"] == profile_id for v in slots.values())):
-            raise ValueError("This profile already has a controller.")
+        # the same profile somewhere else: on the host's device, or in a seat
+        same = [v for n, v in slots.items() if v["profile_id"] == profile_id and (n == "1" or not v.get("local"))]
+        if not local and (same or profile_id == sess["driver_profile_id"]):
+            if screen and first == screen and profile_id == sess["host_profile_id"]:
+                raise ValueError("You're already playing this game on this device.")
+            if not screen or not same or not all(v.get("screen") for v in same):
+                raise ValueError("This profile already has a controller.")
         host = self.get_host(session_id)
         if not local and host and host.is_native and not host.player_rtc:
             raise ValueError("Update the game host to support remote controllers.")
         roster = host.roster if host else None
-        chosen = roster.choose(0 if local else profile_id, slots, slot, max_players) if roster else slot
+        chosen = None if local else self._seat_of(sess, profile_id, screen)
+        if chosen:
+            slots.pop(str(chosen))
+        else:
+            chosen = roster.choose(0 if local else profile_id, slots, slot, max_players) if roster else slot
         if chosen is None:
             for candidate in range(2, max_players + 1):
                 if str(candidate) not in slots:
@@ -1587,7 +1651,9 @@ class GamesSessionManager:
             "client_kind": kind,
             "local": bool(local),
             "connected_at": _utc_now(),
+            "screen": screen,
         }
+        self._left_seats.get(session_id, {}).pop((profile_id, screen), None)
         ra_active = 0
         if host is not None:
             host.bind_slot(chosen, profile=0 if local else profile_id)
@@ -1603,14 +1669,30 @@ class GamesSessionManager:
                 (json.dumps(slots), ra_active, session_id),
             )
             conn.commit()
-        if roster and not local:
+        if roster and not local and not same:
             roster.remember(profile_id)
         return {"slot": chosen, "session": self.get_session(session_id)}
 
+    def seat_back(self, session_id: str, *, profile_id: int, screen: str | None = None) -> None:
+        """A co-op player whose connection went away (the TV slept, the wifi
+        dropped, Home was pressed) sits where it sat, unless someone else does."""
+        kept = self._left_seats.get(session_id, {}).get((profile_id, screen))
+        if not kept:
+            return
+        sess = self.get_session(session_id)
+        if sess is None or str(kept["slot"]) in sess["slots"]:
+            return
+        try:
+            self.join_coop_slot(session_id, profile_id=profile_id, screen=screen, **kept)
+            logger.info("game session %s: player %s is back", session_id[:8], kept["slot"])
+        except (ValueError, ClientCapabilityError, SessionPermissionError) as exc:
+            logger.info("game session %s: no seat to come back to: %s", session_id[:8], exc)
+
     @_controller_change
     def leave_coop_slot(
-        self, session_id: str, *, slot: int, actor_profile_id: int
+        self, session_id: str, *, slot: int, actor_profile_id: int, screen: str | None = None, lost: bool = False
     ) -> dict[str, Any]:
+        """lost: its connection went away, so it may come back (seat_back)"""
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
@@ -1622,7 +1704,14 @@ class GamesSessionManager:
             return sess
         if int(actor_profile_id) not in (int(sess["host_profile_id"]), int(occupant["profile_id"])):
             raise SessionPermissionError("Only the host or the slot occupant can leave this slot.")
+        theirs = occupant.get("screen")
+        if screen and screen != theirs and (int(actor_profile_id), screen) in self._left_seats.get(session_id, ()):
+            # it's leaving a seat it lost: whoever has it now stays
+            raise SessionPermissionError("Only the host or the slot occupant can leave this slot.")
         slots.pop(str(slot), None)
+        if not occupant.get("local"):
+            self._left_seats.setdefault(session_id, {})[(int(occupant["profile_id"]), theirs)] = (
+                {"slot": int(slot), "client_kind": occupant["client_kind"]} if lost else None)
         host = self.get_host(session_id)
         ra_active = 0
         if host is not None:
@@ -1640,7 +1729,7 @@ class GamesSessionManager:
     # ── Spectating (Watching Now + LL-HLS) & Chat (§8, §10) ─────────────
     def join_watcher(
         self, session_id: str, *, profile_id: int, client_kind: str = "desktop",
-        prefer_rtc: bool = False, client_is_lan: bool = False,
+        prefer_rtc: bool = False, client_is_lan: bool = False, screen: str | None = None,
     ) -> dict[str, Any]:
         perms = self.get_permissions(profile_id)
         if not perms["can_watch"]:
@@ -1651,7 +1740,7 @@ class GamesSessionManager:
         updated = self._update_watcher(session_id, profile_id, {
             "profile_id": int(profile_id), "client_kind": kind, "joined_at": _utc_now(),
             "transport": "webrtc" if rtc else "hls",
-        })
+        }, screen)
         return {
             "session": updated,
             "watch_ice": self.settings.ice_servers(client_is_lan=client_is_lan) if rtc else None,
@@ -1660,14 +1749,16 @@ class GamesSessionManager:
             "can_join_coop": perms["can_join_coop"] and bool(updated and updated["coop_available"]) and kind != "roku",
         }
 
-    def leave_watcher(self, session_id: str, *, profile_id: int) -> dict[str, Any]:
-        return self._update_watcher(session_id, profile_id, None)
+    def leave_watcher(self, session_id: str, *, profile_id: int, screen: str | None = None) -> dict[str, Any]:
+        return self._update_watcher(session_id, profile_id, None, screen)
 
-    def watcher_seen(self, session_id: str, profile_id: int, *, hls: bool = False) -> None:
+    def watcher_seen(
+        self, session_id: str, profile_id: int, *, hls: bool = False, screen: str | None = None
+    ) -> None:
         """a viewer asked for the picture: they're still there. one who was
         dropped while their TV slept, or whose profile left on another screen,
         is counted again (hls: the stream only runs while someone counts)"""
-        key = (session_id, int(profile_id))
+        key = (session_id, int(profile_id), screen)
         now = time.monotonic()
         with self._watch_lock:
             at, there = self._watch_seen.get(key, (0.0, False))
@@ -1679,21 +1770,23 @@ class GamesSessionManager:
         try:
             self._update_watcher(session_id, profile_id, {
                 "profile_id": int(profile_id), "client_kind": "tv", "joined_at": _utc_now(), "transport": "hls",
-            })
+            }, screen)
         except ValueError:
             logger.debug("viewer of a session that's gone: %s", session_id[:8])
 
     def _drop_gone_watchers(self, session_id: str) -> None:
         now = time.monotonic()
         with self._watch_lock:
-            gone = [pid for (sid, pid), (at, there) in self._watch_seen.items()
+            gone = [who for (sid, *who), (at, there) in self._watch_seen.items()
                     if sid == session_id and there and now - at > WATCH_GONE_SECONDS]
-        for pid in gone:
+        for pid, screen in gone:
             logger.info("game session %s: viewer %s hasn't asked for the picture in a while, dropped",
                         session_id[:8], pid)
-            self._update_watcher(session_id, pid, None)
+            self._update_watcher(session_id, pid, None, screen)
 
-    def _update_watcher(self, session_id: str, profile_id: int, entry: dict | None) -> dict:
+    def _update_watcher(
+        self, session_id: str, profile_id: int, entry: dict | None, screen: str | None = None
+    ) -> dict:
         # Keep concurrent joins from losing a viewer or disabling another viewer's muxer.
         with self._watch_lock:
             with self.db.connect() as conn:
@@ -1701,14 +1794,14 @@ class GamesSessionManager:
                 if row is None:
                     raise ValueError("session not found")
                 viewers = [v for v in json.loads(row["viewers_json"] or "[]")
-                           if int(v["profile_id"]) != int(profile_id)]
+                           if (int(v["profile_id"]), v.get("screen")) != (int(profile_id), screen)]
                 if entry is not None:
-                    viewers.append(entry)
+                    viewers.append({**entry, "screen": screen})
                 conn.execute("UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
                              (json.dumps(viewers), session_id))
                 conn.commit()
             now = time.monotonic()
-            self._watch_seen[(session_id, int(profile_id))] = (now, entry is not None)
+            self._watch_seen[(session_id, int(profile_id), screen)] = (now, entry is not None)
             host = self.get_host(session_id)
             if host is not None:
                 host.set_watchers(sum(v.get("transport") != "webrtc" for v in viewers))

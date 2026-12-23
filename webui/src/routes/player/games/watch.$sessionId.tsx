@@ -3,8 +3,9 @@
  *
  * - WebRTC with HLS fallback + Jump to Live + Fullscreen.
  * - Live Chat + 1-Click Quick Chat + Floating Emoji Reaction Bursts over the stream.
- * - Controller Handoff ("Request Control" with USB/Bluetooth controller preflight)
- *   and IGDB-gated "Join Co-op" (jumps straight into interactive play on P2-P4).
+ * - Controller Handoff ("Request Control" with USB/Bluetooth controller preflight;
+ *   a game of your own profile on another screen moves here instead) and
+ *   IGDB-gated "Join Co-op" (jumps straight into interactive play on P2-P4).
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -195,6 +196,8 @@ function PlayerGameWatchPage() {
 
   const hostName = profileNames.get(sess.host_profile_id) ?? `Player ${sess.host_profile_id}`;
   const driverName = profileNames.get(sess.driver_profile_id) ?? `Player ${sess.driver_profile_id}`;
+  // my own profile's game, on another screen: there's nobody to ask, it moves here
+  const myOwn = sess.host_profile_id === sessionQ.data?.current_profile_id;
 
   return (
     <div className={st.stagePage}>
@@ -229,7 +232,17 @@ function PlayerGameWatchPage() {
             Fullscreen
           </button>
           {/* anyone can watch; taking the controller or joining co-op is Games' */}
-          {sections.games ? (
+          {sections.games && myOwn ? (
+            <PlayerLink
+              href={`/player/games/play/${sess.game_id}`}
+              className={k.btn}
+              title="The game moves from the other screen to this one"
+              data-nav
+            >
+              Play it here
+            </PlayerLink>
+          ) : null}
+          {sections.games && !myOwn ? (
             <button
               type="button"
               className={k.btn}
