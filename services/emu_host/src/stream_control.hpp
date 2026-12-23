@@ -769,26 +769,29 @@ private:
  * How many run-ahead frames a machine can afford. Each one is the whole game
  * run again inside one frame's time: past what the server can do, the game
  * itself slowed down, which is worse than the lag it was hiding. The spare
- * frames go one at a time while the work takes too much of the frame, and one
- * comes back after a minute with plenty of room.
+ * frames go one at a time while the work takes too much of the frame (at once
+ * when it takes more than all of it: bsnes began each game at half speed for
+ * three seconds), and one comes back after a minute with plenty of room.
  */
 class RunAheadBudget {
 public:
     // `want` frames asked for; `ms` the last tick's work, `period_ms` its time
     int allow(int want, double ms, double period_ms, double now) {
         if (want <= 0 || period_ms <= 0.0) return std::max(0, want);
-        if (ms > 0.0) avg_ = avg_ <= 0.0 ? ms : avg_ * 0.97 + ms * 0.03;
-        if (now - moved_at_ >= kSettle) {
-            const double share = avg_ / period_ms;
+        // the plain average at first: one slow frame at the start isn't the machine
+        if (ms > 0.0) avg_ += (ms - avg_) * std::max(0.03, 1.0 / ++seen_);
+        const double share = avg_ / period_ms;
+        if (seen_ >= kEnough && (share > 1.0 || now - moved_at_ >= kSettle)) {
             if (share > kTooMuch && cap_ > 0 && std::min(cap_, want) > 0) {
-                cap_ = std::min(cap_, want) - 1;
-                moved_at_ = now;
-                avg_ = 0.0;
+                // past the whole frame: straight to what fits, each frame costs the same
+                const int runs = std::min(cap_, want) + 1;
+                const int fits = share > 1.0 ? static_cast<int>(kTooMuch * runs / share) : runs - 1;
+                cap_ = std::max(0, fits - 1);
+                moved(now);
             } else if (cap_ < want && share < kPlenty && now - moved_at_ >= wait_) {
                 cap_++;
                 wait_ *= 2.0;  // one that didn't hold isn't tried again so soon
-                moved_at_ = now;
-                avg_ = 0.0;
+                moved(now);
             }
         }
         return std::min(want, cap_);
@@ -798,7 +801,14 @@ private:
     static constexpr double kTooMuch = 0.8;
     static constexpr double kPlenty = 0.35;
     static constexpr double kSettle = 2.0;
+    static constexpr int kEnough = 15;  // frames
+    void moved(double now) {
+        moved_at_ = now;
+        avg_ = 0.0;
+        seen_ = 0;
+    }
     double avg_ = 0.0;
+    int seen_ = 0;
     double moved_at_ = -1e9;
     double wait_ = 60.0;
     int cap_ = 8;

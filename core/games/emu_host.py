@@ -170,6 +170,15 @@ class EmuHostHandle:
         """there was a real host behind this session and it's gone"""
         return self.native_proc is not None and self.native_proc.poll() is not None
 
+    def why_unavailable(self) -> str:
+        """why there's no game to stream, in words. a host that crashed under its
+        session says that: it can go down between two requests, and the player
+        read that the game host isn't installed"""
+        if not self.unavailable_reason and self.has_stopped:
+            self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
+            logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
+        return self.unavailable_reason or NO_HOST_REASON
+
     @property
     def core_hz(self) -> float:
         return SYSTEM_NATIVE_HZ.get(self.system_code, 60.0)
@@ -268,10 +277,8 @@ class EmuHostHandle:
                     self._answers.put(None)  # its output ended: every later request sees that too
                 except Exception as exc:
                     logger.warning("Native emu-host RPC %s failed for %s: %s", cmd, self.session_id, exc)
-            # the host stopped under a running session: say so once, with its last words
-            if self.native_proc is not None and self.native_proc.poll() is not None and not self.unavailable_reason:
-                self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
-                logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
+            if self.has_stopped:
+                self.why_unavailable()  # said once, with its last words
         finally:
             self._rpc_lock.release()
         if self.native_proc is not None:
@@ -309,8 +316,8 @@ class EmuHostHandle:
             return {
                 "ok": False,
                 "simulated": True,
-                "error": self.unavailable_reason or NO_HOST_REASON,
-                "reason": reason_code(self.unavailable_reason),
+                "error": self.why_unavailable(),
+                "reason": reason_code(self.why_unavailable()),
             }
         return self.send_rpc(
             "webrtc_offer",
@@ -707,9 +714,9 @@ def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "")
     if code is not None:
         msg += f" (exit {code})"
         # Windows' own codes, in words (unsigned, as Popen reports them)
-        known = _WINDOWS_EXIT.get(code & 0xFFFFFFFF)
-        if known and not detail:
-            detail = known
+        # before its last line: a crash writes none, and that one is about
+        # something that went well
+        detail = _WINDOWS_EXIT.get(code & 0xFFFFFFFF, detail)
     return f"{msg}: {detail}" if detail else msg + "."
 
 

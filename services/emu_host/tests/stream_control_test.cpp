@@ -590,6 +590,15 @@ static void run_ahead_stays_inside_the_frame() {
     for (int i = 0; i < 60 * 65; ++i, t += 1 / 60.0) now_allowed = slower.allow(2, 2.0, 16.6, t);
     CHECK(now_allowed == 1);
     CHECK(slower.allow(0, 2.0, 16.6, t) == 0);
+    // bsnes, 9 ms a frame: full speed within a second, not half of it for three
+    RunAheadBudget heavy;
+    now_allowed = 2;
+    for (t = 0.0; t < 1.0; t += std::max(16.6, 9.0 * (1 + now_allowed)) / 1000.0)
+        now_allowed = heavy.allow(2, 9.0 * (1 + now_allowed), 16.6, t);
+    CHECK(now_allowed == 0);
+    // one slow frame at the start (a file read) says nothing about the rest
+    RunAheadBudget hiccup;
+    for (int i = 0; i < 600; ++i) CHECK(hiccup.allow(2, i == 1 ? 90.0 : 3.0, 16.6, i / 60.0) == 2);
 }
 
 static void a_still_picture_is_sent_again() {

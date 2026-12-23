@@ -13,6 +13,8 @@ const proc = spawn(path.resolve(process.argv[2]), ['--core', path.resolve(proces
     ...process.env,
     SOULSYNC_TEST_CORE_LEFT: '1',
     SOULSYNC_TEST_CORE_PULLS: '1',
+    // bsnes makes its sound on a stack this small: encoding there ends the game
+    SOULSYNC_TEST_CORE_STACK_KB: '32',
     SOULSYNC_EMU_HOST_TEST_HOOKS: '1',
     PATH: path.resolve(__dirname, '../bin/windows-x86_64') + path.delimiter + process.env.PATH,
   },

@@ -3661,7 +3661,6 @@ private:
                 // the frame's own time, so the catch-up never jumps or clicks
                 media_.set_owed_seconds(std::chrono::duration<double>(clock::now() - next_tick).count());
                 step_one_frame();
-                flush_samples();
                 send_rumble();
                 watch_save();
             } else if (!was_holding) {
@@ -3671,6 +3670,7 @@ private:
                 rlk.unlock();
                 send_rumble();
             }
+            flush_samples();  // held too: a threaded core's last sound isn't kept for later
             was_holding = holding;
 
             next_tick += std::chrono::microseconds(frame_period_us_.load());
@@ -4266,27 +4266,35 @@ private:
     static void s_audio_sample_cb(int16_t left, int16_t right) {
         auto *self = active_instance_;
         if (!self || self->suppress_av_) return;
-        // the whole sound path (a resampler, a clock, a lock) ran for each of
-        // 44,100 samples a second: they go out together instead
-        std::unique_lock<std::mutex> lk(self->samples_mu_);
-        self->samples_.push_back(left);
-        self->samples_.push_back(right);
-        const bool full = self->samples_.size() >= 2 * 1024;
-        lk.unlock();
-        if (full) self->flush_samples();
+        const int16_t pair[2] = {left, right};
+        self->keep_sound(pair, 1);
     }
 
-    void flush_samples() {
+    // the sound a core makes is only copied here, and encoded once its frame is
+    // done. the call can come from a stack of the core's own: bsnes gives each
+    // chip a small one, the sound encoder needs more than that, and every
+    // Super Nintendo game crashed on its first sound
+    void keep_sound(const int16_t *data, size_t frames) {
         std::lock_guard<std::mutex> lk(samples_mu_);
-        if (samples_.empty()) return;
-        media_.push_audio_batch(samples_.data(), samples_.size() / 2, drc_.compute_audio_ratio(0.5));
-        samples_.clear();
+        if (samples_.size() > 2 * 48000) return;  // a second nobody took: a core still loading
+        samples_.insert(samples_.end(), data, data + frames * 2);
+    }
+
+    // the emulation thread, between two frames
+    void flush_samples() {
+        {
+            std::lock_guard<std::mutex> lk(samples_mu_);
+            samples_out_.swap(samples_);
+        }
+        if (samples_out_.empty()) return;
+        media_.push_audio_batch(samples_out_.data(), samples_out_.size() / 2, drc_.compute_audio_ratio(0.5));
+        samples_out_.clear();
     }
 
     static size_t s_audio_batch_cb(const int16_t *data, size_t frames) {
         auto *self = active_instance_;
         if (!self || self->suppress_av_ || !data || frames == 0) return frames;
-        self->media_.push_audio_batch(data, frames, self->drc_.compute_audio_ratio(0.5));
+        self->keep_sound(data, frames);
         return frames;
     }
 
@@ -4452,7 +4460,8 @@ private:
     std::mutex rumble_mu_;
     PadRumble rumble_;
     std::mutex samples_mu_;
-    std::vector<int16_t> samples_;  // a sample-by-sample core's sound, until the frame ends
+    std::vector<int16_t> samples_;      // the core's sound, until its frame is done
+    std::vector<int16_t> samples_out_;  // the same memory, taking turns
     std::array<SaveWatch, 2> save_watch_{};
     std::chrono::steady_clock::time_point save_checked_{};
     SaveWriter save_writer_;
