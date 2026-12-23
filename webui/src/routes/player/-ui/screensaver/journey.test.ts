@@ -14,7 +14,6 @@ import {
   streetCast,
 } from './city-life';
 import { winterSnowStrength } from './city-seasons';
-import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
   expressAt,
@@ -33,7 +32,6 @@ import {
   breeze,
   solarHour,
 } from './journey';
-import { retired } from './retired-scenes.fixture';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 import { streetSecret } from './street-secrets';
 
@@ -274,45 +272,18 @@ it('gives one clue at a time with a quiet interval between searches', () => {
   );
   const world = new Journey(
     context as unknown as CanvasRenderingContext2D,
-    new Map(['curios.png', 'relics.png'].map((name) => [name, {} as HTMLImageElement])),
+    new Map([['curios.png', {} as HTMLImageElement]]),
     12,
   );
-  for (const id of ['city', 'sea', 'voyage'] as const) {
-    calls.length = 0;
-    for (let i = 0; i < plan.find[id].length; i++) {
-      const t = i * plan.findPeriod;
-      world.find(id, 1920, t);
-      world.find(id, 1920, t + plan.findStart + 5);
-      world.find(id, 1920, t + plan.findStart + plan.findDuration);
-    }
-    expect(calls).toHaveLength(plan.find[id].length);
-    expect(new Set(calls).size).toBe(calls.length);
+  for (let i = 0; i < plan.find.city.length; i++) {
+    const t = i * plan.findPeriod;
+    world.find(1920, t);
+    world.find(1920, t + plan.findStart + 5);
+    world.find(1920, t + plan.findStart + plan.findDuration);
   }
+  expect(calls).toHaveLength(plan.find.city.length);
+  expect(new Set(calls).size).toBe(calls.length);
 });
-
-it.each(['sea', 'voyage'] as const)(
-  'links every %s region across the loop and uses its own finds',
-  (world) => {
-    const route = plan.expeditions[world];
-    expect(route.length).toBeGreaterThanOrEqual(6);
-    expect(new Set(route.map((r) => r.landmark)).size).toBe(route.length);
-    const files = playbackImages(playbackScene(retired.find((sc) => sc.id === world)!));
-    expect(files).toContain('relics.png');
-    expect(files).not.toContain('curios.png');
-    expect(files).not.toContain(world === 'sea' ? 'cosmos.png' : 'thalassa.png');
-    expect(plan.find[world].length).toBe(plan.relics.length / 2);
-    for (let i = 0; i <= route.length; i++) {
-      const t = i * plan.expeditions.seconds;
-      const before = expeditionAt(world, t - 0.001);
-      const now = expeditionAt(world, t);
-      expect(before.next).toBe(now.region);
-      expect(now.previous).toBe(before.region);
-      expect(now.region).toBe(route[i % route.length]);
-      for (const id of now.region.visitors)
-        expect((world === 'sea' ? plan.pelagic : plan.odyssey)[id]).toHaveLength(4);
-    }
-  },
-);
 
 it('deals every vehicle without changing a slot between frames', () => {
   const seen = new Set<string>();

@@ -213,215 +213,6 @@ export interface KitbashRoofWidth {
 }
 
 /**
- * a reef layer: the seabed answer to the kitbash skyline. instead of
- * one panoramic strip mirror-tiled across the screen (the old sea's
- * visible seam, its cloned coral), the renderer assembles the reef
- * on the fly from independent part silhouettes — coral clusters,
- * rocks, anemone tufts, kelp — rolled from a seeded rng as they
- * enter, each part sitting on the seabed at its natural aspect. no
- * part is ever mirrored and no two neighbours repeat, so the reef
- * reads as a place, not a wallpaper loop.
- */
-export interface ReefDef {
-  /** the seabed parts: coral clusters, rocks, sponges, kelp */
-  parts: string[];
-  /**
-   * small ground scatter (starfish patches, shell beds, urchins):
-   * a cluster sometimes gains one at its feet, drawn behind the
-   * main part, so the seabed floor is dressed, not bare
-   */
-  scatter?: string[];
-  /** cluster widths, in scene units */
-  minWidth: number;
-  maxWidth: number;
-  /** stretches of seabed with their own character (see ReefZone) */
-  zones?: ReefZone[];
-  /**
-   * signature parts: pieces distinctive enough that a second
-   * sighting close by reads as a copy-paste tell (a barrel sponge,
-   * a treasure chest). the builder keeps their appearances a long
-   * scroll apart inside one reef cycle.
-   */
-  signature?: string[];
-  /**
-   * parts that sway in the current (kelp): drawn in horizontal
-   * slices whose offset grows toward the tip, like the jellyfish's
-   * tentacles, so the forest moves instead of standing painted
-   */
-  sway?: string[];
-  /**
-   * parts exempt from the cluster height cap: kelp is MEANT to
-   * tower past its band toward the light. everything else gets its
-   * width trimmed until the cluster fits ~1.35x the band height,
-   * so a wide fan cannot grow into a tower by aspect alone
-   */
-  tall?: string[];
-  /**
-   * how much seabed the builder lays out before the cycle repeats,
-   * in scene units: shorter cycles bring every zone back around
-   * sooner. defaults to the engine's shared floor when absent
-   */
-  cycleMin?: number;
-}
-
-/**
- * one stretch of seabed inside a reef cycle: a zone is to the reef
- * what a district is to the skyline — a consecutive run rolled from
- * its own themed sub-pool while the light and scale ease toward the
- * zone's character, so a scroll travels: bright shallows, the reef
- * proper, a kelp forest, the wreck, and at the cycle's dark edge
- * the abyss, sparse and huge, with bioluminescent specks.
- */
-export interface ReefZone {
-  /** the stretch's name, for tests and debugging */
-  name: string;
-  /** the stretch's length along the scroll, in scene units */
-  minLength: number;
-  maxLength: number;
-  /** themed sub-pool; left out, the zone rolls the layer's pool */
-  parts?: string[];
-  /** cluster size scale in this stretch (the abyss grows them) */
-  scale?: number;
-  /**
-   * the light over this stretch, -1 (abyss dark) to 1 (shallows
-   * bright): clusters wash toward sunlit cyan or sink toward deep
-   * blue by it, easing in over the first clusters of the stretch
-   */
-  light?: number;
-  /** 0..1: how tightly clusters pack; the abyss leaves gaps */
-  density?: number;
-  /**
-   * the whole stretch is this ground strip instead of clusters:
-   * a sand flat, drawn flat at the seabed while the planes behind
-   * carry on
-   */
-  strip?: string;
-  /**
-   * an open stretch inside the zone where no clusters roll: the
-   * shipwreck's place on the seabed, its hull drawn as gap art
-   */
-  gap?: KitbashGap;
-}
-
-/**
- * a field layer: the space answer to the kitbash skyline and the
- * reef. instead of one panoramic nebula strip mirror-tiled across
- * the screen (the old voyage's static wallpaper), the renderer
- * assembles the plane on the fly from independent floating parts —
- * nebula clouds, moons, galaxies, tumbling asteroids — rolled from
- * a seeded rng as they enter, each drifting at its own height in
- * the band. no part is ever mirrored and no two neighbours repeat,
- * so the plane reads as a journey, not a loop.
- */
-export interface FieldDef {
-  /** the floating parts: clouds, moons, galaxies, rocks, debris */
-  parts: string[];
-  /** part widths, in scene units */
-  minWidth: number;
-  maxWidth: number;
-  /**
-   * the band the parts float in: their centers land between these
-   * fractions of the scene height. left out, the whole frame.
-   */
-  bandTop?: number;
-  bandBottom?: number;
-  /** stretches of the journey with their own character (see FieldRegion) */
-  regions?: FieldRegion[];
-  /**
-   * signature parts: pieces distinctive enough that a second
-   * sighting close by reads as a copy-paste tell (a spiral galaxy).
-   * the builder keeps their appearances a long scroll apart inside
-   * one field cycle.
-   */
-  signature?: string[];
-  /**
-   * parts that tumble as they drift (asteroids, wreckage): drawn
-   * rotated by a slow seeded spin rolled per item, so no two rocks
-   * turn in step. art that must keep its bearing (a nebula cloud)
-   * stays out of the list.
-   */
-  spin?: string[];
-  /**
-   * parts rendered additively (globalCompositeOperation 'screen'):
-   * glows and gas wisps whose art lives on pure black with the
-   * light falling to black at every edge. they carry no alpha
-   * matte, so they bypass the scratch grading entirely — a wash
-   * over a black-backed sprite would paint its rectangle.
-   */
-  additive?: string[];
-  /**
-   * how much sky the builder lays out before the cycle repeats, in
-   * scene units: shorter cycles bring every region back around
-   * sooner. defaults to the engine's shared floor when absent
-   */
-  cycleMin?: number;
-}
-
-/**
- * one stretch of the journey inside a field cycle: a region is to
- * the field what a district is to the skyline and a zone is to the
- * reef — a consecutive run rolled from its own themed sub-pool
- * while the light and the region's character color ease in, so a
- * scroll travels: a nebula field, the ringed giant's long dwell,
- * the asteroid belt, the station's approach, and at the cycle's
- * dark edge the deep field and its black hole. a region may hold
- * a hero instead of traffic: a gap inside it where no parts roll,
- * just the place itself, drawn large at its own height.
- */
-export interface FieldRegion {
-  /** the stretch's name, for tests and debugging */
-  name: string;
-  /** the stretch's length along the scroll, in scene units */
-  minLength: number;
-  maxLength: number;
-  /** themed sub-pool; left out, the region rolls the layer's pool */
-  parts?: string[];
-  /** part size scale in this stretch */
-  scale?: number;
-  /** 0..1: how tightly parts pack; the deep field leaves voids */
-  density?: number;
-  /**
-   * the light over this stretch, -1 (deep field dark) to 1
-   * (nebula bright): parts wash toward pale starlight or sink
-   * toward black by it, easing in over the first parts of the
-   * stretch
-   */
-  light?: number;
-  /**
-   * the region's character color: parts wash toward it as the
-   * region eases in, and a soft tint of it lies over the region's
-   * whole span of backdrop, so the nebula itself changes mood as
-   * the journey crosses from one region to the next
-   */
-  tint?: string;
-  /**
-   * an open stretch inside the region where no parts roll: the
-   * hero's place in the sky — the ringed giant, the station, the
-   * black hole — drawn at the gap's own height
-   */
-  gap?: FieldGap;
-}
-
-/** a field region's hero gap: a kitbash gap that floats */
-export interface FieldGap extends KitbashGap {
-  /** the hero's center, as a fraction of the scene height */
-  y?: number;
-  /**
-   * small lights on the hero art that blink (a station's beacons):
-   * positions as fractions of the hero's drawn rect
-   */
-  beacons?: FieldBeacon[];
-}
-
-/** one blinking light on a hero, as fractions of its drawn rect */
-export interface FieldBeacon {
-  x: number;
-  y: number;
-  /** light color; warm white if omitted */
-  color?: string;
-}
-
-/**
  * words on a part's blank sign face, drawn by the renderer as glowing
  * letters: a marquee that ships empty reads as a placeholder box, so
  * the sign-bearing parts carry their text in the manifest instead of
@@ -489,10 +280,6 @@ export interface SceneLayer {
   depth?: number;
   /** assemble this layer from parts instead of tiling one strip */
   kitbash?: KitbashDef;
-  /** assemble this layer as a reef from seabed parts (the sea) */
-  reef?: ReefDef;
-  /** assemble this layer as a field of floating parts (the voyage) */
-  field?: FieldDef;
   /** 'bottom' layers share the one ground baseline; 'top' hangs from 0 */
   anchor?: 'bottom' | 'top';
   /**
@@ -532,8 +319,6 @@ export interface SceneSprite {
    * index so the layout is the same every open
    */
   variance?: number;
-  /** the art is a ringed planet: the engine splits disc and ring apart */
-  ring?: boolean;
   /** atmospheric depth for creatures: the art is mixed toward this color */
   tint?: string;
   tintAmount?: number;
@@ -554,30 +339,12 @@ export interface SceneSprite {
   spawnEveryMax?: number;
   /** alternate art cycled per instance: instance i draws [image, ...images][i % n] */
   images?: string[];
-  /** a second sprite drawn under this one, anchored at its underside (a jellyfish's tentacles) */
-  underside?: string;
-  /** per-instance undersides, parallel to [image, ...images] */
-  undersides?: string[];
-  /** how much of the underside's height tucks under the main art, 0..1 */
-  undersideOverlap?: number;
   /** per-instance tint palette, cycled like images; replaces the single tint */
   tints?: string[];
   /** per-instance vertical scatter, as a fraction of the scene height */
   yJitter?: number;
-  /** swim-bend strength: the tail's max sway in scene units when it undulates */
-  swim?: number;
-  /** a jellyfish: the bell pulses and its tentacles follow the same phase */
-  pulse?: boolean;
-  /** paddle wobble: max roll in radians, synced to the distance travelled */
-  wobble?: number;
-  /** glide flap: scaleY oscillation strength, 0..1 */
-  flap?: number;
-  /** a slow tumble, in radians per second */
-  spin?: number;
   /** fade in and out across the crossing instead of popping at the edges */
   fade?: boolean;
-  /** a small light blinking at the sprite's top corner */
-  blink?: boolean;
   /** a timed visitor pauses mid-crossing for this many seconds to hover */
   hover?: number;
   /** vertical flutter amplitude in scene units, tied to its travel (bats) */
@@ -595,17 +362,6 @@ export interface SceneSprite {
    * (1 - depth), the same rule the layers follow
    */
   depth?: number;
-  /**
-   * this sprite is not one fish but a bait school: this many small
-   * fish drawn as one shimmering ribbon that undulates as it
-   * travels, each fish offset along a traveling sine instead of
-   * cloned into a grid. the def's width is one fish's width.
-   */
-  schoolOf?: number;
-  /** a resident's behaviour around its home instead of plain travel */
-  behavior?: 'dart' | 'school';
-  /** how far a darting resident bursts from home, in scene units */
-  dartRange?: number;
   /** only visits while this holiday is active */
   holiday?: string;
 }
@@ -629,22 +385,8 @@ export interface SceneDef {
   skyDusk?: SceneSky;
   moon?: SceneMoon;
   stars?: StarLayer[];
-  /** soft light shafts from the top (under the sea) */
-  rays?: boolean;
   /** bands of haze between layers */
   fog?: SceneFog[];
-  /** rising bubble streams off the reef (under the sea) */
-  bubbles?: boolean;
-  /** a faint light shimmer drifting along the bottom (under the sea) */
-  caustics?: boolean;
-  /** an occasional shooting star crosses the sky */
-  shootingStars?: boolean;
-  /** a bright undulating shimmer where the water meets the light */
-  shimmer?: boolean;
-  /** drifting particulate at two depths (plankton, space dust) */
-  motes?: boolean;
-  /** the star field gathers into a milky-way band */
-  starBand?: boolean;
   /**
    * the scene's atmospheric haze color: depth-graded layers and
    * sprites melt toward it the farther their plane sits
@@ -1895,221 +1637,6 @@ function cleanKitbash(v: unknown): KitbashDef | undefined {
   return out;
 }
 
-/** a reef only holds so many kinds of seabed part */
-export const MAX_REEF_PARTS = 48;
-
-/** zones obey the district floors: a sliver stretch is a hang risk */
-function cleanReefZones(v: unknown): ReefZone[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  const out: ReefZone[] = [];
-  for (const raw of v) {
-    if (!raw || typeof raw !== 'object') continue;
-    const d = raw as ReefZone;
-    if (!isStr(d.name)) continue;
-    if (
-      !isNum(d.minLength) ||
-      !isNum(d.maxLength) ||
-      d.minLength <= 0 ||
-      d.maxLength < d.minLength
-    ) {
-      continue;
-    }
-    const minLength = Math.min(Math.max(d.minLength, MIN_DISTRICT_LENGTH), MAX_SCENE_DIM);
-    const zone: ReefZone = {
-      name: d.name,
-      minLength,
-      maxLength: Math.min(Math.max(d.maxLength, minLength), MAX_SCENE_DIM),
-    };
-    if (Array.isArray(d.parts)) {
-      const files = d.parts.filter(isStr).slice(0, MAX_REEF_PARTS);
-      if (files.length) zone.parts = files;
-    }
-    if (isNum(d.scale)) zone.scale = Math.min(1.8, Math.max(0.4, d.scale));
-    if (isNum(d.light)) zone.light = Math.min(1, Math.max(-1, d.light));
-    if (isNum(d.density)) zone.density = Math.min(1, Math.max(0.1, d.density));
-    if (isStr(d.strip)) zone.strip = d.strip;
-    const gap = cleanGap(d.gap);
-    if (gap) zone.gap = gap;
-    out.push(zone);
-    if (out.length >= MAX_DISTRICTS) break;
-  }
-  return out.length ? out : undefined;
-}
-
-/**
- * the narrowest reef cluster the cleaner lets through: below this a
- * manifest can ask the builder for sliver clusters by the thousand
- * and keep it laying them out until the scene hangs — the floor is
- * a hang guard as much as a design rule (the kitbash districts got
- * theirs for the same reason)
- */
-export const MIN_REEF_WIDTH = 40;
-
-function cleanReef(v: unknown): ReefDef | undefined {
-  if (!v || typeof v !== 'object') return undefined;
-  const r = v as ReefDef;
-  if (!Array.isArray(r.parts)) return undefined;
-  const parts = r.parts.filter(isStr).slice(0, MAX_REEF_PARTS);
-  if (!parts.length) return undefined;
-  if (!isNum(r.minWidth) || !isNum(r.maxWidth) || r.minWidth <= 0 || r.maxWidth < r.minWidth) {
-    return undefined;
-  }
-  const minWidth = Math.min(Math.max(r.minWidth, MIN_REEF_WIDTH), MAX_SCENE_DIM);
-  const out: ReefDef = {
-    parts,
-    minWidth,
-    maxWidth: Math.min(Math.max(r.maxWidth, minWidth), MAX_SCENE_DIM),
-  };
-  if (Array.isArray(r.scatter)) {
-    const scatter = r.scatter.filter(isStr).slice(0, MAX_REEF_PARTS);
-    if (scatter.length) out.scatter = scatter;
-  }
-  const zones = cleanReefZones(r.zones);
-  if (zones) out.zones = zones;
-  if (Array.isArray(r.signature)) {
-    const signature = r.signature.filter(isStr).slice(0, MAX_REEF_PARTS);
-    if (signature.length) out.signature = signature;
-  }
-  if (Array.isArray(r.sway)) {
-    const sway = r.sway.filter(isStr).slice(0, MAX_REEF_PARTS);
-    if (sway.length) out.sway = sway;
-  }
-  if (Array.isArray(r.tall)) {
-    const tall = r.tall.filter((p) => isStr(p) && parts.includes(p)).slice(0, MAX_REEF_PARTS);
-    if (tall.length) out.tall = tall;
-  }
-  if (isNum(r.cycleMin) && r.cycleMin > 0) {
-    out.cycleMin = Math.min(r.cycleMin, MAX_SCENE_DIM);
-  }
-  return out;
-}
-
-/** a field only holds so many kinds of floating part */
-export const MAX_FIELD_PARTS = 48;
-
-/** a hero only carries so many blinking lights */
-export const MAX_BEACONS = 12;
-
-/**
- * the narrowest field part the cleaner lets through: the reef's
- * sliver lesson, learned a scene earlier — below this a manifest
- * can ask the builder for sliver parts by the thousand and keep it
- * laying them out until the scene hangs
- */
-export const MIN_FIELD_WIDTH = 40;
-
-function cleanFieldGap(v: unknown): FieldGap | undefined {
-  const gap = cleanGap(v);
-  if (!gap) return undefined;
-  const g = v as FieldGap;
-  const out: FieldGap = { ...gap };
-  if (isNum(g.y)) out.y = Math.min(1.2, Math.max(-0.2, g.y));
-  if (Array.isArray(g.beacons)) {
-    const beacons: FieldBeacon[] = [];
-    for (const raw of g.beacons) {
-      if (!raw || typeof raw !== 'object') continue;
-      const b = raw as FieldBeacon;
-      if (!isNum(b.x) || !isNum(b.y)) continue;
-      const beacon: FieldBeacon = {
-        x: Math.min(1, Math.max(0, b.x)),
-        y: Math.min(1, Math.max(0, b.y)),
-      };
-      if (isHex(b.color)) beacon.color = b.color;
-      beacons.push(beacon);
-      if (beacons.length >= MAX_BEACONS) break;
-    }
-    if (beacons.length) out.beacons = beacons;
-  }
-  return out;
-}
-
-/** regions obey the district floors: a sliver stretch is a hang risk */
-function cleanFieldRegions(v: unknown): FieldRegion[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  const out: FieldRegion[] = [];
-  for (const raw of v) {
-    if (!raw || typeof raw !== 'object') continue;
-    const d = raw as FieldRegion;
-    if (!isStr(d.name)) continue;
-    if (
-      !isNum(d.minLength) ||
-      !isNum(d.maxLength) ||
-      d.minLength <= 0 ||
-      d.maxLength < d.minLength
-    ) {
-      continue;
-    }
-    const minLength = Math.min(Math.max(d.minLength, MIN_DISTRICT_LENGTH), MAX_SCENE_DIM);
-    const region: FieldRegion = {
-      name: d.name,
-      minLength,
-      maxLength: Math.min(Math.max(d.maxLength, minLength), MAX_SCENE_DIM),
-    };
-    if (Array.isArray(d.parts)) {
-      const files = d.parts.filter(isStr).slice(0, MAX_FIELD_PARTS);
-      if (files.length) region.parts = files;
-    }
-    if (isNum(d.scale)) region.scale = Math.min(1.8, Math.max(0.4, d.scale));
-    if (isNum(d.light)) region.light = Math.min(1, Math.max(-1, d.light));
-    if (isNum(d.density)) region.density = Math.min(1, Math.max(0.05, d.density));
-    if (isHex(d.tint)) region.tint = d.tint;
-    const gap = cleanFieldGap(d.gap);
-    if (gap) region.gap = gap;
-    out.push(region);
-    if (out.length >= MAX_DISTRICTS) break;
-  }
-  return out.length ? out : undefined;
-}
-
-function cleanField(v: unknown): FieldDef | undefined {
-  if (!v || typeof v !== 'object') return undefined;
-  const f = v as FieldDef;
-  if (!Array.isArray(f.parts)) return undefined;
-  const parts = f.parts.filter(isStr).slice(0, MAX_FIELD_PARTS);
-  if (!parts.length) return undefined;
-  if (!isNum(f.minWidth) || !isNum(f.maxWidth) || f.minWidth <= 0 || f.maxWidth < f.minWidth) {
-    return undefined;
-  }
-  const minWidth = Math.min(Math.max(f.minWidth, MIN_FIELD_WIDTH), MAX_SCENE_DIM);
-  const out: FieldDef = {
-    parts,
-    minWidth,
-    maxWidth: Math.min(Math.max(f.maxWidth, minWidth), MAX_SCENE_DIM),
-  };
-  // the band survives only as a sane pair: a crossed or sliver band
-  // drops off and the engine floats the parts across the full frame
-  if (
-    isNum(f.bandTop) &&
-    isNum(f.bandBottom) &&
-    f.bandTop >= 0 &&
-    f.bandBottom <= 1 &&
-    f.bandBottom - f.bandTop >= 0.1
-  ) {
-    out.bandTop = f.bandTop;
-    out.bandBottom = f.bandBottom;
-  }
-  const regions = cleanFieldRegions(f.regions);
-  if (regions) out.regions = regions;
-  if (Array.isArray(f.signature)) {
-    const signature = f.signature.filter(isStr).slice(0, MAX_FIELD_PARTS);
-    if (signature.length) out.signature = signature;
-  }
-  if (Array.isArray(f.spin)) {
-    const spin = f.spin.filter((p) => isStr(p) && parts.includes(p)).slice(0, MAX_FIELD_PARTS);
-    if (spin.length) out.spin = spin;
-  }
-  if (Array.isArray(f.additive)) {
-    const additive = f.additive
-      .filter((p) => isStr(p) && parts.includes(p))
-      .slice(0, MAX_FIELD_PARTS);
-    if (additive.length) out.additive = additive;
-  }
-  if (isNum(f.cycleMin) && f.cycleMin > 0) {
-    out.cycleMin = Math.min(f.cycleMin, MAX_SCENE_DIM);
-  }
-  return out;
-}
-
 /** the sidewalk only holds so much furniture */
 export const MAX_STREET_PROPS = 8;
 
@@ -2146,10 +1673,8 @@ function cleanLayer(v: unknown): SceneLayer | null {
   const l = v as SceneLayer;
   if (!isNum(l.speed) || !isNum(l.height) || l.height <= 0) return null;
   const kitbash = cleanKitbash(l.kitbash);
-  const reef = cleanReef(l.reef);
-  const field = cleanField(l.field);
   // a plain strip needs its art; an assembled layer makes its own
-  if (!kitbash && !reef && !field && !isStr(l.image)) return null;
+  if (!kitbash && !isStr(l.image)) return null;
   const out: SceneLayer = {
     image: isStr(l.image) ? l.image : '',
     speed: l.speed,
@@ -2160,8 +1685,6 @@ function cleanLayer(v: unknown): SceneLayer | null {
   if (isNum(l.tintAmount)) out.tintAmount = l.tintAmount;
   if (isNum(l.depth)) out.depth = Math.min(1, Math.max(0, l.depth));
   if (kitbash) out.kitbash = kitbash;
-  if (reef) out.reef = reef;
-  if (field) out.field = field;
   if (l.anchor === 'top' || l.anchor === 'bottom') out.anchor = l.anchor;
   if (Array.isArray(l.variants)) {
     const variants = l.variants.filter(isStr);
@@ -2201,7 +1724,6 @@ function cleanSprite(v: unknown): SceneSprite | null {
   if (sp.flip === true) out.flip = true;
   if (isNum(sp.x)) out.x = sp.x;
   if (isNum(sp.variance)) out.variance = sp.variance;
-  if (sp.ring === true) out.ring = true;
   if (isHex(sp.tint)) out.tint = sp.tint;
   if (isNum(sp.tintAmount)) out.tintAmount = sp.tintAmount;
   if (isNum(sp.minGap)) out.minGap = sp.minGap;
@@ -2214,13 +1736,6 @@ function cleanSprite(v: unknown): SceneSprite | null {
     const images = sp.images.filter(isStr).slice(0, MAX_SPRITE_ART);
     if (images.length) out.images = images;
   }
-  if (isStr(sp.underside)) out.underside = sp.underside;
-  if (Array.isArray(sp.undersides)) {
-    const undersides = sp.undersides.filter(isStr).slice(0, MAX_SPRITE_ART);
-    if (undersides.length) out.undersides = undersides;
-  }
-  if (isNum(sp.undersideOverlap))
-    out.undersideOverlap = Math.min(0.9, Math.max(0, sp.undersideOverlap));
   if (Array.isArray(sp.tints)) {
     // a palette entry the hex helpers can't parse would NaN the tint
     // bake, so the palette keeps only strict hex, like every tint
@@ -2230,20 +1745,9 @@ function cleanSprite(v: unknown): SceneSprite | null {
   if (isNum(sp.yJitter)) out.yJitter = sp.yJitter;
   if (isNum(sp.jitter)) out.jitter = Math.min(1, Math.max(0, sp.jitter));
   if (isNum(sp.depth)) out.depth = Math.min(1, Math.max(0, sp.depth));
-  if (isNum(sp.swim)) out.swim = sp.swim;
-  if (sp.pulse === true) out.pulse = true;
-  if (isNum(sp.wobble)) out.wobble = sp.wobble;
-  if (isNum(sp.flap)) out.flap = sp.flap;
-  if (isNum(sp.spin)) out.spin = sp.spin;
   if (sp.fade === true) out.fade = true;
-  if (sp.blink === true) out.blink = true;
   if (isNum(sp.hover) && sp.hover > 0) out.hover = sp.hover;
   if (isNum(sp.flutter)) out.flutter = sp.flutter;
-  if (isNum(sp.schoolOf) && sp.schoolOf > 1) {
-    out.schoolOf = Math.min(Math.floor(sp.schoolOf), MAX_SPRITE_COUNT);
-  }
-  if (sp.behavior === 'dart' || sp.behavior === 'school') out.behavior = sp.behavior;
-  if (isNum(sp.dartRange)) out.dartRange = sp.dartRange;
   if (isStr(sp.holiday)) out.holiday = sp.holiday;
   return out;
 }
@@ -2320,7 +1824,6 @@ function cleanScene(v: unknown): SceneDef | null {
     const stars = sc.stars.map(cleanStarLayer).filter((st): st is StarLayer => st !== null);
     if (stars.length) out.stars = stars;
   }
-  if (sc.rays === true) out.rays = true;
   if (Array.isArray(sc.fog)) {
     const fog = sc.fog.map(cleanFog).filter((f): f is SceneFog => f !== null);
     if (fog.length) out.fog = fog;
@@ -2330,12 +1833,6 @@ function cleanScene(v: unknown): SceneDef | null {
   const street = cleanStreet(sc.street);
   if (street) out.street = street;
   if (sc.searchlights === true) out.searchlights = true;
-  if (sc.bubbles === true) out.bubbles = true;
-  if (sc.caustics === true) out.caustics = true;
-  if (sc.shootingStars === true) out.shootingStars = true;
-  if (sc.shimmer === true) out.shimmer = true;
-  if (sc.motes === true) out.motes = true;
-  if (sc.starBand === true) out.starBand = true;
   const audio = cleanAudio(sc.audio);
   if (audio) out.audio = audio;
   if (sc.clock === true) out.clock = true;
@@ -2397,32 +1894,10 @@ export function sceneImages(scene: SceneDef): string[] {
         if (d.gap?.backArt) files.add(d.gap.backArt);
       }
     }
-    if (l.reef) {
-      for (const f of l.reef.parts) files.add(f);
-      for (const f of l.reef.scatter ?? []) files.add(f);
-      for (const d of l.reef.zones ?? []) {
-        for (const f of d.parts ?? []) files.add(f);
-        if (d.strip) files.add(d.strip);
-        if (d.gap?.art) files.add(d.gap.art);
-        if (d.gap?.artAlt) files.add(d.gap.artAlt);
-        if (d.gap?.backArt) files.add(d.gap.backArt);
-      }
-    }
-    if (l.field) {
-      for (const f of l.field.parts) files.add(f);
-      for (const d of l.field.regions ?? []) {
-        for (const f of d.parts ?? []) files.add(f);
-        if (d.gap?.art) files.add(d.gap.art);
-        if (d.gap?.artAlt) files.add(d.gap.artAlt);
-        if (d.gap?.backArt) files.add(d.gap.backArt);
-      }
-    }
   }
   for (const sp of scene.sprites) {
     files.add(sp.image);
     for (const v of sp.images ?? []) files.add(v);
-    if (sp.underside) files.add(sp.underside);
-    for (const v of sp.undersides ?? []) files.add(v);
   }
   return [...files];
 }
@@ -2439,38 +1914,6 @@ export function loadImage(file: string): Promise<HTMLImageElement> {
 // Keep the generic manifest available for clients without the route renderer.
 export function playbackScene(sc: SceneDef): SceneDef {
   if (sc.id === 'toybox') return { ...sc, layers: [], sprites: [] };
-  // The route now owns the large encounters. Leave ambient swimmers and
-  // small debris to the original depth layers and keep holiday visitors.
-  if (sc.id === 'sea') {
-    const replaced = new Set([
-      'sub-1.png',
-      'diver-1.png',
-      'tang-blue.png',
-      'turtle-b.png',
-      'jelly-b-bell.png',
-    ]);
-    return {
-      ...sc,
-      sprites: sc.sprites
-        .filter((sp) => !replaced.has(sp.image))
-        .map((sp) => {
-          if (sp.holiday || sp.layer !== 2) return sp;
-          if (sp.pulse) return { ...sp, count: 1 };
-          return { ...sp, layer: 1 };
-        }),
-    };
-  }
-  if (sc.id === 'voyage') {
-    return {
-      ...sc,
-      layers: [],
-      sprites: [],
-      stars: [],
-      fog: [],
-      motes: false,
-      starBand: false,
-    };
-  }
   if (sc.id !== 'city') return sc;
   return {
     ...sc,
@@ -2498,12 +1941,11 @@ export function seasonalArt(h: Season) {
 }
 export function playbackImages(sc: SceneDef, h: Season = null) {
   const selected = seasonalArt(h);
-  if (sc.id === 'voyage') return [...plan.voyage];
   return sc.id === 'city'
     ? [
         ...paintings(h),
         ...plan.art.filter((f) => selected.includes(f) || !holidayStreets.includes(f)),
         ...sceneImages(sc),
       ]
-    : [...sceneImages(sc), ...(sc.id === 'sea' ? plan.sea : [])];
+    : sceneImages(sc);
 }

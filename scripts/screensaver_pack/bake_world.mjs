@@ -93,7 +93,7 @@ const patches = {
     ['      if (chosen && Math.abs(age) < 14) {', '      if ((globalThis as any).BAKE && chosen) continue;\n      if (chosen && Math.abs(age) < 14) {'],
   ],
 };
-for (const f of ['city-motion.ts', 'journey.ts', 'city-life.ts', 'expeditions.ts', 'holidays.ts', 'weather.ts', 'city-seasons.ts', 'festive.ts', 'seasonal-paint.ts', 'street-secrets.ts']) {
+for (const f of ['city-motion.ts', 'journey.ts', 'city-life.ts', 'holidays.ts', 'weather.ts', 'city-seasons.ts', 'festive.ts', 'seasonal-paint.ts', 'street-secrets.ts']) {
   let text = fs.readFileSync(path.join(saver, f), 'utf8').replace(/\r\n/g, '\n');
   text = text.replaceAll('../../../../../static/screensaver/journey.json', './journey.json');
   text = text.replaceAll('../../../../../static/screensaver/festive.json', './festive.json');

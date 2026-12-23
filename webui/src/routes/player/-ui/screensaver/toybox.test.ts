@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { retired } from './retired-scenes.fixture';
+import scores from '../../../../../static/screensaver/scores.json';
 import { BUILTIN_SCENES, loadScenes, playbackScene, playbackImages } from './scenes';
 import { arrangements } from './scores';
 import { marbleRun, toyLap, toyRoute } from './toybox';
@@ -18,10 +18,17 @@ describe("Toybox '98", () => {
     expect(playbackImages(playbackScene(scene)).sort()).toEqual(files);
     expect(playbackImages(playbackScene(scene), 'christmas').sort()).toEqual(files);
   });
+  const old = (id: string) => ({
+    id,
+    name: id,
+    background: '#000000',
+    layers: [{ image: id + '.png', height: 330, speed: 4 }],
+    sprites: [],
+  });
   it('retires the old routes even if a TV still has the previous catalog cached', async () => {
     vi.stubGlobal('fetch', async () => ({
       ok: true,
-      json: async () => ({ scenes: [BUILTIN_SCENES[0], ...retired] }),
+      json: async () => ({ scenes: [BUILTIN_SCENES[0], old('sea'), old('voyage')] }),
     }));
     try {
       expect((await loadScenes()).map((s) => s.id)).toEqual(['city', 'toybox']);
@@ -32,8 +39,11 @@ describe("Toybox '98", () => {
   it('keeps all the old scores selectable alongside its music box melody', () => {
     const [original, ...extra] = arrangements(scene.id, scene.audio!);
     expect(original.melody?.length).toBe(scene.audio!.chords.length);
-    expect(extra.map((s) => s.audio)).toEqual(
-      retired.flatMap((sc) => arrangements(sc.id, sc.audio!).map((s) => s.audio)),
+    expect(extra.map((s) => s.title)).toEqual(
+      [
+        ['Deep Sea', ...scores.sea.map((s) => s.title)],
+        ['Voyage', ...scores.voyage.map((s) => s.title)],
+      ].flat(),
     );
     expect(new Set(extra.map((s) => s.title)).size).toBe(extra.length);
   });

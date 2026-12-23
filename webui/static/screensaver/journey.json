@@ -124,47 +124,6 @@
       "spacing": 628
     }
   ],
-  "sea": ["reef-wreck.png", "reef-ruins.png","thalassa.png","pelagic.png","relics.png"],
-  "voyage": ["cockpit.png","starships.png","deepsky.png","relics.png","saturn.png","vf-moon-2.png","vf-giant.png","vf-blackhole.png","vm-rock-1.png","vm-rock-2.png","vm-rock-3.png"],
-  "flight": {
-    "seconds": 50,
-    "order": [0,2,1,3,1,2,0,3],
-    "worlds":["saturn","vf-moon-2","vf-giant","vf-blackhole"],
-    "fleet":[
-      {"name":"DESTROYER","rect":[0,28,768,465],"engines":[[237,267],[386,265],[534,267]]},
-      {"name":"ENTERPRISE","rect":[780,124,753,317],"engines":[[825,205],[1480,205]]},
-      {"name":"ORVILLE","rect":[0,610,767,326],"engines":[]},
-      {"name":"KRILL","rect":[771,550,765,440],"engines":[]}
-    ]
-  },
-  "visiting":[[92,0,1490,332],[166,334,1336,274],[80,610,1510,331]],
-  "imperial":[[50,50,520,535],[626,162,628,274],[18,774,605,346],[680,679,541,518]],
-  "expeditions": {
-    "seconds": 72,
-    "sea": [
-      {"name":"Sunbeam Reef","landmark":"reef","tint":"#0b989f50","visitors":[6,7,2,4]},
-      {"name":"Galleon Graveyard","landmark":"galleon","tint":"#16346078","visitors":[1,0,8]},
-      {"name":"Atlantis","landmark":"atlantis","tint":"#107c885e","visitors":[4,1,7]},
-      {"name":"Midnight Trench","landmark":"trench","tint":"#080829d6","visitors":[5,5]},
-      {"name":"Glasshouse Station","landmark":"habitat","tint":"#1c49516e","visitors":[0,1,2]},
-      {"name":"The Great Current","landmark":"current","tint":"#125a9366","visitors":[8,4,6,7]}
-    ],
-    "voyage": [
-      {"name":"Daybreak Terminal","landmark":"port","tint":"#30276b44","visitors":[0,3,1]},
-      {"name":"Ember Belt","landmark":"mine","tint":"#90383240","visitors":[2,5,2]},
-      {"name":"The Meridian","landmark":"gate","tint":"#15658846","visitors":[4,1,0]},
-      {"name":"Icebound","landmark":"ice","tint":"#18499652","visitors":[5,3,4]},
-      {"name":"Starfall Migration","landmark":"whale","tint":"#592f8244","visitors":[4,1]},
-      {"name":"Orbital Gardens","landmark":"garden","tint":"#19535740","visitors":[3,0,2]},
-      {"name":"Conservatory Docks","landmark":"biomes","tint":"#17536245","visitors":[2]},
-      {"name":"Imperial Frontier","landmark":"frontier","tint":"#15224058","visitors":[]}
-    ]
-  },
-  "thalassa":[[0,0,765,490],[776,0,760,491],[0,510,763,489],[767,512,769,486]],
-  "pelagic":[[18,14,478,279],[514,84,509,185],[1045,111,489,126],[7,333,498,350],[529,377,495,281],[1040,356,496,300],[39,724,452,263],[527,727,464,262],[1000,732,536,232]],
-  "cosmos":[[0,0,755,506],[785,0,751,498],[0,509,746,515],[752,507,784,517]],
-  "odyssey":[[6,26,498,229],[523,58,487,230],[1040,39,491,246],[9,359,500,286],[527,362,478,271],[1027,381,509,244],[84,683,342,341],[596,681,344,343],[1110,682,346,342]],
-  "relics":[[27,19,329,309],[417,5,307,332],[778,6,358,327],[1173,10,356,327],[12,351,355,306],[391,340,365,323],[799,342,315,310],[1186,339,300,325],[7,660,380,349],[416,665,322,315],[777,671,337,332],[1134,682,402,277]],
   "find": {
     "city": [
       "the ginger cat",
@@ -187,22 +146,6 @@
       "the toy sailboat",
       "the green watering can",
       "the music box"
-    ],
-    "sea": [
-      "the pearl oyster",
-      "the diving helmet",
-      "the sea star",
-      "the treasure chest",
-      "the message in a bottle",
-      "the golden trident"
-    ],
-    "voyage": [
-      "the space helmet",
-      "the emerald crystals",
-      "the lunar lander",
-      "the orange robot",
-      "the golden record",
-      "the purple saucer"
     ]
   },
   "localLights": [[0.06,0.42],[0.06,0.48],[0.07,0.35],[0.07,0.36],[0.04,0.37],[0.07,0.48],[0.09,0.42],[0.06,0.4],[0.11,0.47],[0.09,0.34],[0.06,0.46],[0.05,0.25]],

@@ -25,7 +25,6 @@ import {
   bird,
   trim,
 } from './city-seasons';
-import { expedition } from './expeditions';
 import { marquee, painting, snowScene, sparkle, winterCar } from './festive';
 import { SeasonalPaint, festiveRail } from './seasonal-paint';
 import { streetSecret, drawSecret } from './street-secrets';
@@ -2259,93 +2258,6 @@ export class Journey {
     c.restore();
   }
 
-  shoal(w: number, t: number) {
-    const age = mod(t, 81);
-    if (age > 39) return;
-    const c = this.c;
-    c.save();
-    const x = ((w + 750) * age) / 39 - 375;
-    for (let i = 0; i < 54; i++) {
-      const a = i * 2.399 + t * 0.22,
-        r = Math.sqrt(i / 54),
-        u = x + 215 * Math.cos(a) * r;
-      const y = 340 + 120 * Math.sin(u * 0.004 + t * 0.45) + 78 * Math.sin(a) * r;
-      const shine = wave(a * 3 + t * 2);
-      c.globalAlpha = 0.25 + shine * 0.6;
-      const color = i % 4 ? '#71dce0' : '#ffd492';
-      c.save();
-      c.translate(u, y);
-      c.rotate(0.45 * Math.cos(u * 0.004 + t * 0.45));
-      const tail = Math.sin(8 * t + i) * 2.1;
-      this.oval(0, 0, 8, 2.4, color);
-      this.path(color, 0, -6, 0, -13, tail - 3, -13, tail + 3);
-      this.oval(4, -0.4, 0.85, 0.85, ink);
-      c.restore();
-      if (shine > 0.94) this.glow(u, y, 15, '#85faff91');
-    }
-    c.restore();
-  }
-
-  constellation(w: number, t: number) {
-    const age = mod(t, 92) - 26;
-    if (age <= 0 || age >= 21) return;
-    const c = this.c;
-    const turn = Math.floor(t / 92) + this.seed;
-    c.save();
-    const opacity = Math.min(1, age / 4, (21 - age) / 5);
-    const x = w * (0.25 + 0.5 * hash(turn)) - age * 2;
-    const y = 195 + hash(turn + 2) * 380;
-    const points = [0, 0];
-    for (let i = 0; i < 8; i++) {
-      const u = x + (hash(turn + i + 5) - 0.5) * Math.min(412, w * 0.38),
-        v = y + hash(turn + i + 14) * 199;
-      c.globalAlpha = opacity * Math.min(1, Math.max(0, age - i * 0.55));
-      if (i) this.path('#bddcff68', 1.4, points[0], points[1], u, v);
-      this.glow(u, v, 18, '#95c4ffc0');
-      this.oval(u, v, 2.6, 2.6, '#fff8ec');
-      points[0] = u;
-      points[1] = v;
-    }
-    c.restore();
-  }
-  landmark(id: 'sea' | 'voyage', w: number, t: number) {
-    expedition(this, id, w, t);
-  }
-  garden(center: number, y: number, t: number) {
-    const c = this.c;
-    const x = center - 370;
-    c.save();
-    this.stamp('saturn', center - 925, 789, 960);
-    const satellites = (near: boolean) => {
-      for (let k = 0; k < 3; k++) {
-        const a = (k * tau) / 3 + t / 11;
-        if (Math.sin(a) >= 0 !== near) continue;
-        const b = x + 370 + 420 * Math.cos(a),
-          v = y + 117 * Math.sin(a);
-        c.globalAlpha = near ? 0.96 : 0.55;
-        for (let n = 1; n <= 7; n++) {
-          const past = a - n * 0.009;
-          this.oval(
-            x + 370 + 420 * Math.cos(past),
-            y + 117 * Math.sin(past),
-            2 - n * 0.18,
-            1.1,
-            '#94ebff66',
-          );
-        }
-        this.glow(b, v, near ? 27 : 17, '#85e7ffbc');
-        this.oval(b, v, near ? 4 : 2.8, 2.5, ice);
-      }
-    };
-    if (this.art.has('orbit.png')) satellites(false);
-    c.globalAlpha = 0.86;
-    if (!this.facade('orbit', x, y + 245, 740, 851, t)) {
-      c.restore();
-      return;
-    }
-    satellites(true);
-    c.restore();
-  }
   /**
    * the find's caption, with its 6px ink shadow. a live shadowBlur
    * blurs the glyphs again every frame (slow on android's web view),
@@ -2410,57 +2322,20 @@ export class Journey {
     this.captionShadow = { key, image, x: left, y: top };
     return this.captionShadow;
   }
-  find(id: string, w: number, t: number) {
-    if (id !== 'sea' && id !== 'city' && id !== 'voyage') return;
+  find(w: number, t: number) {
     const target = streetFind(w, t, this.seed, this.holiday);
-    if (id === 'city' && (!target.visible || !this.art.has('curios.png'))) return;
-    if (id !== 'city' && !this.art.has('relics.png')) return;
+    if (!target.visible || !this.art.has('curios.png')) return;
     const phase = mod(t, plan.findPeriod) - plan.findStart;
     if (phase < 0 || phase >= plan.findDuration) return;
-    const turn = Math.floor(t / plan.findPeriod) + this.seed,
-      k = mod(turn, plan.find[id].length);
     const c = this.c;
     c.save();
-    c.globalAlpha =
-      id === 'city' ? target.opacity : Math.min(1, phase / 2, (plan.findDuration - phase) / 2);
+    c.globalAlpha = target.opacity;
     c.fillStyle = '#fff7edce';
     c.font = '400 31px system-ui';
     c.shadowColor = ink;
-    const clue =
-      id === 'city'
-        ? plan.find.city[target.id] +
-          '  &  ' +
-          plan.find.city[streetFind(w, t, this.seed, this.holiday, true).id]
-        : plan.find[id][k];
+    const second = streetFind(w, t, this.seed, this.holiday, true);
+    const clue = plan.find.city[target.id] + '  &  ' + plan.find.city[second.id];
     this.shadowedText('Find: ' + clue, 48, w < 920 ? 147 : 76, Math.max(100, w - 100));
-    if (id === 'city') {
-      c.restore();
-      return;
-    }
-    const sea = id === 'sea';
-    const slot = k + (sea ? 0 : 6);
-    const width = [65, 59, 54, 75, 62, 74, 59, 54, 66, 57, 53, 76][slot];
-    const travel = Math.min(w * 0.53, plan.findDuration * (sea ? 11 : 14));
-    const x =
-      width +
-      hash(turn + 3) * Math.max(0, w - 2 * width - travel) +
-      travel * (1 - phase / plan.findDuration);
-    const y = sea ? 908 + hash(turn + 7) * 104 : 185 + hash(turn + 4) * 465;
-    if (!sea) {
-      const p = phase / plan.findDuration;
-      const scale = (0.9 * p) / (1.08 - p);
-      const side = hash(turn + 3) > 0.5 ? 1 : -1;
-      c.globalAlpha = 1;
-      c.translate(w / 2 + side * w * 0.24 * scale, 410 + (hash(turn + 4) - 0.5) * 175 * scale);
-      c.scale(scale, scale);
-      c.rotate(k === 2 || k === 5 ? 0.12 * Math.sin(t * 0.5) : t * 0.24);
-    } else c.translate(x, y);
-    if (sea && k === 4) {
-      c.translate(0, -320 + 16 * Math.sin(t * 0.53));
-      c.rotate(Math.sin(t * 0.37) * 0.23);
-    } else if (sea) this.oval(0, -2, width * 0.49, 5, '#00182784');
-    c.globalAlpha *= 0.84;
-    this.cutout('relics', plan.relics[slot], 0, sea ? 0 : width / 2, width);
     c.restore();
   }
   cutout(name: string, rect: number[], x: number, y: number, width: number) {
