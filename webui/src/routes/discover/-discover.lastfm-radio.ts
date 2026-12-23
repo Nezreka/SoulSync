@@ -26,6 +26,8 @@
  *    boolean it really is — see `resultShowsListeners`.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** `setTimeout(..., 400)` (3247). */
 export const LASTFM_SEARCH_DEBOUNCE_MS = 400;
 
@@ -91,7 +93,12 @@ export function resultShowsListeners(t: LastfmTrackResult): boolean {
 export function resultSubtitle(t: LastfmTrackResult): string {
   const artist = t.artist ?? '';
   if (!resultShowsListeners(t)) return artist;
-  return `${artist} · ${(t.listeners as number).toLocaleString()} listeners`;
+  return i18nT('discover.lastfmRadio.resultSubtitle', {
+    count: t.listeners as number,
+    defaultValue: '{{artist}} · {{listeners}} listeners',
+    artist,
+    listeners: (t.listeners as number).toLocaleString(),
+  });
 }
 
 /** Empty results hide the dropdown rather than showing a "no results" row (3260). */
@@ -150,7 +157,13 @@ export function lastfmGenerateOutcome(
   data: { success?: boolean; error?: string } | null | undefined,
 ): LastfmGenerateOutcome {
   if (data?.success) return { ok: true };
-  return { ok: false, clearContainer: true, message: data?.error || LASTFM_GENERATE_FAILED };
+  return {
+    ok: false,
+    clearContainer: true,
+    message:
+      data?.error ||
+      i18nT('discover.lastfmRadio.generateFailed', { defaultValue: 'Failed to generate radio' }),
+  };
 }
 
 /**

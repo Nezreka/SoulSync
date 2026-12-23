@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { Station, StationSnapshot, StationTrack } from './-discover.stations';
 
 import { fetchStationSnapshot, stationSelectionOf } from './-discover.stations';
@@ -84,7 +86,12 @@ export function useStationPreview(): StationController {
       })
       .catch((err: unknown) => {
         if (generation.current !== gen) return;
-        const message = err instanceof Error ? err.message : 'Could not open that station';
+        const message =
+          err instanceof Error
+            ? err.message
+            : i18nT('discover.stations.openFailed', {
+                defaultValue: 'Could not open that station',
+              });
         setLoading(false);
         setPendingId(null);
         setError(message);

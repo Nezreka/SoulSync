@@ -3,6 +3,7 @@ import { useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { fetchSinCharts, type SinChart } from '@/features/metasync/charts';
+import { useTranslation } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
@@ -26,7 +27,7 @@ import {
   fetchWeekStats,
 } from '../-discover.api';
 import { useDominantColor } from '../-discover.backdrop';
-import { bpMetaStats, BP_NO_PLAYLIST_TRACKS } from '../-discover.build-playlist';
+import { bpMetaStats } from '../-discover.build-playlist';
 import {
   byltSections,
   byltRow,
@@ -46,7 +47,7 @@ import { decadeClassicsName, decadeTrackToSpotify } from '../-discover.decade-sh
 import { explanationLine } from '../-discover.explanation';
 import { quickTiles } from '../-discover.greeting';
 import { normalizeTrack } from '../-discover.helpers';
-import { heroPicksForModal, HERO_PICKS_TITLE } from '../-discover.hero';
+import { heroPicksForModal } from '../-discover.hero';
 import { inboxArtistRef } from '../-discover.inbox';
 import { discoverLimiter } from '../-discover.limiter';
 import {
@@ -74,7 +75,6 @@ import {
   stationSyncKey,
   stationTitle,
   stationVirtualId,
-  STATION_NOTHING_SELECTED,
   STATION_NO_BRIDGE,
   type Station,
 } from '../-discover.stations';
@@ -196,6 +196,7 @@ function toRawProgress(p: { total: number; matched: number; failed: number } | u
  * the spans by id while its poll runs — the ids are the contract.
  */
 function LbSyncStatus({ identifier }: { identifier: string }) {
+  const { t } = useTranslation();
   return (
     <div
       className="discover-sync-status"
@@ -205,7 +206,9 @@ function LbSyncStatus({ identifier }: { identifier: string }) {
       <div className="sync-status-content">
         <div className="sync-status-label">
           <span className="sync-icon">⟳</span>
-          <span>Syncing to media server...</span>
+          <span>
+            {t('discover.page.syncingToServer', { defaultValue: 'Syncing to media server...' })}
+          </span>
         </div>
         <div className="sync-status-stats">
           <span className="sync-stat">
@@ -262,27 +265,28 @@ function DiscoveryZone({ id, title, subtitle, tone, children }: DiscoveryZonePro
 }
 
 export function DiscoverPage() {
+  const { t } = useTranslation();
   const page = useDiscoverPage();
   const mixes = useDiscoverMixes(page.aboveFoldSettled);
   const queryClient = useQueryClient();
-  const sync = usePlaylistSync((t) => toast(t.message, t.level));
+  const sync = usePlaylistSync((msg) => toast(msg.message, msg.level));
   const bar = useDownloadBar();
-  const albumOpen = useAlbumOpen((t) => toast(t.message, t.level));
+  const albumOpen = useAlbumOpen((msg) => toast(msg.message, msg.level));
   const heroArtists = useMemo(
     () => (page.hero.data?.artists ?? []) as DiscoverHeroArtist[],
     [page.hero.data],
   );
-  const hero = useHero(heroArtists, (t) => toast(t.message, t.level));
-  const rec = useRecommended((t) => toast(t.message, t.level));
+  const hero = useHero(heroArtists, (msg) => toast(msg.message, msg.level));
+  const rec = useRecommended((msg) => toast(msg.message, msg.level));
   // a member without the watchlist part gets no watch buttons (#2209)
   const mayWatch = usePermNotOff('music.watchlist');
   const dial = useAdventurousness(
     okData<{ value?: number }>(page.sections.adventurousness?.data)?.value ?? 0.3,
   );
-  const artists = useYourArtists((t) => toast(t.message, t.level));
-  const albums = useYourAlbums((t) => toast(t.message, t.level));
-  const blacklist = useBlacklist((t) => toast(t.message, t.level));
-  const lastfm = useLastfmRadio((t) => toast(t.message, t.level));
+  const artists = useYourArtists((msg) => toast(msg.message, msg.level));
+  const albums = useYourAlbums((msg) => toast(msg.message, msg.level));
+  const blacklist = useBlacklist((msg) => toast(msg.message, msg.level));
+  const lastfm = useLastfmRadio((msg) => toast(msg.message, msg.level));
 
   // MetaSync's SIN charts: fetched here because their count decides whether
   // the shelf shows at all (no MetaSync, or nothing charted, hides it)
@@ -299,9 +303,9 @@ export function DiscoverPage() {
       live = false;
     };
   }, []);
-  const lb = useListenBrainz((t) => toast(t.message, t.level));
-  const bp = useBuildPlaylist((t) => toast(t.message, t.level));
-  const map = useArtistMap((t) => toast(t.message, t.level));
+  const lb = useListenBrainz((msg) => toast(msg.message, msg.level));
+  const bp = useBuildPlaylist((msg) => toast(msg.message, msg.level));
+  const map = useArtistMap((msg) => toast(msg.message, msg.level));
 
   const [webRequest, setWebRequest] = useState<{ lens?: WebLens } | null>(null);
   const [dive, setDive] = useState<{
@@ -455,10 +459,18 @@ export function DiscoverPage() {
           const tracks = await modal.loadTracks(key);
           if (!intent.isCurrent()) return;
           if (tracks === null) {
-            toast('Could not load that mix', 'error');
+            toast(
+              t('discover.page.couldNotLoadMix', { defaultValue: 'Could not load that mix' }),
+              'error',
+            );
             return;
           }
-          await playMixNow(tracks, registry[key]?.title ?? 'Mix', intent, key);
+          await playMixNow(
+            tracks,
+            registry[key]?.title ?? t('discover.page.mixFallback', { defaultValue: 'Mix' }),
+            intent,
+            key,
+          );
         } finally {
           if (pendingPlay.current?.intent === intent) {
             pendingPlay.current = null;
@@ -467,7 +479,7 @@ export function DiscoverPage() {
         }
       })();
     },
-    [playingMixKey, modal, registry],
+    [playingMixKey, modal, registry, t],
   );
 
   /** Play one row of the open mix. Resolved against the rendered list. */
@@ -478,7 +490,12 @@ export function DiscoverPage() {
       const rows = modal.tracks ?? [];
       const track = rows[index];
       if (!track) {
-        toast('That track is no longer in this mix', 'error');
+        toast(
+          t('discover.page.trackGoneFromMix', {
+            defaultValue: 'That track is no longer in this mix',
+          }),
+          'error',
+        );
         return;
       }
       const intent = beginPlayIntent();
@@ -496,7 +513,7 @@ export function DiscoverPage() {
         }
       })();
     },
-    [playingTrackIndex, modal.tracks],
+    [playingTrackIndex, modal.tracks, t],
   );
 
   // The cover-mosaic hydration (_hydrateMixCovers, 4870): LB cards arrive
@@ -586,15 +603,21 @@ export function DiscoverPage() {
   );
 
   /** Convert + hand to the SHARED downloads.js modal (11129-11160). */
-  const openTracksModal = useCallback((virtualId: string, name: string, rows: unknown[]) => {
-    if (!rows.length) {
-      toast('No tracks available yet', 'warning');
-      return false;
-    }
-    const spotifyTracks = toSyncTracks(rows as Record<string, unknown>[]);
-    void window.openDownloadMissingModalForYouTube?.(virtualId, name, spotifyTracks);
-    return true;
-  }, []);
+  const openTracksModal = useCallback(
+    (virtualId: string, name: string, rows: unknown[]) => {
+      if (!rows.length) {
+        toast(
+          t('discover.page.noTracksAvailable', { defaultValue: 'No tracks available yet' }),
+          'warning',
+        );
+        return false;
+      }
+      const spotifyTracks = toSyncTracks(rows as Record<string, unknown>[]);
+      void window.openDownloadMissingModalForYouTube?.(virtualId, name, spotifyTracks);
+      return true;
+    },
+    [t],
+  );
 
   /** A mix's action strings, built-in and lb- alike (4946-4952, 3934, 3223). */
   const runMixAction = useCallback(
@@ -613,9 +636,22 @@ export function DiscoverPage() {
           void refreshRecipe(recipeId)
             .then(() => {
               void queryClient.invalidateQueries({ queryKey: ['discover', 'recipes'] });
-              toast(`New tracks in ${mix.title}`, 'success');
+              toast(
+                t('discover.page.newTracksInMix', {
+                  defaultValue: 'New tracks in {{title}}',
+                  title: mix.title,
+                }),
+                'success',
+              );
             })
-            .catch(() => toast("Couldn't renew the mix. Try again.", 'error'));
+            .catch(() =>
+              toast(
+                t('discover.page.renewMixFailed', {
+                  defaultValue: "Couldn't renew the mix. Try again.",
+                }),
+                'error',
+              ),
+            );
         } else if (rverb === 'recipe-open') {
           modal.close();
           void window.openMirroredPlaylistModal?.(recipeId);
@@ -627,16 +663,26 @@ export function DiscoverPage() {
               void queryClient.invalidateQueries({ queryKey: ['discover', 'recipes'] });
               toast(
                 follow
-                  ? `${mix.title} is a playlist now, and renews with the mix`
-                  : `The playlist stays as it is, and ${mix.title} goes on without it`,
+                  ? t('discover.page.nowAPlaylist', {
+                      title: mix.title,
+                      defaultValue: '{{title}} is a playlist now, and renews with the mix',
+                    })
+                  : t('discover.page.playlistLeftAlone', {
+                      title: mix.title,
+                      defaultValue: 'The playlist stays as it is, and {{title}} goes on without it',
+                    }),
                 'success',
               );
             })
             .catch(() =>
               toast(
                 follow
-                  ? "Couldn't make it a playlist. Try again."
-                  : "Couldn't stop that. Try again.",
+                  ? t('discover.page.followMixFailed', {
+                      defaultValue: "Couldn't make it a playlist. Try again.",
+                    })
+                  : t('discover.page.unfollowMixFailed', {
+                      defaultValue: "Couldn't stop that. Try again.",
+                    }),
                 'error',
               ),
             );
@@ -644,9 +690,21 @@ export function DiscoverPage() {
           void keepRecipe(recipeId)
             .then((res) => {
               if (res.success === false) throw new Error(res.error);
-              toast('Saved these songs as a playlist: find it on the Playlists page', 'success');
+              toast(
+                t('discover.page.keptAsPlaylist', {
+                  defaultValue: 'Saved these songs as a playlist: find it on the Playlists page',
+                }),
+                'success',
+              );
             })
-            .catch(() => toast("Couldn't save these. Try again.", 'error'));
+            .catch(() =>
+              toast(
+                t('discover.page.keepMixFailed', {
+                  defaultValue: "Couldn't save these. Try again.",
+                }),
+                'error',
+              ),
+            );
         }
         return;
       }
@@ -691,7 +749,12 @@ export function DiscoverPage() {
         const lbId = rest.join(':');
         const states = window.listenbrainzPlaylistStates;
         if (states && !states[lbId]) {
-          toast('Run Download first — sync needs its discovery results', 'info');
+          toast(
+            t('discover.page.runDownloadFirst', {
+              defaultValue: 'Run Download first — sync needs its discovery results',
+            }),
+            'info',
+          );
           return;
         }
         void window.startListenBrainzPlaylistSync?.(lbId);
@@ -717,7 +780,11 @@ export function DiscoverPage() {
         if (!rows.length) {
           // The decade path words its refusal differently (2863).
           toast(
-            decade ? 'No tracks available for this decade' : 'No tracks available yet',
+            decade
+              ? t('discover.page.noTracksForDecade', {
+                  defaultValue: 'No tracks available for this decade',
+                })
+              : t('discover.page.noTracksAvailable', { defaultValue: 'No tracks available yet' }),
             'warning',
           );
           return;
@@ -731,7 +798,7 @@ export function DiscoverPage() {
           void window.openDownloadMissingModalForYouTube?.(
             `decade_${year}`,
             decadeClassicsName(year),
-            rows.map((t) => decadeTrackToSpotify(t, false)),
+            rows.map((row) => decadeTrackToSpotify(row, false)),
           );
         } else {
           void window.openDownloadMissingModalForYouTube?.(
@@ -744,7 +811,7 @@ export function DiscoverPage() {
         // starts (1806) — a bubble at modal-open outlived a cancelled modal.
       }
     },
-    [modal, sync, bar, openTracksModal, playMixFromCard, mixes.recipes, queryClient],
+    [modal, sync, bar, openTracksModal, playMixFromCard, mixes.recipes, queryClient, t],
   );
 
   const downloadSelection = useCallback(() => {
@@ -795,33 +862,54 @@ export function DiscoverPage() {
       });
       void (async () => {
         try {
-          await playTrackNow(byltTrackToRow(track), track.name ?? 'Track', intent);
+          await playTrackNow(
+            byltTrackToRow(track),
+            track.name ?? t('discover.page.trackFallback', { defaultValue: 'Track' }),
+            intent,
+          );
         } catch {
-          setByltErrors((prev) => ({ ...prev, [key]: 'Could not play that track' }));
+          setByltErrors((prev) => ({
+            ...prev,
+            [key]: t('discover.page.couldNotPlayTrack', {
+              defaultValue: 'Could not play that track',
+            }),
+          }));
         } finally {
           setByltPending((current) => (current === key ? null : current));
         }
       })();
     },
-    [byltKeyOf, byltPending],
+    [byltKeyOf, byltPending, t],
   );
 
-  const downloadByltTrack = useCallback((track: ByltTrack, section: ByltSection) => {
-    if (!window.openDownloadMissingModalForYouTube) {
-      toast('Downloads are not available on this page yet', 'error');
-      return;
-    }
-    // Identity, not a title: the id is in the virtual playlist key so a retry
-    // reopens the same operation instead of starting a second one.
-    void window.openDownloadMissingModalForYouTube(
-      `${byltShelfVirtualId(section)}_${track.id ?? 'track'}`,
-      `${track.name ?? 'Track'} — ${track.artist ?? ''}`.trim(),
-      toSyncTracks([byltTrackToRow(track)]),
-      null,
-      null,
-      'SoulSync',
-    );
-  }, []);
+  const downloadByltTrack = useCallback(
+    (track: ByltTrack, section: ByltSection) => {
+      if (!window.openDownloadMissingModalForYouTube) {
+        toast(
+          t('discover.page.downloadsUnavailable', {
+            defaultValue: 'Downloads are not available on this page yet',
+          }),
+          'error',
+        );
+        return;
+      }
+      // Identity, not a title: the id is in the virtual playlist key so a retry
+      // reopens the same operation instead of starting a second one.
+      void window.openDownloadMissingModalForYouTube(
+        `${byltShelfVirtualId(section)}_${track.id ?? 'track'}`,
+        t('discover.page.trackArtistTitle', {
+          defaultValue: '{{name}} — {{artist}}',
+          name: track.name ?? t('discover.page.trackFallback', { defaultValue: 'Track' }),
+          artist: track.artist ?? '',
+        }).trim(),
+        toSyncTracks([byltTrackToRow(track)]),
+        null,
+        null,
+        'SoulSync',
+      );
+    },
+    [t],
+  );
 
   const openByltAlbum = useCallback(
     (track: ByltTrack) => {
@@ -842,34 +930,54 @@ export function DiscoverPage() {
     void playMixNow(byltShelfRows(section), byltShelfTitle(section), intent);
   }, []);
 
-  const downloadByltShelf = useCallback((section: ByltSection) => {
-    const rows = byltShelfRows(section);
-    if (!rows.length) {
-      toast('No tracks available yet', 'warning');
-      return;
-    }
-    if (!window.openDownloadMissingModalForYouTube) {
-      toast('Downloads are not available on this page yet', 'error');
-      return;
-    }
-    void window.openDownloadMissingModalForYouTube(
-      byltShelfVirtualId(section),
-      byltShelfTitle(section),
-      toSyncTracks(rows),
-      null,
-      null,
-      'SoulSync',
-    );
-  }, []);
+  const downloadByltShelf = useCallback(
+    (section: ByltSection) => {
+      const rows = byltShelfRows(section);
+      if (!rows.length) {
+        toast(
+          t('discover.page.noTracksAvailable', { defaultValue: 'No tracks available yet' }),
+          'warning',
+        );
+        return;
+      }
+      if (!window.openDownloadMissingModalForYouTube) {
+        toast(
+          t('discover.page.downloadsUnavailable', {
+            defaultValue: 'Downloads are not available on this page yet',
+          }),
+          'error',
+        );
+        return;
+      }
+      void window.openDownloadMissingModalForYouTube(
+        byltShelfVirtualId(section),
+        byltShelfTitle(section),
+        toSyncTracks(rows),
+        null,
+        null,
+        'SoulSync',
+      );
+    },
+    [t],
+  );
 
   // ── Stations: preview, then act on exactly what is checked ───────────────
   const [stationPlayingIndex, setStationPlayingIndex] = useState<number | null>(null);
 
-  const playStationRadio = useCallback(async (station: Station) => {
-    if (!window.startArtistRadioById) throw new Error(STATION_NO_BRIDGE);
-    const started = await window.startArtistRadioById(String(station.artist_id), station.name);
-    if (started === false) throw new Error(`Could not start ${station.name} radio`);
-  }, []);
+  const playStationRadio = useCallback(
+    async (station: Station) => {
+      if (!window.startArtistRadioById) throw new Error(STATION_NO_BRIDGE);
+      const started = await window.startArtistRadioById(String(station.artist_id), station.name);
+      if (started === false)
+        throw new Error(
+          t('discover.page.couldNotStartRadio', {
+            defaultValue: 'Could not start {{name}} radio',
+            name: station.name,
+          }),
+        );
+    },
+    [t],
+  );
 
   const stationRows = useCallback(
     () => stationPreview.selection() as unknown as Record<string, unknown>[],
@@ -879,13 +987,20 @@ export function DiscoverPage() {
   const playStationSelection = useCallback(() => {
     const rows = stationRows();
     if (!rows.length) {
-      toast(STATION_NOTHING_SELECTED, 'info');
+      toast(
+        t('discover.page.selectTrackFirst', { defaultValue: 'Select at least one track first' }),
+        'info',
+      );
       return;
     }
     const intent = beginPlayIntent();
     const snap = stationPreview.snapshot;
-    void playMixNow(rows, snap ? stationTitle(snap) : 'Station', intent);
-  }, [stationPreview, stationRows]);
+    void playMixNow(
+      rows,
+      snap ? stationTitle(snap) : t('discover.page.stationFallback', { defaultValue: 'Station' }),
+      intent,
+    );
+  }, [stationPreview, stationRows, t]);
 
   const playStationTrack = useCallback(
     (index: number) => {
@@ -898,7 +1013,7 @@ export function DiscoverPage() {
         try {
           await playTrackNow(
             track as unknown as Record<string, unknown>,
-            track.track_name ?? 'Track',
+            track.track_name ?? t('discover.page.trackFallback', { defaultValue: 'Track' }),
             intent,
           );
         } finally {
@@ -906,18 +1021,26 @@ export function DiscoverPage() {
         }
       })();
     },
-    [stationPlayingIndex, stationPreview.snapshot],
+    [stationPlayingIndex, stationPreview.snapshot, t],
   );
 
   const downloadStationSelection = useCallback(() => {
     const snap = stationPreview.snapshot;
     const rows = stationRows();
     if (!snap || !rows.length) {
-      toast(STATION_NOTHING_SELECTED, 'info');
+      toast(
+        t('discover.page.selectTrackFirst', { defaultValue: 'Select at least one track first' }),
+        'info',
+      );
       return;
     }
     if (!window.openDownloadMissingModalForYouTube) {
-      toast('Downloads are not available on this page yet', 'error');
+      toast(
+        t('discover.page.downloadsUnavailable', {
+          defaultValue: 'Downloads are not available on this page yet',
+        }),
+        'error',
+      );
       return;
     }
     // The id is station + snapshot revision, so retrying reopens the SAME
@@ -931,17 +1054,25 @@ export function DiscoverPage() {
       null,
       'SoulSync',
     );
-  }, [stationPreview.snapshot, stationRows]);
+  }, [stationPreview.snapshot, stationRows, t]);
 
   const syncStationSelection = useCallback(() => {
     const snap = stationPreview.snapshot;
     const rows = stationRows();
     if (!snap || !rows.length) {
-      toast(STATION_NOTHING_SELECTED, 'info');
+      toast(
+        t('discover.page.selectTrackFirst', { defaultValue: 'Select at least one track first' }),
+        'info',
+      );
       return;
     }
     if (!window.startDiscoverVirtualSync) {
-      toast('Sync is not available on this page yet', 'error');
+      toast(
+        t('discover.page.syncUnavailable', {
+          defaultValue: 'Sync is not available on this page yet',
+        }),
+        'error',
+      );
       return;
     }
     const key = stationSyncKey(snap);
@@ -949,13 +1080,16 @@ export function DiscoverPage() {
       virtualId: stationVirtualId(snap),
       name: stationTitle(snap),
       statusBase: key.replace(/_/g, '-'),
-      doneToast: `${stationTitle(snap)} sync complete!`,
+      doneToast: t('discover.page.stationSyncComplete', {
+        defaultValue: '{{name}} sync complete!',
+        name: stationTitle(snap),
+      }),
       tracks: toSyncTracks(rows),
     });
     if (out) toast(out.message, out.level);
     else
       bar.add(stationVirtualId(snap), stationTitle(snap), key, syncBubbleImage(toSyncTracks(rows)));
-  }, [bar, stationPreview.snapshot, stationRows, sync]);
+  }, [bar, stationPreview.snapshot, stationRows, sync, t]);
 
   const openDive = useCallback((genre: string) => {
     setDive({ genre, data: null, phase: 'loading' });
@@ -1098,8 +1232,10 @@ export function DiscoverPage() {
         return (
           <MixShelf
             id={id}
-            title="Made For You"
-            subtitle="Fresh mixes built from your listening — open one to see the tracks"
+            title={t('discover.page.madeForYouTitle', { defaultValue: 'Made For You' })}
+            subtitle={t('discover.page.madeForYouSubtitle', {
+              defaultValue: 'Fresh mixes built from your listening — open one to see the tracks',
+            })}
             mixes={mixes.mixes}
             loaded={true}
             gridId="your-mixes-grid"
@@ -1110,7 +1246,7 @@ export function DiscoverPage() {
                 className="discover-build-mix-btn"
                 onClick={() => setRecipeEditor({ editing: null })}
               >
-                + Build a mix
+                {t('discover.page.buildMix', { defaultValue: '+ Build a mix' })}
               </button>
             }
             onOpenMix={modal.open}
@@ -1122,8 +1258,10 @@ export function DiscoverPage() {
         return (
           <MixShelf
             id={id}
-            title="Moods"
-            subtitle="A mix for how you feel, from your own albums. Plays straight away."
+            title={t('discover.page.moodsTitle', { defaultValue: 'Moods' })}
+            subtitle={t('discover.page.moodsSubtitle', {
+              defaultValue: 'A mix for how you feel, from your own albums. Plays straight away.',
+            })}
             mixes={mixes.moodMixes}
             loaded={true}
             gridId="mood-mixes-grid"
@@ -1150,8 +1288,10 @@ export function DiscoverPage() {
         return (
           <MixShelf
             id={id}
-            title="Decades"
-            subtitle="The sound of every era in your collection"
+            title={t('discover.page.decadesTitle', { defaultValue: 'Decades' })}
+            subtitle={t('discover.page.decadesSubtitle', {
+              defaultValue: 'The sound of every era in your collection',
+            })}
             mixes={decadeMixesHydrated}
             loaded={true}
             gridId="year-mixes-grid"
@@ -1286,7 +1426,7 @@ export function DiscoverPage() {
             loaded={lastfm.loaded}
             generating={lastfm.generating}
             onQueryChange={lastfm.setQuery}
-            onPick={(t) => void lastfm.pick(t)}
+            onPick={(artist) => void lastfm.pick(artist)}
             onClear={lastfm.clear}
             onDismiss={lastfm.dismiss}
             onOpenMix={modal.open}
@@ -1392,7 +1532,12 @@ export function DiscoverPage() {
               const req = bp.syncRequest();
               const out = req
                 ? sync.startSync(req)
-                : { message: BP_NO_PLAYLIST_TRACKS, level: 'warning' as const };
+                : {
+                    message: t('discover.buildPlaylist.noPlaylistTracks', {
+                      defaultValue: 'No playlist tracks available',
+                    }),
+                    level: 'warning' as const,
+                  };
               if (out) toast(out.message, out.level);
             }}
             infoOpen={bp.infoOpen}
@@ -1430,7 +1575,13 @@ export function DiscoverPage() {
         <StationsRow
           stations={stationsQuery.data ?? null}
           loading={stationsQuery.isPending}
-          error={stationsQuery.isError ? 'Could not load your stations.' : null}
+          error={
+            stationsQuery.isError
+              ? t('discover.page.stationsLoadFailed', {
+                  defaultValue: 'Could not load your stations.',
+                })
+              : null
+          }
           onRetry={() => void stationsQuery.refetch()}
           onView={stationPreview.open}
           onPlayRadio={playStationRadio}
@@ -1438,7 +1589,13 @@ export function DiscoverPage() {
           cardErrors={stationPreview.cardErrors}
           onPlayLibraryRadio={() => {
             if (window.startLibraryRadio) void window.startLibraryRadio();
-            else toast('The player is not ready yet. Try again in a moment.', 'error');
+            else
+              toast(
+                t('discover.page.playerNotReady', {
+                  defaultValue: 'The player is not ready yet. Try again in a moment.',
+                }),
+                'error',
+              );
           }}
         />
         {renderZoneSections(after)}
@@ -1491,7 +1648,10 @@ export function DiscoverPage() {
   const concertDay = concert ? posterDay(concert.item.item_date) : null;
   const photoByName = new Map<string, string>();
   for (const a of [
-    ...(weekQuery.data?.top_artists ?? []).map((t) => ({ n: t.name, i: t.image_url })),
+    ...(weekQuery.data?.top_artists ?? []).map((artist) => ({
+      n: artist.name,
+      i: artist.image_url,
+    })),
     ...hero.artists.map((h) => ({ n: h.artist_name, i: h.image_url })),
     ...recArtists.map((r) => ({ n: r.artist_name, i: r.image_url })),
   ]) {
@@ -1535,8 +1695,16 @@ export function DiscoverPage() {
     if (!week || playingTop) return;
     const intent = beginPlayIntent();
     setPlayingTop(true);
-    const rows = week.topTracks.map((t) => ({ title: t.name, artist: t.artist, album: t.album }));
-    void playMixNow(rows, 'Your top tracks this week', intent).finally(() => setPlayingTop(false));
+    const rows = week.topTracks.map((track) => ({
+      title: track.name,
+      artist: track.artist,
+      album: track.album,
+    }));
+    void playMixNow(
+      rows,
+      t('discover.page.topTracksTitle', { defaultValue: 'Your top tracks this week' }),
+      intent,
+    ).finally(() => setPlayingTop(false));
   };
 
   /** flow: a fresh queue from the server every press, played straight away. */
@@ -1549,12 +1717,27 @@ export function DiscoverPage() {
         const tracks = res.tracks ?? [];
         if (!intent.isCurrent()) return;
         if (!tracks.length) {
-          toast('Flow needs some listening history first', 'info');
+          toast(
+            t('discover.flow.needsHistory', {
+              defaultValue: 'Flow needs some listening history first',
+            }),
+            'info',
+          );
           return;
         }
-        return playMixNow(tracks, 'Flow', intent, 'flow');
+        return playMixNow(
+          tracks,
+          t('discover.flow.tileName', { defaultValue: 'Flow' }),
+          intent,
+          'flow',
+        );
       })
-      .catch(() => toast("Couldn't start Flow. Try again.", 'error'))
+      .catch(() =>
+        toast(
+          t('discover.flow.startFailed', { defaultValue: "Couldn't start Flow. Try again." }),
+          'error',
+        ),
+      )
       .finally(() => setFlowBusy(false));
   };
   const tiles = quickTiles(mixes.mixes, mixes.moodMixes, new Date().getHours());
@@ -1564,10 +1747,26 @@ export function DiscoverPage() {
   const newMissingIds = zoneSections('new-missing');
   const libraryIds = zoneSections('library');
   const navItems: DiscoverNavItem[] = [
-    { id: 'discover-zone-for-you', label: 'For You' },
-    { id: 'discover-zone-new-missing', label: 'New & Missing' },
-    ...(libraryIds.length ? [{ id: 'discover-zone-library', label: 'From Your Library' }] : []),
-    { id: 'discover-zone-tools', label: 'Explore & Build' },
+    {
+      id: 'discover-zone-for-you',
+      label: t('discover.layout.zoneForYou', { defaultValue: 'For You' }),
+    },
+    {
+      id: 'discover-zone-new-missing',
+      label: t('discover.layout.zoneNewMissing', { defaultValue: 'New & Missing' }),
+    },
+    ...(libraryIds.length
+      ? [
+          {
+            id: 'discover-zone-library',
+            label: t('discover.layout.zoneLibrary', { defaultValue: 'From Your Library' }),
+          },
+        ]
+      : []),
+    {
+      id: 'discover-zone-tools',
+      label: t('discover.layout.zoneTools', { defaultValue: 'Explore & Build' }),
+    },
   ];
 
   const handleSaveLayout = (sections: Parameters<typeof pageLayout.save>[0]) => {
@@ -1576,16 +1775,35 @@ export function DiscoverPage() {
       () => {
         setLayoutSaving(false);
         setLayoutOpen(false);
-        toast('Layout saved', 'success');
+        toast(t('discover.page.layoutSaved', { defaultValue: 'Layout saved' }), 'success');
       },
       (err: unknown) => {
         setLayoutSaving(false);
-        toast(err instanceof Error ? err.message : 'Could not save layout', 'error');
+        toast(
+          err instanceof Error
+            ? err.message
+            : t('discover.page.layoutSaveFailed', { defaultValue: 'Could not save layout' }),
+          'error',
+        );
       },
     );
   };
 
   const vizOpen = map.kind !== null || webRequest !== null;
+
+  /**
+   * The bare release kind word, off the album's `album_type` rather than by
+   * stripping "New " from `releaseKind()`'s display text — that text is
+   * translated, so reading it would break in other languages.
+   */
+  const releaseKindWord = (type: string | undefined): string => {
+    const kind = (type ?? '').trim().toLowerCase();
+    if (kind === 'ep') return t('discover.page.releaseKindEp', { defaultValue: 'EP' });
+    if (kind === 'single') return t('discover.page.releaseKindSingle', { defaultValue: 'single' });
+    if (kind === 'compilation')
+      return t('discover.page.releaseKindCompilation', { defaultValue: 'compilation' });
+    return t('discover.page.releaseKindAlbum', { defaultValue: 'album' });
+  };
 
   return (
     // NOT the vanilla page class and NOT its page id: .page is display:none
@@ -1599,14 +1817,14 @@ export function DiscoverPage() {
         map={map}
         onOpenInfo={(pool) => artists.info.open(pool as never)}
         buildDetailPath={detailPath}
-        onToast={(t) => toast(t.message, t.level)}
+        onToast={(msg) => toast(msg.message, msg.level)}
       />
       <ArtistWebAssembly
         request={webRequest}
         onClose={() => setWebRequest(null)}
         onExploreInMap={(name) => void map.openExplorer(name)}
         buildDetailPath={(id, source) => detailPath(id, source)}
-        onToast={(t) => toast(t.message, t.level)}
+        onToast={(msg) => toast(msg.message, msg.level)}
       />
 
       {!vizOpen && (
@@ -1620,8 +1838,13 @@ export function DiscoverPage() {
             {(playingMixKey !== null || playingTrackIndex !== null) && (
               <div className="discover-playback-pending" role="status">
                 <span>
-                  Preparing {playingMixKey ? (registry[playingMixKey]?.title ?? 'mix') : 'track'}…
-                  Checking your library and preparing audio.
+                  {t('discover.page.preparingPlayback', {
+                    defaultValue: 'Preparing {{item}}… Checking your library and preparing audio.',
+                    item: playingMixKey
+                      ? (registry[playingMixKey]?.title ??
+                        t('discover.page.mixItemFallback', { defaultValue: 'mix' }))
+                      : t('discover.page.trackItemFallback', { defaultValue: 'track' }),
+                  })}
                 </span>
                 <button
                   type="button"
@@ -1632,7 +1855,7 @@ export function DiscoverPage() {
                     setPlayingTrackIndex(null);
                   }}
                 >
-                  Cancel playback
+                  {t('discover.page.cancelPlayback', { defaultValue: 'Cancel playback' })}
                 </button>
               </div>
             )}
@@ -1662,7 +1885,15 @@ export function DiscoverPage() {
                   window.startArtistRadioById(String(track.artist_id), track.artist ?? ''),
                 ).then((started) => {
                   if (started === false)
-                    toast(`Could not start ${track.artist ?? 'that'} radio`, 'error');
+                    toast(
+                      t('discover.page.couldNotStartRadio', {
+                        defaultValue: 'Could not start {{name}} radio',
+                        name:
+                          track.artist ??
+                          t('discover.page.thatArtistFallback', { defaultValue: 'that' }),
+                      }),
+                      'error',
+                    );
                 });
               }}
             />
@@ -1714,8 +1945,10 @@ export function DiscoverPage() {
             <DiscoverNav items={navItems} onOpenLayout={() => setLayoutOpen(true)} />
             <DiscoveryZone
               id="discover-zone-for-you"
-              title="For You"
-              subtitle="Mixes, stations and artists picked from what you play."
+              title={t('discover.layout.zoneForYou', { defaultValue: 'For You' })}
+              subtitle={t('discover.page.forYouSubtitle', {
+                defaultValue: 'Mixes, stations and artists picked from what you play.',
+              })}
               tone="for-you"
             >
               {renderForYouSections()}
@@ -1725,7 +1958,7 @@ export function DiscoverPage() {
               <section
                 ref={bentoRef}
                 className={`dsc-bento dsc-reveal${bentoIn ? ' is-in' : ''}`}
-                aria-label="Spotlight"
+                aria-label={t('discover.page.spotlightLabel', { defaultValue: 'Spotlight' })}
               >
                 {spotlight ? (
                   <PromoBanner
@@ -1750,7 +1983,10 @@ export function DiscoverPage() {
                           void albumOpen.openRecentAlbum(recentForSpotlight[spotlight.index])
                         }
                       >
-                        Open {releaseKind(spotlight.album.album_type).replace('New ', '')}
+                        {t('discover.page.openReleaseKind', {
+                          defaultValue: 'Open {{kind}}',
+                          kind: releaseKindWord(spotlight.album.album_type),
+                        })}
                       </button>
                     }
                     glowRgb={releasePromo.glowRgb}
@@ -1768,10 +2004,15 @@ export function DiscoverPage() {
                     onHoverChange={artistPromo.setHover}
                     soundOn={artistPromo.soundOn}
                     onSoundChange={artistPromo.setSound}
-                    eyebrow="An artist you should know"
+                    eyebrow={t('discover.page.artistPickEyebrow', {
+                      defaultValue: 'An artist you should know',
+                    })}
                     title={artistPick.artist_name ?? ''}
                     subtitle={
-                      explanationLine(artistPick.explanation as never) || 'Picked from your library'
+                      explanationLine(artistPick.explanation as never) ||
+                      t('discover.page.pickedFromLibrary', {
+                        defaultValue: 'Picked from your library',
+                      })
                     }
                     art={artistPick.image_url ?? null}
                     round
@@ -1785,7 +2026,7 @@ export function DiscoverPage() {
                             artistPick.artist_name,
                           )}
                         >
-                          View artist
+                          {t('discover.page.viewArtist', { defaultValue: 'View artist' })}
                         </a>
                         {mayWatch && artistPick.artist_id ? (
                           <button
@@ -1800,8 +2041,12 @@ export function DiscoverPage() {
                             }
                           >
                             {rec.watchingIds.has(String(artistPick.artist_id))
-                              ? 'On your watchlist'
-                              : 'Add to watchlist'}
+                              ? t('discover.page.onYourWatchlist', {
+                                  defaultValue: 'On your watchlist',
+                                })
+                              : t('discover.page.addToWatchlist', {
+                                  defaultValue: 'Add to watchlist',
+                                })}
                           </button>
                         ) : null}
                       </>
@@ -1821,12 +2066,14 @@ export function DiscoverPage() {
                     onHoverChange={throwbackPromo.setHover}
                     soundOn={throwbackPromo.soundOn}
                     onSoundChange={throwbackPromo.setSound}
-                    eyebrow="Throwback"
+                    eyebrow={t('discover.page.throwbackEyebrow', { defaultValue: 'Throwback' })}
                     title={throwback.name}
                     subtitle={
                       <>
-                        <strong>{throwback.artist}</strong> · you had this on repeat, then it went
-                        quiet
+                        <strong>{throwback.artist}</strong>
+                        {t('discover.page.throwbackSuffix', {
+                          defaultValue: ' · you had this on repeat, then it went quiet',
+                        })}
                       </>
                     }
                     art={throwback.cover || null}
@@ -1840,14 +2087,14 @@ export function DiscoverPage() {
                             void playTrackNow(throwbackRow, throwback.name, intent);
                           }}
                         >
-                          Play it
+                          {t('discover.page.playIt', { defaultValue: 'Play it' })}
                         </button>
                         <button
                           type="button"
                           className="dsc-pulse-btn"
                           onClick={() => modal.open('repeat_rewind')}
                         >
-                          Repeat Rewind
+                          {t('discover.page.repeatRewind', { defaultValue: 'Repeat Rewind' })}
                         </button>
                       </>
                     }
@@ -1864,8 +2111,10 @@ export function DiscoverPage() {
 
             <DiscoveryZone
               id="discover-zone-new-missing"
-              title="New & Missing"
-              subtitle="Fresh releases, and the albums your collection is missing."
+              title={t('discover.layout.zoneNewMissing', { defaultValue: 'New & Missing' })}
+              subtitle={t('discover.page.newMissingSubtitle', {
+                defaultValue: 'Fresh releases, and the albums your collection is missing.',
+              })}
               tone="new-missing"
             >
               {/* the inbox lives here now: releases and dates worth coming back
@@ -1884,8 +2133,10 @@ export function DiscoverPage() {
             </DiscoveryZone>
 
             <VideoRail
-              title="Watch"
-              subtitle="Artists picked for you, every one playing its video."
+              title={t('discover.page.videoRailTitle', { defaultValue: 'Watch' })}
+              subtitle={t('discover.page.videoRailSubtitle', {
+                defaultValue: 'Artists picked for you, every one playing its video.',
+              })}
               artists={railArtists}
               videosOn={videosOn}
             />
@@ -1893,8 +2144,10 @@ export function DiscoverPage() {
             {libraryIds.length > 0 && (
               <DiscoveryZone
                 id="discover-zone-library"
-                title="From Your Library"
-                subtitle="Your artists, your eras, your deep cuts."
+                title={t('discover.layout.zoneLibrary', { defaultValue: 'From Your Library' })}
+                subtitle={t('discover.page.librarySubtitle', {
+                  defaultValue: 'Your artists, your eras, your deep cuts.',
+                })}
                 tone="library"
               >
                 {renderZoneSections(libraryIds)}
@@ -1922,7 +2175,10 @@ export function DiscoverPage() {
                     artist={posterAlbum.album.artist_name ?? ''}
                     tag={releaseKind(posterAlbum.album.album_type as string | undefined)}
                     art={posterAlbum.album.album_cover_url ?? ''}
-                    openLabel={`Open ${releaseKind(posterAlbum.album.album_type as string | undefined).replace('New ', '')}`}
+                    openLabel={t('discover.page.openReleaseKind', {
+                      defaultValue: 'Open {{kind}}',
+                      kind: releaseKindWord(posterAlbum.album.album_type as string | undefined),
+                    })}
                     onOpen={() => void albumOpen.openRecentAlbum(posterAlbum.album)}
                   />
                 ) : null,
@@ -1944,8 +2200,10 @@ export function DiscoverPage() {
 
             <DiscoveryZone
               id="discover-zone-tools"
-              title="Explore & Build"
-              subtitle="Maps, genres, radio and playlist tools."
+              title={t('discover.layout.zoneTools', { defaultValue: 'Explore & Build' })}
+              subtitle={t('discover.page.toolsSubtitle', {
+                defaultValue: 'Maps, genres, radio and playlist tools.',
+              })}
               tone="tools"
             >
               <div className="discovery-zone-section discovery-zone-section--map-tools">
@@ -2081,7 +2339,11 @@ export function DiscoverPage() {
       {recModalKind && (
         <RecommendedModal
           artists={modalArtists}
-          title={recModalKind === 'picks' ? HERO_PICKS_TITLE : undefined}
+          title={
+            recModalKind === 'picks'
+              ? t('discover.hero.picksTitle', { defaultValue: 'Picked for you' })
+              : undefined
+          }
           source={recSource(modalPayload)}
           cachedSource={modalPayload?.source ?? null}
           watchingIds={rec.watchingIds}

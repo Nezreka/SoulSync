@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { QuickTile } from '../-discover.greeting';
 
 import { greeting } from '../-discover.greeting';
@@ -50,6 +52,7 @@ export function QuickTilesGrid({
   className = '',
   loading = false,
 }: QuickTilesGridProps) {
+  const { t } = useTranslation();
   const showSkeletons = loading && tiles.length <= 1;
   return (
     <div className={`dsc-quick-grid ${className}`.trim()}>
@@ -65,9 +68,15 @@ export function QuickTilesGrid({
           >
             <span className="dsc-flow-orb" aria-hidden="true" />
             <span className="dsc-quick-text">
-              <span className="dsc-quick-name">Flow</span>
+              <span className="dsc-quick-name">
+                {t('discover.flow.tileName', { defaultValue: 'Flow' })}
+              </span>
               <span className="dsc-quick-sub">
-                {flowBusy ? 'Starting…' : 'Your music, and what it leads to'}
+                {flowBusy
+                  ? t('discover.flow.starting', { defaultValue: 'Starting…' })
+                  : t('discover.flow.subtitle', {
+                      defaultValue: 'Your music, and what it leads to',
+                    })}
               </span>
             </span>
             <span className="dsc-quick-play" aria-hidden="true">
@@ -111,9 +120,13 @@ export function GreetingGrid({
   flowBusy = false,
   playingKey = null,
 }: GreetingGridProps) {
+  const { t } = useTranslation();
   const first = (name ?? '').trim().split(/\s+/)[0];
   return (
-    <section className="dsc-greeting" aria-label="Jump back in">
+    <section
+      className="dsc-greeting"
+      aria-label={t('discover.greeting.jumpBackIn', { defaultValue: 'Jump back in' })}
+    >
       <h1 className="pgf-title dsc-greeting-title">
         {greeting(hour)}
         {first ? `, ${first}` : ''}
@@ -153,6 +166,7 @@ export function QuickMixTile({
   onOpen: (key: string) => void;
   onPlay: (key: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="dsc-quick-tile" data-mix-key={tileKey}>
       <button type="button" className="dsc-quick-open" onClick={() => onOpen(tileKey)}>
@@ -166,8 +180,11 @@ export function QuickMixTile({
       <button
         type="button"
         className="dsc-quick-play"
-        aria-label={`Play ${title}`}
-        title={`Play ${title}`}
+        aria-label={t('discover.greeting.playMix', {
+          defaultValue: 'Play {{title}}',
+          title,
+        })}
+        title={t('discover.greeting.playMix', { defaultValue: 'Play {{title}}', title })}
         disabled={playing}
         aria-busy={playing || undefined}
         onClick={() => onPlay(tileKey)}

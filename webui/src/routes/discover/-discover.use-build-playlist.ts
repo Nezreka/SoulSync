@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { BpPlaylistMeta, SeedArtist } from './-discover.build-playlist';
 
 import {
@@ -7,10 +9,7 @@ import {
   bpDownloadName,
   BP_DOWNLOAD_PLAYLIST_ID,
   BP_GENERATE_URL,
-  BP_NEED_ONE,
-  BP_NO_PLAYLIST_TRACKS,
   BP_SEARCH_DEBOUNCE_MS,
-  BP_SEARCH_FAILED,
   bpGenerateBody,
   bpGenerateError,
   bpPlaylistName,
@@ -145,7 +144,14 @@ export function useBuildPlaylist(onToast: (toast: BpToast) => void): BuildPlayli
           if (gen.current !== g) return;
           if (!res.ok) {
             // A failed request toasts and leaves the area AS IT WAS (10910).
-            toastRef.current({ message: data.error || BP_SEARCH_FAILED, level: 'error' });
+            toastRef.current({
+              message:
+                data.error ||
+                i18nT('discover.buildPlaylist.searchFailed', {
+                  defaultValue: 'Search failed',
+                }),
+              level: 'error',
+            });
             return;
           }
           // Selected seeds are filtered from the results at OUTCOME time, so
@@ -160,7 +166,12 @@ export function useBuildPlaylist(onToast: (toast: BpToast) => void): BuildPlayli
           }
         } catch {
           if (gen.current === g) {
-            toastRef.current({ message: BP_SEARCH_FAILED, level: 'error' });
+            toastRef.current({
+              message: i18nT('discover.buildPlaylist.searchFailed', {
+                defaultValue: 'Search failed',
+              }),
+              level: 'error',
+            });
           }
         } finally {
           if (gen.current === g) setSearching(false);
@@ -191,7 +202,12 @@ export function useBuildPlaylist(onToast: (toast: BpToast) => void): BuildPlayli
 
   const generate = useCallback(async () => {
     if (selected.length === 0) {
-      toastRef.current({ message: BP_NEED_ONE, level: 'warning' });
+      toastRef.current({
+        message: i18nT('discover.buildPlaylist.needOne', {
+          defaultValue: 'Please select at least 1 artist',
+        }),
+        level: 'warning',
+      });
       return;
     }
     setGenerating(true);
@@ -226,7 +242,13 @@ export function useBuildPlaylist(onToast: (toast: BpToast) => void): BuildPlayli
 
   const download = useCallback((): BpDownload => {
     if (!tracks || tracks.length === 0) {
-      return { kind: 'no-tracks', toast: BP_NO_PLAYLIST_TRACKS, level: 'warning' };
+      return {
+        kind: 'no-tracks',
+        toast: i18nT('discover.buildPlaylist.noPlaylistTracks', {
+          defaultValue: 'No playlist tracks available',
+        }),
+        level: 'warning',
+      };
     }
     return {
       kind: 'ok',

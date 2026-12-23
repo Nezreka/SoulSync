@@ -8,6 +8,8 @@
  * names that shelf happened to carry.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type ExplanationKind =
   | 'similar_to'
   | 'listened'
@@ -36,34 +38,90 @@ export interface Explanation {
 }
 
 const LEAD: Record<ExplanationKind, string> = {
-  similar_to: 'Because you have',
-  listened: 'Because you listen to',
-  genre: 'Because you like',
-  new_release: 'New from',
-  trending: 'Trending from',
-  picked: 'Because you picked',
-  via: 'Via',
+  get similar_to() {
+    return i18nT('discover.explanation.leadSimilarTo', {
+      defaultValue: 'Because you have',
+    });
+  },
+  get listened() {
+    return i18nT('discover.explanation.leadListened', {
+      defaultValue: 'Because you listen to',
+    });
+  },
+  get genre() {
+    return i18nT('discover.explanation.leadGenre', { defaultValue: 'Because you like' });
+  },
+  get new_release() {
+    return i18nT('discover.explanation.leadNewRelease', { defaultValue: 'New from' });
+  },
+  get trending() {
+    return i18nT('discover.explanation.leadTrending', { defaultValue: 'Trending from' });
+  },
+  get picked() {
+    return i18nT('discover.explanation.leadPicked', { defaultValue: 'Because you picked' });
+  },
+  get via() {
+    return i18nT('discover.explanation.leadVia', { defaultValue: 'Via' });
+  },
 };
 
 /** When no seed could be named, say only what the kind truthfully is. */
 const NO_SEEDS: Record<ExplanationKind, string> = {
-  similar_to: 'Similar to your library',
-  listened: 'From artists you play often',
-  genre: 'From your genres',
-  new_release: 'A new release',
-  trending: 'Trending now',
-  picked: 'From artists you picked',
-  via: 'A step further out',
+  get similar_to() {
+    return i18nT('discover.explanation.noSeedsSimilarTo', {
+      defaultValue: 'Similar to your library',
+    });
+  },
+  get listened() {
+    return i18nT('discover.explanation.noSeedsListened', {
+      defaultValue: 'From artists you play often',
+    });
+  },
+  get genre() {
+    return i18nT('discover.explanation.noSeedsGenre', { defaultValue: 'From your genres' });
+  },
+  get new_release() {
+    return i18nT('discover.explanation.noSeedsNewRelease', { defaultValue: 'A new release' });
+  },
+  get trending() {
+    return i18nT('discover.explanation.noSeedsTrending', { defaultValue: 'Trending now' });
+  },
+  get picked() {
+    return i18nT('discover.explanation.noSeedsPicked', {
+      defaultValue: 'From artists you picked',
+    });
+  },
+  get via() {
+    return i18nT('discover.explanation.noSeedsVia', { defaultValue: 'A step further out' });
+  },
 };
 
 const TITLE_LEAD: Record<ExplanationKind, string> = {
-  similar_to: 'In your library',
-  listened: 'You listen to',
-  genre: 'Your genres',
-  new_release: 'New from',
-  trending: 'Trending from',
-  picked: 'You picked',
-  via: 'Recommended to you',
+  get similar_to() {
+    return i18nT('discover.explanation.titleLeadSimilarTo', {
+      defaultValue: 'In your library',
+    });
+  },
+  get listened() {
+    return i18nT('discover.explanation.titleLeadListened', { defaultValue: 'You listen to' });
+  },
+  get genre() {
+    return i18nT('discover.explanation.titleLeadGenre', { defaultValue: 'Your genres' });
+  },
+  get new_release() {
+    return i18nT('discover.explanation.titleLeadNewRelease', { defaultValue: 'New from' });
+  },
+  get trending() {
+    return i18nT('discover.explanation.titleLeadTrending', { defaultValue: 'Trending from' });
+  },
+  get picked() {
+    return i18nT('discover.explanation.titleLeadPicked', { defaultValue: 'You picked' });
+  },
+  get via() {
+    return i18nT('discover.explanation.titleLeadVia', {
+      defaultValue: 'Recommended to you',
+    });
+  },
 };
 
 function known(kind: string): kind is ExplanationKind {
@@ -78,7 +136,11 @@ function seedNames(explanation: Explanation): string[] {
 export function nameList(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';
   if (names.length === 2) return `${names[0]} & ${names[1]}`;
-  return `${names.slice(0, 2).join(', ')} +${names.length - 2} more`;
+  const more = i18nT('discover.explanation.moreCount', {
+    count: names.length - 2,
+    defaultValue: '+{{count}} more',
+  });
+  return `${names.slice(0, 2).join(', ')} ${more}`;
 }
 
 /** The one line. Empty when there is nothing to explain. */
@@ -126,16 +188,32 @@ export function explanationTitle(explanation: Explanation | null | undefined): s
       ? `${n} (${Math.round(share * 100)}%)`
       : n;
   });
-  return `${TITLE_LEAD[explanation.kind]}: ${shown.join(', ')}`;
+  return i18nT('discover.explanation.titleLine', {
+    lead: TITLE_LEAD[explanation.kind],
+    names: shown.join(', '),
+    defaultValue: '{{lead}}: {{names}}',
+  });
 }
 
 const SOURCE_LABEL: Record<string, string> = {
-  library: 'your library',
-  discovery: 'discovery',
-  trending: "what's trending",
-  direct: 'similar artists',
-  genre: 'the genre',
-  owned: 'artists you own',
+  get library() {
+    return i18nT('discover.explanation.sourceLibrary', { defaultValue: 'your library' });
+  },
+  get discovery() {
+    return i18nT('discover.explanation.sourceDiscovery', { defaultValue: 'discovery' });
+  },
+  get trending() {
+    return i18nT('discover.explanation.sourceTrending', { defaultValue: "what's trending" });
+  },
+  get direct() {
+    return i18nT('discover.explanation.sourceDirect', { defaultValue: 'similar artists' });
+  },
+  get genre() {
+    return i18nT('discover.explanation.sourceGenre', { defaultValue: 'the genre' });
+  },
+  get owned() {
+    return i18nT('discover.explanation.sourceOwned', { defaultValue: 'artists you own' });
+  },
 };
 
 /** Where most of it came from, when the server says: 'More from your library'. */
@@ -152,7 +230,15 @@ export function sourceMixLine(explanation: Explanation | null | undefined): stri
   }
   if (!top) return '';
   const label = SOURCE_LABEL[top] ?? top;
-  return share >= 0.5 ? `More from ${label}` : `Some from ${label}`;
+  return share >= 0.5
+    ? i18nT('discover.explanation.moreFrom', {
+        source: label,
+        defaultValue: 'More from {{source}}',
+      })
+    : i18nT('discover.explanation.someFrom', {
+        source: label,
+        defaultValue: 'Some from {{source}}',
+      });
 }
 
 // ── one song of a mix ───────────────────────────────────────────────────────

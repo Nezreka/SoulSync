@@ -8,6 +8,7 @@
  */
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { Explanation, SongWhy } from './-discover.explanation';
 import type { DiscoverMix, MixAction } from './-discover.mixes';
@@ -182,22 +183,47 @@ export function recipeMix(card: RecipeMixCard): DiscoverMix {
     };
   }
   const actions: MixAction[] = [
-    { label: 'Download', closeFirst: true, onclick: 'download' },
-    { label: 'New tracks', onclick: `recipe-refresh:${id}` },
+    {
+      label: i18nT('discover.recipes.actionDownload', { defaultValue: 'Download' }),
+      closeFirst: true,
+      onclick: 'download',
+    },
+    {
+      label: i18nT('discover.recipes.actionNewTracks', { defaultValue: 'New tracks' }),
+      onclick: `recipe-refresh:${id}`,
+    },
     ...(card.playlist_id
       ? [
           {
-            label: 'Open its playlist',
+            label: i18nT('discover.recipes.actionOpenPlaylist', {
+              defaultValue: 'Open its playlist',
+            }),
             closeFirst: true,
             onclick: `recipe-open:${card.playlist_id}`,
           },
-          { label: 'Stop renewing the playlist', onclick: `recipe-unfollow:${id}` },
+          {
+            label: i18nT('discover.recipes.actionUnfollow', {
+              defaultValue: 'Stop renewing the playlist',
+            }),
+            onclick: `recipe-unfollow:${id}`,
+          },
         ]
-      : [{ label: 'Keep as a playlist', primary: true, onclick: `recipe-follow:${id}` }]),
-    { label: 'Save just these songs', onclick: `recipe-keep:${id}` },
+      : [
+          {
+            label: i18nT('discover.recipes.actionFollow', { defaultValue: 'Keep as a playlist' }),
+            primary: true,
+            onclick: `recipe-follow:${id}`,
+          },
+        ]),
+    {
+      label: i18nT('discover.recipes.actionKeep', { defaultValue: 'Save just these songs' }),
+      onclick: `recipe-keep:${id}`,
+    },
     edit,
   ];
-  const subtitle = explanationLine(card.explanation) || 'Your mix';
+  const subtitle =
+    explanationLine(card.explanation) ||
+    i18nT('discover.recipes.yourMix', { defaultValue: 'Your mix' });
   const mixLine = sourceMixLine(card.explanation);
   return {
     key: card.key,
@@ -210,45 +236,100 @@ export function recipeMix(card: RecipeMixCard): DiscoverMix {
 
 /** `['year_range']` → ' (broadened: years)'; nothing broadened → ''. */
 const BROADENED_LABEL: Record<string, string> = {
-  year_range: 'years',
-  tags: 'tags',
-  genres: 'genres',
+  get year_range() {
+    return i18nT('discover.recipes.broadenedYears', { defaultValue: 'years' });
+  },
+  get tags() {
+    return i18nT('discover.recipes.broadenedTags', { defaultValue: 'tags' });
+  },
+  get genres() {
+    return i18nT('discover.recipes.broadenedGenres', { defaultValue: 'genres' });
+  },
 };
 
 function broadenedNote(card: RecipeMixCard): string {
   const stages = (card.broadened ?? []).map((s) => BROADENED_LABEL[s] ?? s).filter(Boolean);
-  return stages.length ? ` (broadened: ${stages.join(', ')})` : '';
+  return stages.length
+    ? i18nT('discover.recipes.broadenedNote', {
+        stages: stages.join(', '),
+        defaultValue: ' (broadened: {{stages}})',
+      })
+    : '';
 }
 
 // ── the form ────────────────────────────────────────────────────────────────
 
 export const SHARES = [
-  { key: 'library', source: 'library', label: 'Your library', hint: 'Songs you have.' },
+  {
+    key: 'library',
+    source: 'library',
+    get label() {
+      return i18nT('discover.recipes.shareLibrary', { defaultValue: 'Your library' });
+    },
+    get hint() {
+      return i18nT('discover.recipes.shareLibraryHint', { defaultValue: 'Songs you have.' });
+    },
+  },
   {
     key: 'discovery',
     source: 'discovery',
-    label: 'Discovery',
-    hint: 'Songs you don’t have, by artists like yours.',
+    get label() {
+      return i18nT('discover.recipes.shareDiscovery', { defaultValue: 'Discovery' });
+    },
+    get hint() {
+      return i18nT('discover.recipes.shareDiscoveryHint', {
+        defaultValue: 'Songs you don’t have, by artists like yours.',
+      });
+    },
   },
   {
     key: 'trending',
     source: 'trending',
-    label: 'Trending',
-    hint: 'The most popular of what was found for you.',
+    get label() {
+      return i18nT('discover.recipes.shareTrending', { defaultValue: 'Trending' });
+    },
+    get hint() {
+      return i18nT('discover.recipes.shareTrendingHint', {
+        defaultValue: 'The most popular of what was found for you.',
+      });
+    },
   },
   {
     key: 'newReleases',
     source: 'new_releases',
-    label: 'New releases',
-    hint: 'Out in the last 60 days.',
+    get label() {
+      return i18nT('discover.recipes.shareNewReleases', { defaultValue: 'New releases' });
+    },
+    get hint() {
+      return i18nT('discover.recipes.shareNewReleasesHint', {
+        defaultValue: 'Out in the last 60 days.',
+      });
+    },
   },
   {
     key: 'recent',
     source: 'recent',
-    label: 'Recent listening',
-    hint: 'Artists you’ve played lately, songs you haven’t.',
+    get label() {
+      return i18nT('discover.recipes.shareRecentListening', { defaultValue: 'Recent listening' });
+    },
+    get hint() {
+      return i18nT('discover.recipes.shareRecentListeningHint', {
+        defaultValue: 'Artists you’ve played lately, songs you haven’t.',
+      });
+    },
   },
-  { key: 'charts', source: 'charts', label: 'Charts', hint: 'Your country’s most played today.' },
+  {
+    key: 'charts',
+    source: 'charts',
+    get label() {
+      return i18nT('discover.recipes.shareCharts', { defaultValue: 'Charts' });
+    },
+    get hint() {
+      return i18nT('discover.recipes.shareChartsHint', {
+        defaultValue: 'Your country’s most played today.',
+      });
+    },
+  },
 ] as const;
 
 export type ShareKey = (typeof SHARES)[number]['key'];
@@ -303,10 +384,46 @@ export const WEEKDAYS = [
   'Sunday',
 ];
 
+export function weekdayLabel(index: number): string {
+  switch (index) {
+    case 0:
+      return i18nT('discover.recipes.weekdayMonday', { defaultValue: 'Monday' });
+    case 1:
+      return i18nT('discover.recipes.weekdayTuesday', { defaultValue: 'Tuesday' });
+    case 2:
+      return i18nT('discover.recipes.weekdayWednesday', { defaultValue: 'Wednesday' });
+    case 3:
+      return i18nT('discover.recipes.weekdayThursday', { defaultValue: 'Thursday' });
+    case 4:
+      return i18nT('discover.recipes.weekdayFriday', { defaultValue: 'Friday' });
+    case 5:
+      return i18nT('discover.recipes.weekdaySaturday', { defaultValue: 'Saturday' });
+    case 6:
+      return i18nT('discover.recipes.weekdaySunday', { defaultValue: 'Sunday' });
+    default:
+      return WEEKDAYS[index] ?? '';
+  }
+}
+
 export const RECIPE_SCHEDULES: { value: RecipeSchedule; label: string }[] = [
-  { value: 'daily', label: 'Every day' },
-  { value: 'weekly', label: 'Every week' },
-  { value: 'manual', label: 'Only when I ask' },
+  {
+    value: 'daily',
+    get label() {
+      return i18nT('discover.recipes.scheduleDaily', { defaultValue: 'Every day' });
+    },
+  },
+  {
+    value: 'weekly',
+    get label() {
+      return i18nT('discover.recipes.scheduleWeekly', { defaultValue: 'Every week' });
+    },
+  },
+  {
+    value: 'manual',
+    get label() {
+      return i18nT('discover.recipes.scheduleManual', { defaultValue: 'Only when I ask' });
+    },
+  },
 ];
 
 function whole(text: string): number | null {
@@ -327,22 +444,59 @@ export function recipeFormProblem(form: RecipeForm): string {
     form.shares.recent <= 0 &&
     form.shares.charts <= 0
   )
-    return 'Add an artist, a genre or a song to start from.';
-  if (SHARES.every((s) => form.shares[s.key] <= 0)) return 'Turn up at least one source.';
+    return i18nT('discover.recipes.problemSeeds', {
+      defaultValue: 'Add an artist, a genre or a song to start from.',
+    });
+  if (SHARES.every((s) => form.shares[s.key] <= 0))
+    return i18nT('discover.recipes.problemSource', {
+      defaultValue: 'Turn up at least one source.',
+    });
   return '';
+}
+
+/** "1990 to 1999", or the one end that's set */
+export function spanText(from: string, to: string): string {
+  if (!from || !to) return from || to;
+  return i18nT('discover.recipes.span', { from, to, defaultValue: '{{from}} to {{to}}' });
 }
 
 /** a name for a mix nobody named */
 export function suggestedMixName(form: RecipeForm): string {
   const some = (names: string[]) =>
-    names.length > 2 ? `${names[0]}, ${names[1]} and more` : names.join(' and ');
-  if (form.artists.length) return `Around ${some(form.artists)}`;
-  if (form.sounds.length) return `Sounds like ${form.sounds[0].title}`;
+    names.length > 2
+      ? i18nT('discover.recipes.nameAndMore', {
+          first: names[0],
+          second: names[1],
+          defaultValue: '{{first}}, {{second}} and more',
+        })
+      : names.length === 2
+        ? i18nT('discover.recipes.nameAnd', {
+            first: names[0],
+            second: names[1],
+            defaultValue: '{{first}} and {{second}}',
+          })
+        : names.join('');
+  if (form.artists.length)
+    return i18nT('discover.recipes.nameAround', {
+      names: some(form.artists),
+      defaultValue: 'Around {{names}}',
+    });
+  if (form.sounds.length)
+    return i18nT('discover.recipes.nameSoundsLike', {
+      title: form.sounds[0].title,
+      defaultValue: 'Sounds like {{title}}',
+    });
   if (form.genres.length) return some(form.genres);
   if (form.tags.length) return some(form.tags);
-  if (form.shares.recent > 0) return 'Recent favourites';
-  if (form.shares.charts > 0) return 'Top songs';
-  if (hasTempo(form)) return `${[form.bpmFrom, form.bpmTo].filter(Boolean).join(' to ')} bpm`;
+  if (form.shares.recent > 0)
+    return i18nT('discover.recipes.nameRecent', { defaultValue: 'Recent favourites' });
+  if (form.shares.charts > 0)
+    return i18nT('discover.recipes.nameTop', { defaultValue: 'Top songs' });
+  if (hasTempo(form))
+    return i18nT('discover.recipes.nameBpm', {
+      range: spanText(form.bpmFrom, form.bpmTo),
+      defaultValue: '{{range}} bpm',
+    });
   return '';
 }
 

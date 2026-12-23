@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { HeroWatchlistButton, WatchAllPhase } from './-discover.hero';
 import type { DiscoverHeroArtist } from './-discover.types';
 
@@ -194,7 +196,12 @@ export function useHero(
         if (already) {
           setWatchlist(heroWatchlistButtonState({ success: true, is_watching: true }));
           toastRef.current({
-            message: `${artist.artist_name ?? 'This artist'} is already on your watchlist`,
+            message: i18nT('discover.hero.alreadyOnWatchlist', {
+              defaultValue: '{{artist}} is already on your watchlist',
+              artist:
+                artist.artist_name ??
+                i18nT('discover.hero.thisArtist', { defaultValue: 'This artist' }),
+            }),
             level: 'info',
           });
           return;
@@ -230,8 +237,12 @@ export function useHero(
       if (isCurrent()) {
         toastRef.current({
           message: watchlist
-            ? 'Failed to update watchlist. Please try again.'
-            : 'Could not check watchlist status. Please try again.',
+            ? i18nT('discover.hero.updateFailed', {
+                defaultValue: 'Failed to update watchlist. Please try again.',
+              })
+            : i18nT('discover.hero.checkStatusFailed', {
+                defaultValue: 'Could not check watchlist status. Please try again.',
+              }),
           level: 'error',
         });
       }
@@ -268,7 +279,9 @@ export function useHero(
       if (context.current.listGeneration === list) {
         setWatchAllPhase('idle');
         toastRef.current({
-          message: 'Could not add every artist to watchlist. Please try again.',
+          message: i18nT('discover.hero.addAllFailed', {
+            defaultValue: 'Could not add every artist to watchlist. Please try again.',
+          }),
           level: 'error',
         });
       }

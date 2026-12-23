@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import { useDominantColor } from '../-discover.backdrop';
@@ -82,13 +83,19 @@ export interface ConcertPosterProps {
 }
 
 export function ConcertPoster({ artist, day, venue, city, url, more, photo }: ConcertPosterProps) {
+  const { t } = useTranslation();
   const rgb = paletteFor(artist);
   const where = [venue, city].filter(Boolean).join(', ');
   return (
     <Poster
       kind={photo ? 'concert' : 'concert dsc-poster--typeset'}
       rgb={rgb}
-      label={`Live: ${artist}, ${day.month} ${day.day}`}
+      label={t('discover.posterRow.liveLabel', {
+        defaultValue: 'Live: {{artist}}, {{month}} {{day}}',
+        artist,
+        month: day.month,
+        day: day.day,
+      })}
     >
       <div className="dsc-poster-art" aria-hidden="true">
         <div className="dsc-poster-dots" />
@@ -99,7 +106,9 @@ export function ConcertPoster({ artist, day, venue, city, url, more, photo }: Co
         <div className="dsc-poster-beam dsc-poster-beam--b" />
       </div>
       <div className="dsc-poster-body">
-        <span className="dsc-poster-tag">Live near you</span>
+        <span className="dsc-poster-tag">
+          {t('discover.posterRow.liveNearYou', { defaultValue: 'Live near you' })}
+        </span>
         <div className="dsc-poster-date">
           <span className="dsc-poster-month">{day.month}</span>
           <span className="dsc-poster-day">{day.day}</span>
@@ -112,18 +121,28 @@ export function ConcertPoster({ artist, day, venue, city, url, more, photo }: Co
         <div className="dsc-poster-actions">
           {url ? (
             <a className="dsc-poster-btn" href={url} target="_blank" rel="noreferrer">
-              Get tickets
+              {t('discover.posterRow.getTickets', { defaultValue: 'Get tickets' })}
             </a>
           ) : null}
           {more > 0 ? (
             // the rest are on the concerts page, not a dead count
             <a className="dsc-poster-more" href={appURL('/shows')} data-poster-more-shows="">
-              +{more} more {more === 1 ? 'show' : 'shows'}
+              {t('discover.posterRow.moreShows', {
+                count: more,
+                defaultValue_one: '+{{count}} more show',
+                defaultValue_other: '+{{count}} more shows',
+              })}
             </a>
           ) : null}
         </div>
       </div>
-      <Marquee className="dsc-poster-marquee" words={`Live • ${artist}`} />
+      <Marquee
+        className="dsc-poster-marquee"
+        words={t('discover.posterRow.marqueeLive', {
+          defaultValue: 'Live • {{artist}}',
+          artist,
+        })}
+      />
     </Poster>
   );
 }
@@ -138,10 +157,20 @@ export interface AlbumPosterProps {
 }
 
 export function AlbumPoster({ title, artist, tag, art, onOpen, openLabel }: AlbumPosterProps) {
+  const { t } = useTranslation();
   const rgb = poppy(useDominantColor(art), paletteFor(title));
   const cover = { backgroundImage: `url('${art}')` };
   return (
-    <Poster kind="album" rgb={rgb} label={`${tag}: ${title} by ${artist}`}>
+    <Poster
+      kind="album"
+      rgb={rgb}
+      label={t('discover.posterRow.albumLabel', {
+        defaultValue: '{{tag}}: {{title}} by {{artist}}',
+        tag,
+        title,
+        artist,
+      })}
+    >
       <div className="dsc-poster-art" aria-hidden="true">
         <div className="dsc-poster-blob dsc-poster-blob--a" />
         <div className="dsc-poster-blob dsc-poster-blob--b" />
@@ -176,9 +205,17 @@ export interface ArtistPosterProps {
 const fmt = new Intl.NumberFormat();
 
 export function ArtistPoster({ name, plays, photo, href }: ArtistPosterProps) {
+  const { t } = useTranslation();
   const rgb = poppy(useDominantColor(photo ?? null), paletteFor(name));
   return (
-    <Poster kind="artist" rgb={rgb} label={`Your number one this week: ${name}`}>
+    <Poster
+      kind="artist"
+      rgb={rgb}
+      label={t('discover.posterRow.numberOneLabel', {
+        defaultValue: 'Your number one this week: {{name}}',
+        name,
+      })}
+    >
       <div className="dsc-poster-art" aria-hidden="true">
         <div className="dsc-poster-type">
           {[0, 1, 2, 3].map((row) => (
@@ -195,16 +232,18 @@ export function ArtistPoster({ name, plays, photo, href }: ArtistPosterProps) {
         <span className="dsc-poster-ring dsc-poster-ring--late" />
       </div>
       <div className="dsc-poster-body">
-        <span className="dsc-poster-tag">Your #1 this week</span>
+        <span className="dsc-poster-tag">
+          {t('discover.posterRow.numberOneTag', { defaultValue: 'Your #1 this week' })}
+        </span>
         <div className="dsc-poster-figure">
           <strong>{fmt.format(plays)}</strong>
-          <span>plays</span>
+          <span>{t('discover.posterRow.plays', { defaultValue: 'plays' })}</span>
         </div>
         <h3 className="dsc-poster-title">{name}</h3>
         {href ? (
           <div className="dsc-poster-actions">
             <a className="dsc-poster-btn" href={href}>
-              View artist
+              {t('discover.posterRow.viewArtist', { defaultValue: 'View artist' })}
             </a>
           </div>
         ) : null}
@@ -214,9 +253,17 @@ export function ArtistPoster({ name, plays, photo, href }: ArtistPosterProps) {
 }
 
 const WHAT: Record<string, string> = {
-  concert: 'a show near you',
-  album: 'a new release',
-  artist: 'who you played most this week',
+  get concert() {
+    return i18nT('discover.posterRow.whatConcert', { defaultValue: 'a show near you' });
+  },
+  get album() {
+    return i18nT('discover.posterRow.whatAlbum', { defaultValue: 'a new release' });
+  },
+  get artist() {
+    return i18nT('discover.posterRow.whatArtist', {
+      defaultValue: 'who you played most this week',
+    });
+  },
 };
 
 /** "a show near you, a new release and ..." for the posters that are there */
@@ -224,12 +271,22 @@ export function postersLine(keys: string[]): string {
   const parts = keys.map((k) => WHAT[k]).filter(Boolean);
   if (parts.length === 0) return '';
   const line =
-    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
-  return `${line[0].toUpperCase()}${line.slice(1)}.`;
+    parts.length === 1
+      ? i18nT('discover.posterRow.lineSingle', {
+          defaultValue: '{{item}}.',
+          item: parts[0],
+        })
+      : i18nT('discover.posterRow.lineMany', {
+          defaultValue: '{{list}} and {{last}}.',
+          list: parts.slice(0, -1).join(', '),
+          last: parts.at(-1) ?? '',
+        });
+  return `${line[0].toUpperCase()}${line.slice(1)}`;
 }
 
 /** the posters, keyed concert / album / artist; missing ones are null */
 export function PosterRow({ children }: { children: ReactNode[] }) {
+  const { t } = useTranslation();
   const [screenRef, onScreen] = useOnScreen<HTMLElement>();
   const [revealRef, revealed] = useReveal<HTMLDivElement>();
   const shown = children.filter((c): c is ReactElement => isValidElement(c));
@@ -238,10 +295,10 @@ export function PosterRow({ children }: { children: ReactNode[] }) {
     <section
       ref={screenRef}
       className={`dsc-posters${onScreen ? '' : ' is-paused'}`}
-      aria-label="Right now"
+      aria-label={t('discover.posterRow.rightNow', { defaultValue: 'Right now' })}
     >
       <header className="dsc-section-head">
-        <h3>Right now</h3>
+        <h3>{t('discover.posterRow.rightNow', { defaultValue: 'Right now' })}</h3>
         <p>{postersLine(shown.map((c) => String(c.key)))}</p>
       </header>
       <div

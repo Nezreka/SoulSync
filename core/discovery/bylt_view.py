@@ -13,8 +13,11 @@ missing.
 owned material is labelled owned rather than presented as new to the library.
 """
 
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
+
 from core.discovery.explain import explanation
+from core.i18n import tr
 
 UNAVAILABLE_NO_ID = "missing-id"
 UNAVAILABLE_NOT_IN_POOL = "not-in-pool"
@@ -26,6 +29,35 @@ SUPPORTED_HYDRATION_SOURCES = ("spotify", "itunes", "deezer")
 
 def _norm(text: Any) -> str:
     return str(text or "").strip().lower()
+
+
+# The reason label is written in English when the generation is built and
+# stored; the shelf shows it to the reader, so it is translated here, at the
+# edge, in the language of the request that is reading it.
+_REASON_PATTERNS = (
+    (re.compile(r"^From your (.+) listening$"),
+     "discover.bylt.reasonFromListening", ("name",)),
+    (re.compile(r"^Artists similar to (.+)$"),
+     "discover.bylt.reasonSimilarTo", ("name",)),
+    (re.compile(r"^Similar artists and shared (.+)$"),
+     "discover.bylt.reasonSimilarShared", ("top",)),
+    (re.compile(r"^Shares (.+?) with (.+)$"),
+     "discover.bylt.reasonShares", ("top", "name")),
+)
+
+
+def localize_reason(reason: Any) -> Any:
+    """The stored English reason label in the reader's language."""
+    if not isinstance(reason, dict):
+        return reason
+    label = reason.get("label")
+    if not isinstance(label, str) or not label:
+        return reason
+    for pattern, key, names in _REASON_PATTERNS:
+        match = pattern.match(label)
+        if match:
+            return {**reason, "label": tr(key, **dict(zip(names, match.groups(), strict=True)))}
+    return reason
 
 
 def track_payload(row: Dict[str, Any], *, owned_lookup=None,
@@ -80,7 +112,7 @@ def section_payload(section: Dict[str, Any], *, owned_lookup=None,
         # renderer contract does not change under the port
         "artist_name": section.get("seed_name"),
         "artist_image": image_fix(seed_image) if (image_fix and seed_image) else seed_image,
-        "reason": section.get("reason") or {},
+        "reason": localize_reason(section.get("reason") or {}),
         # generations stored before the shape existed get the plain version
         "explanation": section.get("explanation") or explanation(
             "listened", [section.get("seed_name")] if section.get("seed_name") else []),
@@ -166,7 +198,8 @@ def payload_from_legacy(
                 "seed_image": (seed_image_lookup(slot.get("seed_name"))
                                if seed_image_lookup else None),
                 "reason": {"kind": "legacy",
-                           "label": f"From your {slot.get('seed_name')} listening",
+                           "label": tr("discover.bylt.reasonFromListening",
+                                       name=slot.get("seed_name")),
                            "evidence": []},
                 "presentation": "compact",
                 "diagnostics": {"heading_scope": slot.get("heading_scope")},

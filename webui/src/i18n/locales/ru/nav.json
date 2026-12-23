@@ -6,6 +6,9 @@
     "automations": {
       "title": "Автоматизации"
     },
+    "charts": {
+      "title": "Чарты"
+    },
     "chat": {
       "title": "Чат"
     },
@@ -16,6 +19,7 @@
       "title": "Панель"
     },
     "discover": {
+      "pages": "Страницы Находок",
       "title": "Находки"
     },
     "downloads": {
@@ -73,6 +77,9 @@
     },
     "library": {
       "title": "Библиотека"
+    },
+    "news": {
+      "title": "Новости"
     },
     "player": {
       "open": "Открыть плеер",

@@ -43,6 +43,8 @@ from core.discovery.explain import (  # noqa: E402
 )
 from core.library.service_search import _search_service
 from core.metadata import normalize_image_url as fix_artist_image_url
+from core.i18n import request_language as _request_language
+from core.i18n import tr as _i18n_tr
 from core.metadata.artwork import usable_image_url
 from core.metadata.cache import get_metadata_cache
 from core.profile_context import admin_only, get_current_profile_id
@@ -107,7 +109,11 @@ def _discover_shelf_cache(key_extra=None):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             extra = key_extra() if key_extra else None
-            key = (fn.__name__, request.full_path, get_current_profile_id(), extra)
+            # the language rides in the key: a shelf now carries text the
+            # server translated (the shared-history note, the reason label),
+            # and one reader's language must not be served to the next
+            key = (fn.__name__, request.full_path, get_current_profile_id(), extra,
+                   _request_language())
             from core.discovery.warm_refresh import refreshing
             if refreshing():
                 resp = make_response(fn(*args, **kwargs))
@@ -1403,11 +1409,10 @@ def get_discover_because_you_listen_to():
         try:
             history_scope = database.listening_history_scope(pid)
             if history_scope == 'shared' and _profile_count(database) > 1:
-                history_note = ('Listening history is shared across profiles on '
-                                'this install.')
+                history_note = _i18n_tr('discover.bylt.historyShared')
                 # a profile can have its own now (#1293), the admin can't
                 if pid and pid != 1:
-                    history_note += ' Connect your own ListenBrainz in your settings to make it yours.'
+                    history_note += ' ' + _i18n_tr('discover.bylt.historySharedConnect')
         except Exception as e:  # noqa: BLE001 - the note is not the feature
             logger.debug("listening scope probe failed: %s", e)
 
@@ -2236,6 +2241,18 @@ def get_hidden_gems_playlist():
         logger.error(f"Error getting hidden gems playlist: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
+_DAILY_MIX_NAME = re.compile(r'^Daily Mix (\d+)$')
+
+
+def _localized_daily_mix(mix):
+    """`Daily Mix 3` is a name the builder stores; here it reads in the request's language."""
+    name = mix.get('name') if isinstance(mix, dict) else None
+    match = _DAILY_MIX_NAME.match(name) if isinstance(name, str) else None
+    if not match:
+        return mix
+    return {**mix, 'name': _i18n_tr('discover.mixes.dailyMixName', n=match.group(1))}
+
+
 @bp.route('/api/discover/personalized/daily-mixes', methods=['GET'])
 @requires("music.discover")
 @_hide_blocked({'mixes[].tracks': WORKS, 'mixes[].artists': NAMES,
@@ -2256,7 +2273,7 @@ def get_daily_mixes():
             get_database(), get_current_profile_id(), force=force)
         return jsonify({
             "success": True,
-            "mixes": payload.get("mixes", []),
+            "mixes": [_localized_daily_mix(m) for m in payload.get("mixes", [])],
             "generated_at": payload.get("generated_at"),
         })
 
@@ -2996,12 +3013,12 @@ def discover_news_feeds():
     from core.discovery import news as N
     db = get_database()
     feeds = N.feed_list(db)
-    groups = [{"id": g, "label": label,
+    groups = [{"id": g, "label": N.group_label(g),
                "feeds": sum(1 for f in feeds if f["group"] == g),
                "enabled": sum(1 for f in feeds if f["group"] == g and f["enabled"])}
-              for g, label in N.GROUPS.items()]
+              for g in N.GROUPS]
     return jsonify({"success": True, "feeds": feeds, "groups": [g for g in groups if g["feeds"]],
-                    "all_groups": [{"id": g, "label": label} for g, label in N.GROUPS.items()],
+                    "all_groups": [{"id": g, "label": N.group_label(g)} for g in N.GROUPS],
                     "enabled": N.enabled(), "refreshing": N.is_running(), "last_run": N.status()["last_run"]})
 
 

@@ -10,6 +10,8 @@
  * 9241-9302 (toolbar search) and 10285-10332 (the artist info hand-off).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { ArtMapEdge, ArtMapNode, ArtMapRawNode } from './-discover.artist-map';
 
 // ── Endpoints ────────────────────────────────────────────────────────────────
@@ -56,7 +58,11 @@ export function artMapWatchlistNodes(payload: ArtMapWatchlistPayload): ArtMapRaw
 
 /** `12 watchlist · 340 similar` (8317-8318). */
 export function artMapWatchlistStats(payload: ArtMapWatchlistPayload): string {
-  return `${payload.watchlist_count} watchlist · ${payload.similar_count} similar`;
+  return i18nT('discover.artistMap.watchlistStats', {
+    defaultValue: '{{watchlist}} watchlist · {{similar}} similar',
+    watchlist: String(payload.watchlist_count),
+    similar: String(payload.similar_count),
+  });
 }
 
 /** A payload with no nodes is an empty watchlist, not an error (8312). */
@@ -160,7 +166,12 @@ export function artMapExploreStats(payload: ArtMapExplorePayload): string {
   const nodes = payload.nodes || [];
   const ring1 = nodes.filter((n) => n.ring === 1).length;
   const ring2 = nodes.filter((n) => n.ring === 2).length;
-  return `${payload.center} · ${ring1} similar · ${ring2} extended`;
+  return i18nT('discover.artistMap.exploreStats', {
+    defaultValue: '{{center}} · {{similar}} similar · {{extended}} extended',
+    center: String(payload.center),
+    similar: ring1,
+    extended: ring2,
+  });
 }
 
 /**
@@ -172,8 +183,14 @@ export function artMapExploreStats(payload: ArtMapExplorePayload): string {
  */
 export function artMapExploreEmptyMessage(status: number, name: string): string {
   return status === 404
-    ? `"${name}" doesn't appear to be a real artist. Try a different name.`
-    : `No data found for "${name}". Try a different artist.`;
+    ? i18nT('discover.artistMap.exploreNotFound', {
+        defaultValue: '"{{name}}" doesn\'t appear to be a real artist. Try a different name.',
+        name,
+      })
+    : i18nT('discover.artistMap.exploreNoData', {
+        defaultValue: 'No data found for "{{name}}". Try a different artist.',
+        name,
+      });
 }
 
 /** How long the failure message stays up before the map closes itself (9695). */
@@ -181,16 +198,29 @@ export const ARTMAP_EXPLORE_FAIL_MS = 2500;
 
 /** The toolbar brand text per entry point (9555 / 9679). */
 export const ARTMAP_TITLES = {
-  watchlist: 'Artist Map',
-  genre: 'Genre Map',
-  explorer: 'Artist Explorer',
+  get watchlist() {
+    return i18nT('discover.artistMap.titleWatchlist', { defaultValue: 'Artist Map' });
+  },
+  get genre() {
+    return i18nT('discover.artistMap.titleGenre', { defaultValue: 'Genre Map' });
+  },
+  get explorer() {
+    return i18nT('discover.artistMap.titleExplorer', { defaultValue: 'Artist Explorer' });
+  },
 };
 
 /** The panel's own title, which is not the same string (8329 / 9603 / 9713). */
 export function artMapPanelTitle(kind: 'watchlist' | 'genre' | 'explorer', center?: string) {
-  if (kind === 'watchlist') return 'Watchlist Map';
-  if (kind === 'genre') return 'Genre Map';
-  return 'Explore: ' + (center || '');
+  if (kind === 'watchlist') {
+    return i18nT('discover.artistMap.panelTitleWatchlist', { defaultValue: 'Watchlist Map' });
+  }
+  if (kind === 'genre') {
+    return i18nT('discover.artistMap.panelTitleGenre', { defaultValue: 'Genre Map' });
+  }
+  return i18nT('discover.artistMap.panelTitleExplore', {
+    defaultValue: 'Explore: {{center}}',
+    center: center || '',
+  });
 }
 
 /**

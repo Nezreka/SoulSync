@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ArtMapNode } from '../-discover.artist-map';
 import type { ArtMapPoolEntry } from '../-discover.artist-map.entry';
 import type { ArtMapContextMenu, ArtMapTooltip } from '../-discover.artist-map.panel';
@@ -159,7 +161,12 @@ export function ArtistMapAssembly({
     async (node: ArtMapNode) => {
       const best = artMapNodeBest(node);
       if (!best.id) {
-        onToast({ message: 'No source id for this artist', level: 'error' });
+        onToast({
+          message: i18nT('discover.artistMap.toastNoSourceId', {
+            defaultValue: 'No source id for this artist',
+          }),
+          level: 'error',
+        });
         return;
       }
       artMap._watchSet = artMap._watchSet || new Set();
@@ -175,7 +182,12 @@ export function ArtistMapAssembly({
           ),
         });
         if (!resp.ok) {
-          onToast({ message: 'Failed to update watchlist', level: 'error' });
+          onToast({
+            message: i18nT('discover.artistMap.toastWatchFailed', {
+              defaultValue: 'Failed to update watchlist',
+            }),
+            level: 'error',
+          });
           return;
         }
         if (watched) {
@@ -187,13 +199,24 @@ export function ArtistMapAssembly({
         }
         onToast({
           message: watched
-            ? `Removed ${node.name} from watchlist`
-            : `Added ${node.name} to watchlist`,
+            ? i18nT('discover.artistMap.toastRemovedFromWatchlist', {
+                defaultValue: 'Removed {{name}} from watchlist',
+                name: node.name,
+              })
+            : i18nT('discover.artistMap.toastAddedToWatchlist', {
+                defaultValue: 'Added {{name}} to watchlist',
+                name: node.name,
+              }),
           level: watched ? 'info' : 'success',
         });
         setWatchVersion((v) => v + 1);
       } catch {
-        onToast({ message: 'Failed to update watchlist', level: 'error' });
+        onToast({
+          message: i18nT('discover.artistMap.toastWatchFailed', {
+            defaultValue: 'Failed to update watchlist',
+          }),
+          level: 'error',
+        });
       }
     },
     [onToast],
@@ -236,7 +259,13 @@ export function ArtistMapAssembly({
           artMap.dirty = true;
           artMapRender();
           onToast({
-            message: artMap._hideSimilar ? 'Showing watchlist only' : 'Showing all artists',
+            message: artMap._hideSimilar
+              ? i18nT('discover.artistMap.toastShowingWatchlistOnly', {
+                  defaultValue: 'Showing watchlist only',
+                })
+              : i18nT('discover.artistMap.toastShowingAllArtists', {
+                  defaultValue: 'Showing all artists',
+                }),
             level: 'info',
           });
           setWatchVersion((v) => v + 1);

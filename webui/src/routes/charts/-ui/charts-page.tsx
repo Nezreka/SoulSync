@@ -19,11 +19,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   CHARTS_KEY,
   type ChartKind,
   type ChartRow,
   chartQuery,
+  countryName,
   fetchChart,
   keepChart,
   regionsQuery,
@@ -42,10 +45,19 @@ export const GIVE_UP_MS = 45_000;
 function ago(ts: number | null | undefined): string {
   if (!ts) return '';
   const mins = Math.round((Date.now() / 1000 - ts) / 60);
-  if (mins < 2) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 2) return i18nT('charts.time.justNow', { defaultValue: 'just now' });
+  if (mins < 60)
+    return i18nT('charts.time.minutesAgo', {
+      count: mins,
+      defaultValue: '{{count}} min ago',
+    });
   const h = Math.round(mins / 60);
-  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+  return h < 24
+    ? i18nT('charts.time.hoursAgo', { count: h, defaultValue: '{{count}} h ago' })
+    : i18nT('charts.time.daysAgo', {
+        count: Math.round(h / 24),
+        defaultValue: '{{count}} days ago',
+      });
 }
 
 function ChartSkeleton({ note }: { note: string }) {
@@ -76,6 +88,7 @@ function ChartSkeleton({ note }: { note: string }) {
 }
 
 export function ChartsPage() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [kind, setKind] = useState<ChartKind>('songs');
   // the country picked on this page; until then, the profile's own
@@ -86,15 +99,17 @@ export function ChartsPage() {
   const data = chart.data;
   const rows = data?.rows ?? [];
   const missing = rows.filter((r) => r.owned === false).length;
-  const country = data?.country ?? regions.data?.regions.find((r) => r.code === picked)?.name;
+  const rawCountry = data?.country ?? regions.data?.regions.find((r) => r.code === picked)?.name;
+  const regionCode = data?.region ?? picked ?? regions.data?.region;
+  const country = rawCountry ? countryName(regionCode, rawCountry) : undefined;
 
   // a chart that stays empty while "refreshing" doesn't get to spin forever
   const waitingKey = data && !rows.length && data.refreshing ? `${kind}:${picked ?? ''}` : null;
   const [gaveUp, setGaveUp] = useState<string | null>(null);
   useEffect(() => {
     if (!waitingKey) return undefined;
-    const t = setTimeout(() => setGaveUp(waitingKey), GIVE_UP_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setGaveUp(waitingKey), GIVE_UP_MS);
+    return () => clearTimeout(timer);
   }, [waitingKey]);
   const tooSlow = waitingKey !== null && gaveUp === waitingKey;
 
@@ -102,13 +117,21 @@ export function ChartsPage() {
     mutationFn: setChartRegion,
     // the discover shelf and the region list follow the profile's country
     onSuccess: () => qc.invalidateQueries({ queryKey: CHARTS_KEY }),
-    onError: () => window.showToast?.("Couldn't save the country", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('charts.page.saveRegionError', { defaultValue: "Couldn't save the country" }),
+        'error',
+      ),
   });
   const retry = useMutation({
     mutationFn: () => fetchChart(kind, picked, true),
     onMutate: () => setGaveUp(null),
     onSuccess: (res) => qc.setQueryData(chartQuery(kind, picked).queryKey, res),
-    onError: () => window.showToast?.("Couldn't reach the chart", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('charts.page.retryError', { defaultValue: "Couldn't reach the chart" }),
+        'error',
+      ),
   });
   const keep = useMutation({
     mutationFn: async (open: boolean) => {
@@ -118,12 +141,26 @@ export function ChartsPage() {
     },
     onSuccess: ({ id, open }) => {
       if (open) void window.openMirroredPlaylistModal?.(id);
-      else window.showToast?.(`Added as a playlist: Top ${data?.country}`, 'success');
+      else
+        window.showToast?.(
+          t('charts.page.addedToast', {
+            country,
+            defaultValue: 'Added as a playlist: Top {{country}}',
+          }),
+          'success',
+        );
     },
-    onError: () => window.showToast?.("Couldn't add it as a playlist", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('charts.page.keepError', { defaultValue: "Couldn't add it as a playlist" }),
+        'error',
+      ),
   });
 
-  const label = `Top in ${country ?? 'your country'}`;
+  const label = t('charts.page.topIn', {
+    country: country ?? t('charts.page.yourCountry', { defaultValue: 'your country' }),
+    defaultValue: 'Top in {{country}}',
+  });
   const play =
     kind === 'songs'
       ? (row: ChartRow) => void playChart(rows, rows.indexOf(row), label)
@@ -137,21 +174,37 @@ export function ChartsPage() {
     <div className={s.page} data-testid="charts-page">
       <header className={s.head}>
         <div className={s.headText}>
-          <div className={s.eyebrow}>Charts</div>
-          <h1 className={s.h1}>{country ? `Top in ${country}` : 'Charts'}</h1>
+          <div className={s.eyebrow}>{t('charts.page.title', { defaultValue: 'Charts' })}</div>
+          <h1 className={s.h1}>
+            {country
+              ? t('charts.page.topIn', { country, defaultValue: 'Top in {{country}}' })
+              : t('charts.page.title', { defaultValue: 'Charts' })}
+          </h1>
           <div className={s.meta}>
             {data?.refreshing && rows.length
-              ? 'Updating…'
+              ? t('charts.page.updating', { defaultValue: 'Updating…' })
               : data?.fetched_at && rows.length
-                ? `${data.source === 'deezer' ? 'Deezer' : 'Apple Music'} · updated ${ago(data.fetched_at)}`
+                ? `${data.source === 'deezer' ? 'Deezer' : 'Apple Music'} · ${t(
+                    'charts.page.updated',
+                    {
+                      ago: ago(data.fetched_at),
+                      defaultValue: 'updated {{ago}}',
+                    },
+                  )}`
                 : ''}
             {data?.error && rows.length && !data.refreshing
-              ? ' · the last update didn’t come through'
+              ? t('charts.page.lastUpdateFailed', {
+                  defaultValue: ' · the last update didn’t come through',
+                })
               : ''}
           </div>
         </div>
         <div className={s.tools}>
-          <div className={s.seg} role="group" aria-label="Chart">
+          <div
+            className={s.seg}
+            role="group"
+            aria-label={t('charts.page.chartGroupLabel', { defaultValue: 'Chart' })}
+          >
             {(['songs', 'albums'] as const).map((k) => (
               <button
                 key={k}
@@ -162,13 +215,15 @@ export function ChartsPage() {
                   setShowAll(false);
                 }}
               >
-                {k === 'songs' ? 'Songs' : 'Albums'}
+                {k === 'songs'
+                  ? t('charts.page.tabSongs', { defaultValue: 'Songs' })
+                  : t('charts.page.tabAlbums', { defaultValue: 'Albums' })}
               </button>
             ))}
           </div>
           <select
             className={s.select}
-            aria-label="Country"
+            aria-label={t('charts.page.countryLabel', { defaultValue: 'Country' })}
             value={picked ?? regions.data?.region ?? data?.region ?? ''}
             onChange={(e) => {
               setPicked(e.target.value);
@@ -178,7 +233,7 @@ export function ChartsPage() {
           >
             {(regions.data?.regions ?? []).map((r) => (
               <option key={r.code} value={r.code}>
-                {r.name}
+                {countryName(r.code, r.name)}
               </option>
             ))}
           </select>
@@ -192,12 +247,14 @@ export function ChartsPage() {
               type="button"
               className={s.btn}
               onClick={() => play?.(rows.find((r) => r.file_path) ?? rows[0])}
-              title="Plays the chart from the top, the songs you have"
+              title={t('charts.page.playTitle', {
+                defaultValue: 'Plays the chart from the top, the songs you have',
+              })}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" className={s.btnIcon}>
                 <path d="M5 3.5v9l7.5-4.5z" />
               </svg>
-              Play
+              {t('charts.page.play', { defaultValue: 'Play' })}
             </button>
           ) : null}
           {data?.can_save ? (
@@ -208,11 +265,21 @@ export function ChartsPage() {
               onClick={() => keep.mutate(missing > 0)}
               title={
                 missing
-                  ? 'Adds the chart as a playlist that stays up to date, then opens it so you can get the songs you don’t have'
-                  : 'Adds the chart as a playlist that stays up to date'
+                  ? t('charts.page.keepTitleMissing', {
+                      defaultValue:
+                        'Adds the chart as a playlist that stays up to date, then opens it so you can get the songs you don’t have',
+                    })
+                  : t('charts.page.keepTitle', {
+                      defaultValue: 'Adds the chart as a playlist that stays up to date',
+                    })
               }
             >
-              {missing ? `Add as playlist · get ${missing} missing` : 'Add as playlist'}
+              {missing
+                ? t('charts.page.addPlaylistMissing', {
+                    count: missing,
+                    defaultValue: 'Add as playlist · get {{count}} missing',
+                  })
+                : t('charts.page.addPlaylist', { defaultValue: 'Add as playlist' })}
             </button>
           ) : null}
         </div>
@@ -222,13 +289,33 @@ export function ChartsPage() {
         <div className={s.state} role="alert">
           <div className={s.stateTitle}>
             {tooSlow
-              ? 'This chart is taking too long'
-              : `Couldn’t get the ${kind === 'songs' ? 'song' : 'album'} chart${country ? ` for ${country}` : ''}`}
+              ? t('charts.page.tooSlow', { defaultValue: 'This chart is taking too long' })
+              : country
+                ? kind === 'songs'
+                  ? t('charts.page.loadFailedSongCountry', {
+                      country,
+                      defaultValue: 'Couldn’t get the song chart for {{country}}',
+                    })
+                  : t('charts.page.loadFailedAlbumCountry', {
+                      country,
+                      defaultValue: 'Couldn’t get the album chart for {{country}}',
+                    })
+                : kind === 'songs'
+                  ? t('charts.page.loadFailedSong', {
+                      defaultValue: 'Couldn’t get the song chart',
+                    })
+                  : t('charts.page.loadFailedAlbum', {
+                      defaultValue: 'Couldn’t get the album chart',
+                    })}
           </div>
           <div className={s.note}>
             {tooSlow
-              ? 'Deezer or Apple didn’t answer in time.'
-              : 'The source didn’t answer. It usually works on a second try.'}
+              ? t('charts.page.tooSlowNote', {
+                  defaultValue: 'Deezer or Apple didn’t answer in time.',
+                })
+              : t('charts.page.loadFailedNote', {
+                  defaultValue: 'The source didn’t answer. It usually works on a second try.',
+                })}
           </div>
           <button
             type="button"
@@ -236,26 +323,55 @@ export function ChartsPage() {
             disabled={retry.isPending}
             onClick={() => retry.mutate()}
           >
-            {retry.isPending ? 'Trying…' : 'Try again'}
+            {retry.isPending
+              ? t('charts.page.trying', { defaultValue: 'Trying…' })
+              : t('charts.page.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : !rows.length ? (
         <ChartSkeleton
-          note={data?.refreshing ? `Getting today’s chart${country ? ` for ${country}` : ''}…` : ''}
+          note={
+            data?.refreshing
+              ? country
+                ? t('charts.page.gettingChartCountry', {
+                    country,
+                    defaultValue: 'Getting today’s chart for {{country}}…',
+                  })
+                : t('charts.page.gettingChart', { defaultValue: 'Getting today’s chart…' })
+              : ''
+          }
         />
       ) : (
         <>
           <ChartHero row={rows[0]} kind={kind} onPlay={play ? () => play(rows[0]) : undefined} />
           <ChartCards rows={rows.slice(1, 10)} kind={kind} onPlay={play} />
           {rest.length ? (
-            <section className={s.restSection} aria-label={`${rest[0].rank} to ${rows.length}`}>
+            <section
+              className={s.restSection}
+              aria-label={t('charts.page.range', {
+                from: rest[0].rank,
+                to: rows.length,
+                defaultValue: '{{from}} to {{to}}',
+              })}
+            >
               <h2 className={s.sectionTitle}>
-                {rest[0].rank} to {rows.length}
+                {t('charts.page.range', {
+                  from: rest[0].rank,
+                  to: rows.length,
+                  defaultValue: '{{from}} to {{to}}',
+                })}
               </h2>
               <ol
                 className={s.rest}
                 style={{ '--rest-rows': Math.ceil(shown.length / 2) } as React.CSSProperties}
-                aria-label={`Top ${kind} in ${data?.country}`}
+                aria-label={t('charts.page.topKindInCountry', {
+                  kind:
+                    kind === 'songs'
+                      ? t('charts.page.kindSongs', { defaultValue: 'songs' })
+                      : t('charts.page.kindAlbums', { defaultValue: 'albums' }),
+                  country: country ?? '',
+                  defaultValue: 'Top {{kind}} in {{country}}',
+                })}
               >
                 {shown.map((r) => (
                   <ChartRowView
@@ -273,16 +389,28 @@ export function ChartsPage() {
                   aria-expanded={showAll}
                   onClick={() => setShowAll((v) => !v)}
                 >
-                  {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+                  {showAll
+                    ? t('charts.page.showFewer', { defaultValue: 'Show fewer' })
+                    : t('charts.page.showAll', {
+                        count: rows.length,
+                        defaultValue: 'Show all {{count}}',
+                      })}
                 </button>
               ) : null}
             </section>
           ) : null}
           <p className={s.note}>
             {kind === 'songs' && data?.source === 'deezer'
-              ? 'Songs from Deezer’s chart for the country. '
-              : 'From Apple Music’s most played for the country. '}
-            Movement is since the day before; days at #1 count the last two weeks.
+              ? t('charts.page.sourceDeezer', {
+                  defaultValue: 'Songs from Deezer’s chart for the country. ',
+                })
+              : t('charts.page.sourceApple', {
+                  defaultValue: 'From Apple Music’s most played for the country. ',
+                })}
+            {t('charts.page.movementLegend', {
+              defaultValue:
+                'Movement is since the day before; days at #1 count the last two weeks.',
+            })}
           </p>
         </>
       )}

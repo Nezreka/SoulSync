@@ -23,6 +23,8 @@
 
 import { useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { Station } from '../-discover.stations';
 
 import { stationSubtitle } from '../-discover.stations';
@@ -59,6 +61,7 @@ export function StationsRow({
   cardErrors = {},
   onPlayLibraryRadio,
 }: StationsRowProps) {
+  const { t } = useTranslation();
   // no listening history yet -> no row at all (the page's empty-section rule).
   // a FAILURE is different and keeps the row, so the user can retry.
   if (!loading && !error && stations !== null && stations.length === 0) return null;
@@ -67,9 +70,14 @@ export function StationsRow({
     <div className="discovery-zone-section" id="recommended-stations-section">
       <div className="discover-stations-header">
         <div>
-          <div className="discover-stations-title">Stations</div>
+          <div className="discover-stations-title">
+            {t('discover.stationsRow.title', { defaultValue: 'Stations' })}
+          </div>
           <div className="discover-stations-sub">
-            Non-stop radio from the artists you play most. Open one to see what&apos;s in it.
+            {t('discover.stationsRow.subtitle', {
+              defaultValue:
+                "Non-stop radio from the artists you play most. Open one to see what's in it.",
+            })}
           </div>
         </div>
       </div>
@@ -79,7 +87,7 @@ export function StationsRow({
           <span>{error}</span>
           {onRetry ? (
             <button type="button" className="btn btn--sm btn--secondary" onClick={onRetry}>
-              Try again
+              {t('discover.stationsRow.tryAgain', { defaultValue: 'Try again' })}
             </button>
           ) : null}
         </div>
@@ -120,6 +128,7 @@ function StationCard({
   onView: (station: Station) => void;
   onPlayRadio: (station: Station) => void | Promise<void>;
 }) {
+  const { t } = useTranslation();
   const startingRef = useRef(false);
   const [starting, setStarting] = useState(false);
   const [radioError, setRadioError] = useState<string | null>(null);
@@ -132,7 +141,13 @@ function StationCard({
     try {
       await onPlayRadio(station);
     } catch (err) {
-      setRadioError(err instanceof Error ? err.message : 'Could not start radio. Try again.');
+      setRadioError(
+        err instanceof Error
+          ? err.message
+          : t('discover.stationsRow.radioFailed', {
+              defaultValue: 'Could not start radio. Try again.',
+            }),
+      );
     } finally {
       startingRef.current = false;
       setStarting(false);
@@ -157,8 +172,14 @@ function StationCard({
         <button
           type="button"
           className="discover-station-play"
-          aria-label={`Play ${station.name} radio`}
-          title={`Play ${station.name} radio`}
+          aria-label={t('discover.stationsRow.playRadio', {
+            defaultValue: 'Play {{name}} radio',
+            name: station.name,
+          })}
+          title={t('discover.stationsRow.playRadio', {
+            defaultValue: 'Play {{name}} radio',
+            name: station.name,
+          })}
           disabled={starting}
           aria-busy={starting || undefined}
           onClick={() => void startRadio()}
@@ -173,7 +194,10 @@ function StationCard({
       <button
         type="button"
         className="discover-station-open"
-        aria-label={`View the ${station.name} station`}
+        aria-label={t('discover.stationsRow.viewStation', {
+          defaultValue: 'View the {{name}} station',
+          name: station.name,
+        })}
         disabled={pending}
         aria-busy={pending || undefined}
         onClick={() => onView(station)}
@@ -182,7 +206,9 @@ function StationCard({
           {station.name}
         </span>
         <span className="discover-station-with">
-          {pending ? 'Opening…' : stationSubtitle(station)}
+          {pending
+            ? t('discover.stationsRow.opening', { defaultValue: 'Opening…' })
+            : stationSubtitle(station)}
         </span>
       </button>
       {/* failure reported next to the control that failed, not in a page toast */}
@@ -205,6 +231,7 @@ function PlayGlyph() {
 
 /** the whole library as one station. play only: there's nothing finite to preview. */
 function LibraryRadioCard({ onPlay }: { onPlay: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="discover-station-card discover-station-card--library">
       <div className="discover-station-art-wrap">
@@ -224,16 +251,26 @@ function LibraryRadioCard({ onPlay }: { onPlay: () => void }) {
         <button
           type="button"
           className="discover-station-play"
-          aria-label="Play library radio"
-          title="Play library radio"
+          aria-label={t('discover.stationsRow.playLibraryRadio', {
+            defaultValue: 'Play library radio',
+          })}
+          title={t('discover.stationsRow.playLibraryRadio', {
+            defaultValue: 'Play library radio',
+          })}
           onClick={onPlay}
         >
           <PlayGlyph />
         </button>
       </div>
       <button type="button" className="discover-station-open" onClick={onPlay}>
-        <span className="discover-station-name">Library Radio</span>
-        <span className="discover-station-with">Your whole collection, weighted by plays</span>
+        <span className="discover-station-name">
+          {t('discover.stationsRow.libraryTitle', { defaultValue: 'Library Radio' })}
+        </span>
+        <span className="discover-station-with">
+          {t('discover.stationsRow.librarySub', {
+            defaultValue: 'Your whole collection, weighted by plays',
+          })}
+        </span>
       </button>
     </div>
   );

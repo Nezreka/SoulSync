@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { SeedArtist } from '../-discover.build-playlist';
 
 import {
@@ -5,7 +7,6 @@ import {
   bpResultSubtitle,
   bpSelectionState,
   BP_NAME_MAX,
-  BP_NO_SELECTION_HINT,
 } from '../-discover.build-playlist';
 import { DiscoverSection } from './discover-section';
 import { SyncStatus } from './sync-status';
@@ -88,6 +89,7 @@ export function BuildPlaylistSection({
   onToggleInfo,
   loaded,
 }: BuildPlaylistSectionProps) {
+  const { t } = useTranslation();
   const selection = bpSelectionState(selected);
 
   return (
@@ -95,13 +97,19 @@ export function BuildPlaylistSection({
       id="build-a-playlist"
       title={
         <>
-          Build a Playlist{' '}
-          <span className="bp-info-toggle" title="How it works" onClick={onToggleInfo}>
+          {t('discover.buildPlaylist.title', { defaultValue: 'Build a Playlist' })}{' '}
+          <span
+            className="bp-info-toggle"
+            title={t('discover.buildPlaylist.howItWorks', { defaultValue: 'How it works' })}
+            onClick={onToggleInfo}
+          >
             ?
           </span>
         </>
       }
-      subtitle="Create a custom playlist from your favorite artists"
+      subtitle={t('discover.buildPlaylist.subtitle', {
+        defaultValue: 'Create a custom playlist from your favorite artists',
+      })}
       // Its own controls are the point, so it stays regardless of content.
       count={1}
       loaded={loaded}
@@ -109,18 +117,34 @@ export function BuildPlaylistSection({
       <div id="bp-info-panel" className={infoOpen ? 'bp-info-panel visible' : 'bp-info-panel'}>
         <div className="bp-info-content">
           <p>
-            <strong>How it works:</strong>
+            <strong>
+              {t('discover.buildPlaylist.howItWorksHeading', { defaultValue: 'How it works:' })}
+            </strong>
           </p>
           <ol>
-            <li>Search and select 1-5 seed artists you like</li>
             <li>
-              Hit Generate — the app finds similar artists, pulls their albums, and picks tracks at
-              random
+              {t('discover.buildPlaylist.stepSearch', {
+                defaultValue: 'Search and select 1-5 seed artists you like',
+              })}
             </li>
-            <li>You get a fresh 50-track playlist mixing your picks with new discoveries</li>
+            <li>
+              {t('discover.buildPlaylist.stepGenerate', {
+                defaultValue:
+                  'Hit Generate — the app finds similar artists, pulls their albums, and picks tracks at random',
+              })}
+            </li>
+            <li>
+              {t('discover.buildPlaylist.stepResult', {
+                defaultValue:
+                  'You get a fresh 50-track playlist mixing your picks with new discoveries',
+              })}
+            </li>
           </ol>
           <p className="bp-info-note">
-            Tip: The more seed artists you add, the more varied the playlist will be.
+            {t('discover.buildPlaylist.tip', {
+              defaultValue:
+                'Tip: The more seed artists you add, the more varied the playlist will be.',
+            })}
           </p>
         </div>
       </div>
@@ -140,7 +164,9 @@ export function BuildPlaylistSection({
             <input
               type="text"
               id="build-playlist-search"
-              placeholder="Search for an artist..."
+              placeholder={t('discover.buildPlaylist.searchPlaceholder', {
+                defaultValue: 'Search for an artist...',
+              })}
               autoComplete="off"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
@@ -172,7 +198,9 @@ export function BuildPlaylistSection({
               >
                 <img src={bpArtistImage(artist)} alt={artist.name} loading="lazy" />
                 <span className="bp-result-name">{artist.name}</span>
-                <span className="bp-result-add">+ Add</span>
+                <span className="bp-result-add">
+                  {t('discover.buildPlaylist.add', { defaultValue: '+ Add' })}
+                </span>
               </button>
             ))}
           </div>
@@ -180,7 +208,7 @@ export function BuildPlaylistSection({
 
         <div className="build-playlist-selected-section">
           <div className="bp-selected-header">
-            <h3>Seed Artists</h3>
+            <h3>{t('discover.buildPlaylist.seedArtists', { defaultValue: 'Seed Artists' })}</h3>
             {/* The counter's wording comes from the module, not a second copy. */}
             <span className="bp-selected-counter" id="bp-selected-counter">
               {selection.counterLabel}
@@ -198,7 +226,11 @@ export function BuildPlaylistSection({
                 >
                   <path d="M12 4.5v15m7.5-7.5h-15" />
                 </svg>
-                <span>{BP_NO_SELECTION_HINT}</span>
+                <span>
+                  {t('discover.buildPlaylist.noSelectionHint', {
+                    defaultValue: 'Search above to add seed artists',
+                  })}
+                </span>
               </div>
             ) : (
               selected.map((artist) => (
@@ -208,8 +240,11 @@ export function BuildPlaylistSection({
                   <button
                     type="button"
                     className="build-playlist-remove-artist"
-                    title="Remove"
-                    aria-label={`Remove ${artist.name}`}
+                    title={t('discover.buildPlaylist.remove', { defaultValue: 'Remove' })}
+                    aria-label={t('discover.buildPlaylist.removeArtist', {
+                      artist: artist.name,
+                      defaultValue: 'Remove {{artist}}',
+                    })}
                     onClick={() => onRemove(artist.id)}
                   >
                     ×
@@ -237,12 +272,16 @@ export function BuildPlaylistSection({
             >
               <polygon points="5 3 19 12 5 21 5 3" />
             </svg>
-            Generate Playlist
+            {t('discover.buildPlaylist.generatePlaylist', { defaultValue: 'Generate Playlist' })}
           </button>
           {generating && (
             <div id="build-playlist-loading" className="build-playlist-loading">
               <div className="loading-spinner" />
-              <span>Finding similar artists and building your playlist...</span>
+              <span>
+                {t('discover.buildPlaylist.generating', {
+                  defaultValue: 'Finding similar artists and building your playlist...',
+                })}
+              </span>
             </div>
           )}
         </div>
@@ -258,7 +297,9 @@ export function BuildPlaylistSection({
                   className="bp-result-eyebrow"
                   htmlFor="build-playlist-name"
                 >
-                  Generated Playlist
+                  {t('discover.buildPlaylist.generatedPlaylist', {
+                    defaultValue: 'Generated Playlist',
+                  })}
                 </label>
                 <input
                   type="text"
@@ -269,7 +310,9 @@ export function BuildPlaylistSection({
                   placeholder={namePlaceholder}
                   autoComplete="off"
                   spellCheck={false}
-                  title="Name this playlist"
+                  title={t('discover.buildPlaylist.namePlaylist', {
+                    defaultValue: 'Name this playlist',
+                  })}
                   onChange={(e) => onNameChange(e.target.value)}
                 />
                 <p
@@ -283,21 +326,29 @@ export function BuildPlaylistSection({
                 <button
                   type="button"
                   className="action-button secondary"
-                  title="Download missing tracks"
+                  title={t('discover.buildPlaylist.downloadHint', {
+                    defaultValue: 'Download missing tracks',
+                  })}
                   onClick={onDownload}
                 >
                   <span className="button-icon">↓</span>
-                  <span className="button-text">Download</span>
+                  <span className="button-text">
+                    {t('discover.buildPlaylist.download', { defaultValue: 'Download' })}
+                  </span>
                 </button>
                 <button
                   type="button"
                   className="action-button primary"
                   id="build-playlist-sync-btn"
-                  title="Sync to media server"
+                  title={t('discover.buildPlaylist.syncHint', {
+                    defaultValue: 'Sync to media server',
+                  })}
                   onClick={onSync}
                 >
                   <span className="button-icon">⟳</span>
-                  <span className="button-text">Sync</span>
+                  <span className="button-text">
+                    {t('discover.buildPlaylist.sync', { defaultValue: 'Sync' })}
+                  </span>
                 </button>
               </div>
             </div>

@@ -1,10 +1,11 @@
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   albumBadge,
   albumCover,
   yourAlbumsPagination,
   YOUR_ALBUMS_DEFAULT_SORT,
   YOUR_ALBUMS_DEFAULT_STATUS,
-  YOUR_ALBUMS_EMPTY,
 } from '../-discover.your-albums';
 import { DiscoverAlbumCard } from './album-shelves';
 import { DiscoverSection } from './discover-section';
@@ -57,16 +58,51 @@ export interface YourAlbumsShelfProps {
 }
 
 const STATUS_OPTIONS = [
-  { value: 'all', label: 'All Albums' },
-  { value: 'missing', label: 'Missing' },
-  { value: 'owned', label: 'Owned' },
+  {
+    value: 'all',
+    get label() {
+      return i18nT('discover.yourAlbums.statusAll', { defaultValue: 'All Albums' });
+    },
+  },
+  {
+    value: 'missing',
+    get label() {
+      return i18nT('discover.yourAlbums.statusMissing', { defaultValue: 'Missing' });
+    },
+  },
+  {
+    value: 'owned',
+    get label() {
+      return i18nT('discover.yourAlbums.statusOwned', { defaultValue: 'Owned' });
+    },
+  },
 ];
 
 const SORT_OPTIONS = [
-  { value: 'artist_name', label: 'Artist' },
-  { value: 'album_name', label: 'Album' },
-  { value: 'release_date', label: 'Release Date' },
-  { value: 'recent', label: 'Date Added' },
+  {
+    value: 'artist_name',
+    get label() {
+      return i18nT('discover.yourAlbums.sortArtist', { defaultValue: 'Artist' });
+    },
+  },
+  {
+    value: 'album_name',
+    get label() {
+      return i18nT('discover.yourAlbums.sortAlbum', { defaultValue: 'Album' });
+    },
+  },
+  {
+    value: 'release_date',
+    get label() {
+      return i18nT('discover.yourAlbums.sortReleaseDate', { defaultValue: 'Release Date' });
+    },
+  },
+  {
+    value: 'recent',
+    get label() {
+      return i18nT('discover.yourAlbums.sortDateAdded', { defaultValue: 'Date Added' });
+    },
+  },
 ];
 
 export function YourAlbumsShelf({
@@ -91,12 +127,13 @@ export function YourAlbumsShelf({
   onNextPage,
   onOpenAlbum,
 }: YourAlbumsShelfProps) {
+  const { t } = useTranslation();
   const pager = yourAlbumsPagination(total, page);
 
   return (
     <DiscoverSection
       id="your-albums-section"
-      title="Your Albums"
+      title={t('discover.yourAlbums.shelfTitle', { defaultValue: 'Your Albums' })}
       subtitle={subtitle}
       // The TOTAL, not the current page/filter: a filter that matches nothing
       // must not hide the whole section — the vanilla keeps it and puts
@@ -109,8 +146,12 @@ export function YourAlbumsShelf({
             type="button"
             className="btn btn--sm btn--secondary ya-header-btn ya-refresh-btn"
             id="your-albums-refresh-btn"
-            title="Refresh from services"
-            aria-label="Refresh from services"
+            title={t('discover.yourAlbums.refreshServices', {
+              defaultValue: 'Refresh from services',
+            })}
+            aria-label={t('discover.yourAlbums.refreshServices', {
+              defaultValue: 'Refresh from services',
+            })}
             disabled={refreshing}
             onClick={onRefresh}
           >
@@ -119,8 +160,12 @@ export function YourAlbumsShelf({
           <button
             type="button"
             className="btn btn--sm btn--secondary ya-header-btn ya-settings-btn"
-            title="Configure sources"
-            aria-label="Configure sources"
+            title={t('discover.yourAlbums.configureSources', {
+              defaultValue: 'Configure sources',
+            })}
+            aria-label={t('discover.yourAlbums.configureSources', {
+              defaultValue: 'Configure sources',
+            })}
             onClick={onConfigureSources}
           >
             <GearIcon />
@@ -132,8 +177,12 @@ export function YourAlbumsShelf({
               type="button"
               className="btn btn--sm btn--secondary ya-header-btn"
               id="your-albums-download-btn"
-              title="Download missing albums"
-              aria-label="Download missing albums"
+              title={t('discover.yourAlbums.downloadMissing', {
+                defaultValue: 'Download missing albums',
+              })}
+              aria-label={t('discover.yourAlbums.downloadMissing', {
+                defaultValue: 'Download missing albums',
+              })}
               onClick={onDownloadMissing}
             >
               <svg
@@ -156,14 +205,16 @@ export function YourAlbumsShelf({
           type="text"
           className="spotify-library-search"
           id="your-albums-search"
-          placeholder="Filter your albums…"
+          placeholder={t('discover.yourAlbums.filterPlaceholder', {
+            defaultValue: 'Filter your albums…',
+          })}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
         />
         <select
           id="your-albums-status-filter"
           className="spotify-library-select"
-          aria-label="Filter by status"
+          aria-label={t('discover.yourAlbums.filterByStatus', { defaultValue: 'Filter by status' })}
           value={status || YOUR_ALBUMS_DEFAULT_STATUS}
           onChange={(e) => onStatusChange(e.target.value)}
         >
@@ -176,7 +227,7 @@ export function YourAlbumsShelf({
         <select
           id="your-albums-sort"
           className="spotify-library-select"
-          aria-label="Sort albums"
+          aria-label={t('discover.yourAlbums.sortAlbums', { defaultValue: 'Sort albums' })}
           value={sort || YOUR_ALBUMS_DEFAULT_SORT}
           onChange={(e) => onSortChange(e.target.value)}
         >
@@ -192,11 +243,15 @@ export function YourAlbumsShelf({
         {loading ? (
           <div className="discover-loading">
             <div className="loading-spinner" />
-            <p>Loading your albums...</p>
+            <p>
+              {t('discover.yourAlbums.loadingYourAlbums', {
+                defaultValue: 'Loading your albums...',
+              })}
+            </p>
           </div>
         ) : albums.length === 0 ? (
           <div className="spotify-library-empty">
-            <p>{YOUR_ALBUMS_EMPTY}</p>
+            <p>{t('discover.yourAlbums.emptyGrid', { defaultValue: 'No albums found' })}</p>
           </div>
         ) : (
           /* The SAME .ya-card the other album shelves use (1467-1479) — the
@@ -224,7 +279,7 @@ export function YourAlbumsShelf({
             disabled={pager.prevDisabled}
             onClick={onPrevPage}
           >
-            ← Previous
+            {t('discover.yourAlbums.prevPage', { defaultValue: '← Previous' })}
           </button>
           <span className="spotify-library-page-info">{pager.label}</span>
           <button
@@ -233,7 +288,7 @@ export function YourAlbumsShelf({
             disabled={pager.nextDisabled}
             onClick={onNextPage}
           >
-            Next →
+            {t('discover.yourAlbums.nextPage', { defaultValue: 'Next →' })}
           </button>
         </div>
       )}

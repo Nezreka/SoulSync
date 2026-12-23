@@ -1,5 +1,6 @@
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import addStyles from '@/features/playlists/add-to-playlist.module.css';
+import { useTranslation } from '@/i18n';
 
 import type { CacheItem } from '../-discover.cache-sections';
 
@@ -9,10 +10,6 @@ import {
   diveTrackSubtitle,
   formatDuration,
   formatFollowers,
-  GENRE_DIVE_DEFAULT_SUBTITLE,
-  GENRE_DIVE_EMPTY,
-  GENRE_DIVE_EMPTY_HINT,
-  GENRE_DIVE_ERROR,
   genreDiveSubtitle,
   sourceDotClass,
 } from '../-discover.cache-sections';
@@ -69,6 +66,7 @@ export function GenreDiveModal({
   onOpenAlbum,
   onClose,
 }: GenreDiveModalProps) {
+  const { t } = useTranslation();
   return (
     <div
       id="genre-deep-dive-modal"
@@ -81,7 +79,9 @@ export function GenreDiveModal({
         <div className="genre-dive-header">
           <div>
             <div className="genre-dive-subtitle">
-              {phase === 'ready' && data ? genreDiveSubtitle(data) : GENRE_DIVE_DEFAULT_SUBTITLE}
+              {phase === 'ready' && data
+                ? genreDiveSubtitle(data)
+                : t('discover.genreDive.defaultSubtitle', { defaultValue: 'Genre Deep Dive' })}
             </div>
             <h2 className="genre-dive-title">{genre}</h2>
           </div>
@@ -93,14 +93,17 @@ export function GenreDiveModal({
           {phase === 'loading' ? (
             <div className="genre-dive-loading">
               <div className="genre-dive-spinner" />
-              Exploring {genre}...
+              {t('discover.genreDive.exploring', {
+                genre,
+                defaultValue: 'Exploring {{genre}}...',
+              })}
             </div>
           ) : phase === 'error' ? (
             // Inline-styled in the vanilla (10884) — kept verbatim, no class.
             <div
               style={{ color: 'rgba(var(--danger-rgb), 0.6)', textAlign: 'center', padding: 40 }}
             >
-              {GENRE_DIVE_ERROR}
+              {t('discover.genreDive.error', { defaultValue: 'Failed to load genre data' })}
             </div>
           ) : (
             <DiveBody
@@ -136,6 +139,7 @@ function DiveBody({
   onOpenTrack: (index: number) => void;
   onOpenAlbum: (index: number) => void;
 }) {
+  const { t } = useTranslation();
   const related = data.related_genres ?? [];
   const artists = data.artists ?? [];
   const tracks = data.tracks ?? [];
@@ -145,8 +149,16 @@ function DiveBody({
     return (
       <div className="genre-dive-empty">
         <div className="genre-dive-empty-icon">🔍</div>
-        <p>{GENRE_DIVE_EMPTY}</p>
-        <p className="genre-dive-empty-hint">{GENRE_DIVE_EMPTY_HINT}</p>
+        <p>
+          {t('discover.genreDive.empty', {
+            defaultValue: 'No cached data found for this genre yet',
+          })}
+        </p>
+        <p className="genre-dive-empty-hint">
+          {t('discover.genreDive.emptyHint', {
+            defaultValue: 'Search for artists in this genre to build up the cache',
+          })}
+        </p>
       </div>
     );
   }
@@ -155,7 +167,9 @@ function DiveBody({
     <>
       {related.length > 0 && (
         <div className="genre-dive-related">
-          <div className="genre-dive-related-label">Related Genres</div>
+          <div className="genre-dive-related-label">
+            {t('discover.genreDive.relatedGenres', { defaultValue: 'Related Genres' })}
+          </div>
           {related.map((rg, i) => (
             <button
               type="button"
@@ -171,7 +185,11 @@ function DiveBody({
       {artists.length > 0 && (
         <div className="genre-dive-section">
           <h3 className="genre-dive-section-title">
-            <span className="genre-dive-icon">🎤</span> Artists in {genre}
+            <span className="genre-dive-icon">🎤</span>{' '}
+            {t('discover.genreDive.artistsIn', {
+              genre,
+              defaultValue: 'Artists in {{genre}}',
+            })}
           </h3>
           <div className="genre-dive-artists">
             {artists.map((a, i) => {
@@ -196,9 +214,18 @@ function DiveBody({
                   <span className={`genre-dive-src-dot ${sourceDotClass(a.source)}`} />
                   <div className="genre-dive-artist-name">{a.name ?? ''}</div>
                   {followers !== '' && (
-                    <div className="genre-dive-artist-meta">{followers} followers</div>
+                    <div className="genre-dive-artist-meta">
+                      {t('discover.genreDive.followers', {
+                        followers,
+                        defaultValue: '{{followers}} followers',
+                      })}
+                    </div>
                   )}
-                  {a.library_id && <div className="genre-dive-artist-badge">In Library</div>}
+                  {a.library_id && (
+                    <div className="genre-dive-artist-badge">
+                      {t('discover.genreDive.inLibrary', { defaultValue: 'In Library' })}
+                    </div>
+                  )}
                 </a>
               );
             })}
@@ -208,36 +235,39 @@ function DiveBody({
       {tracks.length > 0 && (
         <div className="genre-dive-section">
           <h3 className="genre-dive-section-title">
-            <span className="genre-dive-icon">🎵</span> Popular Tracks
+            <span className="genre-dive-icon">🎵</span>{' '}
+            {t('discover.genreDive.popularTracks', { defaultValue: 'Popular Tracks' })}
           </h3>
           <div className="genre-dive-tracks">
-            {tracks.map((t, i) => (
+            {tracks.map((track, i) => (
               <div key={i} className="genre-dive-track" onClick={() => onOpenTrack(i)}>
                 <div className="genre-dive-track-num">{i + 1}</div>
                 <div
                   className="genre-dive-track-img"
-                  style={t.image_url ? { backgroundImage: `url("${t.image_url}")` } : undefined}
+                  style={
+                    track.image_url ? { backgroundImage: `url("${track.image_url}")` } : undefined
+                  }
                 >
-                  {!t.image_url && '🎵'}
+                  {!track.image_url && '🎵'}
                 </div>
                 <div className="genre-dive-track-info">
-                  <div className="genre-dive-track-name">{t.name ?? ''}</div>
-                  <div className="genre-dive-track-artist">{diveTrackSubtitle(t)}</div>
+                  <div className="genre-dive-track-name">{track.name ?? ''}</div>
+                  <div className="genre-dive-track-artist">{diveTrackSubtitle(track)}</div>
                 </div>
                 <span
-                  className={`genre-dive-src-dot ${sourceDotClass(t.source)}`}
+                  className={`genre-dive-src-dot ${sourceDotClass(track.source)}`}
                   style={{ flexShrink: 0 }}
                 />
                 <div className="genre-dive-track-duration">
-                  {formatDuration(t.duration_ms as number | undefined)}
+                  {formatDuration(track.duration_ms as number | undefined)}
                 </div>
                 <AddToPlaylistButton
                   track={{
-                    track_name: String(t.name ?? ''),
-                    artist_name: String(t.artist_name ?? ''),
-                    album_name: String(t.album_name ?? ''),
-                    duration_ms: Number(t.duration_ms) || 0,
-                    image_url: t.image_url ? String(t.image_url) : null,
+                    track_name: String(track.name ?? ''),
+                    artist_name: String(track.artist_name ?? ''),
+                    album_name: String(track.album_name ?? ''),
+                    duration_ms: Number(track.duration_ms) || 0,
+                    image_url: track.image_url ? String(track.image_url) : null,
                   }}
                   className={addStyles.button}
                   size={15}
@@ -250,7 +280,8 @@ function DiveBody({
       {albums.length > 0 && (
         <div className="genre-dive-section">
           <h3 className="genre-dive-section-title">
-            <span className="genre-dive-icon">💿</span> Albums
+            <span className="genre-dive-icon">💿</span>{' '}
+            {t('discover.genreDive.albums', { defaultValue: 'Albums' })}
           </h3>
           <div className="discover-carousel">
             {albums.map((a, i) => {

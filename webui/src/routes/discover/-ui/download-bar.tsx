@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { DownloadState } from '../-discover.download-bar';
 
 import { downloadBarView } from '../-discover.download-bar';
@@ -40,6 +42,7 @@ export interface DownloadBarProps {
 }
 
 export function DownloadBar({ state, onOpen }: DownloadBarProps) {
+  const { t } = useTranslation();
   const view = downloadBarView(state);
 
   return (
@@ -49,7 +52,9 @@ export function DownloadBar({ state, onOpen }: DownloadBarProps) {
     >
       <div className="discover-download-sidebar-header">
         <span className="discover-download-sidebar-icon">🎵</span>
-        <span className="discover-download-sidebar-title">Downloads</span>
+        <span className="discover-download-sidebar-title">
+          {t('discover.downloadBar.sidebarTitle', { defaultValue: 'Downloads' })}
+        </span>
         <span className="discover-download-sidebar-count" id="discover-download-count">
           {view.count}
         </span>

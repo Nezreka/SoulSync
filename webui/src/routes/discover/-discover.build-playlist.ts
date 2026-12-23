@@ -7,6 +7,8 @@
  * and `openDownloadModalForBuildPlaylist` (11103) — read end to end.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** `setTimeout(..., 400)` (10953) — matches the Your Albums grid, not the modal's 300. */
 export const BP_SEARCH_DEBOUNCE_MS = 400;
 
@@ -70,13 +72,23 @@ export function bpSearchOutcome(
   }
   const selectedIds = new Set(selected.map((a) => a.id));
   const filtered = data.artists.filter((a) => !selectedIds.has(a.id));
-  if (filtered.length === 0) return { kind: 'all-selected', message: BP_ALL_SELECTED };
+  if (filtered.length === 0) {
+    return {
+      kind: 'all-selected',
+      message: i18nT('discover.buildPlaylist.allSelected', {
+        defaultValue: 'All results already selected',
+      }),
+    };
+  }
   return { kind: 'results', artists: filtered };
 }
 
 /** `No artists found for "<query>"` (10916). React escapes the query at render. */
 export function bpNoResultsMessage(query: string): string {
-  return `No artists found for "${query}"`;
+  return i18nT('discover.buildPlaylist.noResultsFor', {
+    query,
+    defaultValue: 'No artists found for "{{query}}"',
+  });
 }
 
 export type BpAddResult =
@@ -92,10 +104,20 @@ export type BpAddResult =
  */
 export function bpAddArtist(selected: SeedArtist[], artist: SeedArtist): BpAddResult {
   if (selected.some((a) => a.id === artist.id)) {
-    return { added: false, warning: BP_ALREADY_SELECTED };
+    return {
+      added: false,
+      warning: i18nT('discover.buildPlaylist.alreadySelected', {
+        defaultValue: 'Artist already selected',
+      }),
+    };
   }
   if (selected.length >= BP_MAX_SEEDS) {
-    return { added: false, warning: BP_MAX_REACHED };
+    return {
+      added: false,
+      warning: i18nT('discover.buildPlaylist.maxReached', {
+        defaultValue: 'Maximum 5 seed artists',
+      }),
+    };
   }
   return {
     added: true,
@@ -162,9 +184,21 @@ export function bpGenerateError(
   responseOk: boolean,
   data: { success?: boolean; error?: string; playlist?: { tracks?: unknown[]; error?: string } },
 ): string | null {
-  if (!responseOk || !data.success) return data.error || BP_GENERATE_FAILED;
+  if (!responseOk || !data.success) {
+    return (
+      data.error ||
+      i18nT('discover.buildPlaylist.generateFailed', {
+        defaultValue: 'Failed to generate playlist',
+      })
+    );
+  }
   if (!data.playlist?.tracks || data.playlist.tracks.length === 0) {
-    return data.playlist?.error || BP_NO_TRACKS;
+    return (
+      data.playlist?.error ||
+      i18nT('discover.buildPlaylist.noTracks', {
+        defaultValue: 'No tracks found. Try different seed artists.',
+      })
+    );
   }
   return null;
 }
@@ -173,7 +207,10 @@ export const BP_RESULT_TITLE = 'Custom Playlist';
 
 /** `Based on: ${names}` (11066) — COMMA-joined, unlike the ' and ' elsewhere. */
 export function bpResultSubtitle(selected: SeedArtist[]): string {
-  return `Based on: ${selected.map((a) => a.name).join(', ')}`;
+  return i18nT('discover.buildPlaylist.resultSubtitle', {
+    names: selected.map((a) => a.name).join(', '),
+    defaultValue: 'Based on: {{names}}',
+  });
 }
 
 export interface BpMetaStat {
@@ -184,9 +221,22 @@ export interface BpMetaStat {
 /** The three stat tiles, in order (11070-11084). */
 export function bpMetaStats(metadata: BpPlaylistMeta | undefined): BpMetaStat[] {
   return [
-    { value: metadata?.total_tracks ?? 0, label: 'Tracks' },
-    { value: metadata?.similar_artists_count ?? 0, label: 'Similar Artists' },
-    { value: metadata?.albums_count ?? 0, label: 'Albums Sampled' },
+    {
+      value: metadata?.total_tracks ?? 0,
+      label: i18nT('discover.buildPlaylist.statTracks', { defaultValue: 'Tracks' }),
+    },
+    {
+      value: metadata?.similar_artists_count ?? 0,
+      label: i18nT('discover.buildPlaylist.statSimilarArtists', {
+        defaultValue: 'Similar Artists',
+      }),
+    },
+    {
+      value: metadata?.albums_count ?? 0,
+      label: i18nT('discover.buildPlaylist.statAlbumsSampled', {
+        defaultValue: 'Albums Sampled',
+      }),
+    },
   ];
 }
 
@@ -204,7 +254,10 @@ export const BP_DOWNLOAD_PLAYLIST_ID = 'build_playlist_custom';
 
 /** `Custom Playlist - ${names}` (11110) — a HYPHEN, where the subtitle uses a colon. */
 export function bpDownloadName(selected: SeedArtist[]): string {
-  return `Custom Playlist - ${selected.map((a) => a.name).join(', ')}`;
+  return i18nT('discover.buildPlaylist.downloadName', {
+    names: selected.map((a) => a.name).join(', '),
+    defaultValue: 'Custom Playlist - {{names}}',
+  });
 }
 
 // ── Naming it (#1421) ───────────────────────────────────────────────────────
@@ -243,5 +296,8 @@ export function bpSyncId(name: string): string {
 export const BP_SYNC_STATUS_BASE = 'build-playlist';
 
 export function bpSyncDoneToast(name: string): string {
-  return `${name} sync complete!`;
+  return i18nT('discover.buildPlaylist.syncDoneToast', {
+    name,
+    defaultValue: '{{name}} sync complete!',
+  });
 }

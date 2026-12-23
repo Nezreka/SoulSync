@@ -46,6 +46,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 from utils.logging_config import get_logger
+from core.i18n import tr
 
 logger = get_logger("discovery.news")
 
@@ -84,6 +85,31 @@ GROUPS: Dict[str, str] = {
     "industry": "Industry",
     "custom": "Added by you",
 }
+
+# GROUPS is the English source (and stable ids); the labels the API hands the
+# page are translated at serialization time, in the request's language.
+GROUP_LABEL_KEYS: Dict[str, str] = {
+    "major": "news.feeds.groupMajor",
+    "indie": "news.feeds.groupIndie",
+    "hip-hop": "news.feeds.groupHipHop",
+    "pop": "news.feeds.groupPop",
+    "electronic": "news.feeds.groupElectronic",
+    "rock": "news.feeds.groupRockPunk",
+    "metal": "news.feeds.groupMetal",
+    "country": "news.feeds.groupCountryRoots",
+    "jazz": "news.feeds.groupJazz",
+    "classical": "news.feeds.groupClassical",
+    "latin": "news.feeds.groupLatin",
+    "live": "news.feeds.groupLive",
+    "industry": "news.feeds.groupIndustry",
+    "custom": "news.feeds.groupCustom",
+}
+
+
+def group_label(group: str) -> str:
+    """A group's label in the request's language; an unknown group keeps its id."""
+    key = GROUP_LABEL_KEYS.get(group)
+    return tr(key) if key else GROUPS.get(group, group)
 
 # every one of these answered valid rss on Dec 2 2026 with stories from the
 # last few weeks. the ones that didn't (404, 403, html, a dead feed, broken
@@ -1367,7 +1393,7 @@ def feed_list(database) -> List[Dict[str, Any]]:
         state = ("off" if not f["enabled"] else "failing" if f["fails"] else
                  "ok" if f["ok_at"] else "waiting")
         out.append({"id": f["id"], "url": f["url"], "name": f["name"], "group": f["grp"],
-                    "group_label": GROUPS.get(f["grp"], f["grp"]), "enabled": bool(f["enabled"]),
+                    "group_label": group_label(f["grp"]), "enabled": bool(f["enabled"]),
                     "builtin": bool(f["builtin"]), "state": state, "fails": f["fails"],
                     "error": f["last_error"] if f["fails"] else None,
                     "checked_at": _iso(f["fetched_at"]) if f["fetched_at"] else None,
@@ -1381,7 +1407,7 @@ def groups(database) -> List[Dict[str, Any]]:
     with _conn(database) as conn:
         have = {r[0]: r[1] for r in conn.execute(
             "SELECT grp, COUNT(*) FROM news_feeds WHERE enabled = 1 GROUP BY grp").fetchall()}
-    return [{"id": g, "label": label, "feeds": have[g]} for g, label in GROUPS.items() if g in have]
+    return [{"id": g, "label": group_label(g), "feeds": have[g]} for g in GROUPS if g in have]
 
 
 QUIET_FAILS = 3              # a hiccup or two stays quiet
@@ -1586,7 +1612,7 @@ def start_worker(get_database: Callable[[], Any]) -> None:
     threading.Thread(target=loop, name="music-news", daemon=True).start()
 
 
-__all__ = ["DEFAULT_FEEDS", "GROUPS", "Matcher", "add_feed", "ambiguous", "feed_list", "fetch_feed",
-           "groups", "inbox_items", "match_profile", "parse_feed", "profile_artists", "read_stories",
-           "refresh_feeds", "remove_feed", "run_once", "set_feed_enabled", "set_group_enabled",
-           "start_worker"]
+__all__ = ["DEFAULT_FEEDS", "GROUPS", "GROUP_LABEL_KEYS", "Matcher", "add_feed", "ambiguous", "feed_list",
+           "fetch_feed", "group_label", "groups", "inbox_items", "match_profile", "parse_feed",
+           "profile_artists", "read_stories", "refresh_feeds", "remove_feed", "run_once",
+           "set_feed_enabled", "set_group_enabled", "start_worker"]

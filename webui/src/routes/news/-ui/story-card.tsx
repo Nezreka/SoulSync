@@ -7,6 +7,7 @@
 import clsx from 'clsx';
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 import type { NewsArtist, NewsStory } from '../-news.api';
@@ -47,6 +48,7 @@ export function ArtistChips({ artists }: { artists: NewsArtist[] }) {
 }
 
 function SaveButton({ story, onSave }: { story: NewsStory; onSave?: (story: NewsStory) => void }) {
+  const { t } = useTranslation();
   if (!onSave) return null;
   const saved = Boolean(story.saved);
   return (
@@ -54,8 +56,19 @@ function SaveButton({ story, onSave }: { story: NewsStory; onSave?: (story: News
       type="button"
       className={s.save}
       aria-pressed={saved}
-      aria-label={saved ? `Saved: ${story.title}` : `Save ${story.title} to your inbox`}
-      title={saved ? 'In your inbox, saved' : 'Save to your inbox'}
+      aria-label={
+        saved
+          ? t('news.card.savedLabel', { title: story.title, defaultValue: 'Saved: {{title}}' })
+          : t('news.card.saveLabel', {
+              title: story.title,
+              defaultValue: 'Save {{title}} to your inbox',
+            })
+      }
+      title={
+        saved
+          ? t('news.card.savedTitle', { defaultValue: 'In your inbox, saved' })
+          : t('news.card.saveTitle', { defaultValue: 'Save to your inbox' })
+      }
       disabled={saved}
       onClick={() => onSave(story)}
     >
