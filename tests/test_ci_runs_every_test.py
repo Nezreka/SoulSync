@@ -80,6 +80,22 @@ def test_a_part_that_cannot_be_is_an_error_not_an_empty_green_run(shard):
     assert listed.stdout == ""
 
 
+def test_a_crash_of_python_itself_shows_where(tmp_path):
+    """exit 139 and one line of dots was all a red run said (Dec 23)"""
+    python = tmp_path / "python"
+    python.write_text("""#!/bin/sh
+echo '....Fatal Python error: Segmentation fault'
+echo '  File "core/somewhere.py", line 5 in close'
+echo '....'
+exit 139
+""", encoding="utf-8")
+    python.chmod(0o755)
+    ran = subprocess.run(["bash", "scripts/run_tests_chunked.sh"], cwd=ROOT, timeout=120, capture_output=True, text=True,
+                         env={**os.environ, "SHARD": "1/900", "PYTHON": str(python)})
+    assert ran.returncode == 1
+    assert "Fatal Python error" in ran.stdout and "core/somewhere.py" in ran.stdout and "exit 139" in ran.stdout
+
+
 def test_both_builds_run_the_parts():
     for name in ("build-and-test.yml", "dev-nightly.yml"):
         text = (WORKFLOWS / name).read_text(encoding="utf-8")
