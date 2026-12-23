@@ -150,6 +150,18 @@ export function formatIndexerIds(ids: number[]): string {
   return [...new Set(ids.filter((n) => Number.isFinite(n) && n > 0))].join(',');
 }
 
+/** a library's kind: movies and TV libraries are all video */
+export function mediaBucket(lib: LibraryRouting): 'music' | 'audiobooks' | 'video' {
+  if (lib.key === 'music' || lib.media_type === 'music') return 'music';
+  if (lib.key === 'audiobooks' || lib.media_type === 'audiobooks') return 'audiobooks';
+  return 'video';
+}
+
+/** the libraries of the sides this server runs (#2973) */
+export function librariesOn(all: LibraryRouting[], off: string[]): LibraryRouting[] {
+  return off.length ? all.filter((lib) => !off.includes(mediaBucket(lib))) : all;
+}
+
 /** the libraries shown to the user: Music, Audiobooks and each video library.
  *  Kind-wide Movies / TV Shows entries only show when they hold legacy overrides. */
 export function shownLibraries(all: LibraryRouting[]): LibraryRouting[] {

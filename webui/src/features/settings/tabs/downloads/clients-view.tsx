@@ -12,6 +12,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
 import { nav } from '../../nav';
 import {
   Btn,
@@ -41,6 +43,7 @@ import {
   type DownloadRoutingStore,
   TYPES,
   downloadRoutingStore,
+  librariesOn,
   librariesUsingClient,
   newClientId,
   typeLabel,
@@ -67,6 +70,7 @@ export function ClientsView({
   active?: boolean;
 }) {
   const state = useDownloadRouting(routingStore);
+  const off = useSidesOff();
   const { clients, libraries, error } = state;
   const [tests, setTests] = useState<Record<string, { tone: Tone; text: string }>>({});
   const [draft, setDraft] = useState<ClientDraft | null>(null);
@@ -200,7 +204,7 @@ export function ClientsView({
             <Items id={`download-${kind}-client-list`}>
               {list.map((c) => {
                 const t = tests[`${kind}:${c.id}`];
-                const usedBy = librariesUsingClient(kind, c.id, libraries);
+                const usedBy = librariesUsingClient(kind, c.id, librariesOn(libraries, off));
                 const displayName = c.is_default
                   ? c.custom_name || c.name || `Default (${typeLabel(c.type)})`
                   : c.name;

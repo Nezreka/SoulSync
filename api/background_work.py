@@ -2,7 +2,8 @@
 work is doing right now, in three lanes (music, video, enrichment), each
 with the item it's on, how far along, and why it's waiting when it is.
 
-GET  /api/background-work/live                  the three lanes + the machine
+GET  /api/background-work/live                  the three lanes + the machine (no
+                                                video while that side is off)
 POST /api/background-work/<lane>/pause|resume   music or video (enrichment
                                                 keeps its own controls)
 """
@@ -106,6 +107,12 @@ def music_lane() -> Dict[str, Any]:
 
 
 # ── video ───────────────────────────────────────────────────────────────────
+
+def _video_on() -> bool:
+    """movies & tv runs on this server. off, none of its jobs do, and asking
+    them how it goes would load that side again (#2783, #2973)"""
+    from core import sides
+    return not sides.is_off("video")
 
 def _video_label(cur: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {"title": cur.get("name")}
@@ -215,7 +222,7 @@ def live():
     from core.background_work import get_governor
     gov = get_governor().status()
     return jsonify({"success": True, "mode": gov.get("mode"), "pressure": gov.get("pressure"),
-                    "lanes": [music_lane(), video_lane(), enrichment_lane()]})
+                    "lanes": [music_lane(), *([video_lane()] if _video_on() else []), enrichment_lane()]})
 
 
 _LANE_JOBS = {
@@ -229,6 +236,9 @@ _LANE_JOBS = {
 def control(lane: str, action: str):
     if lane not in _LANE_JOBS or action not in ("pause", "resume"):
         return jsonify({"success": False, "error": "unknown lane or action"}), 404
+    if lane == "video" and not _video_on():
+        from core import sides
+        return jsonify(sides.refuse("POST", "/api/video")), 409
     import importlib
     done = 0
     for ref in _LANE_JOBS[lane]:
@@ -312,7 +322,7 @@ def _library_estimates() -> List[Dict[str, Any]]:
 def settings_get():
     from core.video import preview_thumbs as PT
     try:
-        libraries = _library_estimates()
+        libraries = _library_estimates() if _video_on() else []
     except Exception:  # noqa: BLE001 - the rest still shows
         logger.exception("library estimates failed")
         libraries = []

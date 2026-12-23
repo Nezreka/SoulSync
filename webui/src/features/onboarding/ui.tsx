@@ -11,8 +11,8 @@ import { appURL } from '@/platform/url-base';
 import type { StepId } from './types';
 
 import s from './onboarding.module.css';
-import { canContinue, STEP_LABELS, visibleSteps } from './plan';
-import { neighbours, useOnboarding } from './store';
+import { canContinue, STEP_LABELS } from './plan';
+import { neighbours, stepsOf, useOnboarding } from './store';
 
 export const LOGO_SRC = appURL('/static/trans2.png');
 
@@ -154,7 +154,7 @@ function Rail({ step }: { step: StepId }) {
   const go = useOnboarding((st) => st.go);
   const close = useOnboarding((st) => st.close);
   const preview = useOnboarding((st) => st.preview);
-  const steps = visibleSteps(draft.purposes);
+  const steps = stepsOf(draft);
   const current = steps.indexOf(step);
   const left = Math.max(1, Math.round(((steps.length - 1 - current) * 40) / 60));
 
@@ -234,7 +234,7 @@ export function StepFrame({
   const draft = useOnboarding((st) => st.draft);
   const next = useOnboarding((st) => st.next);
   const back = useOnboarding((st) => st.back);
-  const steps = visibleSteps(draft.purposes);
+  const steps = stepsOf(draft);
   const gate = canContinue(step, draft);
   const { prev } = neighbours(step, draft);
 

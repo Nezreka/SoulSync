@@ -769,7 +769,9 @@ def _inject_boot_profile():
                                          can=lambda perm: _can(None, perm)),
             # the sides off for the whole server (#2783), so a deep link into
             # one lands on its turned-off page from the first frame
-            'sides_off': sides.off_sides()}
+            'sides_off': sides.off_sides(),
+            # set to music only from outside (#2973): setup doesn't ask
+            'music_only_server': sides.music_only_env()}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -875,7 +877,7 @@ except Exception:   # noqa: BLE001 - video then runs as it always did
 # unless video is in use or an admin still shows it (core.ui_features). an
 # install that already paused it never opens the video database for this
 try:
-    if "video" not in _ui_features.load_paused(get_database()):
+    if "video" not in _ui_features.load_paused(get_database()) and not _sides.music_only_env():
         from api.video import get_video_db as _gvdb
         _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
                                       video_in_use=_video_gate.video_in_use(_gvdb()))
@@ -6077,7 +6079,10 @@ SETUP_RERUN_S = 3600
 def _setup_running() -> bool:
     """the setup wizard is saving (#2783): a first run until it completes, a
     run again on a finished install for an hour at most, so one left open
-    doesn't keep an off side's routes open"""
+    doesn't keep an off side's routes open. a server set to music only has no
+    side for it to set up (#2973)"""
+    if _sides.music_only_env():
+        return False
     try:
         if not config_manager.get('setup.in_progress', False):
             return False
@@ -6129,12 +6134,14 @@ def setup_complete_endpoint():
         try:
             from core import ui_features
             ui_features.seed_from_purposes(get_database(), get_current_profile_id(), purposes)
+            ui_features.turn_on_from_setup(get_database(), get_current_profile_id(), purposes)
             # and their background jobs: a music-only install doesn't scan the
             # media server's video libraries (#2523)
-            from api.video import get_video_db
-            from core.video.background_gate import video_in_use
-            ui_features.pause_from_setup(get_database(), purposes, force=True,
-                                         video_in_use=video_in_use(get_video_db()))
+            if not _sides.music_only_env():
+                from api.video import get_video_db
+                from core.video.background_gate import video_in_use
+                ui_features.pause_from_setup(get_database(), purposes, force=True,
+                                             video_in_use=video_in_use(get_video_db()))
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
         # what setup turned off stops now, what it turned on starts (#2783)

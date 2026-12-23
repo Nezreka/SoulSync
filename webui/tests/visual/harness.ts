@@ -68,6 +68,7 @@ export function renderIndex() {
       '\\u003c',
     ),
     '(sides_off or []) | tojson': '[]',
+    '(music_only_server or false) | tojson': 'false',
     'request.script_root': '',
     initial_accent_color: '#1db954',
     initial_accent_rgb: '29, 185, 84',

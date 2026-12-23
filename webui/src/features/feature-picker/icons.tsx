@@ -1,6 +1,10 @@
 /** one line icon per feature, same stroke style as the sidebar */
 
 const PATHS: Record<string, string> = {
+  music_only:
+    'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  games:
+    'M7 11h4M9 9v4M15.5 12.5h0M18 10h0M7 5h10a5 5 0 0 1 5 5v5.5a3 3 0 0 1-5.4 1.8L15 15H9l-1.6 2.3A3 3 0 0 1 2 15.5V10a5 5 0 0 1 5-5z',
   discover: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM15.5 8.5l-2 5-5 2 2-5z',
   charts: 'M3 17l6-6 4 4 8-8M15 7h6v6',
   news: 'M4 4h13v15a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2zM17 8h3v11a2 2 0 0 1-2 2M8 8h5M8 12h5M8 16h3',
