@@ -67,6 +67,8 @@ def env(tmp_path, monkeypatch):
     e.video = str(data / "video_library.db")
     e.player = str(data / "player.db")
     e.books = str(data / "audiobooks.db")
+    e.games = str(data / "games_library.db")
+    e.saves = str(data / "games_saves")
     e.avatars = str(tmp_path / "storage" / "avatars")
     e.covers = str(tmp_path / "storage" / "playlist_covers")
     # the music path goes in through the bundle's own lookup, never the env:
@@ -75,8 +77,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(boot, "music_db_path", lambda: e.music)
     for var, value in (("VIDEO_DATABASE_PATH", e.video),
                        ("PLAYER_DATABASE_PATH", e.player), ("AUDIOBOOK_DATABASE_PATH", e.books),
+                       ("GAMES_DATABASE_PATH", e.games),
                        ("SOULSYNC_AVATAR_DIR", e.avatars), ("SOULSYNC_PLAYLIST_COVER_DIR", e.covers)):
         monkeypatch.setenv(var, value)
+    monkeypatch.setattr("core.data_dir.games_saves_dir", lambda: e.saves)
+    monkeypatch.setattr(bb, "games_saves_dir", lambda: e.saves)
     os.makedirs(e.avatars)
     os.makedirs(e.covers)
     with open(os.path.join(e.avatars, "profile-1.webp"), "wb") as f:
@@ -102,6 +107,36 @@ def env(tmp_path, monkeypatch):
     bb._reset_for_tests()
     yield e
     bb._reset_for_tests()
+
+
+def with_games(env, saves=None, folder="", known=0):
+    """the games side in use, with these in-game saves: {name: bytes}"""
+    from database.games_database import SCHEMA_VERSION
+    _db(env.games, ("game_settings",), int(SCHEMA_VERSION),
+        [("game_settings", "marker", "original"), ("game_settings", "saves_folder", folder)])
+    conn = sqlite3.connect(env.games)
+    conn.execute("CREATE TABLE game_saves (id INTEGER PRIMARY KEY)")
+    conn.executemany("INSERT INTO game_saves VALUES (?)", [(n,) for n in range(known)])
+    conn.commit()
+    conn.close()
+    put(folder or env.saves, saves or {})
+
+
+def put(folder, files):
+    for name, data in files.items():
+        path = os.path.join(folder, *name.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+
+def files_in(folder):
+    out = {}
+    for d, _dirs, names in os.walk(folder):
+        for n in names:
+            with open(os.path.join(d, n), "rb") as f:
+                out[os.path.relpath(os.path.join(d, n), folder).replace(os.sep, "/")] = f.read()
+    return out
 
 
 def _wait(get, states, timeout=60):
@@ -609,6 +644,291 @@ def test_cancel_a_staged_restore(env):
     bb.apply(st["id"])
     assert bb.cancel_staged() is True
     assert boot.apply_staged_bundle() is None
+
+
+# ── the games side ────────────────────────────────────────────────────────
+
+ZELDA = "sram/profile_1/game_5.srm"
+CARD = "sram/profile_1/Jak and Daxter.ps2"
+VMU = "bios_staging/dc/dc/vmu_save_A1.bin"
+
+
+def test_the_games_database_and_the_saves_come_back(env):
+    with_games(env, {ZELDA: b"three hearts", CARD: b"card", VMU: b"crazy taxi",
+                     "states/profile_1/game_5/manual_slot0_1.state": b"big"})
+    old = time.time() - 90_000
+    os.utime(os.path.join(env.saves, *ZELDA.split("/")), (old, old))
+    path, _ = make_bundle(env)
+    with zipfile.ZipFile(path) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+        assert manifest["format_version"] == 2, "an older SoulSync is told to update first"
+        assert {"databases/games.db", "saves/games_saves.zip"} <= {m["path"] for m in manifest["members"]}
+        with zipfile.ZipFile(io.BytesIO(zf.read("saves/games_saves.zip"))) as saves:
+            assert set(saves.namelist()) == {ZELDA, CARD, VMU}, "save states stay out: they're large"
+    # played on since, and a game that wasn't there then
+    _set(env.games, "game_settings", "marker", "changed")
+    put(env.saves, {ZELDA: b"game over", VMU: b"wiped", "sram/profile_1/game_9.srm": b"another game's",
+                    "states/profile_1/game_5/manual_slot0_2.state": b"newer"})
+    st = upload(path)
+    assert st["state"] == "ready", st
+    saves = st["plan"]["saves"]
+    assert (saves["label"], saves["incoming"], saves["current"], saves["note"]) == ("In-game saves", 3, 4, None)
+    assert [d["name"] for d in st["plan"]["databases"]][-1] == "games"
+    bb.apply(st["id"])
+    assert bb.staged_status()["summary"]["saves"] is True
+    assert files_in(env.saves)[ZELDA] == b"game over", "nothing changes until the start"
+
+    result = boot.apply_staged_bundle()
+    assert result["ok"] is True and result["restored"][-1] == "game_saves"
+    assert _get(env.games, "game_settings", "marker") == "original"
+    now = files_in(env.saves)
+    aside = [n for n in os.listdir(env.saves) if n.startswith("saves.pre-restore_")]
+    assert len(aside) == 1 and aside[0] in result["kept"]
+    assert {n: d for n, d in now.items() if not n.startswith("saves.")} == {
+        ZELDA: b"three hearts", CARD: b"card", VMU: b"crazy taxi",
+        "states/profile_1/game_5/manual_slot0_1.state": b"big",
+        "states/profile_1/game_5/manual_slot0_2.state": b"newer"}
+    # the save of a game the restored database doesn't know: kept, but no other game starts with it
+    assert now[f"{aside[0]}/sram/profile_1/game_9.srm"] == b"another game's"
+    assert now[f"{aside[0]}/{ZELDA}"] == b"game over" and now[f"{aside[0]}/{VMU}"] == b"wiped"
+    assert abs(os.path.getmtime(os.path.join(env.saves, *ZELDA.split("/"))) - old) < 3
+    assert not [n for n in os.listdir(env.saves) if n.startswith("saves.restore_")]
+
+
+def test_saves_go_where_the_restored_games_look_for_them(env, monkeypatch):
+    nas = os.path.join(str(env.tmp), "nas")
+    with_games(env, {ZELDA: b"three hearts"}, folder=nas)
+    path, _ = make_bundle(env)
+    # the same server: the folder picked in the games settings
+    put(nas, {ZELDA: b"game over"})
+    st = upload(path)
+    assert st["plan"]["saves"]["target"] == nas and st["plan"]["saves"]["note"] is None
+    bb.apply(st["id"])
+    assert boot.apply_staged_bundle()["ok"] is True
+    assert files_in(nas)[ZELDA] == b"three hearts"
+    # a new one, without that folder: its own, and the games look there
+    import shutil
+    shutil.rmtree(nas)
+    monkeypatch.setattr(boot, "stamp", lambda: "20300101_000000")  # two starts are never in one second
+    st = upload(path)
+    assert st["plan"]["saves"]["target"] == env.saves and nas in st["plan"]["saves"]["note"]
+    bb.apply(st["id"])
+    assert boot.apply_staged_bundle()["ok"] is True
+    assert files_in(env.saves) == {ZELDA: b"three hearts"}
+    assert _get(env.games, "game_settings", "saves_folder") is None
+    assert _get(env.games, "game_settings", "marker") == "original"
+
+
+def test_a_saves_folder_gone_by_the_start_changes_nothing(env):
+    nas = os.path.join(str(env.tmp), "nas")
+    with_games(env, {ZELDA: b"three hearts"}, folder=nas)
+    path, _ = make_bundle(env)
+    _set(env.music, "metadata", "marker", "changed")
+    st = upload(path)
+    bb.apply(st["id"])
+    os.rename(nas, nas + "-away")
+    result = boot.apply_staged_bundle()
+    assert result["ok"] is False and nas in result["error"]
+    assert _get(env.music, "metadata", "marker") == "changed" and not os.path.exists(nas)
+
+
+def test_a_backup_from_before_anything_was_saved_sets_these_saves_aside(env):
+    """game 5 there is another game than game 5 here"""
+    with_games(env)
+    path, _ = make_bundle(env)
+    put(env.saves, {ZELDA: b"three hearts"})
+    st = upload(path)
+    assert (st["plan"]["saves"]["incoming"], st["plan"]["saves"]["current"]) == (0, 1)
+    bb.apply(st["id"])
+    assert boot.apply_staged_bundle()["ok"] is True
+    [kept] = files_in(env.saves).items()
+    assert kept[0].startswith("saves.pre-restore_") and kept[0].endswith(ZELDA) and kept[1] == b"three hearts"
+
+
+@pytest.mark.parametrize("how", ["folder away", "files away", "one locked"])
+def test_saves_that_could_not_be_read_are_said_and_left_alone(env, how, monkeypatch):
+    nas = os.path.join(str(env.tmp), "nas")
+    with_games(env, {ZELDA: b"three hearts", CARD: b"card"}, folder=nas if how == "folder away" else "", known=2)
+    if how == "folder away":
+        os.rename(nas, nas + "-away")
+    elif how == "files away":
+        os.rename(os.path.join(env.saves, "sram"), os.path.join(env.saves, "elsewhere"))
+    else:
+        import builtins
+        real = builtins.open
+
+        def held(path, *a, **k):
+            if str(path).endswith(".ps2"):
+                raise PermissionError("a game is running")
+            return real(path, *a, **k)
+        monkeypatch.setattr(builtins, "open", held)
+    bb.start_export(False, "x")
+    st = _wait(bb.export_status, ("preparing",))
+    monkeypatch.undo() if how == "one locked" else None
+    assert st["state"] == "ready"
+    if how == "one locked":
+        assert "Without 1 in-game save that couldn't be read" in st["note"] and CARD in st["note"]
+        return
+    assert "The in-game saves aren't in it" in st["note"]
+    data = b"".join(bb.stream_export(st["id"]))
+    path = os.path.join(str(env.tmp), "b.zip")
+    with open(path, "wb") as f:
+        f.write(data)
+    with zipfile.ZipFile(path) as zf:
+        assert "saves/games_saves.zip" not in zf.namelist()
+        assert "The in-game saves aren't in it" in zf.read("README.txt").decode()
+    put(env.saves, {ZELDA: b"played on"})
+    st = upload(path)
+    assert st["state"] == "ready" and st["plan"]["saves"] is None
+    bb.apply(st["id"])
+    assert boot.apply_staged_bundle()["ok"] is True
+    assert files_in(env.saves)[ZELDA] == b"played on"
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+@pytest.mark.parametrize("where", ["same drive", "other drive"])
+def test_saves_that_do_not_go_in_put_everything_back(env, monkeypatch, where, stuck):
+    with_games(env, {ZELDA: b"three hearts", VMU: b"crazy taxi"})
+    path, _ = make_bundle(env)
+    _set(env.music, "metadata", "marker", "changed")
+    put(env.saves, {ZELDA: b"game over", VMU: b"wiped"})
+    before = files_in(env.saves)
+    st = upload(path)
+    bb.apply(st["id"])
+    if where == "other drive":
+        real_replace = os.replace
+
+        def across(src, dst):
+            if str(src).endswith(bb.SAVES_STAGED):
+                raise OSError("not on the same drive")
+            return real_replace(src, dst)
+        monkeypatch.setattr(boot.os, "replace", across)
+    real = boot._move
+
+    def flaky(src, dst):
+        if dst == os.path.join(env.saves, *VMU.split("/")) and (stuck or "saves.restore_" in src):
+            raise OSError("disk said no")
+        return real(src, dst)
+    monkeypatch.setattr(boot, "_move", flaky)
+    result = boot.apply_staged_bundle()
+    monkeypatch.undo()
+    assert result["ok"] is False and "put back" in result["error"]
+    assert _get(env.music, "metadata", "marker") == "changed"
+    now = files_in(env.saves)
+    if stuck:  # the old one couldn't go back either: it's never deleted
+        assert now[ZELDA] == b"game over" and b"wiped" in now.values()
+    else:
+        assert now == before and not [n for n in os.listdir(env.saves) if n.startswith("saves.")]
+    assert not [n for n in os.listdir(env.saves) if n.startswith("saves.restore_")]
+
+
+def test_a_swap_of_the_saves_onto_another_drive(env, monkeypatch):
+    with_games(env, {ZELDA: b"three hearts"})
+    path, _ = make_bundle(env)
+    put(env.saves, {ZELDA: b"game over"})
+    st = upload(path)
+    bb.apply(st["id"])
+    real = os.replace
+
+    def across(src, dst):
+        if str(src).endswith(bb.SAVES_STAGED):
+            raise OSError("not on the same drive")
+        return real(src, dst)
+    monkeypatch.setattr(boot.os, "replace", across)
+    assert boot.apply_staged_bundle()["ok"] is True
+    assert files_in(env.saves)[ZELDA] == b"three hearts"
+    assert not os.path.exists(boot.staged_dir())
+
+
+def test_saves_without_room_on_their_drive_change_nothing(env, monkeypatch):
+    """they're copied over before the first database is moved"""
+    with_games(env, {ZELDA: b"three hearts"})
+    path, _ = make_bundle(env)
+    _set(env.music, "metadata", "marker", "changed")
+    put(env.saves, {ZELDA: b"game over"})
+    st = upload(path)
+    bb.apply(st["id"])
+    moves = []
+    with monkeypatch.context() as m:
+        real = os.replace
+        m.setattr(boot.os, "replace", lambda s, d: real(s, d) if boot.STAGED not in str(s) or boot.PLAN in str(s)
+                  else (_ for _ in ()).throw(OSError("not on the same drive")))
+        m.setattr(boot.shutil, "copytree", lambda *_a, **_k: (_ for _ in ()).throw(OSError("no space left")))
+        m.setattr(boot, "_move", lambda s, d: moves.append((s, d)))
+        result = boot.apply_staged_bundle()
+    assert result["ok"] is False and "no space left" in result["error"] and moves == []
+    assert _get(env.music, "metadata", "marker") == "changed" and files_in(env.saves) == {ZELDA: b"game over"}
+
+
+def test_a_folder_in_use_is_never_taken_apart(tmp_path, monkeypatch):
+    """windows won't rename a folder with an open file in it. moved the slow
+    way it was copied, then deleted up to that file"""
+    src = tmp_path / "sram"
+    put(str(src), {"a.srm": b"one", "b.srm": b"two"})
+
+    tries = []
+
+    def busy(*a):
+        tries.append(a)
+        raise PermissionError("a file in it is open")
+    monkeypatch.setattr(boot.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(boot.os, "replace", busy)
+    monkeypatch.setattr(boot.shutil, "move", lambda *_a: pytest.fail("taken apart"))
+    with pytest.raises(PermissionError):
+        boot._move(str(src), str(tmp_path / "kept"))
+    assert files_in(str(src)) == {"a.srm": b"one", "b.srm": b"two"} and len(tries) == 5
+    # another drive is the one reason to copy
+    monkeypatch.undo()
+    monkeypatch.setattr(boot, "_same_drive", lambda *_a: False)
+    monkeypatch.setattr(boot.os, "replace", busy)
+    boot._move(str(src), str(tmp_path / "kept"))
+    assert files_in(str(tmp_path / "kept")) == {"a.srm": b"one", "b.srm": b"two"} and not src.exists()
+
+
+def _saves_zip(names):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for n in names:
+            z.writestr(n, b"x")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("inner", [
+    _saves_zip(["../../music_library.db"]), _saves_zip(["sram/../../music_library.db"]),
+    _saves_zip(["/etc/passwd"]), _saves_zip(["config/config.json"]), _saves_zip(["sram"]), b"not a zip"])
+def test_a_saves_zip_that_is_not_one_is_refused(env, inner):
+    with_games(env, {ZELDA: b"three hearts"})
+    path, _ = make_bundle(env)
+    bad = rezip(path, os.path.join(str(env.tmp), "bad.zip"), change={"saves/games_saves.zip": inner})
+    st = upload(bad)
+    assert st["state"] == "refused" and "in-game saves in the backup can't be read" in st["error"], st
+    assert "Nothing was changed" in st["error"]
+
+
+def test_a_save_named_like_windows_can_not_is_left_out_and_said(env, monkeypatch):
+    with_games(env, {ZELDA: b"three hearts"})
+    path, _ = make_bundle(env)
+    mixed = rezip(path, os.path.join(str(env.tmp), "mixed.zip"),
+                  change={"saves/games_saves.zip": _saves_zip([ZELDA, "sram/profile_1/Zelda: Four Swords.srm"])})
+    monkeypatch.setattr("core.backup_companions._ON_WINDOWS", True)
+    st = upload(mixed)
+    assert st["state"] == "ready" and st["plan"]["saves"]["incoming"] == 1
+    assert "1 can't be put on this system" in st["plan"]["saves"]["note"]
+
+
+def test_a_newer_games_database_is_refused(env):
+    with_games(env)
+    path, _ = make_bundle(env)
+    os.remove(env.games)  # a new server: nothing here to compare it with but the code
+    conn = sqlite3.connect(os.path.join(str(env.tmp), "g.db"))
+    conn.execute("CREATE TABLE game_settings (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("PRAGMA user_version = 9999")
+    conn.commit()
+    conn.close()
+    with open(os.path.join(str(env.tmp), "g.db"), "rb") as f:
+        newer = rezip(path, os.path.join(str(env.tmp), "newer.zip"), change={"databases/games.db": f.read()})
+    st = upload(newer)
+    assert st["state"] == "refused" and "games database in it is from a newer SoulSync" in st["error"]
 
 
 # ── one database file on its own ──────────────────────────────────────────

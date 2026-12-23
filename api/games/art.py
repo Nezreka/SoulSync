@@ -4,8 +4,9 @@ GET /api/games/art/<key> streams one file out of the games art cache.
 The only addressable unit is the cache key (the sha256 hex the art
 cache names its files with, core/games/artcache.py): the request names
 no path, no game, and no kind, so there is nothing to traverse. A key
-that is not 64 lowercase hex chars, or that names no cached file, is a
-plain 404.
+that is not 64 lowercase hex chars, or that names no picture a game has,
+is a plain 404. A game's picture that's gone from the cache is downloaded
+again from where it came from.
 """
 
 from __future__ import annotations
@@ -28,14 +29,7 @@ def register_routes(bp):
 
         if not _ART_KEY_RE.match(key or ""):
             abort(404)
-        cache_dir = get_games_library().art_cache_dir
-        folder = cache_dir / key[:2] / key[2:4]
-        found = None
-        if folder.is_dir():
-            for path in sorted(folder.glob(f"{key}.*")):
-                if path.is_file() and not path.name.endswith(".tmp"):
-                    found = path
-                    break
+        found = get_games_library().enrichment.art_file(key)
         if found is None:
             abort(404)
-        return send_file(found)
+        return send_file(found.resolve())

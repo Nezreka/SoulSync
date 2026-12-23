@@ -312,6 +312,124 @@ def test_a_ds_save_is_found_after_a_rename_and_backed_up(two_games):  # noqa: F8
     assert ready("Alpha Quest (USA).nds").read_bytes() == b"party of six"
 
 
+# ── two games whose files have the same name ──────────────────────────────
+
+def _played(saves, game: int, ready: Path, data: bytes, age: float = 0.0) -> Path:
+    """the core wrote this game's save, and the session's end recorded it"""
+    _put(ready, data, age)
+    saves.note_sram(1, game, ready)
+    return ready
+
+
+def test_two_games_with_one_file_name_keep_a_save_each(two_games):  # noqa: F811
+    """a hack beside the original, or game.iso out of two zips: whichever was
+    played last had written over the other's save"""
+    library, alpha, beta = two_games
+    saves = library.saves
+    first = _played(saves, alpha, _snes(saves, alpha, "bsnes", "game.sfc"), b"alpha's", age=600)
+    second = _snes(saves, beta, "bsnes", "game.sfc")
+    # what the core makes the name from is the same, so it's the folder that differs
+    assert second.name == first.name == "game.srm" and second.parent != first.parent
+    assert second.parent.is_dir() and not second.exists()  # nothing of the first one's in it
+    _played(saves, beta, second, b"beta's", age=300)
+
+    # each goes on where it was, also renamed, on the other core and back
+    for game, was, mine in ((alpha, first, b"alpha's"), (beta, second, b"beta's")):
+        assert _snes(saves, game, "bsnes", "game.sfc") == was and was.read_bytes() == mine
+        assert _snes(saves, game, "snes9x", "game.sfc") == saves.sram_file(1, game)
+        assert saves.sram_file(1, game).read_bytes() == mine
+        assert _snes(saves, game, "bsnes", "same.sfc").read_bytes() == mine
+        assert saves.read_sram(1, game) == mine
+    # and a backup goes back into the folder it came from
+    copy = saves.backup_save(1, beta)
+    _put(second, b"beta's, later")
+    saves.restore_backup(copy["id"])
+    assert second.read_bytes() == b"beta's" and first.read_bytes() == b"alpha's"
+
+
+def test_a_save_two_games_already_share_is_parted(two_games):  # noqa: F811
+    library, alpha, beta = two_games
+    saves = library.saves
+    shared = _put(saves.sram_file(1, alpha).with_name("game.ps2"), _card(b"one of the two"), age=600)
+    for game in (alpha, beta):
+        saves.note_sram(1, game, shared)
+    ready = lambda game: _ps2(saves, game, rom="game.iso")  # noqa: E731
+    # nobody can say whose it is: the first one played takes a copy along
+    parted = _played(saves, beta, ready(beta), _card(b"beta's now"))
+    assert parted != shared and shared.read_bytes() == _card(b"one of the two")
+    assert ready(alpha) == shared and ready(beta) == parted and parted.read_bytes() == _card(b"beta's now")
+
+
+def test_a_name_is_another_games_in_the_same_profile_only(two_games):  # noqa: F811
+    library, alpha, beta = two_games
+    saves = library.saves
+    _played(saves, alpha, _ps2(saves, alpha, rom="game.iso"), _card(b"alpha's"))
+    theirs = _ps2(saves, beta, pid=2, rom="game.iso")
+    assert theirs == saves.sram_file(2, beta).with_name("game.ps2")
+    # a save somebody put there by hand is the game's, as long as no other has it
+    by_hand = _put(saves.sram_file(1, beta).with_name("mine.srm"), b"from another emulator")
+    assert _snes(saves, beta, "bsnes", "mine.sfc") == by_hand
+
+
+def test_the_core_is_given_the_folder_its_save_is_in(two_games, monkeypatch):  # noqa: F811
+    from core.games import sessions
+
+    library, alpha, beta = two_games
+    seen: list[dict] = []
+    real = sessions.spawn_emu_host
+    monkeypatch.setattr(sessions, "spawn_emu_host", lambda **kw: seen.append(kw) or real(**kw))
+    monkeypatch.setattr(library.sessions, "_resolve_launch_target", lambda *_a: ("game.sfc", 1))
+    for game in (alpha, beta):
+        sid = library.sessions.start_session(game)["session"]["id"]
+        save = library.sessions.get_host(sid).save_file
+        assert Path(seen[-1]["save_dir"]).resolve() == save.parent
+        _put(save, b"%d" % game)
+        library.sessions.end_session(sid)
+    assert [library.saves.read_sram(1, g) for g in (alpha, beta)] == [b"%d" % alpha, b"%d" % beta]
+
+
+# ── the games database on another server ──────────────────────────────────
+
+def _state(saves, game: int, kind: str, slot: int = 0) -> dict:
+    return saves.save_state(profile_id=1, game_id=game, core_id="snes9x", core_version_hash="a", payload=b"state",
+                            kind=kind, slot=slot)
+
+
+@pytest.mark.parametrize("root", ["/app/data/games_saves", r"E:\\Apps\\SoulSync\\database\\games_saves"])
+def test_a_save_is_found_when_the_database_came_from_another_server(two_games, root):  # noqa: F811
+    library, alpha, _beta = two_games
+    card = _put(_ps2(library.saves, alpha), _card(b"mine"))
+    library.saves.note_sram(1, alpha, card)
+    there = "/".join([root, "sram", "profile_1", card.name]).replace("/", "\\" if "\\" in root else "/")
+    with library.db.connect() as conn:
+        conn.execute("UPDATE game_saves SET sram_path = ?", (there,))
+        conn.commit()
+    # the save manager, its backups and a renamed game all look for the recorded file
+    assert library.saves.read_sram(1, alpha) == _card(b"mine")
+    assert library.saves.backup_save(1, alpha)["size"] == len(_card())
+    assert _ps2(library.saves, alpha, rom="Alpha Quest (Europe).iso").read_bytes() == _card(b"mine")
+
+
+def test_states_the_new_server_does_not_have_are_not_offered(two_games):  # noqa: F811
+    library, alpha, beta = two_games
+    saves = library.saves
+    gone, kept = _state(saves, alpha, "instant_resume"), _state(saves, alpha, "manual", 1)
+    alone = _state(saves, beta, "instant_resume")
+    _put(saves.sram_file(1, alpha), b"battery")
+    copy = saves.backup_save(1, alpha)
+    assert {c["game_id"]: c["has_instant_resume"] for c in saves.continue_playing_games(1)} == {alpha: True, beta: True}
+    for path in (gone["state_path"], alone["state_path"], copy["backup_path"]):
+        Path(path).unlink()
+    assert [s["id"] for s in saves.list_states(1, alpha)] == [kept["id"]]
+    assert saves.list_states(1, beta) == [] and saves.list_backups(1, alpha) == []
+    # beta has nothing to continue from any more; alpha's own save is still there
+    [item] = saves.continue_playing_games(1)
+    assert (item["game_id"], item["has_instant_resume"], item["has_sram"]) == (alpha, False, True)
+    # the row stays: a folder that's only away for now brings them back
+    Path(gone["state_path"]).write_bytes(b"state")
+    assert len(saves.list_states(1, alpha)) == 2 and saves.continue_playing_games(1)[0]["has_instant_resume"]
+
+
 # ── what the pages say about a save ───────────────────────────────────────
 
 def test_every_console_says_where_its_saves_are():

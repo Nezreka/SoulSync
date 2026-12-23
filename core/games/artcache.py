@@ -37,7 +37,8 @@ class ArtFetchError(GamesClientError):
 
 
 def default_art_cache_dir() -> Path:
-    """Where game art lives: env override, else ``storage/games_art``.
+    """Where game art lives: env override, else ``games_art`` in the data
+    folder (``storage/games_art`` where that one is still in use).
 
     Mirrors the image cache's root convention (SOULSYNC_IMAGE_CACHE_DIR
     / storage/image_cache): GAMES_ART_CACHE_DIR is also the test seam.
@@ -45,7 +46,9 @@ def default_art_cache_dir() -> Path:
     override = os.environ.get("GAMES_ART_CACHE_DIR")
     if override:
         return Path(override)
-    return Path("storage/games_art")
+    from core.data_dir import games_art_dir
+
+    return Path(games_art_dir())
 
 
 def _sniff_extension(head: bytes) -> str | None:
@@ -102,7 +105,8 @@ class GamesArtCache:
     def _path_for(self, key: str, extension: str) -> Path:
         return self.cache_dir / key[:2] / key[2:4] / f"{key}{extension}"
 
-    def _existing(self, key: str) -> Path | None:
+    def existing(self, key: str) -> Path | None:
+        """the picture with this key, when it's on the disk"""
         folder = self.cache_dir / key[:2] / key[2:4]
         for path in folder.glob(f"{key}.*") if folder.is_dir() else ():
             if path.is_file() and not path.name.endswith(".tmp"):
@@ -129,7 +133,7 @@ class GamesArtCache:
         except OSError as error:
             raise ArtFetchError(f"art file could not be read: {source.name}: {error}") from error
         key = digest.hexdigest()
-        existing = self._existing(key)
+        existing = self.existing(key)
         if existing is not None:
             return existing
         path = self._path_for(key, extension)
@@ -155,7 +159,7 @@ class GamesArtCache:
         (a RomM server's artwork, #2777).
         """
         key = self.key_for_url(url)
-        existing = self._existing(key)
+        existing = self.existing(key)
         if existing is not None:
             return existing
         try:
@@ -221,7 +225,7 @@ class GamesArtCache:
                 tmp_path.unlink(missing_ok=True)
                 # windows refuses the move while another fetch of this same
                 # picture is finishing its own: theirs is as good
-                existing = self._existing(key)
+                existing = self.existing(key)
                 if existing is not None:
                     return existing
                 raise ArtFetchError(
