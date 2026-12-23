@@ -772,6 +772,10 @@ class GamesSessionManager:
                 options.update(still_offered(declared, core_info.get("settings") or {}))
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
+        # the admin's number in the core's own setting is the one asked for
+        if spec.own_run_ahead in options:
+            chosen = options[spec.own_run_ahead]
+            req_ra = int(chosen) if chosen.isdigit() else 0
 
         roster = None
         if core_id == "xenia_edge" and self._allow_native_host:
@@ -801,6 +805,7 @@ class GamesSessionManager:
             high_quality=self.settings.high_quality_stream,
             core_options=options,
             roster=roster,
+            runs_ahead_itself=bool(spec.own_run_ahead),
         )
 
         # Instant Resume (§6 + §7): check core version tag before loading state!
