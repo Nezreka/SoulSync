@@ -364,3 +364,53 @@ def test_a_download_links_to_the_track_its_row_was_merged_into(imported_conn, le
         "track_info": {"name": "Neon", "artists": [{"name": "Singer A"}], "album": SCORE}})
     assert imported_conn.execute("SELECT track_id FROM lib2_track_files WHERE id=?",
                                  (file_id,)).fetchone()[0] == target
+
+
+# --- the files follow ----------------------------------------------------------
+
+def _album_artist_change(conn, track_id, in_file):
+    from core.library2 import retag
+    return retag.stored_differences(conn, track_id, {"albumartist": in_file, "title": "Neon"}, ["album_artist"])
+
+
+@pytest.mark.parametrize("filed,in_file", [
+    ("Various Artists", "Singer A"), ("The Composer", "Various Artists"), ("The Composer", "Singer A")])
+def test_retag_writes_the_album_artist_the_provider_names(imported_conn, filed, in_file):
+    """the two guards for an album artist nobody vouches for (#800: Various
+    Artists over a real name; a folder's name over Various Artists) left a
+    healed release split on the server for good"""
+    from core.library2 import retag
+    owner = _artist(imported_conn, filed)
+    singer = _artist(imported_conn, "Singer A")
+    album, track = _row(imported_conn, owner, SCORE, 900, "Neon", [(singer, "primary")], SCORE_TRACKS)
+    _says(imported_conn, album, SCORE, filed)
+    assert _album_artist_change(imported_conn, track, in_file) == {"album_artist": (in_file, filed)}
+    row = retag._track_rows(imported_conn, [track])[0]
+    assert retag._db_data_for_row(imported_conn, row)["album_artist_vouched"] is True
+
+
+@pytest.mark.parametrize("why", ["nobody asked", "names another", "other title", "id gone"])
+@pytest.mark.parametrize("filed,in_file", [("Various Artists", "Singer A"), ("The Composer", "Various Artists")])
+def test_an_album_artist_nobody_vouches_for_keeps_the_guards(imported_conn, why, filed, in_file):
+    owner = _artist(imported_conn, filed)
+    singer = _artist(imported_conn, "Singer A")
+    album, track = _row(imported_conn, owner, SCORE, 900, "Neon", [(singer, "primary")], SCORE_TRACKS)
+    if why != "nobody asked":
+        _says(imported_conn, album, "Another Score" if why == "other title" else SCORE,
+              "Somebody" if why == "names another" else filed)
+    if why == "id gone":
+        imported_conn.execute("UPDATE lib2_albums SET external_ids='{}' WHERE id=?", (album,))
+    assert _album_artist_change(imported_conn, track, in_file) == {}
+
+
+def test_a_persons_word_is_written_and_not_healed_away(imported_conn):
+    """they said yes to "Various Artists"; the provider answers something
+    else afterwards"""
+    from core.library2.release_artist_repair import file_under
+    rows = _soundtrack_per_singer(imported_conn, tag="Singer A")
+    track_ids = file_under(imported_conn, [a for a, _t in rows.values()], {"name": "Various Artists"})
+    album = imported_conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (track_ids[0],)).fetchone()[0]
+    assert len(track_ids) == 3 and _owner(imported_conn, album) == "Various Artists"
+    assert all(_album_artist_change(imported_conn, t, "Singer A") for t in track_ids)
+    _says(imported_conn, album, SCORE, "The Composer")
+    assert plan_rehomes(imported_conn) == []

@@ -190,8 +190,20 @@ def _policy_diff(file_tags, db_data, options):
         elif key == 'lyrics' and options['lyrics'] == 'skip':
             item['changed'] = False
         elif options['mode'] == 'fill_missing' and not _nothing_there(key, item.get('file_value')):
+            # whose release it is, on its source's word: not written over the
+            # file in this mode, and not passed over either (refiled_options)
+            item['refiled'] = bool(item['changed'] and key == 'album_artist'
+                                   and db_data.get('album_artist_vouched'))
             item['changed'] = False
     return diff
+
+
+def refiled_options(options: Dict[str, Any], entry: Dict[str, Any]) -> Dict[str, Any]:
+    """the write a finding offers that also shows an album artist "fill
+    missing" left alone: the fields it showed, over what the file has"""
+    keys = {'artist' if d['file_key'] == 'artists' else d['file_key']
+            for d in [*entry['diff'], *entry['refiled']]}
+    return {**options, 'mode': 'overwrite', 'fields': sorted(keys)}
 
 
 def _nothing_there(key, value) -> bool:
@@ -517,6 +529,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     artists = _credited_artists(conn, row["id"])
     # ARCH-04: the ALBUMARTIST tag comes from the same effective projection.
     from core.library2.metadata_overrides import effective_artist_name
+    from core.library2.release_credit import vouched
 
     album_artist_name = effective_artist_name(
         conn, row["album_artist_id"], row["album_artist_name"])
@@ -533,6 +546,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     data: Dict[str, Any] = {
         "title": row["title"],
         "artist_name": album_artist_name or (artists[0] if artists else None),
+        "album_artist_vouched": vouched(conn, row["album_id"], row["album_artist_name"]),
         "track_artist": track_artist or None,
         "album_title": row["album_title"],
         "year": row["year"],
@@ -805,6 +819,7 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                 row["db_data"].get("_manual_fields") or {},
             )
             changed = [d for d in diff if d.get("changed")]
+            refiled = [d for d in diff if d.get("refiled")]
             # what re-tag leaves alone on purpose, and why (#2549)
             kept = [d for d in diff if d.get("reason")]
             # The write reaches every sibling file (dd28-38), so the preview
@@ -823,6 +838,7 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                     if d.get("changed")]
             entry.update(
                 diff=changed,
+                refiled=refiled,
                 kept=kept,
                 has_changes=bool(changed),
                 # Counted here so the bulk prompt can say "23 findings, 4 of

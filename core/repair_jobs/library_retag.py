@@ -316,7 +316,7 @@ class LibraryRetagJob(RepairJob):
                                  entry.get("file_path"), entry["error"])
                     result.errors += 1
                     continue
-                if not entry.get("has_changes"):
+                if not entry.get("has_changes") and not entry.get('refiled'):
                     clean.append(int(entry['track_id']))
                     continue
                 diff = entry.get("diff") or []
@@ -325,22 +325,26 @@ class LibraryRetagJob(RepairJob):
                 title = entry.get("title") or subject.get("title") or "Unknown"
                 if fill != 'off' and not options['auto_apply']:
                     entry = self._fill(context, entry, files, fill, batch_id, options, result)
-                    if not entry.get('has_changes'):
+                    if not entry.get('has_changes') and not entry.get('refiled'):
                         clean.append(int(entry['track_id']))
                         continue
                     diff = entry.get("diff") or []
                     manual_fields = [d.get("field") for d in diff if d.get("manual")]
-                if options['auto_apply']:
+                # an album artist "fill missing" may not replace: a finding in
+                # that mode too, whatever is written on its own
+                refiled = entry.get('refiled') or []
+                if options['auto_apply'] and entry.get('has_changes'):
                     # a year or genre the settings leave alone is not written
                     # here either, as for an applied finding (#2955)
                     write_options = options
                     loud = retag.stored_diff_options({'diff': diff, 'validation': entry.get('validation')})
                     if loud is not None:
                         write_options = {**options, 'fields': loud['fields']}
-                        if not loud['fields']:
+                        if not loud['fields'] and not refiled:
                             clean.append(int(entry['track_id']))
                             continue
-                    stats = retag.write_tags(context.db, [entry['track_id']], options=write_options,
+                    stats = {} if not write_options.get('fields', True) else retag.write_tags(
+                        context.db, [entry['track_id']], options=write_options,
                         protect_hand_tagged=True, file_ids=[f['file_id'] for f in files if f.get('file_id')],
                         lyrics_value=entry.get('lyrics_value'), record_changes=True)
                     result.errors += stats.get('failed', 0)
@@ -357,9 +361,17 @@ class LibraryRetagJob(RepairJob):
                             context.report_change(finding_type='library_retag', action='applied_tags',
                                 entity_type='track', entity_id=f"lib2:{entry['track_id']}",
                                 file_path=entry.get('file_path'), details={'file_ids': [f.get('file_id') for f in files]})
-                        continue
+                        if not refiled:
+                            continue
+                        entry = {**entry, 'diff': []}
                 if not context.create_finding:
                     continue
+                shown = options
+                if refiled:
+                    shown = retag.refiled_options(options, entry)
+                    entry = {**entry, 'diff': [*entry['diff'], *({**d, 'changed': True} for d in refiled)]}
+                    diff = entry['diff']
+                    manual_fields = [d.get("field") for d in diff if d.get("manual")]
                 try:
                     inserted = context.create_finding(
                         job_id=self.job_id,
@@ -373,7 +385,7 @@ class LibraryRetagJob(RepairJob):
                         details={
                             "track_id": entry["track_id"],
                             "enrichment_depth": depth,
-                            "retag_options": options,
+                            "retag_options": shown,
                             "file_ids": [f['file_id'] for f in files if f.get('file_id')],
                             "lyrics_value": entry.get('lyrics_value'),
                             "title": title,

@@ -127,11 +127,16 @@ def _retag_difference_flags(settings) -> tuple:
 # a tag-scan finding a bulk run has something to do with: at least one tag
 # blank in the file. (a re-tag job's own finding carries a reviewed diff or
 # its options and is not judged here.) see RepairWorker._fix_library_retag
-# a photo found by name alone can be a namesake's: never applied by a run
-# nobody looks at (#2888)
-_NOT_A_NAME_ONLY_PHOTO = (
+# a guess is never applied by a run nobody looks at: a photo found by name
+# alone can be a namesake's (#2888), and a split release whose artist only the
+# files' majority names is filed under them as a whole (#2072; a finding from
+# before that was marked counts as one)
+_NOT_A_GUESS = (
     "NOT (finding_type = 'missing_artist_art'"
-    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)")
+    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)"
+    " AND NOT (finding_type = 'album_tag_inconsistency'"
+    " AND COALESCE(json_extract(details_json, '$.guessed_owner'),"
+    " json_extract(details_json, '$.folder_split'), 0) = 1)")
 
 _RETAG_HAS_A_BLANK = (
     "NOT (finding_type = 'library_retag' AND json_valid(COALESCE(details_json, '')) "
@@ -7965,8 +7970,12 @@ class RepairWorker:
 
     def _fix_album_tag_inconsistency(self, entity_type, entity_id, file_path, details):
         """Files of an album that differ from the library: Re-tag's writer
-        puts the library's album tags into them. A release the library holds
-        as several albums keeps #2072's fix (``_fix_server_split_tags``)."""
+        puts the library's album tags into them. A release filed once per
+        performer is filed as one first (``_fix_folder_split``); one the
+        library holds as several albums of an artist keeps #2072's fix
+        (``_fix_server_split_tags``)."""
+        if details.get('folder_split'):
+            return self._fix_folder_split(details)
         if details.get('server_split'):
             return self._fix_server_split_tags(entity_type, entity_id, file_path, details)
         if details.get('sibling_fill'):
@@ -7995,6 +8004,53 @@ class RepairWorker:
         return {'success': True, 'action': 'normalized_tags',
                 'message': f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
                            + follow_note(followed)}
+
+    def _fix_folder_split(self, details):
+        """A release filed once per performer (#2072): filed under its one
+        artist in the library, then Re-tag's writer puts what the library says
+        into the files, so no later run writes the performers back. The
+        folders are Reorganize's own finding: this run moves no file."""
+        from core.library2.autolink import _adopt_release_mbid
+        from core.library2.release_artist_repair import file_under
+        from core.library2.various_artists_guard import queue_findings_followup
+        from core.repair_jobs.album_tag_consistency import RETAG_FIELDS, split_catalogue_state
+        from core.repair_jobs.follow import follow_approved, follow_note
+        values = {i.get('field'): i.get('canonical') for i in details.get('inconsistencies') or []}
+        owner = details.get('owner') or {'name': values.get('albumartist')}
+        album_ids = details.get('album_ids') or []
+        if not owner.get('name') or not album_ids:
+            return {'success': False, 'error': 'No inconsistency data in finding'}
+        conn = self.db._get_connection()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                state = split_catalogue_state(conn, album_ids)
+            except ValueError as exc:
+                # an album of the split is gone: nothing left to repair (#2624)
+                return {'success': False, 'stale': True, 'error': str(exc)}
+            if state != details.get('split_catalogue_state'):
+                return {'success': False, 'retryable': True,
+                        'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
+            track_ids = file_under(conn, album_ids, owner)
+            if values.get('musicbrainz_albumid'):
+                # the release id the finding showed, where the library has none
+                for album_id in {r[0] for r in conn.execute(
+                        'SELECT DISTINCT album_id FROM lib2_tracks WHERE id IN (SELECT value FROM json_each(?))',
+                        (json.dumps(track_ids),))}:
+                    _adopt_release_mbid(conn, album_id, values['musicbrainz_albumid'])
+            queue_findings_followup(conn, track_ids, reason='release_back_under_album_artist')
+            conn.commit()
+        except ValueError as exc:
+            return {'success': False, 'retryable': True, 'error': str(exc)}
+        finally:
+            conn.rollback()
+            conn.close()
+        followed = follow_approved(self, track_ids, sorted(RETAG_FIELDS[f] for f in values if f in RETAG_FIELDS),
+                                   reorganize=False, config_manager=self._config_manager)
+        return {'success': True, 'action': 'normalized_tags',
+                'message': f"Filed under {owner['name']}, {(followed.get('tags') or {}).get('written', 0)} "
+                           f"file(s) written{follow_note(followed)}",
+                'library_v2_recompute_wanted': True}
 
     def _fix_release_id_gap(self, details):
         """An album whose tracks agree on a MusicBrainz release id that some of
@@ -8050,9 +8106,9 @@ class RepairWorker:
                            f"{(outcome.get('release_mbids') or [''])[0]}"}
 
     def _fix_server_split_tags(self, entity_type, entity_id, file_path, details):
-        """A release the library holds as several albums (#2072): the files of
-        all of them get the same album tags (the majority's), so a media
-        server shows one album. Unchanged from #2072 and the one tag write
+        """A release the library holds as several albums of one artist (#2072):
+        the files of all of them get the same album tags (the majority's), so
+        a media server shows one album. Unchanged from #2072 and the one tag write
         left outside Re-tag: the library still holds several albums, so
         Re-tag has nothing to write here. Settling it in the library (which
         release they are) is its own change."""
@@ -9321,7 +9377,7 @@ class RepairWorker:
             if not replace_tags:
                 where_parts.append(_RETAG_HAS_A_BLANK)
             if safe_only:
-                where_parts.append(_NOT_A_NAME_ONLY_PHOTO)
+                where_parts.append(_NOT_A_GUESS)
 
             where = f"WHERE {' AND '.join(where_parts)}"
             cursor.execute(f"SELECT id FROM repair_findings {where}", params)
@@ -9535,7 +9591,7 @@ class RepairWorker:
                 auto = sorted(self.auto_fix_types())
                 where.append(f"finding_type IN ({','.join('?' for _ in auto) or 'NULL'})")
                 params.extend(auto)
-                where.append(_NOT_A_NAME_ONLY_PHOTO)
+                where.append(_NOT_A_GUESS)
             library = _findings_library_clause()
             if library:
                 where.append(library)

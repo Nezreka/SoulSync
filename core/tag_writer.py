@@ -669,6 +669,20 @@ def guard_placeholder_overwrite(db_val: Any, file_val: Any) -> Any:
     return db_val
 
 
+def album_artist_to_write(db_data: Dict[str, Any], file_val: Any, track_artist: Any) -> Any:
+    """the library's album artist, or None when the file's stays. one the
+    release's own source (or a person) names is written over anything, Various
+    Artists included; one nobody vouches for replaces no real name with a
+    placeholder (#800) and no Various Artists with a folder's name"""
+    db_val = db_data.get('artist_name')
+    if db_data.get('album_artist_vouched') is True:
+        return db_val
+    if guard_placeholder_overwrite(db_val, file_val) is None or keeps_various_album_artist(
+            file_val, db_val, track_artist):
+        return None
+    return db_val
+
+
 def keeps_various_album_artist(file_val: Any, db_album_artist: Any, db_track_artist: Any) -> bool:
     """the file calls the album various artists and this track is by someone
     other than the library's album artist: the file is right, keep it.
@@ -915,10 +929,9 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any], *,
         # A genre borrowed from the artist only fills an empty tag, never
         # replaces the file's own (same hold-back, same preview).
         protected = False
-        if changed and (guard_placeholder_overwrite(db_val, file_val) is None
-                        or (db_key == 'genres' and file_str and db_data.get('genres_from_artist'))
-                        or (file_key == 'album_artist' and keeps_various_album_artist(
-                            file_val, db_val, db_data.get('track_artist')))):
+        kept = (album_artist_to_write(db_data, file_val, db_data.get('track_artist'))
+                if file_key == 'album_artist' else guard_placeholder_overwrite(db_val, file_val)) is None
+        if changed and (kept or (db_key == 'genres' and file_str and db_data.get('genres_from_artist'))):
             changed = False
             protected = True
         reason = None
@@ -1081,9 +1094,7 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             title = guard_placeholder_overwrite(title, _current.get('title'))
             artist = guard_placeholder_overwrite(artist, _current.get('artist'))
             album = guard_placeholder_overwrite(album, _current.get('album'))
-            album_artist = guard_placeholder_overwrite(album_artist, _current.get('album_artist'))
-            if keeps_various_album_artist(_current.get('album_artist'), album_artist, artist):
-                album_artist = None
+            album_artist = album_artist_to_write(db_data, _current.get('album_artist'), artist)
             if keep_version_titles and keeps_version_title(_current.get('title'), title, db_data):
                 title = None
 

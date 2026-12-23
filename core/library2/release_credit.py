@@ -16,8 +16,9 @@ The answer counts for an album row only when it is about that row's release:
 
 Stored as the ``release_credit`` snapshot of the album next to its
 ``tracklist`` one: the release's title and its credited artists, in order. An
-answer without artists is stored too. :func:`ensure` is the only function here
-that asks a provider; everything else reads.
+answer without artists is stored too, and so is a person's word (``PERSON``).
+:func:`ensure` is the only function here that asks a provider; everything else
+reads.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from utils.logging_config import get_logger
 logger = get_logger("library2.release_credit")
 
 SCOPE = "release_credit"
+#: the "provider" of what a person said: it outranks every other
+PERSON = "user"
 PARSER_VERSION = "release_credit_v1"
 #: providers one pass may ask; the rest waits for the next one
 MAX_LOOKUPS = 40
@@ -103,6 +106,40 @@ def stored_credit(conn: Any, album_id: int, release: HeldRelease) -> Optional[Di
     return answer
 
 
+def said_by_a_person(conn: Any, album_id: int) -> bool:
+    """somebody approved whose release it is: no healer files it elsewhere"""
+    return _stored(conn, int(album_id), PERSON, PERSON) is not None
+
+
+def vouched(conn: Any, album_id: int, name: Any) -> bool:
+    """the album's artist ``name`` is a source's word: a person's, or the
+    provider's for the release the row carries. Re-tag writes such an album
+    artist over whatever the file says"""
+    from core.imports.compilation import is_various_artists_name
+    from core.library2.artist_merges import _same_name
+    from core.library2.editions import album_release_ids
+
+    def names(answer):
+        return any(_same_name(str(name or ""), a["name"], ())
+                   or is_various_artists_name(name) and is_various_artists_name(a["name"])
+                   for a in answer.get("artists") or ())
+
+    said = _stored(conn, int(album_id), PERSON, PERSON)
+    if said is not None:
+        return names(said)
+    answers = conn.execute(
+        "SELECT provider, provider_entity_id FROM library_provider_snapshots"
+        " WHERE entity_type='album' AND entity_id=? AND scope=? AND is_complete=1",
+        (int(album_id), SCOPE)).fetchall()
+    if not answers:
+        return False
+    album = conn.execute("SELECT * FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
+    ids = album_release_ids(album)
+    return any(ids.get(provider) == str(release_id) and _same_title(album["title"], answer.get("title"))
+               and names(answer) for provider, release_id in answers
+               if (answer := _stored(conn, int(album_id), provider, str(release_id))))
+
+
 def _same_title(a: Any, b: Any) -> bool:
     from core.library2.importer import release_title_key
     return bool(release_title_key(a)) and release_title_key(a) == release_title_key(b)
@@ -151,6 +188,32 @@ def credited_artists(conn: Any, album: Any, release: HeldRelease, answer: Dict[s
     theirs = credited_to(name, aliases, [a["name"] for a in answer["artists"]]) \
         or _holds_their_song(conn, album["id"], release, name, aliases)
     return list(answer["artists"]) if theirs else []
+
+
+def owner_named(conn: Any, album_ids: Iterable[int]) -> tuple:
+    """``(owner, waiting)`` for albums taken for pieces of one release: the
+    artist the providers name first for it (``{"name", "id", "provider"}``),
+    None when none does or they differ, and the albums whose provider has to
+    be asked first (:func:`ensure`)"""
+    from core.library2.artist_merges import _alias_names
+    from core.text.normalize import credit_name_key
+    named: Dict[str, Dict[str, Any]] = {}
+    waiting = []
+    for album_id in album_ids:
+        album = conn.execute(
+            "SELECT al.id, al.title, ar.name AS artist_name, ar.aliases FROM lib2_albums al"
+            " JOIN lib2_artists ar ON ar.id=al.primary_artist_id WHERE al.id=?", (int(album_id),)).fetchone()
+        release = held_release(conn, album_id) if album is not None else None
+        if release is None:
+            continue
+        answer = stored_credit(conn, album_id, release)
+        if answer is None:
+            waiting.append(int(album_id))
+            continue
+        for first in credited_artists(conn, album, release, answer, _alias_names(album["aliases"]))[:1]:
+            named.setdefault(credit_name_key(first["name"]) or first["name"],
+                             {"name": first["name"], "id": first.get("id"), "provider": release.provider})
+    return (next(iter(named.values())) if len(named) == 1 else None), waiting
 
 
 def album_of_release(conn: Any, provider: Optional[str], release_id: Any, title: Any) -> Optional[int]:
@@ -211,5 +274,6 @@ def ensure(database: Any, album_ids: Iterable[int], *, limit: int = MAX_LOOKUPS,
     return stored
 
 
-__all__ = ["HeldRelease", "MAX_LOOKUPS", "album_of_release", "credited_artists", "credited_to",
-           "ensure", "held_release", "leads_every_track", "record", "stored_credit"]
+__all__ = ["HeldRelease", "MAX_LOOKUPS", "PERSON", "album_of_release", "credited_artists", "credited_to",
+           "ensure", "held_release", "leads_every_track", "owner_named", "record",
+           "said_by_a_person", "stored_credit", "vouched"]

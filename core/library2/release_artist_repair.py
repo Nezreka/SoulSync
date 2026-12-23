@@ -102,7 +102,8 @@ def _leads_a_track(conn: Any, album_id: int, group: List[int],
 def _same_release(conn: Any, album_id: int, group: List[int], release: Any = None) -> Optional[int]:
     """the target artist's row of this very release, or None: the one that
     carries the id of the provider's ``release``, else their one album of the
-    name no source tells apart (two: which one is a guess)"""
+    name no source tells apart (two: which one is a guess). not the track
+    numbers: a piece of a split release numbers its songs from 1"""
     from core.library2.dedup_repair import _release_ids
     from core.library2.editions import album_release_ids
     from core.library2.importer import release_title_key
@@ -235,7 +236,7 @@ def plan_rehomes(
     from core.library2.autolink import _find_or_create_artist
     from core.library2.importer import release_title_key
     from core.library2.release_credit import (
-        credited_artists, held_release, leads_every_track, stored_credit)
+        credited_artists, held_release, leads_every_track, said_by_a_person, stored_credit)
 
     stats = stats if stats is not None else {}
     stats.setdefault("file_reads", 0)
@@ -310,6 +311,8 @@ def plan_rehomes(
 
     proposals: List[Dict[str, Any]] = []
     for album_id, album in albums.items():
+        if said_by_a_person(conn, album_id):
+            continue
         artist_name = str(album["artist_name"] or "")
         aliases = _alias_names(album["aliases"])
         names = said.get(album_id) or set()
@@ -514,9 +517,41 @@ def _apply(conn: Any, proposal: Dict[str, Any],
         return None
     conn.execute("RELEASE rehome_release")
     logger.info("%r was filed under %s, its %s %s (%s)", proposal["title"], proposal["artist_name"],
-                "provider names" if proposal["reason"] == "provider" else "files name",
+                {"provider": "provider names", "approved": "finding said"}.get(proposal["reason"], "files name"),
                 proposal["target"], outcome)
     return {"outcome": outcome, "track_ids": track_ids}
+
+
+def file_under(conn: Any, album_ids: Iterable[int], owner: Dict[str, Any]) -> List[int]:
+    """the pieces of one release filed under ``owner`` (``release_credit
+    .owner_named``'s shape), on a person's word. answers the tracks they hold
+    now, for the projection jobs; ValueError when a piece could not be filed.
+    does not commit"""
+    from core.imports.compilation import is_various_artists_name
+    from core.library2.artist_aliases import resolve_alias_group
+    from core.library2.release_credit import PERSON, held_release, record
+    ids = json.dumps(sorted({int(a) for a in album_ids}))
+    files = json.dumps([r[0] for r in conn.execute(
+        "SELECT f.id FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id"
+        " WHERE t.album_id IN (SELECT value FROM json_each(?))", (ids,))])
+    target = _various_artists_target(conn) if is_various_artists_name(owner["name"]) else owner["name"]
+    identity = ({"spotify_id": owner["id"], "source": owner.get("provider")}
+                if owner.get("id") and target == owner["name"] else {})
+    pieces = ("SELECT al.id, al.title, al.primary_artist_id, ar.name AS artist_name FROM lib2_albums al"
+              " JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+              " WHERE al.id IN (SELECT value FROM json_each(?)) ORDER BY al.id")
+    for album in conn.execute(pieces, (ids,)).fetchall():
+        _apply(conn, {"album": album, "title": album["title"], "artist_name": album["artist_name"],
+                      "target": target, "identity": identity, "reason": "approved",
+                      "release": held_release(conn, int(album["id"]))})
+    left = {(resolve_alias_group(conn, int(album["primary_artist_id"])) or [album["primary_artist_id"]])[0]
+            for album in conn.execute(pieces, (ids,)).fetchall()}
+    if len(left) > 1:
+        raise ValueError(f"Not every album could be filed under {target}")
+    for album in conn.execute(pieces, (ids,)).fetchall():
+        record(conn, int(album["id"]), PERSON, PERSON, title=album["title"], artists=[owner])
+    return sorted({int(r[0]) for r in conn.execute(
+        "SELECT track_id FROM lib2_track_files WHERE id IN (SELECT value FROM json_each(?))", (files,))})
 
 
 def rehome_track_lead_releases(
@@ -581,4 +616,4 @@ def _credit_lead(conn: Any, credit: str) -> str:
     return credit_lead_artist(credit, (), **credit_knowledge(conn))
 
 
-__all__ = ["plan_rehomes", "rehome_track_lead_releases"]
+__all__ = ["file_under", "plan_rehomes", "rehome_track_lead_releases"]
