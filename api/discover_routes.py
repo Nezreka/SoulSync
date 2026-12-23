@@ -60,6 +60,9 @@ logger = get_logger("web_server")
 # the warmer recomputes in the background so users only hit warm answers.
 _DISCOVER_SHELF_CACHE = {}
 _DISCOVER_SHELF_TTL_S = 1800
+# bumped when the words inside a shelf answer change: the kept answers on disk
+# are keyed by this, so an older copy with the previous language is not served
+_SHELF_FORMAT = 2
 # one request at a time computes a shelf; the others asking for it wait for
 # that answer instead of reading the library again next to it
 _discover_shelf_builds = {}
@@ -93,6 +96,11 @@ def _store_shelf(key, resp, warmed):
                          [answer[0].decode("utf-8"), answer[1], answer[2]])
 
 
+def shelf_key(name, path, profile_id, extra, language):
+    """what a shelf answer is kept under, in memory and on disk"""
+    return (name, path, profile_id, extra, language, _SHELF_FORMAT)
+
+
 def _kept_shelf(key):
     """The warmer's last answer, from before a restart or a late sweep."""
     kept = shelf_store.load(_shelf_database(), f"shelf_{key[0]}", key)
@@ -112,8 +120,8 @@ def _discover_shelf_cache(key_extra=None):
             # the language rides in the key: a shelf now carries text the
             # server translated (the shared-history note, the reason label),
             # and one reader's language must not be served to the next
-            key = (fn.__name__, request.full_path, get_current_profile_id(), extra,
-                   _request_language())
+            key = shelf_key(fn.__name__, request.full_path, get_current_profile_id(), extra,
+                            _request_language())
             from core.discovery.warm_refresh import refreshing
             if refreshing():
                 resp = make_response(fn(*args, **kwargs))
@@ -2291,9 +2299,9 @@ def get_for_you_mixes():
     """on repeat, repeat rewind and any blends, read straight off listening
     history. owned tracks only, so they play straight away."""
     try:
-        from core.personalized.for_you import build_for_you
+        from core.personalized.for_you import build_for_you, localized
         payload = build_for_you(get_database(), get_current_profile_id())
-        return jsonify({"success": True, "mixes": payload.get("mixes", [])})
+        return jsonify({"success": True, "mixes": localized(payload.get("mixes", []))})
     except Exception as e:
         logger.error(f"Error building for-you mixes: {e}")
         return jsonify({"success": False, "error": str(e)}), 500

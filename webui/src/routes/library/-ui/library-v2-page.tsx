@@ -49,7 +49,7 @@ import {
   useAudiobookFolderConfigured,
   useSetAudiobookRoute,
 } from '@/features/audiobook-routes/audiobook-routes.queries';
-import { KEEP_OUT, useLeftOut } from '@/features/left-out/left-out';
+import { useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
@@ -9313,7 +9313,7 @@ function TasteSetting({ name }: { name: string }) {
     <SettingsGroup title="Recommendations">
       <div className={ls.rows}>
         <SwitchRow
-          label={KEEP_OUT}
+          label={taste.label}
           sub="What you play by them still counts in your history, stats and scrobbles. It doesn't shape your mixes, radio or recommendations."
           checked={taste.out}
           disabled={taste.busy}

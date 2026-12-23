@@ -421,6 +421,12 @@ def _execute_op(db, op: str, data: Dict[str, Any], profile_id: int,
         evaluation = (data.get("source_info") or {}).get("quality_evaluation")
         reason = {"upgrade_candidate": "Quality upgrade wanted",
                   "unknown": "Checking for a quality upgrade"}.get(evaluation, "Missing from library")
+        # A scheduled add is asked again every run. The same song queued from
+        # another source would have the cycle's duplicate sweep delete this
+        # row and the next run add it again, every hour: it stays out.
+        twin_of = getattr(db, "queued_wishlist_twin", None)
+        if not user_initiated and callable(twin_of) and twin_of(payload, profile_id) is not None:
+            return
         db.add_to_wishlist(payload,
                            failure_reason=reason,
                            source_type=data.get("source_type", "album"),

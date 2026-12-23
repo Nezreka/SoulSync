@@ -300,6 +300,38 @@ class DatabaseUpdateWorker:
                 logger.debug("scan heartbeat sink failed: %s", e)
         self._emit_signal('heartbeat')
 
+    # the work after a scan beats for the watchdog this long at most: a step
+    # that really hangs must still be noticed (#859)
+    FINISH_BEAT_SECONDS = 2 * 3600
+
+    def _owns_scan_hold(self) -> bool:
+        """whether this run still owns the update's hold on the background
+        workers. a run the stall watchdog gave up on does not: the watchdog
+        released its hold, and a successor run may hold the same count. set
+        by the caller (``scan_hold_current``); without one, as before."""
+        current = getattr(self, 'scan_hold_current', None)
+        if current is None:
+            return True
+        try:
+            return bool(current())
+        except Exception as e:  # noqa: BLE001 - unknown: keep the old behaviour
+            logger.debug("scan hold ownership check failed: %s", e)
+            return True
+
+    def _lend_scan_hold(self) -> bool:
+        """drop this run's hold for a stretch that writes nothing heavy"""
+        return self._owns_scan_hold() and _release_scan_hold()
+
+    def _take_back_scan_hold(self) -> None:
+        """take the hold back after that stretch, unless the run was given up
+        on meanwhile: its terminal callback is then ignored as superseded, so a
+        hold taken now would never be released (Dec 23: the repair worker sat
+        held for hours after a stalled update and its successor)"""
+        if self._owns_scan_hold():
+            _retake_scan_hold()
+        else:
+            logger.info("scan hold not taken back: this update was superseded")
+
     def _emit_signal(self, signal_name: str, *args):
         """Emit a signal through the callback registry."""
         if signal_name == 'error':
@@ -332,7 +364,19 @@ class DatabaseUpdateWorker:
         # paused run during the reconciles and the ANALYZE that follow (5-15
         # minutes on a 1.2M-file library, after every update, roughly hourly).
         # taken back before 'finished', which the caller answers by releasing
-        released = _release_scan_hold()
+        released = self._lend_scan_hold()
+        # the reconciles and the ANALYZE below report no progress of their
+        # own; with the disk busy they ran past the stall watchdog's 300 s
+        # and it gave the update up while it was still working
+        ticking = threading.Event()
+
+        def _tick():
+            ends = time.monotonic() + self.FINISH_BEAT_SECONDS
+            while not ticking.wait(30) and time.monotonic() < ends:
+                self._beat()
+
+        ticker = threading.Thread(target=_tick, name="DBUpdateFinishBeat", daemon=True)
+        ticker.start()
         try:
             if self.post_scan_hook:
                 try:
@@ -350,8 +394,9 @@ class DatabaseUpdateWorker:
             except Exception as e:
                 logger.warning(f"planner stats after scan failed (non-fatal): {e}")
         finally:
+            ticking.set()
             if released:
-                _retake_scan_hold()
+                self._take_back_scan_hold()
         self._emit_signal('finished', *args)
 
 
@@ -1396,7 +1441,7 @@ class DatabaseUpdateWorker:
             # the census only reads Navidrome (one to three hours on a
             # 250k-album library): the repair and loudness workers the
             # update paused for its database writes run meanwhile
-            released = _release_scan_hold()
+            released = self._lend_scan_hold()
             try:
                 try:
                     census = census_fn(should_stop=lambda: self.should_stop, on_page=_page)
@@ -1404,7 +1449,7 @@ class DatabaseUpdateWorker:
                     census = census_fn()
             finally:
                 if released:
-                    _retake_scan_hold()
+                    self._take_back_scan_hold()
             if census is None:
                 logger.info("Navidrome census: album list unreadable or stopped this run, skipping")
                 return []

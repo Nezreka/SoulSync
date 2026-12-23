@@ -2830,7 +2830,8 @@ def _register_automation_handlers():
         run_duplicate_cleaner=_run_duplicate_cleaner,
         run_repair_job_now=(
             lambda job_id, scope=None, respect_enabled=False, then_fix_safe=False: repair_worker.run_job_now(
-                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe)
+                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe,
+                scheduled=True)
             if repair_worker else None
         ),
         bulk_fix_repair_findings=(
@@ -28864,6 +28865,10 @@ def start_runtime_services():
             discord_status.start(get_player_database, get_database, config_manager)
         except Exception as e:  # noqa: BLE001
             logger.warning("discord status not started: %s", e)
+
+        # folders a killed server left in the temp folder
+        from core import temp_leftovers
+        temp_leftovers.start()
 
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:

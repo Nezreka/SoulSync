@@ -7,9 +7,11 @@ import sys
 import threading
 import time
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
+from core.background_work import governor
 from core.background_work.governor import HEAVY, MEDIUM, NETWORK, RESUME_AFTER, Governor, Pressure
 
 
@@ -333,3 +335,16 @@ def test_a_job_paused_too_long_is_ended_and_left_for_later():
     assert isinstance(info.value, InterruptedError)   # every job reads that as "later"
     assert time.monotonic() - started < 15
     assert not gov._registered
+
+
+def test_a_conversion_nobody_watches_does_not_hold_back_work(monkeypatch):
+    """finished or paused, it's still a session but costs nothing"""
+    from core.player import hls_vod
+
+    def sampled(converting):
+        monkeypatch.setattr(hls_vod, "get_hls_manager", lambda: SimpleNamespace(
+            active_count=lambda: 3, converting_count=lambda: converting))
+        p = governor._default_sample(set(), 0.0)
+        return p.transcodes, p.cpu_transcodes
+    idle, busy = sampled(0), sampled(1)
+    assert busy == (idle[0] + 1, idle[1] + 1)

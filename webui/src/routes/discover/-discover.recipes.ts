@@ -170,9 +170,15 @@ export function recipeVerb(onclick: string): [string, number] | null {
 
 export function recipeMix(card: RecipeMixCard): DiscoverMix {
   const id = card.recipe_id;
-  const edit: MixAction = { label: 'Edit mix', closeFirst: true, onclick: `recipe-edit:${id}` };
+  const edit: MixAction = {
+    label: i18nT('discover.recipes.editTitle', { defaultValue: 'Edit mix' }),
+    closeFirst: true,
+    onclick: `recipe-edit:${id}`,
+  };
   if (card.building) {
-    const line = 'Building this mix now';
+    const line = i18nT('discover.recipes.buildingThisMix', {
+      defaultValue: 'Building this mix now',
+    });
     return {
       key: card.key,
       title: card.name,

@@ -110,7 +110,10 @@ export function BlockedGenres() {
               key={g}
               type="button"
               className="discover-genre-pick"
-              title={`Block ${g}`}
+              title={t('discover.blockedGenres.blockGenre', {
+                defaultValue: 'Block {{genre}}',
+                genre: g,
+              })}
               disabled={busy}
               onClick={() => block(g)}
             >
