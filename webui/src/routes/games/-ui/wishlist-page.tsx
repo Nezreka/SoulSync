@@ -37,6 +37,7 @@ import {
   updateGamesWishlistItem,
 } from '../-games.api';
 import { initialsFor, ownedLabel, ownedState } from '../-games.format';
+import { askFirst } from './ask-first';
 import { ConsoleLogo } from './console-logos';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './games-lists.module.css';
@@ -680,17 +681,15 @@ export function GamesWishlistPage() {
                     key: 'clear',
                     label: 'Clear wishlist',
                     danger: true,
-                    onSelect: () => {
-                      if (
-                        window.confirm(
-                          system
-                            ? `Remove all ${system.toUpperCase()} games from your wishlist?`
-                            : 'Remove every game from your wishlist?',
-                        )
-                      ) {
-                        clearAll.mutate();
-                      }
-                    },
+                    onSelect: () =>
+                      void askFirst({
+                        title: 'Clear your wishlist?',
+                        message: system
+                          ? `Remove all ${system.toUpperCase()} games from your wishlist?`
+                          : 'Remove every game from your wishlist?',
+                        confirmText: 'Clear it',
+                        destructive: true,
+                      }).then((sure) => sure && clearAll.mutate()),
                   },
                 ]}
                 trigger={(props) => (

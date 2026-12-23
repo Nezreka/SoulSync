@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
+import { DialogFrame } from '@/components/dialog';
 import { Badge, Skeleton } from '@/components/primitives';
 import { FinishSetupCard } from '@/features/onboarding/checklist-card';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
@@ -485,93 +486,92 @@ function GamesWorkersModal({ onClose }: { onClose: () => void }) {
   const services = workersQuery.data?.services;
 
   return (
-    <div
-      className={styles.modalBackdrop}
-      role="dialog"
-      aria-modal="true"
+    <DialogFrame
+      open
+      onOpenChange={(open) => !open && onClose()}
       aria-label="Games enrichment workers"
+      viewportClassName={styles.modalBackdrop}
+      className={styles.modalCard}
     >
-      <div className={styles.modalCard}>
-        <header className={styles.modalHead}>
-          <div>
-            <h3 className={styles.modalTitle}>Games Enrichment Workers</h3>
-            <p className={styles.modalSub}>
-              IGDB metadata and ScreenScraper box art for your DAT catalog.
-            </p>
-          </div>
-          <button type="button" className={styles.pillBtnGhost} onClick={onClose}>
-            Close
-          </button>
-        </header>
-        <div className={styles.statRows}>
-          {GAMES_WORKERS.map((w) => {
-            const st = services?.[w.svc];
-            const matched = st?.progress.games?.matched ?? 0;
-            const total = st?.progress.games?.total ?? 0;
-            return (
-              <div key={w.svc} className={styles.workerRow}>
-                <div>
-                  <div className={styles.workerName}>
-                    <span>{w.header}</span>
-                    <Badge
-                      tone={
-                        st?.running
-                          ? 'info'
-                          : st?.paused
-                            ? 'warning'
-                            : st?.enabled
-                              ? 'success'
-                              : 'neutral'
-                      }
-                    >
-                      {workerStatusText(st)}
-                    </Badge>
-                  </div>
-                  <div className={styles.workerMeta}>
-                    Progress: {matched.toLocaleString()} / {total.toLocaleString()} games
-                  </div>
-                </div>
-                <div className={styles.liveActions}>
-                  <button
-                    type="button"
-                    className={styles.pillBtnGhost}
-                    disabled={!st?.enabled || actionMut.isPending}
-                    onClick={() =>
-                      actionMut.mutate({ svc: w.svc, action: st?.paused ? 'resume' : 'pause' })
+      <header className={styles.modalHead}>
+        <div>
+          <h3 className={styles.modalTitle}>Games Enrichment Workers</h3>
+          <p className={styles.modalSub}>
+            IGDB metadata and ScreenScraper box art for your DAT catalog.
+          </p>
+        </div>
+        <button type="button" className={styles.pillBtnGhost} onClick={onClose}>
+          Close
+        </button>
+      </header>
+      <div className={styles.statRows}>
+        {GAMES_WORKERS.map((w) => {
+          const st = services?.[w.svc];
+          const matched = st?.progress.games?.matched ?? 0;
+          const total = st?.progress.games?.total ?? 0;
+          return (
+            <div key={w.svc} className={styles.workerRow}>
+              <div>
+                <div className={styles.workerName}>
+                  <span>{w.header}</span>
+                  <Badge
+                    tone={
+                      st?.running
+                        ? 'info'
+                        : st?.paused
+                          ? 'warning'
+                          : st?.enabled
+                            ? 'success'
+                            : 'neutral'
                     }
                   >
-                    {st?.paused ? 'Resume' : 'Pause'}
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.pillBtn}
-                    disabled={!st?.enabled || st?.running || actionMut.isPending}
-                    onClick={() => actionMut.mutate({ svc: w.svc, action: 'run' })}
-                  >
-                    {st?.running ? 'Running…' : 'Run now'}
-                  </button>
+                    {workerStatusText(st)}
+                  </Badge>
+                </div>
+                <div className={styles.workerMeta}>
+                  Progress: {matched.toLocaleString()} / {total.toLocaleString()} games
                 </div>
               </div>
-            );
-          })}
-        </div>
-        <footer className={styles.modalFoot}>
-          <button
-            type="button"
-            className={styles.pillBtnGhost}
-            onClick={() => {
-              onClose();
-              void navigate({
-                to: '/settings',
-                search: { media: 'games', tab: 'connections', view: 'games' },
-              });
-            }}
-          >
-            Open Games Connections
-          </button>
-        </footer>
+              <div className={styles.liveActions}>
+                <button
+                  type="button"
+                  className={styles.pillBtnGhost}
+                  disabled={!st?.enabled || actionMut.isPending}
+                  onClick={() =>
+                    actionMut.mutate({ svc: w.svc, action: st?.paused ? 'resume' : 'pause' })
+                  }
+                >
+                  {st?.paused ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  type="button"
+                  className={styles.pillBtn}
+                  disabled={!st?.enabled || st?.running || actionMut.isPending}
+                  onClick={() => actionMut.mutate({ svc: w.svc, action: 'run' })}
+                >
+                  {st?.running ? 'Running…' : 'Run now'}
+                </button>
+              </div>
+            </div>
+          );
+        })}
       </div>
-    </div>
+      <footer className={styles.modalFoot}>
+        <button
+          type="button"
+          className={styles.pillBtnGhost}
+          onClick={() => {
+            onClose();
+            void navigate({
+              to: '/settings',
+              search: { media: 'games', tab: 'connections', view: 'games' },
+            });
+          }}
+        >
+          Open Games Connections
+        </button>
+      </footer>
+    </DialogFrame>
   );
 }
 

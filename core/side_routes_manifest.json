@@ -3547,6 +3547,23 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_tools_file_check",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "DELETE",
+    "GET",
+    "POST"
+   ],
+   "rule": "/api/games/tools/file-check",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_tools_migrate",
    "marks": {
     "_soulsync_access": [

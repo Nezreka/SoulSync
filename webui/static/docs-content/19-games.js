@@ -149,6 +149,16 @@ A game's own saves (memory cards, battery saves) are written to the server's dis
 
 While a game streams, the server's own background work (song analysis, intros and credits, preview thumbnails, loudness, the library's tag reads) waits until it ends, so the game keeps its CPU core and the graphics card. Enrichment keeps going. If the game still runs slow, that work stays off for 2 more minutes after. **Background work → Always** (System › Tasks) turns this off. On Windows the game host also runs a step above normal priority.
 
+## More than one player
+
+Turn on a second controller and press a button on it: it's player 2, on the same screen. The game takes as many as it has seats for, up to four, and each controller shakes for its own player. If a controller goes away its seat is free again. In a game for one, every controller plays along as player 1.
+
+- **In the browser**, a player's **×** in the co-op list hands their controller back to player 1. **Add a player here** lets it join again.
+- **In the app**, **Controllers** in the in-game menu switches between a player each and all player 1.
+- **On another screen**, a friend opens the game under **Watching now** and joins co-op from there.
+
+In the app, the game also waits while you're somewhere else on the phone or TV, and goes on when you're back.
+
 ## A collection you already have (Batocera, RomM)
 
 Games, Import starts with two choices: **Organize new games into my library** (SoulSync verifies the files in your Import folder and copies the verified ones into a library folder it can write to) or **Use a collection where it sits**. You can use both.
@@ -178,6 +188,8 @@ A GameCube or Wii disc in Dolphin's compressed formats (\`.rvz\`, \`.wia\`, \`.g
 **Report a problem** on a game's page (in the Games pages and in the player) files it under **Games → Issues**: won't start, controls, slow or out of sync, graphics, saves, wrong game or version, discs, wrong details, or something else. The game's state when you reported it is kept with the report. Admins and moderators see everyone's, reply and resolve them; everyone else sees their own.
 
 On an owned game's page an admin can **Redownload** it (its files are deleted and a fresh verified copy is fetched) or **Delete** it (every disc and a disc set's playlist). Saves and Instant Resume are always kept.
+
+**Check your files.** **Games → Tools → Check every file** (admins) reads every owned game again and compares it with the catalog: files that changed or broke since they were filed, files that are gone, and files that can't be read. It takes a while on a big library, runs by itself, and can be stopped.
 
 ## Multi-disc games
 
@@ -225,7 +237,7 @@ A real keyboard or mouse works too, over Bluetooth or USB: connect it to the TV 
 
 The mouse and keyboard are the PC's. **Mouse lock** is for games that turn the camera with the mouse: it uses the mouse's own movement, without this computer's pointer acceleration. In fullscreen, Chrome and Edge give the PC every key, Esc and Alt+Tab too: hold **Esc** to get out.
 
-Up to four controllers work on one PC. Each person's shows up on it as a controller of its own.
+Up to four controllers work on one PC, from the browser and the app. Each shows up on it as a controller of its own.
 
 ## Who can play
 
