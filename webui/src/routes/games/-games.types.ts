@@ -792,7 +792,14 @@ export interface GamesSession {
   bitrate_kbps: number;
   slots: Record<
     string,
-    { profile_id: number; client_kind: string; local: boolean; connected_at: string }
+    {
+      profile_id: number;
+      client_kind: string;
+      local: boolean;
+      connected_at: string;
+      /** this browser's own; missing when the server can't tell */
+      here?: boolean;
+    }
   >;
   viewers: Array<{ profile_id: number; client_kind: string; joined_at: string }>;
   viewer_count: number;

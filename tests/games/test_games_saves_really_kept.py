@@ -271,15 +271,15 @@ def test_a_viewer_who_vanished_stops_counting_and_can_come_back(two_games):  # n
     assert host.watchers == 1
     sessions.reap_idle()
     assert host.watchers == 1  # just joined
-    at, there = sessions._watch_seen[(sid, 1)]
-    sessions._watch_seen[(sid, 1)] = (at - 600, there)
+    at, there = sessions._watch_seen[(sid, 1, None)]
+    sessions._watch_seen[(sid, 1, None)] = (at - 600, there)
     sessions.reap_idle()
     assert host.watchers == 0 and sessions.get_session(sid)["viewer_count"] == 0
     # a request still on its way doesn't count; one a while later does
     sessions.watcher_seen(sid, 1, hls=True)
     assert host.watchers == 0
-    at, there = sessions._watch_seen[(sid, 1)]
-    sessions._watch_seen[(sid, 1)] = (at - 600, there)
+    at, there = sessions._watch_seen[(sid, 1, None)]
+    sessions._watch_seen[(sid, 1, None)] = (at - 600, there)
     sessions.watcher_seen(sid, 1, hls=True)
     assert host.watchers == 1
 

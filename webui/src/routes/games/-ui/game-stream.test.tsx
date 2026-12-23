@@ -10,11 +10,12 @@ const mock = vi.hoisted(() => ({
   on: vi.fn(),
   join: vi.fn(),
   signal: vi.fn(),
+  leave: vi.fn(async () => {}),
 }));
 vi.mock('../-games.api', () => ({
   joinGameWatch: mock.join,
   signalGameWatcher: mock.signal,
-  leaveGameWatch: async () => {},
+  leaveGameWatch: mock.leave,
 }));
 vi.mock('hls.js', () => ({
   default: class {
@@ -74,6 +75,30 @@ it('loads bundled HLS without a global and offers manual play when autoplay is b
   expect(play).toHaveBeenCalledTimes(2);
   view.unmount();
   expect(mock.destroy).toHaveBeenCalled();
+});
+
+it('leaves after it joined, however quickly the page is left', async () => {
+  const view = mount();
+  let joined = (_: unknown) => {};
+  mock.join.mockReset().mockReturnValue(new Promise((resolve) => (joined = resolve)));
+  mock.leave.mockClear();
+  view.unmount(); // the first one's, already answered
+  await waitFor(() => expect(mock.leave).toHaveBeenCalledTimes(1));
+
+  render(
+    <GameStream
+      sessionId="one"
+      videoRef={createRef()}
+      videoClass=""
+      placeholderClass=""
+      buttonClass=""
+    />,
+  ).unmount();
+  await act(async () => {});
+  // the server would get this one first, and keep a viewer who isn't there
+  expect(mock.leave).toHaveBeenCalledTimes(1);
+  joined({ hls_url: '/stream.m3u8' });
+  await waitFor(() => expect(mock.leave).toHaveBeenCalledTimes(2));
 });
 
 it('shows a denied playlist and retries with a new player', async () => {

@@ -51,6 +51,12 @@ export function GameStream({
     let deadline: number | undefined;
     let keepAlive: number | undefined;
     let fallback = false;
+    let joining: Promise<unknown> = Promise.resolve();
+    const join = (rtc?: boolean) => {
+      const asked = joinGameWatch(sessionId, 'desktop', rtc);
+      joining = asked.catch(() => undefined);
+      return asked;
+    };
     const close = () => {
       clearTimeout(deadline);
       clearInterval(keepAlive);
@@ -67,7 +73,7 @@ export function GameStream({
       setLive(false);
       setBlocked(false);
       try {
-        const result = await joinGameWatch(sessionId, 'desktop');
+        const result = await join();
         if (!active) return;
         if (result.hls_url) setUrl(result.hls_url);
         // a PC or PlayStation stream has no second way in: it said "Joining
@@ -79,7 +85,7 @@ export function GameStream({
     };
     const start = async () => {
       if (typeof RTCPeerConnection === 'undefined') return useHls();
-      const result = await joinGameWatch(sessionId, 'desktop', true);
+      const result = await join(true);
       if (!active) return;
       if (!result.watch_ice) {
         setUrl(result.hls_url);
@@ -155,7 +161,8 @@ export function GameStream({
     return () => {
       active = false;
       close();
-      void leaveGameWatch(sessionId).catch(() => undefined);
+      // after the join, or the server has a viewer who left before they came
+      void joining.then(() => leaveGameWatch(sessionId)).catch(() => undefined);
     };
   }, [sessionId, joinAttempt, videoRef]);
 

@@ -158,7 +158,7 @@ Turn on a second controller and press a button on it: it's player 2, on the same
 
 - **In the browser**, a player's **×** in the co-op list hands their controller back to player 1. **Add a player here** lets it join again.
 - **In the app**, **Controllers** in the in-game menu switches between a player each and all player 1.
-- **On another screen**, a friend opens the game under **Watching now** and joins co-op from there.
+- **On another screen**, a friend opens the game under **Watching now** and joins co-op from there. It works from the same profile too: when the kids share one, each TV or phone is a player of its own (Kids, Kids 2, Kids 3).
 - **Super Nintendo with three or four players:** the third controller plugs in a Multitap, for the games that know it.
 
 ## Sticks and rumble
