@@ -3,7 +3,7 @@
  * and Policies (including Audiobook seeding & retention).
  */
 
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { nav } from '../../nav';
@@ -234,6 +234,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete window.SOULSYNC_SIDES_OFF;
   vi.unstubAllGlobals();
   document.body.classList.remove('src-modal-open');
 });
@@ -255,6 +256,23 @@ describe('ClientsView (#2415)', () => {
 
     fireEvent.click(within(defRow).getByRole('button', { name: 'Edit' }));
     expect(onOpenDefault).toHaveBeenCalledWith('torrent');
+  });
+
+  it('names no library of a side that is off, but the way out still counts it (#2973)', async () => {
+    window.SOULSYNC_SIDES_OFF = ['video'];
+    const asked = vi.fn(() => Promise.resolve(false));
+    window.showConfirmDialog = asked;
+    render(<ClientsView routingStore={routingStore} active />);
+    await waitFor(() => expect(document.querySelectorAll('[data-client]')).toHaveLength(3));
+    const row = (id: string) => document.querySelector(`[data-client="${id}"]`) as HTMLElement;
+    expect(row('torrent:default').textContent).toContain('Used by: Music, Audiobooks');
+    expect(row('torrent:default').textContent).not.toContain('Movies');
+    expect(row('torrent:deluge-4k').textContent).toContain('Not assigned to any library');
+    // removing it changes that library's client, side off or not: it's said
+    fireEvent.click(within(row('torrent:deluge-4k')).getByRole('button', { name: /Remove/ }));
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(JSON.stringify(asked.mock.calls[0])).toContain('Movies 4K');
+    Reflect.deleteProperty(window, 'showConfirmDialog');
   });
 
   it('computes libraries using each client accurately', () => {
@@ -315,6 +333,37 @@ describe('LibraryDownloadsView (#2415)', () => {
   });
 });
 
+describe('Library Downloads and Sources with sides off (#2973)', () => {
+  it('one side off: its cards and its place in the switch go', async () => {
+    window.SOULSYNC_SIDES_OFF = ['video'];
+    render(<LibraryDownloadsView store={store} model={model} routingStore={routingStore} active />);
+    await waitFor(() => expect(document.getElementById('libdl-card-music')).not.toBeNull());
+    expect(document.querySelector('[id^="libdl-card-video_library"]')).toBeNull();
+    const kinds = [...document.querySelectorAll('#stg-libdl-filter button')];
+    expect(kinds.map((o) => o.textContent)).toEqual([
+      'All libraries',
+      'Music',
+      'Audiobooks',
+      'Games',
+    ]);
+  });
+
+  it('music only: one library, and Sources has one order', async () => {
+    window.SOULSYNC_SIDES_OFF = ['video', 'audiobooks', 'podcasts', 'games'];
+    act(() => nav.fromAddress({ tab: 'downloads', view: 'sources' }));
+    render(<DownloadsPage store={store} model={model} opened={1} active />);
+    expect(document.getElementById('dlchain-tabs')).toBeNull();
+    const sources = document.getElementById('stg-view-downloads-sources')!;
+    expect(sources.textContent).not.toContain('Audiobooks #');
+    expect(sources.textContent).not.toContain('Each has its own order');
+    cleanup();
+    render(<LibraryDownloadsView store={store} model={model} routingStore={routingStore} active />);
+    await waitFor(() => expect(document.getElementById('libdl-card-music')).not.toBeNull());
+    expect(document.querySelectorAll('[id^="libdl-card-"]')).toHaveLength(1);
+    expect(document.body.textContent).toContain('1 library shown');
+  });
+});
+
 describe('PoliciesView (#2415)', () => {
   it('exposes Shared, Music, Video, and Audiobook policies and saves audiobook seeding', async () => {
     const onScopeChange = vi.fn();
@@ -340,6 +389,15 @@ describe('PoliciesView (#2415)', () => {
       seed_mode: 'client',
       usenet_remove_completed: 'history',
     });
+  });
+
+  it('with music only, its rules and the shared ones are all there is (#2973)', () => {
+    window.SOULSYNC_SIDES_OFF = ['video', 'audiobooks', 'podcasts', 'games'];
+    render(<PoliciesView store={store} scope="shared" onScopeChange={vi.fn()} />);
+    const scopes = [...document.querySelectorAll('#stg-behaviour-kind [role="tab"]')];
+    expect(scopes.map((o) => o.textContent)).toEqual(['Shared', 'Music']);
+    const shared = document.getElementById('stg-behaviour-shared')!;
+    expect(within(shared).getAllByRole('button', { name: 'Edit' })).toHaveLength(1);
   });
 
   it('routes open=prowlarr straight to the Indexers pill on DownloadsPage', async () => {

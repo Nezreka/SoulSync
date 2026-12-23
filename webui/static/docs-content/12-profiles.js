@@ -570,7 +570,7 @@ A profile that can only use the video side can't hide it, since it would have no
 
 ## Music only
 
-Only here for the music? An admin finds **Music only** at the top of the same window. One switch turns Movies & TV, Audiobooks, Podcasts and Games off for the whole server: they leave everyone's menu, and none of their workers or automations run. It asks first when someone else still uses one of them. Nothing is deleted, and switching it back puts everything as it was, no restart.
+Only here for the music? An admin finds **Music only** at the top of the same window. One switch turns Movies & TV, Audiobooks, Podcasts and Games off for the whole server: they leave everyone's menu, and none of their workers or automations run. Their settings, automations and background tasks leave those lists too. It asks first when someone else still uses one of them. Nothing is deleted, and switching it back puts everything as it was, no restart.
 
 Whoever runs the server can set it from outside too: \`SOULSYNC_MUSIC_ONLY=1\` in the environment (Docker compose has a line for it) keeps it on. The switch then only shows that, and setup doesn't ask what you'll use SoulSync for.
 
