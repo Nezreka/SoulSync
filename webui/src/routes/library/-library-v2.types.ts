@@ -442,6 +442,8 @@ export interface LibraryV2ArtistAliasMember {
   id: number;
   name: string;
   image_url: string | null;
+  /** #2948: its music is the main artist's, now and for new downloads */
+  music_moved?: boolean;
 }
 
 export interface LibraryV2TrackArtist {

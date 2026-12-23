@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
@@ -200,6 +200,60 @@ describe('library v2 remaining mutation boundaries', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Link' }));
 
     await waitFor(() => expect(linked).toEqual([{ id: '9', body: { alias_of: 7 } }]));
+  });
+
+  it('moves the music of a linked artist and goes on to its files', async () => {
+    const linked: { id: string; body: unknown }[] = [];
+    const onPreviewRetag = vi.fn();
+    server.use(
+      http.get('/api/library/v2/artists/7/aliases', () =>
+        HttpResponse.json({
+          success: true,
+          canonical_artist_id: 7,
+          aliases: [
+            { id: 7, name: 'Canonical' },
+            { id: 8, name: 'Shown Together', music_moved: false },
+            { id: 9, name: 'Moved Before', music_moved: true },
+          ],
+        }),
+      ),
+      http.get('/api/library/v2/artists', () =>
+        HttpResponse.json({ success: true, artists: [{ id: 10, name: 'Other Spelling' }] }),
+      ),
+      http.post('/api/library/v2/artists/:id/link-alias', async ({ params, request }) => {
+        linked.push({ id: String(params.id), body: await request.json() });
+        return HttpResponse.json({ success: true, moved_albums: 2 });
+      }),
+    );
+
+    renderWithQueryClient(
+      <ArtistAliases artistId={7} artistName="Canonical" onPreviewRetag={onPreviewRetag} />,
+    );
+
+    // an alias that is only shown here offers the move, a moved one doesn't
+    fireEvent.click(await screen.findByTitle('Move the music of Shown Together to Canonical'));
+    expect(screen.queryByTitle('Move the music of Moved Before to Canonical')).toBeNull();
+    expect(linked).toEqual([]);
+    const ask = screen.getByRole('dialog', { name: /Move the music of Shown Together/ });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Move music' }));
+    expect(await screen.findByText(/2 albums moved here/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    // a new link: the choice comes first
+    fireEvent.click(screen.getByRole('button', { name: '+ Link alias' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Move the music here/ }));
+    fireEvent.change(screen.getByPlaceholderText(/other artist row/), {
+      target: { value: 'Other' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Link and move' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview tags' }));
+    expect(onPreviewRetag).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(linked).toEqual([
+      { id: '8', body: { alias_of: 7, move_music: true } },
+      { id: '10', body: { alias_of: 7, move_music: true } },
+    ]);
   });
 
   it('surfaces an alias-unlink 4xx and retries the same alias', async () => {

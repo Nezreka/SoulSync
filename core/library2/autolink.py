@@ -299,6 +299,17 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                            source: Optional[str] = None,
                            create: bool = True,
                            id_names: Any = ()) -> Optional[int]:
+    """the artist a credit belongs to: the one it names, or the main artist of
+    an alias that files its music there (#2948)"""
+    from core.library2.alias_filing import filing_id
+    return filing_id(conn, _named_artist(conn, name, spotify_id=spotify_id, source=source,
+                                         create=create, id_names=id_names))
+
+
+def _named_artist(conn, name: str, *, spotify_id: Optional[str] = None,
+                  source: Optional[str] = None,
+                  create: bool = True,
+                  id_names: Any = ()) -> Optional[int]:
     """``create=False`` makes this a pure lookup: no id backfill, no INSERT,
     ``None`` when the artist has no catalogue row yet. ldp-02's discovery mode
     needs to ask "do we already have this artist?" on a plain GET without
@@ -1592,6 +1603,14 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
             if context.get('_monitor_album_extra') is True:
                 from core.library2.import_monitor import monitor_imported_extra
                 monitor_imported_extra(conn, track_id, context)
+            # a file for a release only an alias listed (#2948). asked from the
+            # track: a grab that names its album never looked up an artist
+            from core.library2.alias_filing import settle
+            _holder = conn.execute(
+                "SELECT al.primary_artist_id FROM lib2_tracks t JOIN lib2_albums al ON al.id=t.album_id"
+                " WHERE t.id=?", (track_id,)).fetchone()
+            if _holder and _holder[0]:
+                settle(conn, int(_holder[0]))
             conn.commit()
             # perf25-04: an artist/album born from a finished download is not
             # covered by the last precache run, so warm its artwork now instead

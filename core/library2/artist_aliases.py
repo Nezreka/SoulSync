@@ -63,6 +63,10 @@ def link_artist_alias(conn: Any, artist_id: int, alias_of_id: int) -> None:
             "Artist already has aliases of its own — unlink them before merging groups"
         )
 
+    if artist["canonical_artist_id"] not in (None, alias_of_id):
+        # what moved to the old main artist doesn't stay behind (#2948)
+        from core.library2.alias_filing import give_back
+        give_back(conn, artist_id)
     conn.execute(
         "UPDATE lib2_artists SET canonical_artist_id=?, updated_at=CURRENT_TIMESTAMP "
         "WHERE id=?",
@@ -76,6 +80,8 @@ def unlink_artist_alias(conn: Any, artist_id: int) -> None:
     artist_id = int(artist_id)
     if _artist_row(conn, artist_id) is None:
         raise AliasLinkError("Artist not found", status=404)
+    from core.library2.alias_filing import give_back
+    give_back(conn, artist_id)
     conn.execute(
         "UPDATE lib2_artists SET canonical_artist_id=NULL, updated_at=CURRENT_TIMESTAMP "
         "WHERE id=?",

@@ -148,11 +148,15 @@ def _resolve_expected_artist_aliases(expected_artist_name: str) -> List[str]:
     """
     if not expected_artist_name:
         return []
+    # the names somebody linked in the library say it for sure (#2948)
+    from core.downloads.search_queries import linked_artist_names
+    linked = linked_artist_names(expected_artist_name)
     try:
-        return _get_mb_service().lookup_artist_aliases(expected_artist_name)
+        found = _get_mb_service().lookup_artist_aliases(expected_artist_name)
     except Exception as e:
         logger.debug("alias lookup failed for %r: %s", expected_artist_name, e)
-        return []
+        found = []
+    return list(dict.fromkeys([*linked, *(found or [])])) if linked else found
 
 
 def _enrich_recordings_from_musicbrainz(
