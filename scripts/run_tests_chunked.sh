@@ -98,6 +98,8 @@ run() {
         printf '%s\n' "$out" | grep -E '^(FAILED|ERROR) ' | head -n 40
         # the failure detail sits above the short summary; the tail can be noise
         printf '%s\n' "$out" | sed -n '/= FAILURES =\|= ERRORS =/,/short test summary/p' | tail -n 80
+        # python itself crashed (exit 139): its own report says where, nothing else does
+        printf '%s\n' "$out" | sed -n '/Fatal Python error/,$p' | head -n 150
         printf '%-34s exit %s\n' "$label" "$status"
         worst=1
     fi
