@@ -137,6 +137,8 @@ class EmuHostHandle:
     # ("" when it is): no host on this server, no core file, or the host's
     # own start error
     unavailable_reason: str = ""
+    # the file the game's own save is in while it runs (saves.ready_save)
+    save_file: Path | None = None
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _stderr_tail: deque = field(default_factory=lambda: deque(maxlen=40), repr=False)
     # the host's answers, read by one thread so a request can stop waiting

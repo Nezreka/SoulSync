@@ -7,9 +7,11 @@
 
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
+import { parseUtc } from '@/lib/server-time';
+
 import { Btn, FieldLine, itemClass, Select, StatusWords, TextField } from '../../ui';
 import { Icon } from '../../ui/icons';
-import { ago, parseUtc } from '../people/model';
+import { ago } from '../people/model';
 import { type Device, renameDevice, revokeDevice, unpairDevices } from './api';
 import {
   deviceWhat,

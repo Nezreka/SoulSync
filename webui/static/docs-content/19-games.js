@@ -146,7 +146,9 @@ In the browser, **Fullscreen** puts the game on the whole screen. Move the mouse
 
 If the connection drops, the game's last picture stays up while the player connects again by itself, for up to a minute and a half. A sign on the picture says when the connection is unsteady. If the same game is opened on another screen, this one stops and offers **Try again**.
 
-A game's own saves (memory cards, battery saves) are written to the server's disk while you play, a few seconds after the game writes them, not only when you end it.
+A game's own saves (memory cards, battery saves) are written to the server's disk while you play, a few seconds after the game writes them, not only when you end it. The Super Nintendo is the exception: its default emulator writes them when the game ends, so end the game before you switch the server off.
+
+Every profile has saves of its own. Each PlayStation and PlayStation 2 game has its own memory card too, so none fills up; a PS2 game you already played brings along what was on the old shared card. A sequel that looks for the first game's save needs the shared one: turn on **Shared Memory Cards** in the PS2 emulator's settings. GameCube, PSP, Sega CD, Dreamcast, PlayStation 3 and Xbox games keep their saves inside the console, all games together, as the real ones do, and the game's page says so. The Dreamcast's memory is shared by all profiles.
 
 While a game streams, the server's own background work (song analysis, intros and credits, preview thumbnails, loudness, the library's tag reads) waits until it ends, so the game keeps its CPU core and the graphics card. Enrichment keeps going. If the game still runs slow, that work stays off for 2 more minutes after. **Background work → Always** (System › Tasks) turns this off. On Windows the game host also runs a step above normal priority.
 

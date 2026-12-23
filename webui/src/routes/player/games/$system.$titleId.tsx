@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
+import { stampText } from '@/lib/server-time';
 import { appURL } from '@/platform/url-base';
 import {
   backupGameSave,
@@ -24,7 +25,7 @@ import {
   restoreGameBackup,
   wishlistGameTitle,
 } from '@/routes/games/-games.api';
-import { stateName } from '@/routes/games/-games.format';
+import { saveName, saveText, stateName } from '@/routes/games/-games.format';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 
 import { remoteImage } from '../-lib/images';
@@ -49,18 +50,6 @@ function formatBytes(bytes: number | null | undefined): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatStamp(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
 }
 
 function PlayerGameDetailPage() {
@@ -151,7 +140,7 @@ function PlayerGameDetailPage() {
   const backupMut = useMutation({
     mutationFn: () => backupGameSave(gameId!),
     onSuccess: () => {
-      setNotice('Battery save backed up for your profile.');
+      setNotice('Save backed up for your profile.');
       void qc.invalidateQueries({ queryKey: ['player', 'games', 'saves', gameId] });
     },
     onError: (err) => setNotice(err instanceof Error ? err.message : 'Backup failed.'),
@@ -381,7 +370,7 @@ function PlayerGameDetailPage() {
                   </b>
                   <span>
                     {readyToPlay
-                      ? 'Core and BIOS verified. Launches with your profile’s battery saves and Instant Resume.'
+                      ? 'Core and BIOS verified. Starts with your own saves and Instant Resume.'
                       : !installedCore
                         ? `Download ${defaultCore?.display_name ?? 'a libretro core'} to play ${d.system_label} games on this server.`
                         : 'Add your verified BIOS dump to the configured BIOS folder in SoulSync Settings.'}
@@ -454,12 +443,8 @@ function PlayerGameDetailPage() {
                 <div className={g.savesList}>
                   <div className={g.saveRow}>
                     <div className={g.saveMeta}>
-                      <b>Battery Save (SRAM)</b>
-                      <span>
-                        {saves?.sram
-                          ? `Last saved ${formatStamp(saves.sram.updated_at)} · ${formatBytes(saves.sram.size)} · Durable across core updates`
-                          : 'No battery save yet — starts automatically when you save in-game.'}
-                      </span>
+                      <b>{saves ? saveName(saves) : 'In-game save'}</b>
+                      <span>{saves ? saveText(saves) : '…'}</span>
                     </div>
                     {saves?.sram ? (
                       <button
@@ -479,7 +464,7 @@ function PlayerGameDetailPage() {
                       <div className={g.saveMeta}>
                         <b>{stateName(st)}</b>
                         <span>
-                          {formatStamp(st.created_at)} · {formatBytes(st.size)} · {st.core_id}{' '}
+                          {stampText(st.created_at)} · {formatBytes(st.size)} · {st.core_id}{' '}
                           {st.compatible ? '· Compatible' : '· Older core version'}
                         </span>
                       </div>
@@ -498,9 +483,9 @@ function PlayerGameDetailPage() {
                   {(saves?.backups ?? []).slice(0, 5).map((bk) => (
                     <div key={bk.id} className={g.saveRow}>
                       <div className={g.saveMeta}>
-                        <b>SRAM Backup ({bk.reason})</b>
+                        <b>Backup ({bk.reason})</b>
                         <span>
-                          {formatStamp(bk.created_at)} · {formatBytes(bk.size)}
+                          {stampText(bk.created_at)} · {formatBytes(bk.size)}
                         </span>
                       </div>
                       <button

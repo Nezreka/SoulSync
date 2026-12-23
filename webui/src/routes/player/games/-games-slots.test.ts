@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { GamesSaveStateRecord } from '../../games/-games.types';
 
@@ -61,5 +61,15 @@ describe('quick-save slots', () => {
       /another version/,
     );
     expect(slotLoadReason(st(1, 0, '2026-12-14T10:00:00'))).toMatch(/^Saved /);
+  });
+
+  const zone = process.env.TZ;
+  afterEach(() => {
+    process.env.TZ = zone;
+  });
+
+  it("says when in the player's own time, not the server's", () => {
+    process.env.TZ = 'America/Los_Angeles';
+    expect(slotLoadReason(st(1, 0, '2026-12-14 20:05:00'))).toMatch(/^Saved .*Dec 14.* 12:05/);
   });
 });

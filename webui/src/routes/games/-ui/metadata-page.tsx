@@ -22,6 +22,7 @@ import {
 } from '@/components/form/form';
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, EmptyState, Notice, Skeleton } from '@/components/primitives';
+import { stampText } from '@/lib/server-time';
 
 import { fetchGamesDashboard } from '../-games.api';
 import styles from './metadata-page.module.css';
@@ -247,8 +248,8 @@ export function GamesMetadataPage() {
         {overview.data?.deferred ? (
           <Notice tone="neutral">
             A {overview.data.deferred.source === 'romm' ? 'RomM' : 'gamelist'} migration was saved
-            for later on {new Date(overview.data.deferred.saved_at).toLocaleString()}. Run the
-            preview again to pick it up.
+            for later on {stampText(overview.data.deferred.saved_at)}. Run the preview again to pick
+            it up.
           </Notice>
         ) : null}
 

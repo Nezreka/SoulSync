@@ -742,6 +742,8 @@ export interface GamesSaveBackupRecord {
 }
 
 export interface GamesSavesResponse {
+  /** a battery save, a memory card of the game's own, or kept by the console with its other games' */
+  kind: 'battery' | 'card' | 'console';
   sram: GamesSaveRecord | null;
   states: GamesSaveStateRecord[];
   backups: GamesSaveBackupRecord[];

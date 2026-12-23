@@ -21,6 +21,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { parseUtc } from '@/lib/server-time';
 import { usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
@@ -366,11 +367,9 @@ function WishlistInspectorSheet({
               {item.effective_regions.length ? item.effective_regions.join(' → ') : 'Default'}
             </dd>
             <dt>Added</dt>
-            <dd>{item.added_at ? new Date(item.added_at).toLocaleDateString() : '—'}</dd>
+            <dd>{parseUtc(item.added_at)?.toLocaleDateString() ?? '—'}</dd>
             <dt>Last searched</dt>
-            <dd>
-              {item.last_searched_at ? new Date(item.last_searched_at).toLocaleString() : 'Never'}
-            </dd>
+            <dd>{parseUtc(item.last_searched_at)?.toLocaleString() ?? 'Never'}</dd>
             {item.last_result ? (
               <>
                 <dt>Last result</dt>

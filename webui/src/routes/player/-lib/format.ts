@@ -1,5 +1,7 @@
 /** small display helpers shared by every player page */
 
+import { parseUtc } from '@/lib/server-time';
+
 /** 1h 52m, 47m, 3:25 for short things */
 export function runtime(seconds: number | null | undefined): string {
   if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '';
@@ -77,10 +79,9 @@ function trim(x: number): string {
 
 /** "today", "3 days ago", "2 months ago", "4 years ago" */
 export function ago(value: string | null | undefined, now = Date.now()): string {
-  if (!value) return '';
-  const t = new Date(value).getTime();
-  if (Number.isNaN(t)) return '';
-  const days = Math.floor((now - t) / 86_400_000);
+  const t = parseUtc(value);
+  if (!t) return '';
+  const days = Math.floor((now - t.getTime()) / 86_400_000);
   if (days <= 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days < 7) return `${days} days ago`;

@@ -474,6 +474,8 @@ describe('round two helpers', () => {
     expect(ago('2026-11-20T08:00:00Z', now)).toBe('today');
     expect(ago('2026-11-17T12:00:00Z', now)).toBe('3 days ago');
     expect(ago('2024-11-01T12:00:00Z', now)).toBe('2 years ago');
+    // SQLite's own way of writing UTC
+    expect(ago('2026-11-17 12:00:00', now)).toBe(ago('2026-11-17T12:00:00Z', now));
   });
 
   it('more like this ranks shared genres, then rating, never itself', async () => {
