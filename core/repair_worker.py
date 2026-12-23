@@ -1102,6 +1102,9 @@ class RepairWorker:
         # request_split): they wait out the maintenance pause and are no
         # manual runs. A Run Now click on the same job makes it one again.
         self._background_runs: set = set()
+        # queued by an automation timer, not by a person: a long pass kept
+        # waiting goes before these (_overdue_pass_first)
+        self._scheduled_runs: set = set()
 
         # Automation-engine emit hook (set by web_server to engine.emit).
         # Fire-and-forget: repair events power the 'Maintenance Finding
@@ -1793,6 +1796,7 @@ class RepairWorker:
                     continue
                 self._force_run_queue.remove(job_id)
                 self._background_runs.discard(job_id)
+                getattr(self, '_scheduled_runs', set()).discard(job_id)
                 return job_id, background, self._force_run_scopes.pop(job_id, None)
         return None
 
@@ -1955,6 +1959,16 @@ class RepairWorker:
                 # a scan or a sync holds the worker quiet; queued jobs wait
                 if self._held:
                     if self._sleep_or_stop(1):
+                        break
+                    continue
+
+                # a long pass kept waiting an hour goes before the scheduled
+                # runs: the hourly ones (catalogue backfill, wishlist
+                # reconcile) take 15-40 min each with musicbrainz shedding
+                # load, so the queue was never empty and the passes never
+                # got a turn (3+ hours)
+                if self._overdue_pass_first():
+                    if self._sleep_or_stop(2):
                         break
                     continue
 
@@ -2339,7 +2353,46 @@ class RepairWorker:
             if getattr(self._jobs.get(job_id), 'runs_in_slices', False):
                 self._unfinished.setdefault(job_id, (time.monotonic() + 300, None))
 
-    def _maybe_continue_pass(self) -> bool:
+    # how long a long pass may wait for its turn behind scheduled runs
+    OVERDUE_PASS_SECONDS = 60 * 60
+
+    def _overdue_pass(self) -> Optional[str]:
+        """this lane's long pass that has been due for an hour, if any"""
+        now = time.monotonic()
+        for job_id, (when, _changes) in list(self._unfinished.items()):
+            if when <= now - self.OVERDUE_PASS_SECONDS and self._mine(job_id):
+                return job_id
+        return None
+
+    def _overdue_pass_first(self) -> bool:
+        """give an overdue pass its turn ahead of the queued scheduled runs.
+        A Run Now someone asked for still goes first. Never raises."""
+        try:
+            if not self.enabled or self._held or self.db is None:
+                return False
+            if not self._unfinished_loaded:
+                # a queue that never empties after a restart must still see
+                # the passes the restart cut short
+                self._unfinished_loaded = True
+                self._load_unfinished_passes()
+            if self._overdue_pass() is None:
+                return False
+            with self._force_run_lock:
+                asked = [j for j in self._force_run_queue
+                         if j not in self._background_runs
+                         and j not in getattr(self, '_scheduled_runs', ())
+                         and self._mine(j)]
+            if asked:
+                return False
+            job_id = self._overdue_pass()
+            logger.info("Long pass %s waited over %d min: its turn before the "
+                        "scheduled runs", job_id, self.OVERDUE_PASS_SECONDS // 60)
+            return self._maybe_continue_pass(only=job_id)
+        except Exception as exc:  # noqa: BLE001 - the queue goes on as before
+            logger.debug("overdue pass check skipped: %s", exc)
+            return False
+
+    def _maybe_continue_pass(self, only: Optional[str] = None) -> bool:
         """Give the next unfinished long pass another turn. Runs on the worker
         thread when nothing is queued; the passes take turns. Never raises."""
         try:
@@ -2350,7 +2403,7 @@ class RepairWorker:
                 self._load_unfinished_passes()
             now = time.monotonic()
             for job_id, (when, _changes) in list(self._unfinished.items()):
-                if when > now or not self._mine(job_id):
+                if when > now or not self._mine(job_id) or (only and job_id != only):
                     continue
                 if not self.get_job_config(job_id).get('enabled', False):
                     self._unfinished.pop(job_id, None)
@@ -2460,7 +2513,7 @@ class RepairWorker:
 
     def run_job_now(self, job_id: str, scope: Optional[dict] = None,
                     respect_enabled: bool = False, background: bool = False,
-                    then_fix_safe: bool = False) -> bool:
+                    then_fix_safe: bool = False, scheduled: bool = False) -> bool:
         """Queue a job for immediate execution by the main worker loop.
 
         Uses a thread-safe queue instead of spawning a separate thread
@@ -2532,6 +2585,11 @@ class RepairWorker:
                 self._background_runs.discard(job_id)
             elif not queued:
                 self._background_runs.add(job_id)
+            marked = self.__dict__.setdefault('_scheduled_runs', set())
+            if scheduled and not queued:
+                marked.add(job_id)
+            elif not scheduled:
+                marked.discard(job_id)
             if then_fix_safe:
                 self._fix_safe_after.add(job_id)
             if job_id not in self._force_run_queue:
