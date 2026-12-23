@@ -118,6 +118,7 @@
         // it down.
         // the sides off for the whole server (#2783)
         window.SOULSYNC_SIDES_OFF = {{ (sides_off or []) | tojson }};
+        window.SOULSYNC_MUSIC_ONLY = {{ (music_only_server or false) | tojson }};
         window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
         (function (p) {
             if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
