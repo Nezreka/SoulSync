@@ -27,6 +27,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation, t as i18nT } from '@/i18n';
+
 import type { FixTrack } from '../-sync.fix';
 import type { SourceVerticalConfig } from '../-sync.sources';
 import type { DiscoveryRow } from '../-sync.transform';
@@ -63,20 +65,24 @@ function artistsText(track: FixTrack): string {
       artists
         .map((a) => (typeof a === 'object' && a !== null ? (a.name ?? '') : a))
         .filter(Boolean)
-        .join(', ') || 'Unknown Artist'
+        .join(', ') || i18nT('sync.fix.unknownArtist', { defaultValue: 'Unknown Artist' })
     );
   }
-  return artists || 'Unknown Artist';
+  return artists || i18nT('sync.fix.unknownArtist', { defaultValue: 'Unknown Artist' });
 }
 
 function albumText(track: FixTrack): string {
   if (typeof track.album === 'object' && track.album !== null) {
-    return String((track.album as { name?: string }).name ?? 'Unknown Album');
+    return String(
+      (track.album as { name?: string }).name ??
+        i18nT('sync.fix.unknownAlbum', { defaultValue: 'Unknown Album' }),
+    );
   }
-  return track.album || 'Unknown Album';
+  return track.album || i18nT('sync.fix.unknownAlbum', { defaultValue: 'Unknown Album' });
 }
 
 export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalProps) {
+  const { t } = useTranslation();
   const [trackQuery, setTrackQuery] = useState(row.yt_track);
   const [artistQuery, setArtistQuery] = useState(row.yt_artist);
   const [mbidQuery, setMbidQuery] = useState('');
@@ -84,34 +90,55 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
   const [statusText, setStatusText] = useState('');
   const searchToken = useRef(0);
 
-  const runSearch = useCallback(async (track: string, artist: string) => {
-    const trimmedTrack = track.trim();
-    const trimmedArtist = artist.trim();
-    if (!trimmedTrack && !trimmedArtist) {
-      window.showToast?.('Enter track name or artist', 'error');
-      return;
-    }
-    const token = ++searchToken.current;
-    const sources = orderedFixSearchSources(metadataSourceLabel());
-    setResults([]);
-    setStatusText(`🔍 Searching ${sources[0].label}...`);
-    for (let i = 0; i < sources.length; i++) {
-      try {
-        const tracks = await searchFixTracks(sources[i].endpoint, trimmedTrack, trimmedArtist);
-        if (token !== searchToken.current) return; // a newer search superseded this one
-        if (tracks.length > 0) {
-          setResults(sortFixResults(tracks));
-          setStatusText('');
-          return;
-        }
-        if (i < sources.length - 1) setStatusText(`🔍 Trying ${sources[i + 1].label}...`);
-      } catch {
-        // A failing source is skipped, exactly like the vanilla (255-257).
+  const runSearch = useCallback(
+    async (track: string, artist: string) => {
+      const trimmedTrack = track.trim();
+      const trimmedArtist = artist.trim();
+      if (!trimmedTrack && !trimmedArtist) {
+        window.showToast?.(
+          t('sync.fix.enterTrackOrArtist', { defaultValue: 'Enter track name or artist' }),
+          'error',
+        );
+        return;
       }
-    }
-    if (token !== searchToken.current) return;
-    setStatusText('No matches found on any source. Try different search terms.');
-  }, []);
+      const token = ++searchToken.current;
+      const sources = orderedFixSearchSources(metadataSourceLabel());
+      setResults([]);
+      setStatusText(
+        t('sync.fix.searching', {
+          defaultValue: '🔍 Searching {{source}}...',
+          source: sources[0].label,
+        }),
+      );
+      for (let i = 0; i < sources.length; i++) {
+        try {
+          const tracks = await searchFixTracks(sources[i].endpoint, trimmedTrack, trimmedArtist);
+          if (token !== searchToken.current) return; // a newer search superseded this one
+          if (tracks.length > 0) {
+            setResults(sortFixResults(tracks));
+            setStatusText('');
+            return;
+          }
+          if (i < sources.length - 1)
+            setStatusText(
+              t('sync.fix.trying', {
+                defaultValue: '🔍 Trying {{source}}...',
+                source: sources[i + 1].label,
+              }),
+            );
+        } catch {
+          // A failing source is skipped, exactly like the vanilla (255-257).
+        }
+      }
+      if (token !== searchToken.current) return;
+      setStatusText(
+        t('sync.fix.noMatches', {
+          defaultValue: 'No matches found on any source. Try different search terms.',
+        }),
+      );
+    },
+    [t],
+  );
 
   // Auto-search with the prefilled values on open (153).
   const initialSearch = useRef(false);
@@ -126,68 +153,105 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
     if (!mbid) {
       setResults([]);
       setStatusText(
-        '❌ Not a valid MusicBrainz recording URL or MBID. Paste a URL like https://musicbrainz.org/recording/<uuid> or the bare UUID.',
+        t('sync.fix.invalidMbid', {
+          defaultValue:
+            '❌ Not a valid MusicBrainz recording URL or MBID. Paste a URL like https://musicbrainz.org/recording/<uuid> or the bare UUID.',
+        }),
       );
-      window.showToast?.('Invalid MusicBrainz MBID', 'error');
+      window.showToast?.(
+        t('sync.fix.invalidMbidToast', { defaultValue: 'Invalid MusicBrainz MBID' }),
+        'error',
+      );
       return;
     }
     const token = ++searchToken.current;
     setResults([]);
-    setStatusText('🔗 Looking up MusicBrainz recording...');
+    setStatusText(
+      t('sync.fix.lookingUp', { defaultValue: '🔗 Looking up MusicBrainz recording...' }),
+    );
     try {
       const result = await lookupMbRecording(mbid);
       if (token !== searchToken.current) return;
       if (result.kind === 'missing') {
-        setStatusText('Recording not found on MusicBrainz. Double-check the MBID.');
+        setStatusText(
+          t('sync.fix.missingMbid', {
+            defaultValue: 'Recording not found on MusicBrainz. Double-check the MBID.',
+          }),
+        );
         return;
       }
       if (result.kind === 'no-id') {
-        setStatusText('Recording not found on MusicBrainz.');
+        setStatusText(
+          t('sync.fix.noIdMbid', { defaultValue: 'Recording not found on MusicBrainz.' }),
+        );
         return;
       }
       setResults([result.track]);
       setStatusText('');
     } catch {
       if (token !== searchToken.current) return;
-      setStatusText('❌ MBID lookup failed. Try again.');
+      setStatusText(
+        t('sync.fix.lookupFailed', { defaultValue: '❌ MBID lookup failed. Try again.' }),
+      );
     }
-  }, [mbidQuery]);
+  }, [mbidQuery, t]);
 
   const selectTrack = useCallback(
     async (track: FixTrack) => {
       // The SoulSync confirm dialog, never window.confirm (376).
       const confirmed = await window.showConfirmDialog?.({
-        title: 'Confirm Match',
-        message: `Match to "${track.name}" by ${artistsText(track)}?`,
-        confirmText: 'Confirm',
+        title: t('sync.fix.confirmTitle', { defaultValue: 'Confirm Match' }),
+        message: t('sync.fix.confirmMessage', {
+          defaultValue: 'Match to "{{track}}" by {{artist}}?',
+          track: track.name ?? '',
+          artist: artistsText(track),
+        }),
+        confirmText: t('sync.fix.confirm', { defaultValue: 'Confirm' }),
       });
       if (!confirmed) return;
       try {
         const body = buildUpdateMatchBody(sourceId, row.index, row.yt_track, row.yt_artist, track);
         const data = await postUpdateMatch(config, body);
         if (data.error) {
-          window.showToast?.(`Failed to update: ${data.error}`, 'error');
+          window.showToast?.(
+            t('sync.fix.updateError', {
+              defaultValue: 'Failed to update: {{error}}',
+              error: data.error,
+            }),
+            'error',
+          );
           return;
         }
-        window.showToast?.('Match updated successfully!', 'success');
+        window.showToast?.(
+          t('sync.fix.updated', { defaultValue: 'Match updated successfully!' }),
+          'success',
+        );
         onFixed(row.index, track);
         onClose();
       } catch {
-        window.showToast?.('Failed to update match', 'error');
+        window.showToast?.(
+          t('sync.fix.updateFailed', { defaultValue: 'Failed to update match' }),
+          'error',
+        );
       }
     },
-    [config, sourceId, row, onFixed, onClose],
+    [config, sourceId, row, onFixed, onClose, t],
   );
 
   return (
     <div className="discovery-fix-modal-overlay" id="discovery-fix-modal-overlay">
       <div className="discovery-fix-modal">
         <div className="discovery-fix-modal-header">
-          <h2>Fix Track Match</h2>
+          <h2>{t('sync.fix.title', { defaultValue: 'Fix Track Match' })}</h2>
           <div style={{ fontSize: 12, opacity: 0.7, marginTop: 4, fontWeight: 400 }}>
-            Links this source track to catalogue metadata — nothing is downloaded here.
+            {t('sync.fix.headerLine1', {
+              defaultValue:
+                'Links this source track to catalogue metadata — nothing is downloaded here.',
+            })}
             <br />
-            Saved as: match data on the playlist track. Affects next sync: yes.
+            {t('sync.fix.headerLine2', {
+              defaultValue: 'Saved as: match data on the playlist track. Affects next sync: yes.',
+            })}
           </div>
           <button type="button" className="modal-close-btn" onClick={onClose}>
             ✕
@@ -196,26 +260,26 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
 
         <div className="discovery-fix-modal-content">
           <div className="source-track-info">
-            <h3>Source Track</h3>
+            <h3>{t('sync.fix.sourceTrack', { defaultValue: 'Source Track' })}</h3>
             <div className="source-track-display">
               <div className="source-field">
-                <label>Track:</label>
+                <label>{t('sync.fix.trackLabel', { defaultValue: 'Track:' })}</label>
                 <span>{row.yt_track}</span>
               </div>
               <div className="source-field">
-                <label>Artist:</label>
+                <label>{t('sync.fix.artistLabel', { defaultValue: 'Artist:' })}</label>
                 <span>{row.yt_artist}</span>
               </div>
             </div>
           </div>
 
           <div className="search-inputs-section">
-            <h3>Search for Match</h3>
+            <h3>{t('sync.fix.searchForMatch', { defaultValue: 'Search for Match' })}</h3>
             <div className="search-input-group">
               <input
                 type="text"
                 className="fix-modal-input"
-                placeholder="Track name"
+                placeholder={t('sync.fix.trackPlaceholder', { defaultValue: 'Track name' })}
                 value={trackQuery}
                 onChange={(e) => setTrackQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -225,7 +289,7 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
               <input
                 type="text"
                 className="fix-modal-input"
-                placeholder="Artist name"
+                placeholder={t('sync.fix.artistPlaceholder', { defaultValue: 'Artist name' })}
                 value={artistQuery}
                 onChange={(e) => setArtistQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -237,7 +301,7 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
                 className="search-btn"
                 onClick={() => void runSearch(trackQuery, artistQuery)}
               >
-                🔍 Search
+                {t('sync.fix.search', { defaultValue: '🔍 Search' })}
               </button>
             </div>
             <div className="search-input-group" style={{ marginTop: 8 }}>
@@ -245,7 +309,9 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
                 type="text"
                 className="fix-modal-input"
                 style={{ flex: 1 }}
-                placeholder="Or paste MusicBrainz recording URL / MBID"
+                placeholder={t('sync.fix.mbidPlaceholder', {
+                  defaultValue: 'Or paste MusicBrainz recording URL / MBID',
+                })}
                 value={mbidQuery}
                 onChange={(e) => setMbidQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -253,13 +319,13 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
                 }}
               />
               <button type="button" className="search-btn" onClick={() => void runMbidLookup()}>
-                🔗 Look up
+                {t('sync.fix.lookUp', { defaultValue: '🔗 Look up' })}
               </button>
             </div>
           </div>
 
           <div className="search-results-section">
-            <h3>Results</h3>
+            <h3>{t('sync.fix.results', { defaultValue: 'Results' })}</h3>
             <div className="fix-modal-results">
               {/* The vanilla uses three status classes, and .error-message is
                   styled red (style.css 33945-33956); rendering every message
@@ -276,10 +342,15 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
                   onClick={() => void selectTrack(track)}
                 >
                   <div className="fix-result-card-content">
-                    <div className="fix-result-title">{track.name || 'Unknown Track'}</div>
+                    <div className="fix-result-title">
+                      {track.name || t('sync.fix.unknownTrack', { defaultValue: 'Unknown Track' })}
+                    </div>
                     {track.disambiguation && (
                       <div className="fix-result-disambiguation">
-                        Recording note: {track.disambiguation}
+                        {t('sync.fix.recordingNote', {
+                          defaultValue: 'Recording note: {{note}}',
+                          note: track.disambiguation,
+                        })}
                       </div>
                     )}
                     <div className="fix-result-artist">{artistsText(track)}</div>
@@ -296,7 +367,7 @@ export function FixModal({ config, sourceId, row, onClose, onFixed }: FixModalPr
 
         <div className="discovery-fix-modal-footer">
           <button type="button" className="modal-btn secondary" onClick={onClose}>
-            Cancel
+            {t('sync.fix.cancel', { defaultValue: 'Cancel' })}
           </button>
         </div>
       </div>

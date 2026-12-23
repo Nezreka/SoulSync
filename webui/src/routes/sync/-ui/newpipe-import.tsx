@@ -5,6 +5,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { NewPipePlaylist } from '../-sync.newpipe';
 
 import { postMirrorPlaylist } from '../-sync.api';
@@ -27,6 +29,7 @@ export function NewPipeImport({
   onClear: () => void;
   onImported: () => void;
 }) {
+  const { t } = useTranslation();
   const [phase, setPhase] = useState<Phase>({ kind: 'reading' });
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
@@ -37,7 +40,14 @@ export function NewPipeImport({
       .then((res) => {
         if (!live) return;
         if (!res.success) {
-          setPhase({ kind: 'error', message: res.error || 'Could not read that backup.' });
+          setPhase({
+            kind: 'error',
+            message:
+              res.error ||
+              i18nT('sync.import.couldNotReadBackup', {
+                defaultValue: 'Could not read that backup.',
+              }),
+          });
           return;
         }
         const playlists = res.playlists ?? [];
@@ -48,7 +58,12 @@ export function NewPipeImport({
         if (live)
           setPhase({
             kind: 'error',
-            message: error instanceof Error ? error.message : 'Could not read that backup.',
+            message:
+              error instanceof Error
+                ? error.message
+                : i18nT('sync.import.couldNotReadBackup', {
+                    defaultValue: 'Could not read that backup.',
+                  }),
           });
       });
     return () => {
@@ -90,12 +105,22 @@ export function NewPipeImport({
     const done = chosen.length - failed.length;
     if (done > 0) {
       window.showToast?.(
-        `Imported ${done} NewPipe playlist${done !== 1 ? 's' : ''}`,
+        t('sync.import.importedNewpipe', {
+          count: done,
+          defaultValue_one: 'Imported {{count}} NewPipe playlist',
+          defaultValue_other: 'Imported {{count}} NewPipe playlists',
+        }),
         failed.length ? 'warning' : 'success',
       );
     }
     if (failed.length) {
-      window.showToast?.(`Couldn't import: ${failed.join(', ')}`, 'error');
+      window.showToast?.(
+        t('sync.import.couldntImportNames', {
+          defaultValue: "Couldn't import: {{names}}",
+          names: failed.join(', '),
+        }),
+        'error',
+      );
       return;
     }
     onClear();
@@ -112,15 +137,23 @@ export function NewPipeImport({
         <span className="import-file-info-filename">{file.name}</span>
         <span className="import-file-info-count">
           {phase.kind === 'ready'
-            ? `NewPipe backup · ${count} playlist${count !== 1 ? 's' : ''}`
+            ? t('sync.import.newpipeBackupCount', {
+                count,
+                defaultValue_one: 'NewPipe backup · {{count}} playlist',
+                defaultValue_other: 'NewPipe backup · {{count}} playlists',
+              })
             : phase.kind === 'reading'
-              ? 'Reading NewPipe backup...'
+              ? t('sync.import.readingNewpipe', {
+                  defaultValue: 'Reading NewPipe backup...',
+                })
               : ''}
         </span>
         <button
           type="button"
           className="import-file-clear-btn"
-          title="Clear and start over"
+          title={t('sync.import.clearAndStartOver', {
+            defaultValue: 'Clear and start over',
+          })}
           onClick={onClear}
         >
           ✕
@@ -130,7 +163,11 @@ export function NewPipeImport({
       {phase.kind === 'error' && <div className="playlist-placeholder">{phase.message}</div>}
 
       {phase.kind === 'ready' && count === 0 && (
-        <div className="playlist-placeholder">This backup has no local playlists.</div>
+        <div className="playlist-placeholder">
+          {t('sync.import.backupNoLocalPlaylists', {
+            defaultValue: 'This backup has no local playlists.',
+          })}
+        </div>
       )}
 
       {phase.kind === 'ready' && count > 0 && (
@@ -139,9 +176,9 @@ export function NewPipeImport({
             <table className="import-file-preview-table" id="newpipe-import-table">
               <thead>
                 <tr>
-                  <th aria-label="Import" />
-                  <th>Playlist</th>
-                  <th>Tracks</th>
+                  <th aria-label={t('sync.import.import', { defaultValue: 'Import' })} />
+                  <th>{t('sync.import.playlistColumn', { defaultValue: 'Playlist' })}</th>
+                  <th>{t('sync.import.tracksColumn', { defaultValue: 'Tracks' })}</th>
                 </tr>
               </thead>
               <tbody>
@@ -152,14 +189,21 @@ export function NewPipeImport({
                       <td>
                         <input
                           type="checkbox"
-                          aria-label={`Import ${p.name}`}
+                          aria-label={t('sync.import.importNamed', {
+                            defaultValue: 'Import {{name}}',
+                            name: p.name,
+                          })}
                           checked={picked.has(p.id)}
                           disabled={!importable || importing}
                           onChange={() => toggle(p.id)}
                         />
                       </td>
                       <td>{p.name}</td>
-                      <td>{importable ? p.track_count : 'empty'}</td>
+                      <td>
+                        {importable
+                          ? p.track_count
+                          : t('sync.import.empty', { defaultValue: 'empty' })}
+                      </td>
                     </tr>
                   );
                 })}
@@ -167,13 +211,17 @@ export function NewPipeImport({
             </table>
           </div>
           <p className="newpipe-import-note">
-            Playlists you imported from NewPipe before are updated in place.
+            {t('sync.import.newpipeUpdatesInPlace', {
+              defaultValue: 'Playlists you imported from NewPipe before are updated in place.',
+            })}
             {phase.bookmarked > 0 &&
-              ` ${phase.bookmarked} bookmarked YouTube playlist${
-                phase.bookmarked !== 1 ? 's are' : ' is'
-              } only a link in the backup; add ${
-                phase.bookmarked !== 1 ? 'those' : 'it'
-              } from the YouTube tab.`}
+              ` ${t('sync.import.newpipeBookmarked', {
+                count: phase.bookmarked,
+                defaultValue_one:
+                  '{{count}} bookmarked YouTube playlist is only a link in the backup; add it from the YouTube tab.',
+                defaultValue_other:
+                  '{{count}} bookmarked YouTube playlists are only a link in the backup; add those from the YouTube tab.',
+              })}`}
           </p>
           <div className="import-file-action-bar">
             <button
@@ -184,8 +232,12 @@ export function NewPipeImport({
               onClick={() => void importPicked()}
             >
               {importing
-                ? 'Importing...'
-                : `Import ${picked.size} playlist${picked.size !== 1 ? 's' : ''}`}
+                ? t('sync.import.importing', { defaultValue: 'Importing...' })
+                : t('sync.import.importPlaylistCount', {
+                    count: picked.size,
+                    defaultValue_one: 'Import {{count}} playlist',
+                    defaultValue_other: 'Import {{count}} playlists',
+                  })}
             </button>
           </div>
         </>

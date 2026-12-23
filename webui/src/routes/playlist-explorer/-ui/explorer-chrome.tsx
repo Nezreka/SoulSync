@@ -4,6 +4,8 @@
  * (index.html:4182-4239, and explorerBuildTree :320 for the progress numbers).
  */
 
+import { useTranslation } from '@/i18n';
+
 import { explorerSelectionLabel } from '../-explorer.core';
 
 export interface ExplorerActionBarProps {
@@ -19,10 +21,13 @@ export function ExplorerActionBar({
   onDeselectAll,
   onAddToWishlist,
 }: ExplorerActionBarProps) {
+  const { t } = useTranslation();
   return (
     <div className="explorer-action-bar" id="explorer-action-bar" style={{ display: 'flex' }}>
       <div className="explorer-action-left">
-        <span className="explorer-action-eyebrow">Selection</span>
+        <span className="explorer-action-eyebrow">
+          {t('sync.explorer.actionSelection', { defaultValue: 'Selection' })}
+        </span>
         <span className="explorer-selection-count" id="explorer-selection-count">
           {explorerSelectionLabel(selectedCount)}
         </span>
@@ -40,7 +45,7 @@ export function ExplorerActionBar({
             <polyline points="9 11 12 14 22 4" />
             <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
           </svg>
-          Select All
+          {t('sync.explorer.selectAll', { defaultValue: 'Select All' })}
         </button>
         <button type="button" className="btn btn--sm btn--secondary" onClick={onDeselectAll}>
           <svg
@@ -53,7 +58,7 @@ export function ExplorerActionBar({
           >
             <rect x="3" y="3" width="18" height="18" rx="2" />
           </svg>
-          Deselect
+          {t('sync.explorer.deselect', { defaultValue: 'Deselect' })}
         </button>
         <button type="button" className="btn btn--sm btn--primary" onClick={onAddToWishlist}>
           <svg
@@ -66,11 +71,14 @@ export function ExplorerActionBar({
           >
             <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
           </svg>
-          Add to Wishlist
+          {t('sync.explorer.addToWishlist', { defaultValue: 'Add to Wishlist' })}
         </button>
       </div>
       <span className="explorer-nav-hint">
-        Ctrl + scroll or pinch to zoom · Right-drag to pan · Double-click album for tracks
+        {t('sync.explorer.navHint', {
+          defaultValue:
+            'Ctrl + scroll or pinch to zoom · Right-drag to pan · Double-click album for tracks',
+        })}
       </span>
     </div>
   );
@@ -114,13 +122,14 @@ export function ExplorerZoomControls({
   wheelZoomLocked = false,
   onToggleWheelZoomLock,
 }: ExplorerZoomControlsProps) {
+  const { t } = useTranslation();
   return (
     <div className="explorer-zoom-controls">
       <button
         type="button"
         className="explorer-zoom-btn"
         onClick={() => onZoom(0.15)}
-        title="Zoom in"
+        title={t('sync.explorer.zoomIn', { defaultValue: 'Zoom in' })}
       >
         +
       </button>
@@ -128,14 +137,24 @@ export function ExplorerZoomControls({
         type="button"
         className="explorer-zoom-btn"
         onClick={() => onZoom(-0.15)}
-        title="Zoom out"
+        title={t('sync.explorer.zoomOut', { defaultValue: 'Zoom out' })}
       >
         −
       </button>
-      <button type="button" className="explorer-zoom-btn" onClick={onFitToView} title="Fit to view">
+      <button
+        type="button"
+        className="explorer-zoom-btn"
+        onClick={onFitToView}
+        title={t('sync.explorer.fitToView', { defaultValue: 'Fit to view' })}
+      >
         ⬜
       </button>
-      <button type="button" className="explorer-zoom-btn" onClick={onResetZoom} title="Reset zoom">
+      <button
+        type="button"
+        className="explorer-zoom-btn"
+        onClick={onResetZoom}
+        title={t('sync.explorer.resetZoom', { defaultValue: 'Reset zoom' })}
+      >
         1:1
       </button>
       {onToggleWheelZoomLock ? (
@@ -146,8 +165,13 @@ export function ExplorerZoomControls({
           aria-pressed={wheelZoomLocked}
           title={
             wheelZoomLocked
-              ? 'Scroll wheel zooms. Click so it scrolls instead'
-              : 'Scroll wheel scrolls (ctrl + scroll or pinch zooms). Click so it zooms'
+              ? t('sync.explorer.wheelZoomZoomTitle', {
+                  defaultValue: 'Scroll wheel zooms. Click so it scrolls instead',
+                })
+              : t('sync.explorer.wheelZoomScrollTitle', {
+                  defaultValue:
+                    'Scroll wheel scrolls (ctrl + scroll or pinch zooms). Click so it zooms',
+                })
           }
         >
           <svg

@@ -7,6 +7,8 @@
  * they say the same thing about the same outcome.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { json, send } from './user-playlists';
 
 /** where a song was, and which one: its row's source_track_id. a page that's
@@ -52,7 +54,13 @@ export async function undoSongs(token: string): Promise<{ playlists: number[] }>
   return send('/api/user-playlists/undo', json('POST', { undo: token }));
 }
 
-const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'song' : 'songs'}`;
+const songs = (n: number) =>
+  i18nT('common.playlists.songsCount', {
+    count: n,
+    formatted: n.toLocaleString(),
+    defaultValue_one: '{{formatted}} song',
+    defaultValue_other: '{{formatted}} songs',
+  });
 
 /** what happened, in a line. ``title`` is the one song's, when it was one */
 export function batchText(action: BatchAction, result: BatchResult, title?: string): string {
@@ -61,32 +69,82 @@ export function batchText(action: BatchAction, result: BatchResult, title?: stri
   const there = counts.already_there ?? 0;
   const gone = counts.gone ?? 0;
   const hidden = counts.hidden ?? 0;
-  const name = result.to?.name ?? 'the playlist';
+  const name =
+    result.to?.name ?? i18nT('common.playlists.thePlaylist', { defaultValue: 'the playlist' });
   const what = title && done === 1 ? title : songs(done);
   if (!done) {
-    if (there) return `Already in ${name}`;
-    if (hidden) return 'Explicit songs are hidden for this profile';
+    if (there)
+      return i18nT('common.playlists.alreadyIn', {
+        defaultValue: 'Already in {{name}}',
+        name,
+      });
+    if (hidden)
+      return i18nT('common.playlists.explicitHidden', {
+        defaultValue: 'Explicit songs are hidden for this profile',
+      });
     return gone > 1
-      ? "Those songs aren't in this playlist any more"
-      : "That song isn't in this playlist any more";
+      ? i18nT('common.playlists.notInPlaylistMany', {
+          defaultValue: "Those songs aren't in this playlist any more",
+        })
+      : i18nT('common.playlists.notInPlaylistOne', {
+          defaultValue: "That song isn't in this playlist any more",
+        });
   }
   const parts = [
     {
-      remove: `Took out ${what}`,
-      top: `Moved ${what} to the top`,
-      bottom: `Moved ${what} to the end`,
-      copy: `Copied ${what} to ${name}`,
-      move: `Moved ${what} to ${name}`,
+      remove: i18nT('common.playlists.tookOut', { defaultValue: 'Took out {{what}}', what }),
+      top: i18nT('common.playlists.movedTop', {
+        defaultValue: 'Moved {{what}} to the top',
+        what,
+      }),
+      bottom: i18nT('common.playlists.movedEnd', {
+        defaultValue: 'Moved {{what}} to the end',
+        what,
+      }),
+      copy: i18nT('common.playlists.copiedTo', {
+        defaultValue: 'Copied {{what}} to {{name}}',
+        what,
+        name,
+      }),
+      move: i18nT('common.playlists.movedTo', {
+        defaultValue: 'Moved {{what}} to {{name}}',
+        what,
+        name,
+      }),
     }[action],
   ];
   if (there)
     parts.push(
       action === 'move'
-        ? `${there.toLocaleString()} ${there === 1 ? 'was' : 'were'} already there and stayed here`
-        : `${there.toLocaleString()} ${there === 1 ? 'was' : 'were'} already there`,
+        ? i18nT('common.playlists.alreadyThereMove', {
+            count: there,
+            formatted: there.toLocaleString(),
+            defaultValue_one: '{{formatted}} was already there and stayed here',
+            defaultValue_other: '{{formatted}} were already there and stayed here',
+          })
+        : i18nT('common.playlists.alreadyThere', {
+            count: there,
+            formatted: there.toLocaleString(),
+            defaultValue_one: '{{formatted}} was already there',
+            defaultValue_other: '{{formatted}} were already there',
+          }),
     );
-  if (hidden) parts.push(`${songs(hidden)} hidden for this profile stayed`);
-  if (gone) parts.push(`${gone.toLocaleString()} had already gone`);
+  if (hidden)
+    parts.push(
+      i18nT('common.playlists.hiddenStayed', {
+        count: hidden,
+        formatted: hidden.toLocaleString(),
+        defaultValue_one: '{{formatted}} song hidden for this profile stayed',
+        defaultValue_other: '{{formatted}} songs hidden for this profile stayed',
+      }),
+    );
+  if (gone)
+    parts.push(
+      i18nT('common.playlists.hadGone', {
+        formatted: gone.toLocaleString(),
+        defaultValue: '{{formatted}} had already gone',
+      }),
+    );
   return parts.join('. ');
 }
 
@@ -122,7 +180,12 @@ export async function editSongs(edit: EditSongs): Promise<BatchResult | null> {
   try {
     result = await batchEdit(playlistId, action, picked, to?.id, anyway);
   } catch (err) {
-    say(err instanceof Error ? err.message : "Couldn't change the playlist", 'error');
+    say(
+      err instanceof Error
+        ? err.message
+        : i18nT('common.playlists.changeFailed', { defaultValue: "Couldn't change the playlist" }),
+      'error',
+    );
     await changed();
     return null;
   }
@@ -130,19 +193,32 @@ export async function editSongs(edit: EditSongs): Promise<BatchResult | null> {
   let act: SayAction | null = null;
   if (undo) {
     act = {
-      label: 'Undo',
+      label: i18nT('common.playlists.undo', { defaultValue: 'Undo' }),
       run: () => {
         undoSongs(undo)
-          .then(() => say('Put back the way it was', 'success'))
+          .then(() =>
+            say(
+              i18nT('common.playlists.putBack', { defaultValue: 'Put back the way it was' }),
+              'success',
+            ),
+          )
           .catch((err: unknown) =>
-            say(err instanceof Error ? err.message : "Couldn't undo that", 'error'),
+            say(
+              err instanceof Error
+                ? err.message
+                : i18nT('common.playlists.undoFailed', { defaultValue: "Couldn't undo that" }),
+              'error',
+            ),
           )
           .finally(() => void changed());
       },
     };
   } else if (to && result.counts.already_there) {
     act = {
-      label: action === 'move' ? 'Move anyway' : 'Copy anyway',
+      label:
+        action === 'move'
+          ? i18nT('common.playlists.moveAnyway', { defaultValue: 'Move anyway' })
+          : i18nT('common.playlists.copyAnyway', { defaultValue: 'Copy anyway' }),
       run: () => void editSongs({ ...edit, anyway: true }),
     };
   }

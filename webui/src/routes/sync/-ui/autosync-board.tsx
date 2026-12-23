@@ -12,6 +12,8 @@
 
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   autoSyncBucketLabel,
   autoSyncBuildLanes,
@@ -56,6 +58,7 @@ export function AutoSyncBoard({
   now,
   actions,
 }: AutoSyncBoardProps) {
+  const { t } = useTranslation();
   const [filter, setFilter] = useState('');
   const [expandedKinds, setExpandedKinds] = useState<Set<string>>(() => new Set());
   // The tap-to-schedule popover's target (see AutoSyncPickMenu in
@@ -86,7 +89,9 @@ export function AutoSyncBoard({
     const schedule = playlistSchedules[String(p.id)];
     return {
       stateClass: schedule ? 'scheduled' : '',
-      assigned: schedule ? autoSyncIntervalLabel(schedule.hours) : 'Unscheduled',
+      assigned: schedule
+        ? autoSyncIntervalLabel(schedule.hours)
+        : t('sync.autosync.unscheduled', { defaultValue: 'Unscheduled' }),
       active: !!schedule,
     };
   };
@@ -94,8 +99,12 @@ export function AutoSyncBoard({
   return (
     <>
       <AutoSyncBoardIntro
-        heading="Drag a playlist onto how often it should sync"
-        blurb="Or tap a playlist to pick. Each one syncs on the interval it sits in."
+        heading={t('sync.autosync.hourlyBoardHeading', {
+          defaultValue: 'Drag a playlist onto how often it should sync',
+        })}
+        blurb={t('sync.autosync.hourlyBoardBlurb', {
+          defaultValue: 'Or tap a playlist to pick. Each one syncs on the interval it sits in.',
+        })}
       />
       <div className="auto-sync-body">
         <AutoSyncSidebar
@@ -123,11 +132,21 @@ export function AutoSyncBoard({
             <AutoSyncLane
               key={lane.hours}
               title={autoSyncBucketLabel(lane.hours)}
-              subtitle={`${autoSyncLaneCadence(lane.hours)}${lane.isCustom ? ' · custom' : ''}`}
+              subtitle={
+                lane.isCustom
+                  ? t('sync.autosync.cadenceCustom', {
+                      defaultValue: '{{cadence}} · custom',
+                      cadence: autoSyncLaneCadence(lane.hours),
+                    })
+                  : autoSyncLaneCadence(lane.hours)
+              }
               count={lane.playlists.length || null}
               extraClass={lane.isCustom ? 'custom' : ''}
               dataAttrs={{ 'data-hours': lane.hours }}
-              hint={`Drag a playlist here to sync ${autoSyncIntervalLabel(lane.hours).toLowerCase()}`}
+              hint={t('sync.autosync.hourlyLaneHint', {
+                defaultValue: 'Drag a playlist here to sync {{interval}}',
+                interval: autoSyncIntervalLabel(lane.hours).toLowerCase(),
+              })}
               onDropPlaylist={(playlistId) => {
                 actions.onDrop(playlistId, lane.hours);
               }}
@@ -144,7 +163,9 @@ export function AutoSyncBoard({
                     enabled={schedule?.enabled !== false}
                     history={runHistory}
                     actions={actions}
-                    unscheduleTitle="Remove this Auto-Sync schedule"
+                    unscheduleTitle={t('sync.autosync.removeAutoSyncSchedule', {
+                      defaultValue: 'Remove this Auto-Sync schedule',
+                    })}
                     timing={
                       <>
                         <span>{autoSyncIntervalLabel(schedule?.hours || 24)}</span>

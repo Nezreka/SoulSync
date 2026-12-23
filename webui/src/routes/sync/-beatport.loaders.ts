@@ -20,6 +20,8 @@
  * copied from the wrong line.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import {
   type BeatportChart,
   type BeatportHeroTrack,
@@ -71,11 +73,16 @@ export async function loadBeatportNewReleases(signal: AbortSignal): Promise<Beat
     if (isAbort(error)) throw error;
     // 408: the thrown-error arm has its OWN copy and does not surface the
     // exception's message.
-    throw new Error('Failed to load releases');
+    throw new Error(
+      i18nT('sync.beatport.failedToLoadReleases', { defaultValue: 'Failed to load releases' }),
+    );
   }
   if (data.success && data.releases && data.releases.length > 0) return data.releases;
   // 401: the backend's own message wins when it sent one.
-  throw new Error(data.error || 'No releases available');
+  throw new Error(
+    data.error ||
+      i18nT('sync.beatport.noReleasesAvailable', { defaultValue: 'No releases available' }),
+  );
 }
 
 /* ── Hype picks (727-754) ─────────────────────────────────────────────────── */
@@ -86,11 +93,16 @@ export async function loadBeatportHypePicks(signal: AbortSignal): Promise<Beatpo
     data = await fetchBeatportHypePicks(signal);
   } catch (error) {
     if (isAbort(error)) throw error;
-    throw new Error('Failed to load hype picks');
+    throw new Error(
+      i18nT('sync.beatport.failedToLoadHypePicks', { defaultValue: 'Failed to load hype picks' }),
+    );
   }
   if (data.success && data.releases && data.releases.length > 0) return data.releases;
   // 750 — 'available', not the 'found' that the console line above it uses.
-  throw new Error(data.error || 'No hype picks available');
+  throw new Error(
+    data.error ||
+      i18nT('sync.beatport.noHypePicksAvailable', { defaultValue: 'No hype picks available' }),
+  );
 }
 
 /* ── Featured charts (1063-1085) and DJ charts (1362-1384) ────────────────── */
@@ -136,9 +148,17 @@ export async function loadBeatportTop10Lists(
     data = await fetchBeatportTop10Lists(signal);
   } catch (error) {
     if (isAbort(error)) throw error;
-    throw new Error('Failed to load top 10 lists');
+    throw new Error(
+      i18nT('sync.beatport.failedToLoadTop10Lists', {
+        defaultValue: 'Failed to load top 10 lists',
+      }),
+    );
   }
-  if (!data.success) throw new Error(data.error || 'No data available');
+  if (!data.success) {
+    throw new Error(
+      data.error || i18nT('sync.beatport.noDataAvailable', { defaultValue: 'No data available' }),
+    );
+  }
   return { beatport: data.beatport_top10 ?? [], hype: data.hype_top10 ?? [] };
 }
 
@@ -151,9 +171,17 @@ export async function loadBeatportTop10Releases(signal: AbortSignal): Promise<Be
     data = await fetchBeatportTop10Releases(signal);
   } catch (error) {
     if (isAbort(error)) throw error;
-    throw new Error('Failed to load top 10 releases');
+    throw new Error(
+      i18nT('sync.beatport.failedToLoadTop10Releases', {
+        defaultValue: 'Failed to load top 10 releases',
+      }),
+    );
   }
-  if (!data.success) throw new Error(data.error || 'No data available');
+  if (!data.success) {
+    throw new Error(
+      data.error || i18nT('sync.beatport.noDataAvailable', { defaultValue: 'No data available' }),
+    );
+  }
   return data.releases ?? [];
 }
 
@@ -172,7 +200,10 @@ export async function loadGenreHero(
 ): Promise<BeatportRelease[]> {
   const data = await fetchBeatportGenreHero(genreSlug, genreId, signal);
   if (!data.success || !data.releases || data.releases.length === 0) {
-    throw new Error(data.message || 'No hero releases found');
+    throw new Error(
+      data.message ||
+        i18nT('sync.genre.noHeroReleases', { defaultValue: 'No hero releases found' }),
+    );
   }
   return data.releases;
 }
@@ -187,9 +218,11 @@ export async function loadGenreHero(
 export function genreHeroClickRelease(release: BeatportRelease) {
   return {
     url: absoluteBeatportUrl(release.url),
-    title: release.title || 'Unknown Title',
-    artist: release.artists_string || 'Unknown Artist',
-    label: release.label || 'Unknown Label',
+    title: release.title || i18nT('sync.beatport.unknownTitle', { defaultValue: 'Unknown Title' }),
+    artist:
+      release.artists_string ||
+      i18nT('sync.beatport.unknownArtist', { defaultValue: 'Unknown Artist' }),
+    label: release.label || i18nT('sync.beatport.unknownLabel', { defaultValue: 'Unknown Label' }),
     image_url: release.image_url || '',
   };
 }
@@ -199,7 +232,13 @@ export function genreHeroClickRelease(release: BeatportRelease) {
  * where the main hero's third line is the fixed caption 'New on Beatport'.
  */
 export function genreHeroAlbumLine(release: BeatportRelease, genreName: string): string {
-  return release.label || `${genreName} Hero Release`;
+  return (
+    release.label ||
+    i18nT('sync.genre.heroReleaseLine', {
+      defaultValue: '{{genre}} Hero Release',
+      genre: genreName,
+    })
+  );
 }
 
 /* ── The genre top-10 lists (3123-3162) ───────────────────────────────────── */
@@ -222,7 +261,14 @@ export async function loadGenreTop10Lists(
 ): Promise<GenreTop10Lists> {
   const data = await fetchBeatportGenreTop10Lists(genreSlug, genreId, signal);
   // 3137: `data.success` alone, like the main page's — no length check.
-  if (!data.success) throw new Error(data.error || 'Failed to load Top 10 lists');
+  if (!data.success) {
+    throw new Error(
+      data.error ||
+        i18nT('sync.genre.failedToLoadTop10Lists', {
+          defaultValue: 'Failed to load Top 10 lists',
+        }),
+    );
+  }
   const hype = data.hype_top10 ?? [];
   return {
     beatport: data.beatport_top10 ?? [],
@@ -245,7 +291,14 @@ export async function loadGenreTop10Releases(
   signal?: AbortSignal,
 ): Promise<BeatportRelease[]> {
   const data = await fetchBeatportGenreTop10Releases(genreSlug, genreId, signal);
-  if (!data.success) throw new Error(data.error || 'Failed to load Top 10 releases');
+  if (!data.success) {
+    throw new Error(
+      data.error ||
+        i18nT('sync.genre.failedToLoadTop10Releases', {
+          defaultValue: 'Failed to load Top 10 releases',
+        }),
+    );
+  }
   return data.releases ?? [];
 }
 
@@ -260,9 +313,10 @@ export async function loadGenreTop10Releases(
 export function heroClickRelease(track: BeatportHeroTrack) {
   return {
     url: track.url,
-    title: track.title || 'Unknown Title',
-    artist: track.artist || 'Unknown Artist',
-    label: track.label || 'Unknown Label',
+    title: track.title || i18nT('sync.beatport.unknownTitle', { defaultValue: 'Unknown Title' }),
+    artist:
+      track.artist || i18nT('sync.beatport.unknownArtist', { defaultValue: 'Unknown Artist' }),
+    label: track.label || i18nT('sync.beatport.unknownLabel', { defaultValue: 'Unknown Label' }),
     image_url: track.image_url || '',
   };
 }

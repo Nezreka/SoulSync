@@ -1,6 +1,8 @@
 /** the bar over a list of songs while some are ticked: how many, all of them,
  *  what to do with them, and done. */
 
+import { useTranslation } from '@/i18n';
+
 import s from './selection-bar.module.css';
 
 export interface SelectionAction {
@@ -27,13 +29,25 @@ export function SelectionBar({
   onToggleAll: () => void;
   onClear: () => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <div className={s.bar} role="toolbar" aria-label="Selected songs">
+    <div
+      className={s.bar}
+      role="toolbar"
+      aria-label={t('common.playlists.selectedSongs', { defaultValue: 'Selected songs' })}
+    >
       <span className={s.count} role="status">
-        {count ? `${count.toLocaleString()} selected` : 'Pick songs'}
+        {count
+          ? t('common.playlists.selectedCount', {
+              defaultValue: '{{formatted}} selected',
+              formatted: count.toLocaleString(),
+            })
+          : t('common.playlists.pickSongs', { defaultValue: 'Pick songs' })}
       </span>
       <button type="button" className={s.quiet} onClick={onToggleAll} data-nav>
-        {allPicked ? 'Select none' : 'Select all'}
+        {allPicked
+          ? t('common.playlists.selectNone', { defaultValue: 'Select none' })
+          : t('common.playlists.selectAll', { defaultValue: 'Select all' })}
       </button>
       <span className={s.actions}>
         {actions.map((a) => (
@@ -52,7 +66,7 @@ export function SelectionBar({
         ))}
       </span>
       <button type="button" className={s.quiet} onClick={onClear} data-nav>
-        Done
+        {t('common.playlists.done', { defaultValue: 'Done' })}
       </button>
     </div>
   );
@@ -70,12 +84,13 @@ export function SongTick({
   className: string;
   onTick: (range: boolean) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <input
       type="checkbox"
       className={`${s.tick} ${className}`}
       checked={picked}
-      aria-label={`Select ${title}`}
+      aria-label={t('common.playlists.selectSong', { defaultValue: 'Select {{title}}', title })}
       // the click says whether shift was down, a change doesn't
       onChange={() => undefined}
       onClick={(e) => onTick(e.shiftKey)}

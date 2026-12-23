@@ -22,6 +22,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   AUTO_SYNC_BUCKETS,
   autoSyncGroupSidebarRows,
@@ -108,6 +110,7 @@ function AutoSyncOrganizeRow({
   // every render put the select back to its empty "Loading…" state after the
   // vanilla hydrate had filled it. opening ⋯ or starting a drag re-renders,
   // and the hydrate effect doesn't re-run because its deps didn't change.
+  const { t } = useTranslation();
   const profileMarkup = useMemo(() => ({ __html: profileHtml }), [profileHtml]);
   const { source_playlist_id: sourcePlaylistId, source, quality_profile_id: profileId } = playlist;
   useEffect(() => {
@@ -123,7 +126,9 @@ function AutoSyncOrganizeRow({
         onClick={(e) => {
           e.stopPropagation();
         }}
-        title="Download missing tracks into a playlist-named folder (artist - track)"
+        title={t('sync.autosync.organizeByPlaylistTitle', {
+          defaultValue: 'Download missing tracks into a playlist-named folder (artist - track)',
+        })}
       >
         <input
           type="checkbox"
@@ -132,7 +137,9 @@ function AutoSyncOrganizeRow({
             onOrganizeChange(Number(playlist.id), e.target.checked);
           }}
         />
-        <span>Organize by playlist</span>
+        <span>
+          {t('sync.autosync.organizeByPlaylist', { defaultValue: 'Organize by playlist' })}
+        </span>
       </label>
       {profileHtml ? <span dangerouslySetInnerHTML={profileMarkup} /> : null}
     </>
@@ -191,6 +198,7 @@ export function AutoSyncScheduledCard({
   unscheduleTitle: string;
   onCardClick?: () => void;
 }) {
+  const { t } = useTranslation();
   const isRunning = playlist.pipeline_state?.status === 'running';
   // folder + quality live behind ⋯ now. every card showing a checkbox and a
   // dropdown made the board a wall of form controls.
@@ -241,8 +249,12 @@ export function AutoSyncScheduledCard({
         <button
           type="button"
           className={`auto-sync-card-more${settingsOpen ? ' open' : ''}`}
-          title="Folder and quality settings"
-          aria-label="Folder and quality settings"
+          title={t('sync.autosync.folderQualitySettings', {
+            defaultValue: 'Folder and quality settings',
+          })}
+          aria-label={t('sync.autosync.folderQualitySettings', {
+            defaultValue: 'Folder and quality settings',
+          })}
           aria-expanded={settingsOpen}
           onClick={(e) => {
             e.stopPropagation();
@@ -256,14 +268,18 @@ export function AutoSyncScheduledCard({
         <button
           className="run"
           type="button"
-          title="Run the playlist pipeline now"
+          title={t('sync.autosync.runPipelineNowTitle', {
+            defaultValue: 'Run the playlist pipeline now',
+          })}
           disabled={isRunning}
           onClick={(e) => {
             e.stopPropagation();
             actions.onRun(Number(playlist.id));
           }}
         >
-          {isRunning ? 'Running' : 'Run now'}
+          {isRunning
+            ? t('sync.autosync.statusRunning', { defaultValue: 'Running' })
+            : t('sync.autosync.runNow', { defaultValue: 'Run now' })}
         </button>
         <button
           type="button"
@@ -305,6 +321,7 @@ function SidebarCard({
   /** Tap/click activation, when the board offers one (see AutoSyncPickMenu). */
   onPick?: (anchor: HTMLElement, playlist: MirroredRow) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className={`auto-sync-playlist ${badge.stateClass}${onPick ? ' pickable' : ''}`}
@@ -317,7 +334,9 @@ function SidebarCard({
         ? {
             role: 'button',
             tabIndex: 0,
-            title: 'Schedule this playlist',
+            title: t('sync.autosync.scheduleThisPlaylist', {
+              defaultValue: 'Schedule this playlist',
+            }),
             onClick: (e: React.MouseEvent<HTMLDivElement>) => {
               onPick(e.currentTarget, playlist);
             },
@@ -361,6 +380,7 @@ function SidebarGroupBody({
   onToggleKind: (kind: string) => void;
   onPickPlaylist?: (anchor: HTMLElement, playlist: MirroredRow) => void;
 }) {
+  const { t } = useTranslation();
   const { flat, groups } = autoSyncGroupSidebarRows(rows);
   const card = (p: MirroredRow, displayName?: string) => (
     <SidebarCard
@@ -392,7 +412,12 @@ function SidebarGroupBody({
               <span className="auto-sync-kind-group-chevron">&#9654;</span>
               <span className="auto-sync-kind-group-label">{g.label}</span>
               {activeCount ? (
-                <span className="auto-sync-kind-group-active">{activeCount} on</span>
+                <span className="auto-sync-kind-group-active">
+                  {t('sync.autosync.activeCount', {
+                    defaultValue: '{{count}} on',
+                    count: activeCount,
+                  })}
+                </span>
               ) : null}
               <span className="auto-sync-kind-group-count">{g.rows.length}</span>
             </div>
@@ -432,14 +457,17 @@ export function AutoSyncSidebar({
   onBulkMenu?: (event: React.MouseEvent, source: string) => void;
   onPickPlaylist?: (anchor: HTMLElement, playlist: MirroredRow) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <aside className="auto-sync-sidebar">
-      <div className="auto-sync-sidebar-title">Mirrored playlists</div>
+      <div className="auto-sync-sidebar-title">
+        {t('sync.autosync.mirroredPlaylists', { defaultValue: 'Mirrored playlists' })}
+      </div>
       <div className="auto-sync-sidebar-filter">
         <input
           type="search"
           className="auto-sync-sidebar-search"
-          placeholder="Filter playlists…"
+          placeholder={t('sync.autosync.filterPlaylists', { defaultValue: 'Filter playlists…' })}
           value={filter}
           onChange={(e) => {
             onFilterChange(e.target.value);
@@ -449,7 +477,7 @@ export function AutoSyncSidebar({
           <button
             type="button"
             className="auto-sync-sidebar-filter-clear"
-            aria-label="Clear filter"
+            aria-label={t('sync.autosync.clearFilter', { defaultValue: 'Clear filter' })}
             onClick={() => {
               onFilterChange('');
             }}
@@ -473,13 +501,16 @@ export function AutoSyncSidebar({
                   <button
                     type="button"
                     className="auto-sync-source-bulk-btn"
-                    title={`Schedule all ${autoSyncSourceLabel(g.source)} playlists at the same interval`}
+                    title={t('sync.autosync.scheduleAllSourceTitle', {
+                      defaultValue: 'Schedule all {{source}} playlists at the same interval',
+                      source: autoSyncSourceLabel(g.source),
+                    })}
                     onClick={(e) => {
                       e.stopPropagation();
                       onBulkMenu(e, g.source);
                     }}
                   >
-                    Bulk
+                    {t('sync.autosync.bulk', { defaultValue: 'Bulk' })}
                   </button>
                 ) : null}
               </div>
@@ -493,16 +524,25 @@ export function AutoSyncSidebar({
             </div>
           ))
         ) : (
-          <div className="auto-sync-empty">No refreshable mirrored playlists yet.</div>
+          <div className="auto-sync-empty">
+            {t('sync.autosync.noRefreshablePlaylists', {
+              defaultValue: 'No refreshable mirrored playlists yet.',
+            })}
+          </div>
         )}
         {unavailable.length ? (
           <div className="auto-sync-source-group auto-sync-source-group-disabled">
-            <div className="auto-sync-source-title">Not schedulable</div>
+            <div className="auto-sync-source-title">
+              {t('sync.autosync.notSchedulable', { defaultValue: 'Not schedulable' })}
+            </div>
             {unavailable.map((p) => (
               <div key={String(p.id)} className="auto-sync-playlist unavailable">
                 <div className="auto-sync-playlist-name">{p.name}</div>
                 <div className="auto-sync-playlist-meta">
-                  {autoSyncSourceLabel(p.source)} &middot; refresh not supported
+                  {autoSyncSourceLabel(p.source)} &middot;{' '}
+                  {t('sync.autosync.refreshNotSupported', {
+                    defaultValue: 'refresh not supported',
+                  })}
                 </div>
               </div>
             ))}
@@ -633,6 +673,7 @@ export function AutoSyncPickMenu({
   onUnschedule,
   onClose,
 }: AutoSyncPickMenuProps) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [custom, setCustom] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -686,8 +727,11 @@ export function AutoSyncPickMenu({
       </div>
       <div className="auto-sync-bulk-menu-title">
         {currentHours
-          ? `Scheduled · ${autoSyncIntervalLabel(currentHours).toLowerCase()}`
-          : 'Not scheduled'}
+          ? t('sync.autosync.scheduledInterval', {
+              defaultValue: 'Scheduled · {{interval}}',
+              interval: autoSyncIntervalLabel(currentHours).toLowerCase(),
+            })
+          : t('sync.autosync.notScheduled', { defaultValue: 'Not scheduled' })}
       </div>
       <div className="auto-sync-bulk-menu-buckets">
         {AUTO_SYNC_BUCKETS.map((h) => (
@@ -712,15 +756,19 @@ export function AutoSyncPickMenu({
             setCustom('6');
           }}
         >
-          Custom interval…
+          {t('sync.autosync.customInterval', { defaultValue: 'Custom interval…' })}
         </button>
       ) : (
         <div className="auto-sync-bulk-menu-custom-row">
           <input
             type="number"
             min={1}
-            aria-label="Custom interval in hours"
-            placeholder="e.g. 6, 36, 96"
+            aria-label={t('sync.autosync.customIntervalAria', {
+              defaultValue: 'Custom interval in hours',
+            })}
+            placeholder={t('sync.autosync.customIntervalPlaceholder', {
+              defaultValue: 'e.g. 6, 36, 96',
+            })}
             value={custom}
             autoFocus
             onChange={(e) => {
@@ -732,14 +780,14 @@ export function AutoSyncPickMenu({
             }}
           />
           <button type="button" onClick={submitCustom}>
-            Schedule
+            {t('sync.autosync.schedule', { defaultValue: 'Schedule' })}
           </button>
           {error ? <small className="auto-sync-bulk-menu-error">{error}</small> : null}
         </div>
       )}
       {onUnschedule ? (
         <button type="button" className="auto-sync-bulk-menu-unschedule" onClick={onUnschedule}>
-          Unschedule
+          {t('sync.autosync.unschedule', { defaultValue: 'Unschedule' })}
         </button>
       ) : null}
     </div>

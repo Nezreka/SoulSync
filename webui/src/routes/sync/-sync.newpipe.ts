@@ -5,6 +5,8 @@
  * playlists, and each picked one is mirrored as source 'newpipe'.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { MirrorPayload, MirrorSourceTrack } from './-sync.import';
 
 import { buildMirrorPayload } from './-sync.import';
@@ -41,7 +43,13 @@ export async function parseNewPipeBackup(file: File): Promise<NewPipeParseRespon
   try {
     return (await response.json()) as NewPipeParseResponse;
   } catch {
-    return { success: false, error: `the server answered ${response.status}` };
+    return {
+      success: false,
+      error: i18nT('sync.importer.newpipeServerAnswered', {
+        defaultValue: 'the server answered {{status}}',
+        status: response.status,
+      }),
+    };
   }
 }
 

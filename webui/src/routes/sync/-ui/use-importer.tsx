@@ -10,6 +10,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { fetchUserPlaylists } from '@/features/playlists/user-playlists';
+import { useTranslation } from '@/i18n';
 
 import { importDestination, type ImportDestination } from '../-sync.destination';
 import {
@@ -81,30 +82,38 @@ export interface Importer {
 
 /** The loading overlay's text while one import runs; deezer narrates its album pass. */
 function useImportOverlay() {
-  return useCallback(async <T,>(spec: ImportSpec, run: () => Promise<T>): Promise<T> => {
-    const label = `Importing ${spec.name}`;
-    window.showLoadingOverlay?.(`${label}...`);
-    const onProgress = (event: Event) => {
-      const text = deezerProgressLabel(
-        (event as CustomEvent<Parameters<typeof deezerProgressLabel>[0]>).detail,
-        String(spec.sourceId),
-      );
-      if (text) window.showLoadingOverlay?.(`${label} — ${text}`);
-    };
-    if (spec.source === 'deezer')
-      window.addEventListener(DEEZER_PLAYLIST_PROGRESS_EVENT, onProgress);
-    try {
-      return await run();
-    } finally {
-      if (spec.source === 'deezer') {
-        window.removeEventListener(DEEZER_PLAYLIST_PROGRESS_EVENT, onProgress);
+  const { t } = useTranslation();
+  return useCallback(
+    async <T,>(spec: ImportSpec, run: () => Promise<T>): Promise<T> => {
+      const label = t('sync.import.importingName', {
+        defaultValue: 'Importing {{name}}',
+        name: spec.name,
+      });
+      window.showLoadingOverlay?.(`${label}...`);
+      const onProgress = (event: Event) => {
+        const text = deezerProgressLabel(
+          (event as CustomEvent<Parameters<typeof deezerProgressLabel>[0]>).detail,
+          String(spec.sourceId),
+        );
+        if (text) window.showLoadingOverlay?.(`${label} — ${text}`);
+      };
+      if (spec.source === 'deezer')
+        window.addEventListener(DEEZER_PLAYLIST_PROGRESS_EVENT, onProgress);
+      try {
+        return await run();
+      } finally {
+        if (spec.source === 'deezer') {
+          window.removeEventListener(DEEZER_PLAYLIST_PROGRESS_EVENT, onProgress);
+        }
+        window.hideLoadingOverlay?.();
       }
-      window.hideLoadingOverlay?.();
-    }
-  }, []);
+    },
+    [t],
+  );
 }
 
 export function useImporter(): Importer {
+  const { t } = useTranslation();
   const landing = useContext(ImportLandingContext);
   const [index, setIndex] = useState<Map<string, number> | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
@@ -180,17 +189,29 @@ export function useImporter(): Importer {
       try {
         const playlistId = await withOverlay(spec, () => copyPlaylistAsMine(spec));
         if (landing.landMine) landing.landMine(playlistId, spec.name);
-        else window.showToast?.(`${spec.name} is in My Playlists`, 'success');
+        else
+          window.showToast?.(
+            t('sync.import.isInMyPlaylists', {
+              defaultValue: '{{name}} is in My Playlists',
+              name: spec.name,
+            }),
+            'success',
+          );
       } catch (error) {
         window.showToast?.(
-          error instanceof Error ? error.message : `Couldn't copy ${spec.name}`,
+          error instanceof Error
+            ? error.message
+            : t('sync.import.couldntCopy', {
+                defaultValue: "Couldn't copy {{name}}",
+                name: spec.name,
+              }),
           'error',
         );
       } finally {
         setBusyKey(key, false);
       }
     },
-    [landing, setBusyKey, withOverlay],
+    [landing, setBusyKey, withOverlay, t],
   );
 
   const importOrOpen = useCallback(
@@ -215,14 +236,19 @@ export function useImporter(): Importer {
         landing.land(mirrorId, spec.name, false);
       } catch (error) {
         window.showToast?.(
-          error instanceof Error ? error.message : `Couldn't import ${spec.name}`,
+          error instanceof Error
+            ? error.message
+            : t('sync.import.couldntImport', {
+                defaultValue: "Couldn't import {{name}}",
+                name: spec.name,
+              }),
           'error',
         );
       } finally {
         setBusyKey(key, false);
       }
     },
-    [copyAsMine, landing, markImported, setBusyKey, withOverlay],
+    [copyAsMine, landing, markImported, setBusyKey, withOverlay, t],
   );
 
   const importAll = useCallback(
@@ -237,7 +263,12 @@ export function useImporter(): Importer {
         todo = todo.filter((s) => !names.has(s.name.trim().toLowerCase()));
       }
       if (!todo.length) {
-        window.showToast?.('Everything here is already in SoulSync', 'info');
+        window.showToast?.(
+          t('sync.import.everythingAlreadyIn', {
+            defaultValue: 'Everything here is already in SoulSync',
+          }),
+          'info',
+        );
         return;
       }
       let done = 0;
@@ -245,7 +276,14 @@ export function useImporter(): Importer {
       for (const spec of todo) {
         const key = mirrorKey(spec.source, spec.sourceId);
         setBusyKey(key, true);
-        window.showLoadingOverlay?.(`Importing ${done + 1} of ${todo.length}: ${spec.name}...`);
+        window.showLoadingOverlay?.(
+          t('sync.import.importingProgress', {
+            defaultValue: 'Importing {{current}} of {{total}}: {{name}}...',
+            current: done + 1,
+            total: todo.length,
+            name: spec.name,
+          }),
+        );
         try {
           if (mine && canCopyAsMine(spec)) await copyPlaylistAsMine(spec);
           else markImported(spec.source, spec.sourceId, await importPlaylist(spec));
@@ -260,14 +298,29 @@ export function useImporter(): Importer {
       if (done) (mine && landing.showMine ? landing.showMine : landing.showList)();
       window.showToast?.(
         failed.length
-          ? `Imported ${done} of ${todo.length}. Couldn't import: ${failed.join(', ')}`
+          ? t('sync.import.importedPartialFail', {
+              defaultValue: "Imported {{done}} of {{total}}. Couldn't import: {{failed}}",
+              done,
+              total: todo.length,
+              failed: failed.join(', '),
+            })
           : mine
-            ? `${done} playlist${done === 1 ? ' is' : 's are'} in My Playlists`
-            : `Imported ${done} playlist${done === 1 ? '' : 's'}. They're identifying in the background`,
+            ? t('sync.import.importAllMineDone', {
+                count: done,
+                defaultValue_one: '{{count}} playlist is in My Playlists',
+                defaultValue_other: '{{count}} playlists are in My Playlists',
+              })
+            : t('sync.import.importAllDone', {
+                count: done,
+                defaultValue_one:
+                  "Imported {{count}} playlist. They're identifying in the background",
+                defaultValue_other:
+                  "Imported {{count}} playlists. They're identifying in the background",
+              }),
         failed.length ? 'error' : 'success',
       );
     },
-    [landing, markImported, setBusyKey],
+    [landing, markImported, setBusyKey, t],
   );
 
   const copyAsMineFor = useCallback(

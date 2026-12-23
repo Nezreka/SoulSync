@@ -17,6 +17,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useTranslation, t as i18nT } from '@/i18n';
+
 import type { MirroredPlaylistDetail } from '../-sync.api';
 import type { MirroredTrack, MirroredTrackStatus } from '../-sync.mirrored';
 
@@ -129,14 +131,54 @@ export type TrackSort =
   | 'shuffle';
 
 export const TRACK_SORTS: { value: TrackSort; label: string }[] = [
-  { value: 'custom', label: 'Custom order' },
-  { value: 'added', label: 'Date added' },
-  { value: 'title', label: 'Title' },
-  { value: 'artist', label: 'Artist' },
-  { value: 'album', label: 'Album' },
-  { value: 'duration', label: 'Duration' },
-  { value: 'flow', label: 'By sound' },
-  { value: 'shuffle', label: 'Shuffled' },
+  {
+    value: 'custom',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortCustom', { defaultValue: 'Custom order' });
+    },
+  },
+  {
+    value: 'added',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortAdded', { defaultValue: 'Date added' });
+    },
+  },
+  {
+    value: 'title',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortTitle', { defaultValue: 'Title' });
+    },
+  },
+  {
+    value: 'artist',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortArtist', { defaultValue: 'Artist' });
+    },
+  },
+  {
+    value: 'album',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortAlbum', { defaultValue: 'Album' });
+    },
+  },
+  {
+    value: 'duration',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortDuration', { defaultValue: 'Duration' });
+    },
+  },
+  {
+    value: 'flow',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortFlow', { defaultValue: 'By sound' });
+    },
+  },
+  {
+    value: 'shuffle',
+    get label() {
+      return i18nT('sync.mirrorDetail.sortShuffle', { defaultValue: 'Shuffled' });
+    },
+  },
 ];
 
 const NO_TRACKS: MirroredTrack[] = [];
@@ -291,12 +333,28 @@ export function sortedOrder(
 
 /** what "by sound" did, when it isn't plain to see */
 export function flowNote(answer: FlowOrder | null): string {
-  if (!answer) return 'Couldn’t work out an order. Try again in a moment';
-  if (answer.too_long) return 'This playlist is too long to order by sound';
-  if (answer.analysed < 3) return 'SoulSync hasn’t listened to enough of these songs yet';
+  if (!answer)
+    return i18nT('sync.mirrorDetail.flowFailed', {
+      defaultValue: 'Couldn’t work out an order. Try again in a moment',
+    });
+  if (answer.too_long)
+    return i18nT('sync.mirrorDetail.flowTooLong', {
+      defaultValue: 'This playlist is too long to order by sound',
+    });
+  if (answer.analysed < 3)
+    return i18nT('sync.mirrorDetail.flowNotListenedEnough', {
+      defaultValue: 'SoulSync hasn’t listened to enough of these songs yet',
+    });
   if (answer.analysed < answer.total)
-    return `Ordered by ${answer.analysed} of ${answer.total} songs, the rest aren’t in your library or haven’t been listened to yet`;
-  return 'Each song leads into the next, by sound, key and tempo';
+    return i18nT('sync.mirrorDetail.flowPartial', {
+      defaultValue:
+        'Ordered by {{analysed}} of {{total}} songs, the rest aren’t in your library or haven’t been listened to yet',
+      analysed: answer.analysed,
+      total: answer.total,
+    });
+  return i18nT('sync.mirrorDetail.flowDone', {
+    defaultValue: 'Each song leads into the next, by sound, key and tempo',
+  });
 }
 
 function PlayGlyph() {
@@ -458,7 +516,7 @@ export function MirroredDetailModal({
   onSyncOnly,
   onRefreshFromSource,
   onDiscover,
-  discoverLabel = 'Identify',
+  discoverLabel = i18nT('sync.mirrorDetail.identify', { defaultValue: 'Identify' }),
   onRemoveTrack,
   onReorder,
   onRefresh,
@@ -470,6 +528,7 @@ export function MirroredDetailModal({
   onOpenSettings,
   onLeft,
 }: MirroredDetailModalProps) {
+  const { t } = useTranslation();
   const tracks = (data.tracks as MirroredTrack[] | undefined) ?? NO_TRACKS;
   const own = isUserPlaylist(data);
   // filled by its rules (core/playlists/smart.py), so nothing upstream to point at
@@ -494,20 +553,40 @@ export function MirroredDetailModal({
     if (!me) return;
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: `Leave ${data.display_name || data.name || 'this playlist'}?`,
-          message: `It goes from your playlists. ${sharing?.owner.name ?? 'The owner'} can add you again.`,
-          confirmText: 'Leave',
+          title: t('sync.mirrorDetail.leaveTitle', {
+            defaultValue: 'Leave {{name}}?',
+            name:
+              data.display_name ||
+              data.name ||
+              t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' }),
+          }),
+          message: t('sync.mirrorDetail.leaveMessage', {
+            defaultValue: 'It goes from your playlists. {{owner}} can add you again.',
+            owner:
+              sharing?.owner.name ?? t('sync.mirrorDetail.theOwner', { defaultValue: 'The owner' }),
+          }),
+          confirmText: t('sync.mirrorDetail.leaveConfirmText', { defaultValue: 'Leave' }),
           destructive: true,
         })
-      : window.confirm('Leave this playlist?');
+      : window.confirm(
+          t('sync.mirrorDetail.leaveConfirm', { defaultValue: 'Leave this playlist?' }),
+        );
     if (!ok) return;
     try {
       await removePlaylistMember(playlistId, me);
-      window.showToast?.('You left the playlist', 'success');
+      window.showToast?.(
+        t('sync.mirrorDetail.leftToast', { defaultValue: 'You left the playlist' }),
+        'success',
+      );
       onClose();
       onLeft?.();
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'Could not leave', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : t('sync.mirrorDetail.couldNotLeave', { defaultValue: 'Could not leave' }),
+        'error',
+      );
     }
   };
   // the last sort this playlist was shown in, kept per playlist (#2511)
@@ -533,14 +612,25 @@ export function MirroredDetailModal({
       const result = await saveBeatportSnapshot(String(data.source_playlist_id ?? ''));
       if (result.success) {
         window.showToast?.(
-          `Saved "${result.name}" (${result.track_count} tracks) to your mirrored playlists`,
+          t('sync.mirrorDetail.snapshotSaved', {
+            defaultValue: 'Saved "{{name}}" ({{count}} tracks) to your mirrored playlists',
+            name: result.name,
+            count: result.track_count,
+          }),
           'success',
         );
       } else {
-        window.showToast?.(result.error || 'Snapshot failed', 'error');
+        window.showToast?.(
+          result.error ||
+            t('sync.mirrorDetail.snapshotFailed', { defaultValue: 'Snapshot failed' }),
+          'error',
+        );
       }
     } catch {
-      window.showToast?.('Snapshot failed', 'error');
+      window.showToast?.(
+        t('sync.mirrorDetail.snapshotFailed', { defaultValue: 'Snapshot failed' }),
+        'error',
+      );
     } finally {
       setSnapshotting(false);
     }
@@ -573,7 +663,9 @@ export function MirroredDetailModal({
     onRefresh,
   );
   const segments = trackStatusSegments(data.status_counts).map((seg) =>
-    seg.status === 'unchecked' && checkingLibrary ? { ...seg, label: 'being checked…' } : seg,
+    seg.status === 'unchecked' && checkingLibrary
+      ? { ...seg, label: t('sync.mirrorDetail.beingChecked', { defaultValue: 'being checked…' }) }
+      : seg,
   );
   const placements = placementSegments(data.placement_counts, data.server_type);
   // the order its songs flow in, asked for once per version of the list
@@ -597,9 +689,17 @@ export function MirroredDetailModal({
     setBusy(true);
     setSort('custom');
     if ((await onReorder?.(order)) === false) return;
-    window.showToast?.('Saved as the playlist’s order', 'success', null, {
-      action: { label: 'Undo', run: () => void onReorder?.(undoOrder(order)) },
-    });
+    window.showToast?.(
+      t('sync.mirrorDetail.savedPlaylistOrder', { defaultValue: 'Saved as the playlist’s order' }),
+      'success',
+      null,
+      {
+        action: {
+          label: t('sync.mirrorDetail.undo', { defaultValue: 'Undo' }),
+          run: () => void onReorder?.(undoOrder(order)),
+        },
+      },
+    );
   };
   const shownTracks = useMemo(
     () =>
@@ -629,7 +729,9 @@ export function MirroredDetailModal({
       // keeps them out of history and scrobbles
       await playPlaylist(
         songs.filter((t) => !t.hidden),
-        data.display_name || data.name || 'this playlist',
+        data.display_name ||
+          data.name ||
+          t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' }),
         mode,
         playlistId,
       );
@@ -658,7 +760,11 @@ export function MirroredDetailModal({
       onRefresh();
     } catch (err) {
       window.showToast?.(
-        err instanceof Error ? err.message : 'Could not restore the cover',
+        err instanceof Error
+          ? err.message
+          : t('sync.mirrorDetail.couldNotRestoreCover', {
+              defaultValue: 'Could not restore the cover',
+            }),
         'error',
       );
     } finally {
@@ -720,7 +826,13 @@ export function MirroredDetailModal({
       setCoverOpen(false);
       onRefresh();
     } catch (err) {
-      setCoverError(err instanceof Error ? err.message : 'Could not update the cover');
+      setCoverError(
+        err instanceof Error
+          ? err.message
+          : t('sync.mirrorDetail.couldNotUpdateCover', {
+              defaultValue: 'Could not update the cover',
+            }),
+      );
     } finally {
       setCoverBusy(false);
     }
@@ -733,7 +845,11 @@ export function MirroredDetailModal({
       onRefresh();
     } catch (err) {
       window.showToast?.(
-        err instanceof Error ? err.message : 'Could not save the description',
+        err instanceof Error
+          ? err.message
+          : t('sync.mirrorDetail.couldNotSaveDescription', {
+              defaultValue: 'Could not save the description',
+            }),
         'error',
       );
     } finally {
@@ -753,6 +869,14 @@ export function MirroredDetailModal({
   const srcLabel = mirroredDetailSourceLabel(source);
   const heroArt = mirroredHeroArt(data.image_url, tracks);
   const { totalMs, label: totalLabel } = mirroredTotalRuntime(tracks);
+  const openOnSource =
+    srcLabel === 'unknown'
+      ? t('sync.mirrorDetail.theSource', { defaultValue: 'the source' })
+      : srcLabel;
+  const refreshSource =
+    srcLabel === 'unknown'
+      ? t('sync.mirrorDetail.sourceWord', { defaultValue: 'source' })
+      : srcLabel;
   // why a 395 track playlist mirrors as 365 (#1613)
   const skippedNote = own ? null : skippedNoteText(data.source_skipped ?? undefined, srcLabel);
 
@@ -795,7 +919,9 @@ export function MirroredDetailModal({
                   setCoverOpen((v) => !v);
                 }}
               >
-                {coverBusy ? 'Saving…' : 'Change cover'}
+                {coverBusy
+                  ? t('sync.mirrorDetail.saving', { defaultValue: 'Saving…' })
+                  : t('sync.mirrorDetail.changeCover', { defaultValue: 'Change cover' })}
               </button>
               {coverOpen
                 ? createPortal(
@@ -811,7 +937,7 @@ export function MirroredDetailModal({
                       }
                     >
                       <label className="mm-cover-item">
-                        Upload a photo…
+                        {t('sync.mirrorDetail.uploadPhoto', { defaultValue: 'Upload a photo…' })}
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
@@ -827,7 +953,11 @@ export function MirroredDetailModal({
                       </label>
                       {artTracks.length > 0 ? (
                         <>
-                          <div className="mm-cover-label">From this playlist</div>
+                          <div className="mm-cover-label">
+                            {t('sync.mirrorDetail.fromThisPlaylist', {
+                              defaultValue: 'From this playlist',
+                            })}
+                          </div>
                           <div className="mm-cover-tiles">
                             {artTracks.slice(0, 8).map((t, i) => (
                               <button
@@ -848,12 +978,18 @@ export function MirroredDetailModal({
                           </div>
                         </>
                       ) : null}
-                      <div className="mm-cover-label">Or paste an image link</div>
+                      <div className="mm-cover-label">
+                        {t('sync.mirrorDetail.orPasteImageLink', {
+                          defaultValue: 'Or paste an image link',
+                        })}
+                      </div>
                       <div className="mm-cover-urlrow">
                         <input
                           type="url"
                           className="mm-cover-url"
-                          placeholder="https://…"
+                          placeholder={t('sync.mirrorDetail.imageUrlPlaceholder', {
+                            defaultValue: 'https://…',
+                          })}
                           value={coverUrlDraft}
                           disabled={coverBusy}
                           onChange={(event) => setCoverUrlDraft(event.target.value)}
@@ -875,7 +1011,7 @@ export function MirroredDetailModal({
                             )
                           }
                         >
-                          Set
+                          {t('sync.mirrorDetail.set', { defaultValue: 'Set' })}
                         </button>
                       </div>
                       {data.custom_cover || (own && data.image_url) ? (
@@ -885,7 +1021,11 @@ export function MirroredDetailModal({
                           disabled={coverBusy}
                           onClick={() => void runCoverEdit(() => clearPlaylistCover(playlistId))}
                         >
-                          {data.source_image_url ? 'Restore original cover' : 'Remove cover'}
+                          {data.source_image_url
+                            ? t('sync.mirrorDetail.restoreOriginalCover', {
+                                defaultValue: 'Restore original cover',
+                              })
+                            : t('sync.mirrorDetail.removeCover', { defaultValue: 'Remove cover' })}
                         </button>
                       ) : null}
                       {coverError ? <div className="mm-cover-error">{coverError}</div> : null}
@@ -901,15 +1041,22 @@ export function MirroredDetailModal({
                 )}
                 {own
                   ? manage
-                    ? 'Your Playlist'
-                    : `Shared by ${sharing?.owner.name ?? 'someone'}`
+                    ? t('sync.mirrorDetail.yourPlaylist', { defaultValue: 'Your Playlist' })
+                    : t('sync.mirrorDetail.sharedBy', {
+                        defaultValue: 'Shared by {{name}}',
+                        name:
+                          sharing?.owner.name ??
+                          t('sync.mirrorDetail.someone', { defaultValue: 'someone' }),
+                      })
                   : smart
-                    ? 'Smart Playlist'
+                    ? t('sync.mirrorDetail.smartPlaylist', { defaultValue: 'Smart Playlist' })
                     : renews
-                      ? 'Your Mix'
+                      ? t('sync.mirrorDetail.yourMix', { defaultValue: 'Your Mix' })
                       : made
-                        ? 'Saved Mix'
-                        : 'Mirrored Playlist'}
+                        ? t('sync.mirrorDetail.savedMix', { defaultValue: 'Saved Mix' })
+                        : t('sync.mirrorDetail.mirroredPlaylist', {
+                            defaultValue: 'Mirrored Playlist',
+                          })}
               </span>
               <h2 className="mm-title">{data.name}</h2>
               {smart ? <SmartLine playlistId={playlistId} onEdit={onEditRules} /> : null}
@@ -921,7 +1068,9 @@ export function MirroredDetailModal({
                       value={descDraft}
                       maxLength={1000}
                       rows={2}
-                      placeholder="What is this mix for?"
+                      placeholder={t('sync.mirrorDetail.descriptionPlaceholder', {
+                        defaultValue: 'What is this mix for?',
+                      })}
                       disabled={descBusy}
                       onChange={(event) => setDescDraft(event.target.value)}
                     />
@@ -932,7 +1081,7 @@ export function MirroredDetailModal({
                         disabled={descBusy}
                         onClick={() => setDescEditing(false)}
                       >
-                        Cancel
+                        {t('sync.mirrorDetail.cancel', { defaultValue: 'Cancel' })}
                       </button>
                       <button
                         type="button"
@@ -940,7 +1089,9 @@ export function MirroredDetailModal({
                         disabled={descBusy}
                         onClick={() => void saveDescription()}
                       >
-                        {descBusy ? 'Saving…' : 'Save'}
+                        {descBusy
+                          ? t('sync.mirrorDetail.saving', { defaultValue: 'Saving…' })
+                          : t('sync.mirrorDetail.save', { defaultValue: 'Save' })}
                       </button>
                     </div>
                   </div>
@@ -950,8 +1101,12 @@ export function MirroredDetailModal({
                     <button
                       type="button"
                       className="mm-desc-pencil"
-                      title="Edit description"
-                      aria-label="Edit description"
+                      title={t('sync.mirrorDetail.editDescription', {
+                        defaultValue: 'Edit description',
+                      })}
+                      aria-label={t('sync.mirrorDetail.editDescription', {
+                        defaultValue: 'Edit description',
+                      })}
                       onClick={() => {
                         setDescDraft(data.description ?? '');
                         setDescEditing(true);
@@ -969,7 +1124,7 @@ export function MirroredDetailModal({
                       setDescEditing(true);
                     }}
                   >
-                    Add a description
+                    {t('sync.mirrorDetail.addDescription', { defaultValue: 'Add a description' })}
                   </button>
                 )
               ) : data.description && !sourceLink ? (
@@ -982,7 +1137,12 @@ export function MirroredDetailModal({
                     <span className="mm-dot">&middot;</span>
                   </>
                 ) : null}
-                <span className="mm-meta-item">{tracks.length} tracks</span>
+                <span className="mm-meta-item">
+                  {t('sync.mirrorDetail.tracksCount', {
+                    count: tracks.length,
+                    defaultValue: '{{count}} tracks',
+                  })}
+                </span>
                 {totalMs ? (
                   <>
                     <span className="mm-dot">&middot;</span>
@@ -991,7 +1151,11 @@ export function MirroredDetailModal({
                 ) : null}
                 <span className="mm-dot">&middot;</span>
                 <span className="mm-meta-item">
-                  {own ? 'Edited' : made ? 'Changed' : 'Mirrored'}{' '}
+                  {own
+                    ? t('sync.mirrorDetail.edited', { defaultValue: 'Edited' })
+                    : made
+                      ? t('sync.mirrorDetail.changed', { defaultValue: 'Changed' })
+                      : t('sync.mirrorDetail.mirrored', { defaultValue: 'Mirrored' })}{' '}
                   {timeAgo(data.updated_at || data.mirrored_at, now)}
                 </span>
                 {sourceLink ? (
@@ -1003,7 +1167,10 @@ export function MirroredDetailModal({
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      Open on {srcLabel === 'unknown' ? 'the source' : srcLabel} ↗
+                      {t('sync.mirrorDetail.openOn', {
+                        defaultValue: 'Open on {{source}} ↗',
+                        source: openOnSource,
+                      })}
                     </a>
                   </>
                 ) : null}
@@ -1013,25 +1180,51 @@ export function MirroredDetailModal({
                   type="button"
                   className={share.strip}
                   onClick={() => setShareOpen(true)}
-                  title={manage ? 'Who has it' : 'Who else has it'}
+                  title={
+                    manage
+                      ? t('sync.mirrorDetail.whoHasIt', { defaultValue: 'Who has it' })
+                      : t('sync.mirrorDetail.whoElseHasIt', { defaultValue: 'Who else has it' })
+                  }
                 >
                   <FaceStack faces={people} size={22} />
                   <span className={share.stripText}>
                     {sharing.activity[0]?.text ??
-                      `${people.length} people${role === 'viewer' ? ' · you can play it' : role === 'editor' ? ' · you can edit it' : ''}`}
+                      (role === 'viewer'
+                        ? t('sync.mirrorDetail.peopleCountPlay', {
+                            count: people.length,
+                            defaultValue: '{{count}} people · you can play it',
+                          })
+                        : role === 'editor'
+                          ? t('sync.mirrorDetail.peopleCountEdit', {
+                              count: people.length,
+                              defaultValue: '{{count}} people · you can edit it',
+                            })
+                          : t('sync.mirrorDetail.peopleCount', {
+                              count: people.length,
+                              defaultValue: '{{count}} people',
+                            }))}
                   </span>
                 </button>
               ) : null}
               {data.hidden_count ? (
                 <div className="mm-skipped-note">
-                  {data.hidden_count} explicit song{data.hidden_count === 1 ? '' : 's'} hidden for
-                  this profile
+                  {t('sync.mirrorDetail.hiddenCount', {
+                    count: data.hidden_count,
+                    defaultValue_one: '{{count}} explicit song hidden for this profile',
+                    defaultValue_other: '{{count}} explicit songs hidden for this profile',
+                  })}
                 </div>
               ) : null}
               {skippedNote ? <div className="mm-skipped-note">{skippedNote}</div> : null}
               <SourceProblemNote problem={data.source_problem} onRefresh={onRefreshFromSource} />
               {segments.length > 0 ? (
-                <div className="mm-status" role="group" aria-label="Where the tracks stand">
+                <div
+                  className="mm-status"
+                  role="group"
+                  aria-label={t('sync.mirrorDetail.whereTracksStand', {
+                    defaultValue: 'Where the tracks stand',
+                  })}
+                >
                   {segments.map((seg) => (
                     <button
                       key={seg.status}
@@ -1039,7 +1232,15 @@ export function MirroredDetailModal({
                       className={`mm-status-seg${statusFilter === seg.status ? ' mm-status-seg--on' : ''}`}
                       data-st={seg.status}
                       aria-pressed={statusFilter === seg.status}
-                      title={statusFilter === seg.status ? 'Show every track' : 'Show only these'}
+                      title={
+                        statusFilter === seg.status
+                          ? t('sync.mirrorDetail.showEveryTrack', {
+                              defaultValue: 'Show every track',
+                            })
+                          : t('sync.mirrorDetail.showOnlyThese', {
+                              defaultValue: 'Show only these',
+                            })
+                      }
                       onClick={() =>
                         setStatusFilter((cur) => (cur === seg.status ? null : seg.status))
                       }
@@ -1050,7 +1251,7 @@ export function MirroredDetailModal({
                   ))}
                   {manage && onFindMatches && (data.status_counts?.needs_match ?? 0) > 0 ? (
                     <button type="button" className="mm-status-fix" onClick={onFindMatches}>
-                      Find matches
+                      {t('sync.mirrorDetail.findMatches', { defaultValue: 'Find matches' })}
                     </button>
                   ) : null}
                 </div>
@@ -1059,7 +1260,9 @@ export function MirroredDetailModal({
                 <div
                   className="mm-status"
                   role="group"
-                  aria-label="Tracks in your library that are not on the server playlist"
+                  aria-label={t('sync.mirrorDetail.placementsAria', {
+                    defaultValue: 'Tracks in your library that are not on the server playlist',
+                  })}
                 >
                   {placements.map((seg) => (
                     <button
@@ -1081,10 +1284,13 @@ export function MirroredDetailModal({
                     <button
                       type="button"
                       className="mm-status-fix"
-                      title="Sync again after a library scan, to put them on the playlist"
+                      title={t('sync.mirrorDetail.syncAgainHint', {
+                        defaultValue:
+                          'Sync again after a library scan, to put them on the playlist',
+                      })}
                       onClick={onRunPipeline}
                     >
-                      Sync again
+                      {t('sync.mirrorDetail.syncAgain', { defaultValue: 'Sync again' })}
                     </button>
                   ) : null}
                 </div>
@@ -1094,8 +1300,14 @@ export function MirroredDetailModal({
                 <button
                   type="button"
                   className="mm-play"
-                  aria-label={`Play ${data.display_name || data.name || 'this playlist'}`}
-                  title="Play"
+                  aria-label={t('sync.mirrorDetail.playPlaylist', {
+                    defaultValue: 'Play {{name}}',
+                    name:
+                      data.display_name ||
+                      data.name ||
+                      t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' }),
+                  })}
+                  title={t('sync.mirrorDetail.play', { defaultValue: 'Play' })}
                   disabled={tracks.length === 0 || playing !== null}
                   aria-busy={playing === 'play' || undefined}
                   onClick={() => void runPlay('play')}
@@ -1109,8 +1321,8 @@ export function MirroredDetailModal({
                 <button
                   type="button"
                   className="mm-round"
-                  aria-label="Shuffle play"
-                  title="Shuffle play"
+                  aria-label={t('sync.mirrorDetail.shufflePlay', { defaultValue: 'Shuffle play' })}
+                  title={t('sync.mirrorDetail.shufflePlay', { defaultValue: 'Shuffle play' })}
                   disabled={tracks.length === 0 || playing !== null}
                   aria-busy={playing === 'shuffle' || undefined}
                   onClick={() => void runPlay('shuffle')}
@@ -1120,8 +1332,8 @@ export function MirroredDetailModal({
                 <button
                   type="button"
                   className="mm-round"
-                  aria-label="Add to queue"
-                  title="Add to queue"
+                  aria-label={t('sync.mirrorDetail.addToQueue', { defaultValue: 'Add to queue' })}
+                  title={t('sync.mirrorDetail.addToQueue', { defaultValue: 'Add to queue' })}
                   disabled={tracks.length === 0 || playing !== null}
                   aria-busy={playing === 'queue' || undefined}
                   onClick={() => void runPlay('queue')}
@@ -1143,17 +1355,25 @@ export function MirroredDetailModal({
                         strokeLinecap="round"
                       />
                     </svg>
-                    Add songs
+                    {t('sync.mirrorDetail.addSongs', { defaultValue: 'Add songs' })}
                   </button>
                 ) : null}
                 {own && !liked && sharing ? (
                   <button
                     type="button"
                     className="mm-pill mm-pill--quiet"
-                    title={manage ? 'Let other profiles here play or edit it' : 'Who has it'}
+                    title={
+                      manage
+                        ? t('sync.mirrorDetail.letOthersPlayEdit', {
+                            defaultValue: 'Let other profiles here play or edit it',
+                          })
+                        : t('sync.mirrorDetail.whoHasIt', { defaultValue: 'Who has it' })
+                    }
                     onClick={() => setShareOpen(true)}
                   >
-                    {manage ? 'Share' : 'People'}
+                    {manage
+                      ? t('sync.mirrorDetail.share', { defaultValue: 'Share' })
+                      : t('sync.mirrorDetail.people', { defaultValue: 'People' })}
                   </button>
                 ) : null}
                 <span className="mm-play-gap" />
@@ -1164,29 +1384,40 @@ export function MirroredDetailModal({
                     className="mm-pill"
                     title={
                       own
-                        ? "Match, push to your server and download what's missing"
-                        : "Refresh from the source, match, push to your server and download what's missing"
+                        ? t('sync.mirrorDetail.syncDownloadHintOwn', {
+                            defaultValue: "Match, push to your server and download what's missing",
+                          })
+                        : t('sync.mirrorDetail.syncDownloadHint', {
+                            defaultValue:
+                              "Refresh from the source, match, push to your server and download what's missing",
+                          })
                     }
                     onClick={onRunPipeline}
                   >
-                    Sync & download
+                    {t('sync.mirrorDetail.syncDownload', { defaultValue: 'Sync & download' })}
                   </button>
                 ) : null}
                 {manage && onSyncOnly ? (
                   <button
                     type="button"
                     className="mm-pill mm-pill--quiet"
-                    title="Match and push the playlist to your server. Songs you don't have aren't added to the wishlist or downloaded."
+                    title={t('sync.mirrorDetail.syncOnlyHint', {
+                      defaultValue:
+                        "Match and push the playlist to your server. Songs you don't have aren't added to the wishlist or downloaded.",
+                    })}
                     onClick={onSyncOnly}
                   >
-                    Sync only
+                    {t('sync.mirrorDetail.syncOnly', { defaultValue: 'Sync only' })}
                   </button>
                 ) : null}
                 {onOpenEditor ? (
                   <button
                     type="button"
                     className="mm-pill mm-pill--quiet"
-                    title="Edit its copy on your server: swap a track for another version you own, add or remove. Your picks stick on the next sync"
+                    title={t('sync.mirrorDetail.openEditorHint', {
+                      defaultValue:
+                        'Edit its copy on your server: swap a track for another version you own, add or remove. Your picks stick on the next sync',
+                    })}
                     disabled={openingEditor}
                     aria-busy={openingEditor || undefined}
                     onClick={() => {
@@ -1194,7 +1425,9 @@ export function MirroredDetailModal({
                       void onOpenEditor().finally(() => setOpeningEditor(false));
                     }}
                   >
-                    {openingEditor ? 'Finding it…' : 'Open editor'}
+                    {openingEditor
+                      ? t('sync.mirrorDetail.findingIt', { defaultValue: 'Finding it…' })
+                      : t('sync.mirrorDetail.openEditor', { defaultValue: 'Open editor' })}
                   </button>
                 ) : null}
                 {manage ? (
@@ -1206,8 +1439,12 @@ export function MirroredDetailModal({
                   <button
                     type="button"
                     className="mm-round"
-                    aria-label="Playlist settings"
-                    title="Settings: name, schedule, sync mode, quality, folder, source"
+                    aria-label={t('sync.mirrorDetail.playlistSettings', {
+                      defaultValue: 'Playlist settings',
+                    })}
+                    title={t('sync.mirrorDetail.settingsHint', {
+                      defaultValue: 'Settings: name, schedule, sync mode, quality, folder, source',
+                    })}
                     onClick={onOpenSettings}
                   >
                     <svg
@@ -1232,10 +1469,10 @@ export function MirroredDetailModal({
                 <button
                   type="button"
                   className={`mm-round${moreAnchor ? ' mm-round--on' : ''}`}
-                  aria-label="More actions"
+                  aria-label={t('sync.mirrorDetail.moreActions', { defaultValue: 'More actions' })}
                   aria-haspopup="menu"
                   aria-expanded={Boolean(moreAnchor)}
-                  title="More"
+                  title={t('sync.mirrorDetail.more', { defaultValue: 'More' })}
                   onClick={(e) => {
                     const anchor = e.currentTarget;
                     setMoreAnchor((cur) => (cur ? null : anchor));
@@ -1255,13 +1492,21 @@ export function MirroredDetailModal({
                       ...(tracks.length && !data.is_request_list
                         ? [
                             {
-                              label: 'Start radio',
-                              hint: 'one of these songs, then more that go with them',
+                              label: t('sync.mirrorDetail.startRadio', {
+                                defaultValue: 'Start radio',
+                              }),
+                              hint: t('sync.mirrorDetail.startRadioHint', {
+                                defaultValue: 'one of these songs, then more that go with them',
+                              }),
                               onSelect: () => {
                                 void window.startSetRadio?.(
                                   'playlist',
                                   playlistId,
-                                  data.display_name || data.name || 'this playlist',
+                                  data.display_name ||
+                                    data.name ||
+                                    t('sync.mirrorDetail.thisPlaylist', {
+                                      defaultValue: 'this playlist',
+                                    }),
                                 );
                               },
                             },
@@ -1270,8 +1515,14 @@ export function MirroredDetailModal({
                       ...(!own && onMakeMine
                         ? [
                             {
-                              label: makingMine ? 'Copying…' : 'Copy to My Playlists',
-                              hint: 'an editable copy, matches kept',
+                              label: makingMine
+                                ? t('sync.mirrorDetail.copying', { defaultValue: 'Copying…' })
+                                : t('sync.mirrorDetail.copyToMyPlaylists', {
+                                    defaultValue: 'Copy to My Playlists',
+                                  }),
+                              hint: t('sync.mirrorDetail.copyToMyPlaylistsHint', {
+                                defaultValue: 'an editable copy, matches kept',
+                              }),
                               busy: makingMine,
                               onSelect: () => {
                                 setMakingMine(true);
@@ -1284,11 +1535,17 @@ export function MirroredDetailModal({
                         ? [
                             {
                               label: dupBusy
-                                ? 'Duplicating…'
+                                ? t('sync.mirrorDetail.duplicating', {
+                                    defaultValue: 'Duplicating…',
+                                  })
                                 : manage
-                                  ? 'Duplicate'
-                                  : 'Copy to My Playlists',
-                              hint: 'a copy with its tracks, cover and description',
+                                  ? t('sync.mirrorDetail.duplicate', { defaultValue: 'Duplicate' })
+                                  : t('sync.mirrorDetail.copyToMyPlaylists', {
+                                      defaultValue: 'Copy to My Playlists',
+                                    }),
+                              hint: t('sync.mirrorDetail.duplicateHint', {
+                                defaultValue: 'a copy with its tracks, cover and description',
+                              }),
                               busy: dupBusy,
                               onSelect: () => {
                                 setDupBusy(true);
@@ -1303,30 +1560,64 @@ export function MirroredDetailModal({
                         ? [
                             {
                               label: smart
-                                ? 'Check your library again'
+                                ? t('sync.mirrorDetail.checkLibraryAgain', {
+                                    defaultValue: 'Check your library again',
+                                  })
                                 : renews
-                                  ? 'Check for a new mix'
-                                  : `Refresh from ${srcLabel === 'unknown' ? 'source' : srcLabel}`,
+                                  ? t('sync.mirrorDetail.checkNewMix', {
+                                      defaultValue: 'Check for a new mix',
+                                    })
+                                  : t('sync.mirrorDetail.refreshFrom', {
+                                      defaultValue: 'Refresh from {{source}}',
+                                      source: refreshSource,
+                                    }),
                               hint: smart
-                                ? 'songs that stopped fitting leave, new ones come in'
+                                ? t('sync.mirrorDetail.smartRefreshHint', {
+                                    defaultValue:
+                                      'songs that stopped fitting leave, new ones come in',
+                                  })
                                 : renews
-                                  ? 'it gets a new one by itself when its time comes'
-                                  : 'pull the latest tracks, nothing pushed or downloaded',
+                                  ? t('sync.mirrorDetail.renewsRefreshHint', {
+                                      defaultValue:
+                                        'it gets a new one by itself when its time comes',
+                                    })
+                                  : t('sync.mirrorDetail.refreshHint', {
+                                      defaultValue:
+                                        'pull the latest tracks, nothing pushed or downloaded',
+                                    }),
                               onSelect: onRefreshFromSource,
                             },
                           ]
                         : []),
                       ...(!own && !made
-                        ? [{ label: 'Edit source link', onSelect: onEditSource }]
+                        ? [
+                            {
+                              label: t('sync.mirrorDetail.editSourceLink', {
+                                defaultValue: 'Edit source link',
+                              }),
+                              onSelect: onEditSource,
+                            },
+                          ]
                         : []),
                       ...(manage && onExport
-                        ? [{ label: 'Export playlist', onSelect: onExport }]
+                        ? [
+                            {
+                              label: t('sync.mirrorDetail.exportPlaylist', {
+                                defaultValue: 'Export playlist',
+                              }),
+                              onSelect: onExport,
+                            },
+                          ]
                         : []),
                       ...(manage
                         ? [
                             {
-                              label: 'Lidarr list',
-                              hint: 'a link Lidarr follows to get the artists you miss',
+                              label: t('sync.mirrorDetail.lidarrList', {
+                                defaultValue: 'Lidarr list',
+                              }),
+                              hint: t('sync.mirrorDetail.lidarrListHint', {
+                                defaultValue: 'a link Lidarr follows to get the artists you miss',
+                              }),
                               onSelect: () => setLidarrOpen(true),
                             },
                           ]
@@ -1337,8 +1628,16 @@ export function MirroredDetailModal({
                       ...(data.source === 'beatport' && isLiveBeatportRef(data.source_playlist_id)
                         ? [
                             {
-                              label: snapshotting ? 'Saving snapshot…' : 'Save snapshot',
-                              hint: "today's list as its own playlist that never changes",
+                              label: snapshotting
+                                ? t('sync.mirrorDetail.savingSnapshot', {
+                                    defaultValue: 'Saving snapshot…',
+                                  })
+                                : t('sync.mirrorDetail.saveSnapshot', {
+                                    defaultValue: 'Save snapshot',
+                                  }),
+                              hint: t('sync.mirrorDetail.saveSnapshotHint', {
+                                defaultValue: "today's list as its own playlist that never changes",
+                              }),
                               busy: snapshotting,
                               onSelect: () => void saveSnapshot(),
                             },
@@ -1347,8 +1646,12 @@ export function MirroredDetailModal({
                       ...(manage
                         ? [
                             {
-                              label: 'Generate cover art',
-                              hint: 'a new cover from its genres and mood',
+                              label: t('sync.mirrorDetail.generateCoverArt', {
+                                defaultValue: 'Generate cover art',
+                              }),
+                              hint: t('sync.mirrorDetail.generateCoverArtHint', {
+                                defaultValue: 'a new cover from its genres and mood',
+                              }),
                               separated: true,
                               onSelect: () => setCoverArtOpen(true),
                             },
@@ -1358,15 +1661,26 @@ export function MirroredDetailModal({
                         ? [
                             {
                               label: restoring
-                                ? 'Restoring…'
+                                ? t('sync.mirrorDetail.restoring', { defaultValue: 'Restoring…' })
                                 : data.source_image_url
-                                  ? 'Restore original cover'
-                                  : 'Remove cover',
+                                  ? t('sync.mirrorDetail.restoreOriginalCover', {
+                                      defaultValue: 'Restore original cover',
+                                    })
+                                  : t('sync.mirrorDetail.removeCover', {
+                                      defaultValue: 'Remove cover',
+                                    }),
                               hint: !data.source_image_url
-                                ? 'back to the collage of its songs'
+                                ? t('sync.mirrorDetail.restoreCoverHintCollage', {
+                                    defaultValue: 'back to the collage of its songs',
+                                  })
                                 : own || srcLabel === 'unknown'
-                                  ? 'back to the cover it came with'
-                                  : `back to ${srcLabel}'s cover`,
+                                  ? t('sync.mirrorDetail.restoreCoverHintOriginal', {
+                                      defaultValue: 'back to the cover it came with',
+                                    })
+                                  : t('sync.mirrorDetail.restoreCoverHintSource', {
+                                      defaultValue: "back to {{source}}'s cover",
+                                      source: srcLabel,
+                                    }),
                               busy: restoring,
                               onSelect: () => void restoreCover(),
                             },
@@ -1374,7 +1688,14 @@ export function MirroredDetailModal({
                         : []),
                       manage
                         ? {
-                            label: own || made ? 'Delete playlist' : 'Delete mirror',
+                            label:
+                              own || made
+                                ? t('sync.mirrorDetail.deletePlaylist', {
+                                    defaultValue: 'Delete playlist',
+                                  })
+                                : t('sync.mirrorDetail.deleteMirror', {
+                                    defaultValue: 'Delete mirror',
+                                  }),
                             danger: true,
                             separated: true,
                             // 1148 closes first, then asks, so the confirm is not
@@ -1385,7 +1706,9 @@ export function MirroredDetailModal({
                             },
                           }
                         : {
-                            label: 'Leave playlist',
+                            label: t('sync.mirrorDetail.leavePlaylist', {
+                              defaultValue: 'Leave playlist',
+                            }),
                             danger: true,
                             separated: true,
                             onSelect: () => void leave(),
@@ -1396,21 +1719,34 @@ export function MirroredDetailModal({
               </div>
             </div>
           </div>
-          <button type="button" className="mm-close" onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="mm-close"
+            onClick={onClose}
+            aria-label={t('sync.mirrorDetail.close', { defaultValue: 'Close' })}
+          >
             &times;
           </button>
         </div>
         {lidarrOpen ? (
           <LidarrFeedSheet
             playlistId={playlistId}
-            name={data.display_name || data.name || 'this playlist'}
+            name={
+              data.display_name ||
+              data.name ||
+              t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' })
+            }
             onClose={() => setLidarrOpen(false)}
           />
         ) : null}
         {shareOpen ? (
           <ShareSheet
             playlistId={playlistId}
-            name={data.display_name || data.name || 'this playlist'}
+            name={
+              data.display_name ||
+              data.name ||
+              t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' })
+            }
             onClose={() => setShareOpen(false)}
             onChanged={(left) => {
               if (left) {
@@ -1425,7 +1761,11 @@ export function MirroredDetailModal({
         {coverArtOpen ? (
           <CoverArtSheet
             playlistId={playlistId}
-            playlistName={data.display_name || data.name || 'this playlist'}
+            playlistName={
+              data.display_name ||
+              data.name ||
+              t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' })
+            }
             onClose={() => setCoverArtOpen(false)}
             onApplied={onRefresh}
           />
@@ -1433,7 +1773,11 @@ export function MirroredDetailModal({
         {addOpen && editable ? (
           <AddSongsPanel
             playlistId={playlistId}
-            playlistName={data.display_name || data.name || 'this playlist'}
+            playlistName={
+              data.display_name ||
+              data.name ||
+              t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' })
+            }
             existing={tracks}
             onAdded={onRefresh}
             onClose={() => setAddOpen(false)}
@@ -1457,15 +1801,23 @@ export function MirroredDetailModal({
           addedBy={own && shared ? addedBy : undefined}
           empty={
             own
-              ? 'Nothing in here yet. Use Add songs above, or the + on any track.'
-              : 'No tracks in this mirror yet.'
+              ? t('sync.mirrorDetail.emptyOwn', {
+                  defaultValue: 'Nothing in here yet. Use Add songs above, or the + on any track.',
+                })
+              : t('sync.mirrorDetail.emptyMirror', {
+                  defaultValue: 'No tracks in this mirror yet.',
+                })
           }
           toolbar={(select) =>
             tracks.length > 1 ? (
               <div className="mm-sortbar">
                 {editable && sort !== 'custom' ? (
                   <span className="mm-sort-note">
-                    <span>Back to custom order to drag tracks around</span>
+                    <span>
+                      {t('sync.mirrorDetail.backToCustomOrder', {
+                        defaultValue: 'Back to custom order to drag tracks around',
+                      })}
+                    </span>
                     {statusFilter || (sort === 'flow' && !flowOrder) ? null : (
                       <>
                         {' · '}
@@ -1473,10 +1825,15 @@ export function MirroredDetailModal({
                           type="button"
                           className="mm-status-fix"
                           disabled={busy}
-                          title="Make this the playlist's order. A sync puts the server playlist in it too"
+                          title={t('sync.mirrorDetail.saveOrderHint', {
+                            defaultValue:
+                              "Make this the playlist's order. A sync puts the server playlist in it too",
+                          })}
                           onClick={() => void saveOrder()}
                         >
-                          Save as playlist order
+                          {t('sync.mirrorDetail.saveAsPlaylistOrder', {
+                            defaultValue: 'Save as playlist order',
+                          })}
                         </button>
                       </>
                     )}
@@ -1484,7 +1841,11 @@ export function MirroredDetailModal({
                 ) : null}
                 {sort === 'flow' ? (
                   <span className="mm-sort-note" role="status">
-                    {flowNow ? flowNote(flowNow.answer) : 'Working out the best order…'}
+                    {flowNow
+                      ? flowNote(flowNow.answer)
+                      : t('sync.mirrorDetail.workingOutOrder', {
+                          defaultValue: 'Working out the best order…',
+                        })}
                   </span>
                 ) : null}
                 {sort === 'shuffle' ? (
@@ -1495,21 +1856,25 @@ export function MirroredDetailModal({
                       setSeed((s) => (s % 2147483646) + 1 + Math.floor(Math.random() * 997))
                     }
                   >
-                    Shuffle again
+                    {t('sync.mirrorDetail.shuffleAgain', { defaultValue: 'Shuffle again' })}
                   </button>
                 ) : null}
                 <button
                   type="button"
                   className="mm-select"
-                  title="Tick several songs to play, copy or change together"
+                  title={t('sync.mirrorDetail.selectHint', {
+                    defaultValue: 'Tick several songs to play, copy or change together',
+                  })}
                   onClick={select}
                 >
-                  Select
+                  {t('sync.mirrorDetail.select', { defaultValue: 'Select' })}
                 </button>
                 <label className="mm-sort">
                   <select
                     value={sort}
-                    aria-label="Sort tracks"
+                    aria-label={t('sync.mirrorDetail.sortTracksLabel', {
+                      defaultValue: 'Sort tracks',
+                    })}
                     onChange={(e) => setSort(e.target.value as TrackSort)}
                   >
                     {TRACK_SORTS.map((o) => (

@@ -9,6 +9,8 @@
  * watchlist never downloads; downloaded tracks live in Download Origins.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import { escapeHtml } from './html';
 
 interface WlhRun {
@@ -41,10 +43,10 @@ export function openWatchlistHistoryModal(): void {
             <div class="origin-modal">
                 <div class="origin-modal-head">
                     <div>
-                        <h2 class="origin-modal-title">Scan History</h2>
-                        <p class="origin-modal-sub">Every watchlist scan and the tracks it added to your wishlist.</p>
+                        <h2 class="origin-modal-title">${i18nT('sync.origins.scanHistoryTitle', { defaultValue: 'Scan History' })}</h2>
+                        <p class="origin-modal-sub">${i18nT('sync.origins.scanHistorySubtitle', { defaultValue: 'Every watchlist scan and the tracks it added to your wishlist.' })}</p>
                     </div>
-                    <button class="origin-modal-close" onclick="closeWatchlistHistoryModal()" aria-label="Close">✕</button>
+                    <button class="origin-modal-close" onclick="closeWatchlistHistoryModal()" aria-label="${i18nT('sync.origins.close', { defaultValue: 'Close' })}">✕</button>
                 </div>
                 <div class="origin-modal-body" id="wlh-modal-body"></div>
             </div>`;
@@ -63,23 +65,30 @@ export function closeWatchlistHistoryModal(): void {
 
 async function _wlhLoadRuns(): Promise<void> {
   const body = document.getElementById('wlh-modal-body')!;
-  body.innerHTML = '<div class="origin-modal-loading">Loading…</div>';
+  body.innerHTML = `<div class="origin-modal-loading">${i18nT('sync.origins.loading', { defaultValue: 'Loading…' })}</div>`;
   try {
     const resp = await fetch('/api/watchlist/scan/history?limit=50');
     const data = (await resp.json()) as { success?: boolean; error?: string; runs?: WlhRun[] };
-    if (!data.success) throw new Error(data.error || 'Failed to load');
+    if (!data.success)
+      throw new Error(
+        data.error || i18nT('sync.origins.failedToLoad', { defaultValue: 'Failed to load' }),
+      );
     _wlhRuns = data.runs || [];
     _wlhRenderRuns();
   } catch (err) {
-    body.innerHTML = `<div class="origin-modal-empty">Couldn't load: ${escapeHtml((err as Error).message)}</div>`;
+    body.innerHTML = `<div class="origin-modal-empty">${i18nT('sync.origins.couldNotLoad', {
+      defaultValue: "Couldn't load: {{message}}",
+      message: escapeHtml((err as Error).message),
+    })}</div>`;
   }
 }
 
 function _wlhRenderRuns(): void {
   const body = document.getElementById('wlh-modal-body')!;
   if (!_wlhRuns.length) {
-    body.innerHTML =
-      '<div class="origin-modal-empty">No scans recorded yet. Run a watchlist scan and it will appear here.</div>';
+    body.innerHTML = `<div class="origin-modal-empty">${i18nT('sync.origins.noScansYet', {
+      defaultValue: 'No scans recorded yet. Run a watchlist scan and it will appear here.',
+    })}</div>`;
     return;
   }
   body.innerHTML = _wlhRuns
@@ -90,11 +99,11 @@ function _wlhRenderRuns(): void {
             <button type="button" class="wlh-run-header" onclick="toggleWatchlistHistoryRun('${escapeHtml(r.run_id)}', this)">
                 <span class="origin-group-caret">▸</span>
                 <span class="wlh-run-when">${escapeHtml(when)}</span>
-                ${cancelled ? '<span class="wlh-run-status cancelled">cancelled</span>' : ''}
+                ${cancelled ? `<span class="wlh-run-status cancelled">${i18nT('sync.origins.statusCancelled', { defaultValue: 'cancelled' })}</span>` : ''}
                 <span class="wlh-run-stats">
-                    <span class="wlh-run-stat">${r.artists_scanned || 0}<i>artists</i></span>
-                    <span class="wlh-run-stat">${r.tracks_found || 0}<i>found</i></span>
-                    <span class="wlh-run-stat added">${r.tracks_added || 0}<i>added</i></span>
+                    <span class="wlh-run-stat">${r.artists_scanned || 0}<i>${i18nT('sync.origins.statArtists', { defaultValue: 'artists' })}</i></span>
+                    <span class="wlh-run-stat">${r.tracks_found || 0}<i>${i18nT('sync.origins.statFound', { defaultValue: 'found' })}</i></span>
+                    <span class="wlh-run-stat added">${r.tracks_added || 0}<i>${i18nT('sync.origins.statAdded', { defaultValue: 'added' })}</i></span>
                 </span>
             </button>
             <div class="wlh-run-body" style="display: none;"></div>
@@ -117,7 +126,7 @@ export async function toggleWatchlistHistoryRun(runId: string, btn: HTMLElement)
   if (caret) caret.textContent = '▾';
 
   if (!_wlhEventsCache.has(runId)) {
-    bodyEl.innerHTML = '<div class="origin-modal-loading">Loading…</div>';
+    bodyEl.innerHTML = `<div class="origin-modal-loading">${i18nT('sync.origins.loading', { defaultValue: 'Loading…' })}</div>`;
     try {
       const resp = await fetch(`/api/watchlist/scan/history/${encodeURIComponent(runId)}/tracks`);
       const data = (await resp.json()) as { success?: boolean; events?: WlhEvent[] };
@@ -131,7 +140,7 @@ export async function toggleWatchlistHistoryRun(runId: string, btn: HTMLElement)
 
 function _wlhRenderEvents(events: WlhEvent[]): string {
   if (!events.length) {
-    return '<div class="origin-modal-empty wlh-empty">No new tracks were found by this scan.</div>';
+    return `<div class="origin-modal-empty wlh-empty">${i18nT('sync.origins.noNewTracks', { defaultValue: 'No new tracks were found by this scan.' })}</div>`;
   }
   const added = events.filter((e) => e.status === 'added');
   const skipped = events.filter((e) => e.status !== 'added');
@@ -145,8 +154,8 @@ function _wlhRenderEvents(events: WlhEvent[]): string {
             </div>
             ${
               e.status === 'added'
-                ? '<span class="watchlist-scan-track-badge added">added</span>'
-                : '<span class="watchlist-scan-track-badge skipped">skipped</span>'
+                ? `<span class="watchlist-scan-track-badge added">${i18nT('sync.origins.badgeAdded', { defaultValue: 'added' })}</span>`
+                : `<span class="watchlist-scan-track-badge skipped">${i18nT('sync.origins.badgeSkipped', { defaultValue: 'skipped' })}</span>`
             }
         </div>`;
 
@@ -156,17 +165,22 @@ function _wlhRenderEvents(events: WlhEvent[]): string {
       : '';
 
   return (
-    section('Added to wishlist', added) +
-    section('Found but skipped — already queued or blocklisted', skipped)
+    section(i18nT('sync.origins.sectionAdded', { defaultValue: 'Added to wishlist' }), added) +
+    section(
+      i18nT('sync.origins.sectionSkipped', {
+        defaultValue: 'Found but skipped — already queued or blocklisted',
+      }),
+      skipped,
+    )
   );
 }
 
 function _wlhFormatDate(ts: string | undefined): string {
-  if (!ts) return 'Unknown time';
+  if (!ts) return i18nT('sync.origins.unknownTime', { defaultValue: 'Unknown time' });
   try {
     const d = new Date(ts);
     if (isNaN(d.getTime())) return ts;
-    return d.toLocaleString(undefined, {
+    return d.toLocaleString(dateLocale(), {
       month: 'short',
       day: 'numeric',
       hour: 'numeric',

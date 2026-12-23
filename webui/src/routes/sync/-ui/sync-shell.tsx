@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useFeatureOn } from '@/platform/features';
 
 import type { SyncLibrarySummary } from './mirrored-tab';
@@ -96,6 +97,7 @@ export function SyncShell({
   summary,
   status,
 }: SyncShellProps) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<SyncTabId>(SYNC_DEFAULT_TAB);
   /** the collection under an open source panel, which closing it returns to */
   const [base, setBase] = useState<SyncTabId>(SYNC_DEFAULT_TAB);
@@ -153,13 +155,14 @@ export function SyncShell({
         <div className={`pl-header ${styles.top}`}>
           <div className={styles.topText}>
             <h1 className="pl-title pgf-title">
-              <span>Playlists</span>
+              <span>{t('sync.shell.title', { defaultValue: 'Playlists' })}</span>
             </h1>
             <p className={`pl-subtitle pgf-status ${styles.sub}`}>
               {sub ? (
                 <>
                   <span>
-                    <b>{sub.playlists}</b> mirrored
+                    <b>{sub.playlists}</b>{' '}
+                    {t('sync.shell.mirroredWord', { defaultValue: 'mirrored' })}
                   </span>
                   {sub.attention ? (
                     <>
@@ -189,7 +192,10 @@ export function SyncShell({
                   ) : null}
                 </>
               ) : (
-                'Manage, mirror, and synchronize your playlists with your media server'
+                t('sync.shell.subtitle', {
+                  defaultValue:
+                    'Manage, mirror, and synchronize your playlists with your media server',
+                })
               )}
             </p>
           </div>
@@ -210,8 +216,13 @@ export function SyncShell({
                   void window.navigateToPage('playlist-explorer');
                 }}
                 className={`pl-explorer-btn ${styles.iconBtn}`}
-                aria-label="Playlist Explorer"
-                title="Playlist Explorer: see the albums and discographies behind a playlist"
+                aria-label={t('sync.shell.playlistExplorerAria', {
+                  defaultValue: 'Playlist Explorer',
+                })}
+                title={t('sync.shell.playlistExplorerTitle', {
+                  defaultValue:
+                    'Playlist Explorer: see the albums and discographies behind a playlist',
+                })}
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -241,8 +252,10 @@ export function SyncShell({
                 <button
                   type="button"
                   className={`pl-tools-btn ${styles.iconBtn}`}
-                  aria-label="Playlist tools"
-                  title="Scheduling, match review, activity and more"
+                  aria-label={t('sync.shell.playlistToolsAria', { defaultValue: 'Playlist tools' })}
+                  title={t('sync.shell.playlistToolsTitle', {
+                    defaultValue: 'Scheduling, match review, activity and more',
+                  })}
                   {...props}
                 >
                   <svg
@@ -284,12 +297,18 @@ export function SyncShell({
                       {
                         key: 'update-list',
                         className: 'sync-history-btn',
-                        title: 'Reload the playlist list',
+                        title: t('sync.shell.updateListTitle', {
+                          defaultValue: 'Reload the playlist list',
+                        }),
                         label: (
                           <span className={`sync-more-item ${styles.toolItem}`}>
-                            <span className={`sync-more-name ${styles.toolName}`}>Update list</span>
+                            <span className={`sync-more-name ${styles.toolName}`}>
+                              {t('sync.shell.updateList', { defaultValue: 'Update list' })}
+                            </span>
                             <span className={`sync-more-desc ${styles.toolDesc}`}>
-                              Reload the playlist list.
+                              {t('sync.shell.updateListDesc', {
+                                defaultValue: 'Reload the playlist list.',
+                              })}
                             </span>
                           </span>
                         ),
@@ -303,7 +322,10 @@ export function SyncShell({
               <button
                 type="button"
                 className={`pl-add-btn ${styles.cta}`}
-                title="Paste a link, pick a source, import a file, or start a new playlist"
+                title={t('sync.shell.addPlaylistTitle', {
+                  defaultValue:
+                    'Paste a link, pick a source, import a file, or start a new playlist',
+                })}
                 onClick={() => onAddPlaylist()}
               >
                 <svg
@@ -319,7 +341,7 @@ export function SyncShell({
                   <path d="M12 5v14" />
                   <path d="M5 12h14" />
                 </svg>
-                Add playlist
+                {t('sync.shell.addPlaylist', { defaultValue: 'Add playlist' })}
               </button>
             )}
           </div>
@@ -329,34 +351,34 @@ export function SyncShell({
         <div>
           <div>
             <div className={`pl-collections ${styles.pills}`} role="tablist">
-              {syncStripTabs().map((t) => (
+              {syncStripTabs().map((tabItem) => (
                 <button
-                  key={t.id}
+                  key={tabItem.id}
                   type="button"
                   role="tab"
-                  aria-selected={shownCollection === t.id}
+                  aria-selected={shownCollection === tabItem.id}
                   className={`pl-collection ${styles.pill}${
-                    shownCollection === t.id ? ` active ${styles.pillOn}` : ''
+                    shownCollection === tabItem.id ? ` active ${styles.pillOn}` : ''
                   }`}
-                  data-tab={t.id}
-                  title={t.label}
+                  data-tab={tabItem.id}
+                  title={tabItem.label}
                   onClick={() => {
-                    open(t.id);
+                    open(tabItem.id);
                   }}
                 >
-                  <span className="pl-collection-label">{t.label}</span>
+                  <span className="pl-collection-label">{tabItem.label}</span>
                 </button>
               ))}
             </div>
 
-            {SYNC_TABS.filter((t) => isPrimarySyncTab(t.id)).map((t) => (
+            {SYNC_TABS.filter((tabItem) => isPrimarySyncTab(tabItem.id)).map((tabItem) => (
               <div
-                key={t.id}
-                className={`sync-tab-content${shownCollection === t.id ? ' active' : ''}`}
-                id={`${t.id}-tab-content`}
+                key={tabItem.id}
+                className={`sync-tab-content${shownCollection === tabItem.id ? ' active' : ''}`}
+                id={`${tabItem.id}-tab-content`}
                 role="tabpanel"
               >
-                {opened.has(t.id) ? panels[t.id] : null}
+                {opened.has(tabItem.id) ? panels[tabItem.id] : null}
               </div>
             ))}
           </div>
@@ -369,36 +391,38 @@ export function SyncShell({
         <button
           type="button"
           className={styles.panelScrim}
-          aria-label="Close"
+          aria-label={t('sync.shell.close', { defaultValue: 'Close' })}
           tabIndex={-1}
           onClick={closePanel}
         />
       ) : null}
-      {SYNC_TABS.filter((t) => !isPrimarySyncTab(t.id) && opened.has(t.id)).map((t) => (
-        <div
-          key={t.id}
-          className={`sync-source-panel ${styles.panel}${tab === t.id ? '' : ` ${styles.panelHidden}`}`}
-          role="dialog"
-          aria-modal={tab === t.id ? true : undefined}
-          aria-label={t.label}
-          aria-hidden={tab === t.id ? undefined : true}
-        >
-          <div className={styles.panelHead}>
-            <span className={`tab-icon ${t.icon}`} aria-hidden="true" />
-            <h3 className={styles.panelTitle}>{t.label}</h3>
-            <button type="button" className={styles.done} onClick={closePanel}>
-              Done
-            </button>
-          </div>
+      {SYNC_TABS.filter((tabItem) => !isPrimarySyncTab(tabItem.id) && opened.has(tabItem.id)).map(
+        (tabItem) => (
           <div
-            className={`sync-tab-content active ${styles.panelBody}`}
-            id={`${t.id}-tab-content`}
-            role="tabpanel"
+            key={tabItem.id}
+            className={`sync-source-panel ${styles.panel}${tab === tabItem.id ? '' : ` ${styles.panelHidden}`}`}
+            role="dialog"
+            aria-modal={tab === tabItem.id ? true : undefined}
+            aria-label={tabItem.label}
+            aria-hidden={tab === tabItem.id ? undefined : true}
           >
-            {panels[t.id]}
+            <div className={styles.panelHead}>
+              <span className={`tab-icon ${tabItem.icon}`} aria-hidden="true" />
+              <h3 className={styles.panelTitle}>{tabItem.label}</h3>
+              <button type="button" className={styles.done} onClick={closePanel}>
+                {t('sync.shell.done', { defaultValue: 'Done' })}
+              </button>
+            </div>
+            <div
+              className={`sync-tab-content active ${styles.panelBody}`}
+              id={`${tabItem.id}-tab-content`}
+              role="tabpanel"
+            >
+              {panels[tabItem.id]}
+            </div>
           </div>
-        </div>
-      ))}
+        ),
+      )}
     </div>
   );
 }
@@ -413,9 +437,26 @@ function summaryParts(summary: SyncLibrarySummary): {
   return {
     playlists: summary.playlists,
     attention: summary.attention
-      ? `${summary.attention} need${summary.attention === 1 ? 's' : ''} attention`
+      ? i18nT('sync.shell.attention', {
+          count: summary.attention,
+          defaultValue_one: '{{count}} needs attention',
+          defaultValue_other: '{{count}} need attention',
+        })
       : '',
-    running: summary.running ? `${summary.running} working` : '',
-    nextRun: summary.nextRun ? `next sync ${summary.nextRun.replace(/^next /, '')}` : '',
+    running: summary.running
+      ? i18nT('sync.shell.running', {
+          count: summary.running,
+          defaultValue: '{{count}} working',
+          hasCount: true,
+        })
+      : '',
+    nextRun: summary.nextRun
+      ? /^next /.test(summary.nextRun)
+        ? i18nT('sync.shell.nextSync', {
+            defaultValue: 'next sync {{when}}',
+            when: summary.nextRun.replace(/^next /, ''),
+          })
+        : summary.nextRun
+      : '',
   };
 }

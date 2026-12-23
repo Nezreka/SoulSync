@@ -10,6 +10,8 @@
 
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SyncHistoryEntry } from '../-sync.history';
 import type { SyncHistoryResync } from '../-sync.use-history';
 
@@ -57,12 +59,17 @@ export function SyncHistoryPanel({
   onDelete,
   now,
 }: SyncHistoryPanelProps) {
+  const { t } = useTranslation();
   const tabs = syncHistorySourceTabs(stats, source);
   const pages = syncHistoryPageCount(total, pageSize);
 
   return (
     <div className="sync-history-panel">
-      <div className="sync-history-tabs" role="tablist" aria-label="Filter by source">
+      <div
+        className="sync-history-tabs"
+        role="tablist"
+        aria-label={t('sync.history.filterBySource', { defaultValue: 'Filter by source' })}
+      >
         {tabs.map((tab) => (
           <button
             key={tab.source ?? 'all'}
@@ -79,12 +86,16 @@ export function SyncHistoryPanel({
 
       <div className="sync-history-list">
         {loading ? (
-          <div className="sync-history-loading">Loading…</div>
+          <div className="sync-history-loading">
+            {t('sync.history.loading', { defaultValue: 'Loading…' })}
+          </div>
         ) : error ? (
           <div className="sync-history-empty">{error}</div>
         ) : entries.length === 0 ? (
           <div className="sync-history-empty">
-            No sync history yet. Completed syncs will appear here.
+            {t('sync.history.empty', {
+              defaultValue: 'No sync history yet. Completed syncs will appear here.',
+            })}
           </div>
         ) : (
           entries.map((entry) => (
@@ -109,10 +120,14 @@ export function SyncHistoryPanel({
             disabled={page <= 1}
             onClick={() => onPage(page - 1)}
           >
-            Prev
+            {t('sync.history.prev', { defaultValue: 'Prev' })}
           </button>
           <span className="sync-history-page-info">
-            Page {page} of {pages}
+            {t('sync.history.pageOf', {
+              defaultValue: 'Page {{page}} of {{pages}}',
+              page,
+              pages,
+            })}
           </span>
           <button
             type="button"
@@ -120,7 +135,7 @@ export function SyncHistoryPanel({
             disabled={page >= pages}
             onClick={() => onPage(page + 1)}
           >
-            Next
+            {t('sync.history.next', { defaultValue: 'Next' })}
           </button>
         </div>
       )}
@@ -146,10 +161,24 @@ function formatRunDuration(started?: string | null, completed?: string | null): 
   const e = Date.parse(completed);
   if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return null;
   const secs = Math.round((e - s) / 1000);
-  if (secs < 60) return `${secs}s`;
+  if (secs < 60) {
+    return i18nT('sync.history.durationSeconds', {
+      defaultValue: '{{seconds}}s',
+      seconds: secs,
+    });
+  }
   const mins = Math.floor(secs / 60);
   const rem = secs % 60;
-  return rem ? `${mins}m ${rem}s` : `${mins}m`;
+  return rem
+    ? i18nT('sync.history.durationMinutesSeconds', {
+        defaultValue: '{{minutes}}m {{seconds}}s',
+        minutes: mins,
+        seconds: rem,
+      })
+    : i18nT('sync.history.durationMinutes', {
+        defaultValue: '{{minutes}}m',
+        minutes: mins,
+      });
 }
 
 function normalizeTrackOutcome(
@@ -177,7 +206,8 @@ function SyncHistoryRow({
   onDelete: (entryId: number) => void;
   now: number;
 }) {
-  const name = entry.playlist_name || 'Unknown';
+  const { t } = useTranslation();
+  const name = entry.playlist_name || t('sync.history.unknown', { defaultValue: 'Unknown' });
   const meta = syncHistoryMeta(entry);
   const running = resync?.progress.phase === 'running';
   const [expanded, setExpanded] = useState(false);
@@ -223,6 +253,36 @@ function SyncHistoryRow({
     (tr) => outcomeFilter === 'all' || normalizeTrackOutcome(tr) === outcomeFilter,
   );
 
+  const outcomeFilterLabel = (
+    f: 'all' | 'matched' | 'unmatched' | 'failed' | 'skipped',
+  ): string => {
+    switch (f) {
+      case 'all':
+        return t('sync.history.outcomeAll', { defaultValue: 'All' });
+      case 'matched':
+        return t('sync.history.outcomeMatched', { defaultValue: 'Matched' });
+      case 'unmatched':
+        return t('sync.history.outcomeUnmatched', { defaultValue: 'Unmatched' });
+      case 'failed':
+        return t('sync.history.outcomeFailed', { defaultValue: 'Failed' });
+      default:
+        return t('sync.history.outcomeSkipped', { defaultValue: 'Skipped' });
+    }
+  };
+
+  const outcomeText = (outcome: 'matched' | 'failed' | 'unmatched' | 'skipped'): string => {
+    switch (outcome) {
+      case 'matched':
+        return t('sync.history.stateMatched', { defaultValue: 'matched' });
+      case 'failed':
+        return t('sync.history.stateFailed', { defaultValue: 'failed' });
+      case 'unmatched':
+        return t('sync.history.stateUnmatched', { defaultValue: 'unmatched' });
+      default:
+        return t('sync.history.stateSkipped', { defaultValue: 'skipped' });
+    }
+  };
+
   return (
     <div className={`sync-history-entry-wrapper${resync ? ' syncing' : ''}`}>
       <div className="sync-history-entry">
@@ -240,7 +300,9 @@ function SyncHistoryRow({
           </div>
           {meta && <div className="sync-history-entry-meta">{meta}</div>}
           <div className="sync-history-entry-meta">
-            {isScheduled ? 'Scheduled' : 'Manual'}
+            {isScheduled
+              ? t('sync.history.scheduled', { defaultValue: 'Scheduled' })
+              : t('sync.history.manual', { defaultValue: 'Manual' })}
             {durationLabel ? ` · ${durationLabel}` : ''}
           </div>
         </div>
@@ -260,18 +322,25 @@ function SyncHistoryRow({
         <button
           type="button"
           className="sync-history-resync-btn"
-          title="Show track-level execution details"
+          title={t('sync.history.showDetails', {
+            defaultValue: 'Show track-level execution details',
+          })}
           aria-expanded={expanded}
           onClick={() => void toggleDetails()}
         >
-          {expanded ? 'Hide details' : 'Details'}
+          {expanded
+            ? t('sync.history.hideDetails', { defaultValue: 'Hide details' })
+            : t('sync.history.details', { defaultValue: 'Details' })}
         </button>
 
         <button
           type="button"
           className="sync-history-delete-btn"
-          title="Delete this entry"
-          aria-label={`Delete ${name} from history`}
+          title={t('sync.history.deleteEntryTitle', { defaultValue: 'Delete this entry' })}
+          aria-label={t('sync.history.deleteEntry', {
+            defaultValue: 'Delete {{name}} from history',
+            name,
+          })}
           onClick={() => onDelete(entry.id)}
         >
           &times;
@@ -279,11 +348,15 @@ function SyncHistoryRow({
         <button
           type="button"
           className="sync-history-resync-btn"
-          title="Push the same tracks as this sync to your media server again"
+          title={t('sync.history.pushAgainTitle', {
+            defaultValue: 'Push the same tracks as this sync to your media server again',
+          })}
           disabled={Boolean(resync)}
           onClick={() => onResync(entry.id)}
         >
-          {resync ? 'Pushing…' : 'Push again'}
+          {resync
+            ? t('sync.history.pushing', { defaultValue: 'Pushing…' })
+            : t('sync.history.pushAgain', { defaultValue: 'Push again' })}
         </button>
       </div>
 
@@ -300,14 +373,20 @@ function SyncHistoryRow({
                 className={`sync-history-tab${outcomeFilter === f ? ' active' : ''}`}
                 onClick={() => setOutcomeFilter(f)}
               >
-                {f.charAt(0).toUpperCase() + f.slice(1)}
+                {outcomeFilterLabel(f)}
               </button>
             ))}
           </div>
           {loadingDetails ? (
-            <div className="sync-history-loading">Loading track results…</div>
+            <div className="sync-history-loading">
+              {t('sync.history.loadingTrackResults', { defaultValue: 'Loading track results…' })}
+            </div>
           ) : filteredTracks.length === 0 ? (
-            <div className="sync-history-empty">No track details for this filter.</div>
+            <div className="sync-history-empty">
+              {t('sync.history.noTrackDetails', {
+                defaultValue: 'No track details for this filter.',
+              })}
+            </div>
           ) : (
             <div
               style={{
@@ -333,12 +412,16 @@ function SyncHistoryRow({
                     }}
                   >
                     <span>
-                      <strong>{tr.name || tr.title || 'Unknown track'}</strong>
+                      <strong>
+                        {tr.name ||
+                          tr.title ||
+                          t('sync.history.unknownTrack', { defaultValue: 'Unknown track' })}
+                      </strong>
                       {tr.artist ? ` — ${tr.artist}` : ''}
                       {tr.matched_title ? ` → ${tr.matched_title}` : ''}
                       {tr.error || tr.reason ? ` (${tr.error || tr.reason})` : ''}
                     </span>
-                    <span className={`sync-history-stat ${outcome}`}>{outcome}</span>
+                    <span className={`sync-history-stat ${outcome}`}>{outcomeText(outcome)}</span>
                   </div>
                 );
               })}
@@ -358,8 +441,18 @@ function SyncHistoryRow({
           <div className="sync-history-progress-text">
             <span className="sync-history-progress-step">{resync.progress.step}</span>
             <div className="sync-history-progress-stats">
-              <span className="matched">{resync.progress.matched} matched</span>
-              <span className="failed">{resync.progress.failed} failed</span>
+              <span className="matched">
+                {t('sync.history.matchedCount', {
+                  defaultValue: '{{count}} matched',
+                  count: resync.progress.matched,
+                })}
+              </span>
+              <span className="failed">
+                {t('sync.history.failedCount', {
+                  defaultValue: '{{count}} failed',
+                  count: resync.progress.failed,
+                })}
+              </span>
             </div>
             {/* Gone once the run has ended — there is nothing left to cancel. */}
             {running && (
@@ -368,7 +461,7 @@ function SyncHistoryRow({
                 className="sync-history-cancel-btn"
                 onClick={() => onCancel(entry.id)}
               >
-                Cancel
+                {t('sync.history.cancel', { defaultValue: 'Cancel' })}
               </button>
             )}
           </div>

@@ -9,6 +9,8 @@
 
 import { useMemo } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ExplorerMode, MirroredPlaylist } from '../-explorer.types';
 
 import {
@@ -21,10 +23,10 @@ import {
 /** What the Discover button on a card is currently saying (explorerStartDiscovery :196, :201). */
 export type DiscoverButtonState = 'idle' | 'starting' | 'open';
 
-const DISCOVER_LABEL: Record<DiscoverButtonState, string> = {
-  idle: 'Identify',
-  starting: 'Starting...',
-  open: 'Open',
+const DISCOVER_LABEL: Record<DiscoverButtonState, () => string> = {
+  idle: () => i18nT('sync.explorer.discoverIdle', { defaultValue: 'Identify' }),
+  starting: () => i18nT('sync.explorer.discoverStarting', { defaultValue: 'Starting...' }),
+  open: () => i18nT('sync.explorer.discoverOpen', { defaultValue: 'Open' }),
 };
 
 interface PickerCardProps {
@@ -47,6 +49,7 @@ function PickerCard({
   onSelect,
   onDiscover,
 }: PickerCardProps) {
+  const { t } = useTranslation();
   const image = playlist.image_url || '';
   const progress = livePercent !== null ? Math.round(livePercent) : view.pct;
   const source = playlist.source || 'playlist';
@@ -80,7 +83,10 @@ function PickerCard({
       title={
         view.isReady
           ? undefined
-          : `Only ${view.pct}% identified — results may be thin. Explore anyway.`
+          : t('sync.explorer.onlyPctIdentified', {
+              defaultValue: 'Only {{pct}}% identified — results may be thin. Explore anyway.',
+              pct: view.pct,
+            })
       }
     >
       <div className="explorer-picker-card-art">
@@ -94,7 +100,9 @@ function PickerCard({
       </div>
       <div className="explorer-picker-card-info">
         <div className="explorer-picker-card-name-row">
-          <div className="explorer-picker-card-name">{playlist.name || 'Untitled'}</div>
+          <div className="explorer-picker-card-name">
+            {playlist.name || t('sync.explorer.untitled', { defaultValue: 'Untitled' })}
+          </div>
           {view.badge ? (
             <div
               className={`explorer-picker-card-badge ${view.badge.kind}`}
@@ -107,11 +115,18 @@ function PickerCard({
         <div className="explorer-picker-card-meta">
           {livePercent !== null ? (
             <span className="explorer-discovering-live">
-              Discovering... {Math.round(livePercent)}%
+              {t('sync.explorer.discoveringLive', {
+                defaultValue: 'Discovering... {{percent}}%',
+                percent: Math.round(livePercent),
+              })}
             </span>
           ) : (
             <>
-              {view.total} tracks ·{' '}
+              {t('sync.explorer.trackCount', {
+                defaultValue: '{{count}} tracks',
+                count: view.total,
+              })}{' '}
+              ·{' '}
               {view.metaClass ? (
                 <span className={view.metaClass}>{view.metaText}</span>
               ) : (
@@ -135,24 +150,35 @@ function PickerCard({
           <span style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} />
         </div>
         <div className="explorer-picker-card-footer">
-          <span>{view.discovered.toLocaleString()} identified</span>
+          <span>
+            {t('sync.explorer.identifiedCount', {
+              defaultValue: '{{count}} identified',
+              count: view.discovered.toLocaleString(),
+            })}
+          </span>
           {view.showDiscoverButton ? (
             <button
               type="button"
               className="explorer-picker-discover-btn"
               disabled={discoverState === 'starting'}
               title={
-                discoverState === 'open' ? 'Reopen identification modal' : 'Start identification'
+                discoverState === 'open'
+                  ? t('sync.explorer.discoverReopenTitle', {
+                      defaultValue: 'Reopen identification modal',
+                    })
+                  : t('sync.explorer.discoverStartTitle', { defaultValue: 'Start identification' })
               }
               onClick={(event) => {
                 event.stopPropagation();
                 onDiscover();
               }}
             >
-              {DISCOVER_LABEL[discoverState]}
+              {DISCOVER_LABEL[discoverState]()}
             </button>
           ) : (
-            <span className="explorer-picker-card-ready">Ready</span>
+            <span className="explorer-picker-card-ready">
+              {t('sync.explorer.ready', { defaultValue: 'Ready' })}
+            </span>
           )}
         </div>
       </div>
@@ -193,6 +219,7 @@ export function ExplorerPicker({
   hasBuilt,
   onBuild,
 }: ExplorerPickerProps) {
+  const { t } = useTranslation();
   const {
     groups,
     showTabs,
@@ -212,21 +239,36 @@ export function ExplorerPicker({
     <div className="explorer-playlist-picker" id="explorer-playlist-picker">
       <div className="explorer-picker-command">
         <div className="explorer-picker-command-copy">
-          <span className="explorer-kicker">Identification map</span>
-          <h3>Turn a synced playlist into a release graph.</h3>
+          <span className="explorer-kicker">
+            {t('sync.explorer.identificationMap', { defaultValue: 'Identification map' })}
+          </span>
+          <h3>
+            {t('sync.explorer.pickerHeading', {
+              defaultValue: 'Turn a synced playlist into a release graph.',
+            })}
+          </h3>
         </div>
-        <div className="explorer-picker-stats" aria-label="Explorer playlist summary">
+        <div
+          className="explorer-picker-stats"
+          aria-label={t('sync.explorer.pickerSummaryAria', {
+            defaultValue: 'Explorer playlist summary',
+          })}
+        >
           <span>
-            <strong>{playlists.length.toLocaleString()}</strong> playlists
+            <strong>{playlists.length.toLocaleString()}</strong>{' '}
+            {t('sync.explorer.statPlaylists', { defaultValue: 'playlists' })}
           </span>
           <span>
-            <strong>{stats.ready.toLocaleString()}</strong> well identified
+            <strong>{stats.ready.toLocaleString()}</strong>{' '}
+            {t('sync.explorer.statWellIdentified', { defaultValue: 'well identified' })}
           </span>
           <span>
-            <strong>{stats.explored.toLocaleString()}</strong> explored
+            <strong>{stats.explored.toLocaleString()}</strong>{' '}
+            {t('sync.explorer.statExplored', { defaultValue: 'explored' })}
           </span>
           <span>
-            <strong>{stats.totalTracks.toLocaleString()}</strong> tracks
+            <strong>{stats.totalTracks.toLocaleString()}</strong>{' '}
+            {t('sync.explorer.statTracks', { defaultValue: 'tracks' })}
           </span>
         </div>
       </div>
@@ -271,7 +313,7 @@ export function ExplorerPicker({
                 <rect x="3" y="14" width="7" height="7" rx="1" />
                 <rect x="14" y="14" width="7" height="7" rx="1" />
               </svg>
-              Albums
+              {t('sync.explorer.modeAlbums', { defaultValue: 'Albums' })}
             </button>
             <button
               type="button"
@@ -294,7 +336,7 @@ export function ExplorerPicker({
                 <line x1="3" y1="12" x2="3.01" y2="12" />
                 <line x1="3" y1="18" x2="3.01" y2="18" />
               </svg>
-              Full Discog
+              {t('sync.explorer.modeDiscographies', { defaultValue: 'Full Discog' })}
             </button>
           </div>
         </div>
@@ -303,7 +345,9 @@ export function ExplorerPicker({
       <div className="explorer-picker-scroll" id="explorer-picker-scroll">
         {playlists.length === 0 ? (
           <div className="explorer-picker-empty">
-            No mirrored playlists found. Sync a playlist first.
+            {t('sync.explorer.noMirroredPlaylists', {
+              defaultValue: 'No mirrored playlists found. Sync a playlist first.',
+            })}
           </div>
         ) : (
           visible.map((playlist) => (
@@ -324,9 +368,14 @@ export function ExplorerPicker({
       <div className="explorer-build-row">
         <div className="explorer-build-hint" id="explorer-build-hint">
           {selectedPlaylistId === null
-            ? 'Select a playlist above, then explore'
+            ? t('sync.explorer.selectPlaylistHint', {
+                defaultValue: 'Select a playlist above, then explore',
+              })
             : selected
-              ? `Ready: ${selected.name || 'Untitled'}`
+              ? t('sync.explorer.readyName', {
+                  defaultValue: 'Ready: {{name}}',
+                  name: selected.name || t('sync.explorer.untitled', { defaultValue: 'Untitled' }),
+                })
               : ''}
         </div>
         <button
@@ -350,7 +399,13 @@ export function ExplorerPicker({
           {/* The vanilla's finally block reset this to the shorter "Explore"
               rather than the markup's original label, so the button keeps that
               wording for the rest of the session (explorerBuildTree :373). */}
-          {building ? 'Building...' : hasBuilt ? 'Explore' : 'Explore Selected Playlist'}
+          {building
+            ? t('sync.explorer.building', { defaultValue: 'Building...' })
+            : hasBuilt
+              ? t('sync.explorer.explore', { defaultValue: 'Explore' })
+              : t('sync.explorer.exploreSelectedPlaylist', {
+                  defaultValue: 'Explore Selected Playlist',
+                })}
         </button>
       </div>
     </div>

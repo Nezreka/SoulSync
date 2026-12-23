@@ -24,6 +24,8 @@
 
 import type { CSSProperties, ReactNode } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { BeatportRelease, BeatportTop10Track } from '../-beatport.api';
 import type { BeatportDownloadEnv } from '../-beatport.downloads';
 
@@ -38,28 +40,56 @@ import { useBeatportOnce } from '../-beatport.use-section';
 const TRACK_LIST_VARIANTS = {
   beatport: {
     slug: 'top10',
-    title: '🎵 Beatport Top 10',
+    get title() {
+      return i18nT('sync.beatport.top10Title', { defaultValue: '🎵 Beatport Top 10' });
+    },
     // 1662. index.html's static copy is the same for this list…
-    subtitle: 'Most popular tracks on Beatport',
+    get subtitle() {
+      return i18nT('sync.beatport.top10Subtitle', {
+        defaultValue: 'Most popular tracks on Beatport',
+      });
+    },
     placeholderIcon: '🎵',
-    loadingTitle: '🎵 Loading Beatport Top 10...',
-    loadingSubtitle: 'Fetching trending tracks',
+    get loadingTitle() {
+      return i18nT('sync.beatport.top10LoadingTitle', {
+        defaultValue: '🎵 Loading Beatport Top 10...',
+      });
+    },
+    get loadingSubtitle() {
+      return i18nT('sync.beatport.top10LoadingSubtitle', {
+        defaultValue: 'Fetching trending tracks',
+      });
+    },
     /** The list's name while it loads. */
-    chartName: 'Beatport Top 10',
+    get chartName() {
+      return i18nT('sync.beatport.top10ChartName', { defaultValue: 'Beatport Top 10' });
+    },
     listRef: 'top-10',
   },
   hype: {
     slug: 'hype10',
-    title: '🔥 Hype Top 10',
+    get title() {
+      return i18nT('sync.beatport.hypeTitle', { defaultValue: '🔥 Hype Top 10' });
+    },
     // 1706. …but NOT for this one: index.html says "Editor's hottest trending
     // picks" and the loaded state says "Editor's trending picks", so the
     // subtitle visibly changes when the data lands. The loaded string is the
     // one to keep — it is what a user sees for all but the first moment.
-    subtitle: "Editor's trending picks",
+    get subtitle() {
+      return i18nT('sync.beatport.hypeSubtitle', { defaultValue: "Editor's trending picks" });
+    },
     placeholderIcon: '🔥',
-    loadingTitle: '🔥 Loading Hype Top 10...',
-    loadingSubtitle: "Fetching editor's picks",
-    chartName: 'Hype Top 10',
+    get loadingTitle() {
+      return i18nT('sync.beatport.hypeLoadingTitle', { defaultValue: '🔥 Loading Hype Top 10...' });
+    },
+    get loadingSubtitle() {
+      return i18nT('sync.beatport.hypeLoadingSubtitle', {
+        defaultValue: "Fetching editor's picks",
+      });
+    },
+    get chartName() {
+      return i18nT('sync.beatport.hypeChartName', { defaultValue: 'Hype Top 10' });
+    },
     listRef: 'hype-10',
   },
 } as const;
@@ -80,7 +110,10 @@ function TrackCard({
   // 1669-1671: cleaned before injection. The container click then scrapes these
   // rendered strings back out in the vanilla, which is why the cleaning has to
   // happen here and not only on the way to the download.
-  const title = cleanTrackText(track.title || 'Unknown Title');
+  const { t } = useTranslation();
+  const title = cleanTrackText(
+    track.title || t('sync.beatport.unknownTitle', { defaultValue: 'Unknown Title' }),
+  );
   return (
     <div className={`beatport-${slug}-card`} data-url={track.url || '#'}>
       {/* 1675: the API's own rank wins; the position is only the fallback, so a
@@ -96,10 +129,14 @@ function TrackCard({
       <div className={`beatport-${slug}-card-info`}>
         <h4 className={`beatport-${slug}-card-title`}>{title}</h4>
         <p className={`beatport-${slug}-card-artist`}>
-          {cleanTrackText(track.artist || 'Unknown Artist')}
+          {cleanTrackText(
+            track.artist || t('sync.beatport.unknownArtist', { defaultValue: 'Unknown Artist' }),
+          )}
         </p>
         <p className={`beatport-${slug}-card-label`}>
-          {cleanTrackText(track.label || 'Unknown Label')}
+          {cleanTrackText(
+            track.label || t('sync.beatport.unknownLabel', { defaultValue: 'Unknown Label' }),
+          )}
         </p>
       </div>
     </div>
@@ -134,6 +171,7 @@ export function TrackTop10List({
   listRef,
   genreName,
 }: TrackTop10ListProps) {
+  useTranslation();
   const copy = TRACK_LIST_VARIANTS[variant];
   return (
     <div
@@ -220,11 +258,18 @@ export function BeatportTop10Lists({ env }: { env: BeatportDownloadEnv }) {
  * lists, they are the headings ON each list.
  */
 function Top10SectionFrame({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
   return (
     <div className="beatport-top10-section">
       <div className="beatport-top10-header">
-        <h2 className="beatport-top10-title">🏆 Top 10 Lists</h2>
-        <p className="beatport-top10-subtitle">Current trending tracks from Beatport charts</p>
+        <h2 className="beatport-top10-title">
+          {t('sync.beatport.top10ListsHeading', { defaultValue: '🏆 Top 10 Lists' })}
+        </h2>
+        <p className="beatport-top10-subtitle">
+          {t('sync.beatport.top10ListsSubtitle', {
+            defaultValue: 'Current trending tracks from Beatport charts',
+          })}
+        </p>
       </div>
       {children}
     </div>
@@ -233,9 +278,10 @@ function Top10SectionFrame({ children }: { children: ReactNode }) {
 
 /** 1746-1751 — one class for both lists, not a per-list one. */
 function Top10ListsError({ message }: { message: string }) {
+  const { t } = useTranslation();
   return (
     <div className="beatport-top10-error">
-      <h3>❌ Error Loading Data</h3>
+      <h3>{t('sync.beatport.errorLoadingData', { defaultValue: '❌ Error Loading Data' })}</h3>
       <p>{message}</p>
     </div>
   );
@@ -256,6 +302,7 @@ export function ReleaseTop10Card({
   index: number;
   onClick: () => void;
 }) {
+  const { t } = useTranslation();
   const image = release.image_url || '';
   return (
     <div
@@ -288,15 +335,22 @@ export function ReleaseTop10Card({
         )}
       </div>
       <div className="beatport-releases-top10-card-info">
-        <h4 className="beatport-releases-top10-card-title">{release.title || 'Unknown Title'}</h4>
-        <p className="beatport-releases-top10-card-artist">{release.artist || 'Unknown Artist'}</p>
-        <p className="beatport-releases-top10-card-label">{release.label || 'Unknown Label'}</p>
+        <h4 className="beatport-releases-top10-card-title">
+          {release.title || t('sync.beatport.unknownTitle', { defaultValue: 'Unknown Title' })}
+        </h4>
+        <p className="beatport-releases-top10-card-artist">
+          {release.artist || t('sync.beatport.unknownArtist', { defaultValue: 'Unknown Artist' })}
+        </p>
+        <p className="beatport-releases-top10-card-label">
+          {release.label || t('sync.beatport.unknownLabel', { defaultValue: 'Unknown Label' })}
+        </p>
       </div>
     </div>
   );
 }
 
 export function BeatportTop10Releases({ env }: { env: BeatportDownloadEnv }) {
+  const { t } = useTranslation();
   const { data, errorMessage } = useBeatportOnce(
     'beatport:top10-releases',
     loadBeatportTop10Releases,
@@ -310,7 +364,11 @@ export function BeatportTop10Releases({ env }: { env: BeatportDownloadEnv }) {
       <ReleasesTop10Frame>
         <div className="beatport-releases-top10-list" id="beatport-releases-top10-list">
           <div className="beatport-releases-top10-error">
-            <h3>❌ Error Loading Releases</h3>
+            <h3>
+              {t('sync.beatport.errorLoadingReleasesBlock', {
+                defaultValue: '❌ Error Loading Releases',
+              })}
+            </h3>
             <p>{errorMessage}</p>
           </div>
         </div>
@@ -341,8 +399,16 @@ export function BeatportTop10Releases({ env }: { env: BeatportDownloadEnv }) {
         ) : (
           <div className="beatport-releases-top10-loading">
             <div className="beatport-releases-top10-loading-content">
-              <h4>💿 Loading Top 10 Releases...</h4>
-              <p>Fetching trending albums and EPs</p>
+              <h4>
+                {t('sync.beatport.loadingTop10ReleasesTitle', {
+                  defaultValue: '💿 Loading Top 10 Releases...',
+                })}
+              </h4>
+              <p>
+                {t('sync.beatport.loadingTop10ReleasesSubtitle', {
+                  defaultValue: 'Fetching trending albums and EPs',
+                })}
+              </p>
             </div>
           </div>
         )}
@@ -358,11 +424,18 @@ export function BeatportTop10Releases({ env }: { env: BeatportDownloadEnv }) {
  * 1500px and centres it (style.css 31170).
  */
 function ReleasesTop10Frame({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
   return (
     <div className="beatport-releases-top10-section">
       <div className="beatport-releases-top10-header">
-        <h2 className="beatport-releases-top10-title">💿 Top 10 Releases</h2>
-        <p className="beatport-releases-top10-subtitle">Most popular albums and EPs on Beatport</p>
+        <h2 className="beatport-releases-top10-title">
+          {t('sync.beatport.top10ReleasesHeading', { defaultValue: '💿 Top 10 Releases' })}
+        </h2>
+        <p className="beatport-releases-top10-subtitle">
+          {t('sync.beatport.top10ReleasesSubtitle', {
+            defaultValue: 'Most popular albums and EPs on Beatport',
+          })}
+        </p>
       </div>
       <div className="beatport-releases-top10-container">{children}</div>
     </div>

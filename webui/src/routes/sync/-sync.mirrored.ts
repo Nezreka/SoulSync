@@ -12,6 +12,8 @@
  * ONLY when no live per-hash state exists (534-542).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SourceProblem } from '../../features/playlists/source-problem';
 import type { ProfileFace } from '../../features/playlists/user-playlists';
 import type { MirroredPipelineState } from './-sync.pipeline';
@@ -248,7 +250,16 @@ export function mirroredTotalRuntime(tracks: readonly MirroredTrack[]): {
   const totalMs = tracks.reduce((sum, t) => sum + (t.duration_ms || 0), 0);
   const totalMin = Math.round(totalMs / 60000);
   const label =
-    totalMin >= 60 ? `${Math.floor(totalMin / 60)} hr ${totalMin % 60} min` : `${totalMin} min`;
+    totalMin >= 60
+      ? i18nT('sync.mirrored.runtimeHoursMinutes', {
+          defaultValue: '{{hours}} hr {{minutes}} min',
+          hours: Math.floor(totalMin / 60),
+          minutes: totalMin % 60,
+        })
+      : i18nT('sync.mirrored.runtimeMinutes', {
+          defaultValue: '{{minutes}} min',
+          minutes: totalMin,
+        });
   return { totalMs, label };
 }
 
@@ -309,11 +320,20 @@ export async function retryFailedMirroredDiscovery(
   try {
     const data = await postRetryFailedDiscovery(playlistId);
     if (data.error) {
-      window.showToast?.(`Error: ${data.error}`, 'error');
+      window.showToast?.(
+        i18nT('sync.mirrored.errorPrefix', {
+          defaultValue: 'Error: {{error}}',
+          error: data.error,
+        }),
+        'error',
+      );
       return null;
     }
     if (data.retry_count === 0) {
-      window.showToast?.('All tracks already found!', 'success');
+      window.showToast?.(
+        i18nT('sync.mirrored.allTracksFound', { defaultValue: 'All tracks already found!' }),
+        'success',
+      );
       return 0;
     }
     const retryCount = data.retry_count ?? 0;
@@ -325,11 +345,23 @@ export async function retryFailedMirroredDiscovery(
       retryDiscovery: { matchesBefore: s.spotifyMatches || 0, retryCount },
     }));
     vertical.resumeDiscovery(hash);
-    window.showToast?.(`Retrying ${retryCount} failed tracks...`, 'info');
+    window.showToast?.(
+      i18nT('sync.mirrored.retryingFailed', {
+        count: retryCount,
+        defaultValue: 'Retrying {{count}} failed tracks...',
+      }),
+      'info',
+    );
     return retryCount;
   } catch (err) {
     window.showToast?.(
-      `Error retrying discovery: ${err instanceof Error ? err.message : 'unknown error'}`,
+      i18nT('sync.mirrored.errorRetryingDiscovery', {
+        defaultValue: 'Error retrying discovery: {{error}}',
+        error:
+          err instanceof Error
+            ? err.message
+            : i18nT('sync.mirrored.unknownError', { defaultValue: 'unknown error' }),
+      }),
       'error',
     );
     return null;
@@ -382,15 +414,33 @@ export function mirroredPhaseLine(
   switch (phase) {
     case 'pipeline_running':
       return {
-        text: `${state?.pipeline_phase || 'Pipeline running'} ${state?.pipeline_progress ?? 0}%`,
+        text: i18nT('sync.mirrored.phaseProgress', {
+          defaultValue: '{{phase}} {{progress}}%',
+          phase:
+            state?.pipeline_phase ||
+            i18nT('sync.mirrored.pipelineRunning', { defaultValue: 'Pipeline running' }),
+          progress: state?.pipeline_progress ?? 0,
+        }),
         color: '#38bdf8',
       };
     case 'pipeline_complete':
-      return { text: 'Pipeline complete', color: '#22c55e' };
+      return {
+        text: i18nT('sync.mirrored.pipelineComplete', { defaultValue: 'Pipeline complete' }),
+        color: '#22c55e',
+      };
     case 'pipeline_error':
-      return { text: 'Pipeline error', color: '#ef4444' };
+      return {
+        text: i18nT('sync.mirrored.pipelineError', { defaultValue: 'Pipeline error' }),
+        color: '#ef4444',
+      };
     case 'discovering':
-      return { text: `Discovering ${state?.discoveryProgress ?? 0}%`, color: '#a78bfa' };
+      return {
+        text: i18nT('sync.mirrored.discoveringPercent', {
+          defaultValue: 'Discovering {{percent}}%',
+          percent: state?.discoveryProgress ?? 0,
+        }),
+        color: '#a78bfa',
+      };
     case 'discovered':
       // The track_count fallback is renderMirroredCard's (561), not the
       // live writer's — see the unification note above.
@@ -399,17 +449,30 @@ export function mirroredPhaseLine(
       // with ids, like a Deezer mirror) has its count on the row: without it a
       // fully identified playlist of 1,583 read "Discovered 0/1583".
       return {
-        text: `Discovered ${state?.spotifyMatches || row.discovered_count || 0}/${state?.spotifyTotal || row.track_count || 0}`,
+        text: i18nT('sync.mirrored.discoveredRatio', {
+          defaultValue: 'Discovered {{matched}}/{{total}}',
+          matched: state?.spotifyMatches || row.discovered_count || 0,
+          total: state?.spotifyTotal || row.track_count || 0,
+        }),
         color: '#22c55e',
       };
     case 'syncing':
-      return { text: 'Syncing...', color: '#3b82f6' };
+      return {
+        text: i18nT('sync.mirrored.syncing', { defaultValue: 'Syncing...' }),
+        color: '#3b82f6',
+      };
     case 'sync_complete':
-      return { text: 'Synced', color: '#3b82f6' };
+      return { text: i18nT('sync.mirrored.synced', { defaultValue: 'Synced' }), color: '#3b82f6' };
     case 'downloading':
-      return { text: 'Downloading...', color: '#f59e0b' };
+      return {
+        text: i18nT('sync.mirrored.downloading', { defaultValue: 'Downloading...' }),
+        color: '#f59e0b',
+      };
     case 'download_complete':
-      return { text: 'Downloaded', color: '#22c55e' };
+      return {
+        text: i18nT('sync.mirrored.downloaded', { defaultValue: 'Downloaded' }),
+        color: '#22c55e',
+      };
     default:
       return null;
   }
@@ -430,7 +493,15 @@ export function mirroredRatio(row: MirroredPlaylistRow, sourceName: string): Mir
   const disc = row.discovered_count || 0;
   if (disc <= 0) return null;
   const tot = row.total_count || row.track_count || 0;
-  return { text: `${disc}/${tot} discovered on ${sourceName}`, complete: disc >= tot };
+  return {
+    text: i18nT('sync.mirrored.ratio', {
+      defaultValue: '{{found}}/{{total}} discovered on {{source}}',
+      found: disc,
+      total: tot,
+      source: sourceName,
+    }),
+    complete: disc >= tot,
+  };
 }
 
 /**
@@ -444,15 +515,32 @@ export function timeAgo(dateStr: string | null | undefined, now: number): string
   if (!ts.includes('Z') && !ts.includes('+') && !ts.includes('-', 10)) ts += 'Z';
   const diff = now - new Date(ts).getTime();
   const secs = Math.floor(diff / 1000);
-  if (secs < 5) return 'just now';
-  if (secs < 60) return `${secs}s ago`;
+  if (secs < 5) return i18nT('sync.mirrored.timeJustNow', { defaultValue: 'just now' });
+  if (secs < 60) {
+    return i18nT('sync.mirrored.timeSecondsAgo', {
+      count: secs,
+      defaultValue: '{{count}}s ago',
+    });
+  }
   const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60) {
+    return i18nT('sync.mirrored.timeMinutesAgo', {
+      count: mins,
+      defaultValue: '{{count}}m ago',
+    });
+  }
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs < 24) {
+    return i18nT('sync.mirrored.timeHoursAgo', { count: hrs, defaultValue: '{{count}}h ago' });
+  }
   const days = Math.floor(hrs / 24);
-  if (days < 30) return `${days}d ago`;
-  return `${Math.floor(days / 30)}mo ago`;
+  if (days < 30) {
+    return i18nT('sync.mirrored.timeDaysAgo', { count: days, defaultValue: '{{count}}d ago' });
+  }
+  return i18nT('sync.mirrored.timeMonthsAgo', {
+    count: Math.floor(days / 30),
+    defaultValue: '{{count}}mo ago',
+  });
 }
 
 /** The registry key / fake hash — the 'mirrored_' marker is PART of the id. */
@@ -508,11 +596,11 @@ export function mirroredPipelineStateWriter(
 export function trackStatusChip(status: MirroredTrackStatus | undefined): string | null {
   switch (status) {
     case 'wishlisted':
-      return 'Wishlisted';
+      return i18nT('sync.mirrored.statusWishlisted', { defaultValue: 'Wishlisted' });
     case 'needs_match':
-      return 'Needs a match';
+      return i18nT('sync.mirrored.statusNeedsMatch', { defaultValue: 'Needs a match' });
     case 'missing':
-      return 'Not downloaded';
+      return i18nT('sync.mirrored.statusNotDownloaded', { defaultValue: 'Not downloaded' });
     default:
       return null;
   }
@@ -540,17 +628,21 @@ export function trackStatusSegments(
   const label = (status: MirroredTrackStatus, n: number): string => {
     switch (status) {
       case 'in_library':
-        return 'in library';
+        return i18nT('sync.mirrored.segInLibrary', { defaultValue: 'in library' });
       case 'wishlisted':
-        return 'wishlisted';
+        return i18nT('sync.mirrored.segWishlisted', { defaultValue: 'wishlisted' });
       case 'needs_match':
-        return n === 1 ? 'needs a match' : 'need a match';
+        return i18nT('sync.mirrored.segNeedsMatch', {
+          count: n,
+          defaultValue_one: 'needs a match',
+          defaultValue_other: 'need a match',
+        });
       case 'missing':
-        return 'not downloaded';
+        return i18nT('sync.mirrored.segNotDownloaded', { defaultValue: 'not downloaded' });
       default:
         // nothing has checked these against the library yet. the detail
         // modal checks them on open (#1910), so this is a passing state
-        return 'not checked yet';
+        return i18nT('sync.mirrored.segNotChecked', { defaultValue: 'not checked yet' });
     }
   };
   return STRIP_ORDER.flatMap((status) => {
@@ -565,7 +657,13 @@ export function trackStatusSegments(
  *  nothing will download, so one playlist read 1239 here and 6 there (Storm) */
 export function needsMatchLabel(row: { needs_match_count?: number }): string | null {
   const n = row.needs_match_count ?? 0;
-  return n > 0 ? `${n} guess${n === 1 ? '' : 'es'} to review` : null;
+  return n > 0
+    ? i18nT('sync.mirrored.guessesToReview', {
+        count: n,
+        defaultValue_one: '{{count}} guess to review',
+        defaultValue_other: '{{count}} guesses to review',
+      })
+    : null;
 }
 
 /* ── in the library vs on the server playlist (#2235) ────────────────────── */
@@ -579,7 +677,10 @@ const SERVER_NAMES: Record<string, string> = {
 
 /** "Jellyfin", or "your server" when the payload doesn't say which */
 export function serverName(serverType: string | null | undefined): string {
-  return SERVER_NAMES[String(serverType ?? '').toLowerCase()] ?? 'your server';
+  return (
+    SERVER_NAMES[String(serverType ?? '').toLowerCase()] ??
+    i18nT('sync.mirrored.yourServer', { defaultValue: 'your server' })
+  );
 }
 
 export interface PlacementSegment {
@@ -608,10 +709,18 @@ export function placementSegments(
     out.push({
       placement: 'not_on_server',
       count: missing,
-      label: `not on the ${server} playlist`,
-      title:
-        `In your library, but ${server} doesn't have ${missing === 1 ? 'this file' : 'these files'} ` +
-        `under the id SoulSync knows yet. Scan the library on ${server}, then in SoulSync, and sync again.`,
+      label: i18nT('sync.mirrored.notOnServerPlaylist', {
+        defaultValue: 'not on the {{server}} playlist',
+        server,
+      }),
+      title: i18nT('sync.mirrored.notOnServerTitle', {
+        count: missing,
+        defaultValue_one:
+          "In your library, but {{server}} doesn't have this file under the id SoulSync knows yet. Scan the library on {{server}}, then in SoulSync, and sync again.",
+        defaultValue_other:
+          "In your library, but {{server}} doesn't have these files under the id SoulSync knows yet. Scan the library on {{server}}, then in SoulSync, and sync again.",
+        server,
+      }),
     });
   }
   const dupes = counts.duplicate ?? 0;
@@ -619,10 +728,19 @@ export function placementSegments(
     out.push({
       placement: 'duplicate',
       count: dupes,
-      label: dupes === 1 ? 'shares a file with another track' : 'share a file with another track',
-      title:
-        `${server} holds a file on a playlist once. ${dupes === 1 ? 'This track matched' : 'These tracks matched'} ` +
-        'the same file as an earlier track, so it is on the playlist once.',
+      label: i18nT('sync.mirrored.sharesFile', {
+        count: dupes,
+        defaultValue_one: 'shares a file with another track',
+        defaultValue_other: 'share a file with another track',
+      }),
+      title: i18nT('sync.mirrored.duplicateTitle', {
+        count: dupes,
+        defaultValue_one:
+          '{{server}} holds a file on a playlist once. This track matched the same file as an earlier track, so it is on the playlist once.',
+        defaultValue_other:
+          '{{server}} holds a file on a playlist once. These tracks matched the same file as an earlier track, so it is on the playlist once.',
+        server,
+      }),
     });
   }
   return out;
@@ -637,16 +755,28 @@ export function placementChip(
   const server = serverName(serverType);
   if (track.server_placement === 'not_on_server') {
     return {
-      label: `Not on ${server} yet`,
-      title: `In your library, but the ${server} playlist doesn't hold it. Scan the library on ${server}, then sync again.`,
+      label: i18nT('sync.mirrored.chipNotOnServer', {
+        defaultValue: 'Not on {{server}} yet',
+        server,
+      }),
+      title: i18nT('sync.mirrored.chipNotOnServerTitle', {
+        defaultValue:
+          "In your library, but the {{server}} playlist doesn't hold it. Scan the library on {{server}}, then sync again.",
+        server,
+      }),
     };
   }
   if (track.server_placement === 'duplicate') {
     return {
-      label: 'Same file as another track',
+      label: i18nT('sync.mirrored.chipSameFile', { defaultValue: 'Same file as another track' }),
       title: track.server_placement_with
-        ? `On the playlist once, as ${track.server_placement_with}`
-        : 'On the playlist once, under an earlier track',
+        ? i18nT('sync.mirrored.chipSameFileAs', {
+            defaultValue: 'On the playlist once, as {{other}}',
+            other: track.server_placement_with,
+          })
+        : i18nT('sync.mirrored.chipSameFileEarlier', {
+            defaultValue: 'On the playlist once, under an earlier track',
+          }),
     };
   }
   return null;

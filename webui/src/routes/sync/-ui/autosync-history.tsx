@@ -29,6 +29,8 @@
 
 import { Component, useState, type ErrorInfo, type ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   autoSyncDelta,
   autoSyncDeltaClass,
@@ -60,6 +62,7 @@ function HistoryErrorCard({
   index: number;
   message: string;
 }) {
+  const { t } = useTranslation();
   return (
     <article className="auto-sync-history-entry auto-sync-history-entry-error">
       <div className="auto-sync-history-row">
@@ -67,10 +70,23 @@ function HistoryErrorCard({
           <div className="auto-sync-history-title-block">
             <div className="auto-sync-history-title-row">
               <span className="auto-sync-card-status-dot disabled" />
-              <strong>{entry?.playlist_name || `Run #${entry?.id || index + 1}`}</strong>
-              <span className="auto-sync-history-status error">Render error</span>
+              <strong>
+                {entry?.playlist_name ||
+                  t('sync.autosync.runNumber', {
+                    defaultValue: 'Run #{{id}}',
+                    id: entry?.id || index + 1,
+                  })}
+              </strong>
+              <span className="auto-sync-history-status error">
+                {t('sync.autosync.renderError', { defaultValue: 'Render error' })}
+              </span>
             </div>
-            <small>{message || 'This run history row could not be rendered.'}</small>
+            <small>
+              {message ||
+                t('sync.autosync.rowRenderFailed', {
+                  defaultValue: 'This run history row could not be rendered.',
+                })}
+            </small>
           </div>
         </div>
       </div>
@@ -150,6 +166,7 @@ function HistoryDetail({
   entry: AutoSyncNormalizedEntry;
   onRunAgain: (playlistId: number, playlistName: string) => void;
 }) {
+  const { t } = useTranslation();
   const before = entry.before_json;
   const after = entry.after_json;
   const result = entry.result_json;
@@ -159,10 +176,22 @@ function HistoryDetail({
   const playlistId = entry.playlist_id || after.playlist_id || before.playlist_id || '';
   const playlistName = entry.playlist_name || after.name || before.name || '';
   const facts: [string, unknown][] = [
-    ['Started', autoSyncFormatDateTime(entry.started_at)],
-    ['Finished', autoSyncFormatDateTime(entry.finished_at)],
-    ['Duration', entry.duration_seconds ? autoSyncDurationLabel(entry.duration_seconds) : '—'],
-    ['Source', entry.source || after.source || before.source || '—'],
+    [
+      t('sync.autosync.factStarted', { defaultValue: 'Started' }),
+      autoSyncFormatDateTime(entry.started_at),
+    ],
+    [
+      t('sync.autosync.factFinished', { defaultValue: 'Finished' }),
+      autoSyncFormatDateTime(entry.finished_at),
+    ],
+    [
+      t('sync.autosync.factDuration', { defaultValue: 'Duration' }),
+      entry.duration_seconds ? autoSyncDurationLabel(entry.duration_seconds) : '—',
+    ],
+    [
+      t('sync.autosync.factSource', { defaultValue: 'Source' }),
+      entry.source || after.source || before.source || '—',
+    ],
   ];
   return (
     <>
@@ -203,7 +232,7 @@ function HistoryDetail({
               onRunAgain(parseInt(String(playlistId), 10), playlistName);
             }}
           >
-            Run pipeline again
+            {t('sync.autosync.runPipelineAgain', { defaultValue: 'Run pipeline again' })}
           </button>
         </div>
       ) : null}
@@ -240,6 +269,7 @@ function AutoSyncHistoryEntryCard({
   onToggle: () => void;
   onRunAgain: (playlistId: number, playlistName: string) => void;
 }) {
+  const { t } = useTranslation();
   const entry = autoSyncNormalizeHistoryEntry(rawEntry, index);
   const status = entry.status || 'completed';
   const before = entry.before_json;
@@ -252,7 +282,10 @@ function AutoSyncHistoryEntryCard({
     entry.playlist_name ||
     after.name ||
     before.name ||
-    `Playlist #${entry.playlist_id || 'unknown'}`;
+    t('sync.autosync.playlistNumber', {
+      defaultValue: 'Playlist #{{id}}',
+      id: entry.playlist_id || t('sync.autosync.unknown', { defaultValue: 'unknown' }),
+    });
   // 1520: a completed run gets no status modifier class at all.
   const statusClass =
     status === 'completed' || status === 'finished' ? '' : `auto-sync-history-entry-${status}`;
@@ -280,13 +313,22 @@ function AutoSyncHistoryEntryCard({
         <div className="auto-sync-history-info">
           <div className="auto-sync-history-name">{playlistName}</div>
           <div className="auto-sync-history-flow">
-            <span className="flow-trigger">{entry.trigger_source || 'pipeline'}</span>
+            <span className="flow-trigger">
+              {entry.trigger_source ||
+                t('sync.autosync.pipelineLower', { defaultValue: 'pipeline' })}
+            </span>
             <span className="flow-arrow">-&gt;</span>
-            <span className="flow-action">Refresh</span>
+            <span className="flow-action">
+              {t('sync.autosync.flowRefresh', { defaultValue: 'Refresh' })}
+            </span>
             <span className="flow-arrow">-&gt;</span>
-            <span className="flow-action">Identify</span>
+            <span className="flow-action">
+              {t('sync.autosync.flowIdentify', { defaultValue: 'Identify' })}
+            </span>
             <span className="flow-arrow">-&gt;</span>
-            <span className="flow-notify">Sync + wishlist</span>
+            <span className="flow-notify">
+              {t('sync.autosync.flowSyncWishlist', { defaultValue: 'Sync + wishlist' })}
+            </span>
           </div>
           <div className="auto-sync-history-meta-inline">
             <span className={`auto-sync-history-status ${status}`}>
@@ -295,7 +337,11 @@ function AutoSyncHistoryEntryCard({
             {started ? <span className="auto-sync-history-time">{started}</span> : null}
             {duration ? <span className="auto-sync-history-duration">{duration}</span> : null}
             <span className={`auto-sync-history-delta ${autoSyncDeltaClass(trackDelta)}`}>
-              {autoSyncDeltaLabel(after.track_count, trackDelta, 'tracks')}
+              {autoSyncDeltaLabel(
+                after.track_count,
+                trackDelta,
+                t('sync.autosync.tracksUnit', { defaultValue: 'tracks' }),
+              )}
             </span>
           </div>
         </div>
@@ -304,7 +350,7 @@ function AutoSyncHistoryEntryCard({
             type="button"
             className="auto-sync-history-expand-btn"
             data-history-toggle-button={entryId}
-            aria-label="Toggle details"
+            aria-label={t('sync.autosync.toggleDetails', { defaultValue: 'Toggle details' })}
             onClick={(e) => {
               // 1624: the button must not double-fire through the row.
               e.stopPropagation();
@@ -342,14 +388,19 @@ export function AutoSyncHistoryPanel({
   onRunAgain,
   now,
 }: AutoSyncHistoryPanelProps) {
+  const { t } = useTranslation();
   // 1201-1208: an empty WINDOW short-circuits before any chrome renders.
   if (!history.length) {
     return (
       <div className="auto-sync-history-empty">
-        <strong>No playlist pipeline runs yet</strong>
+        <strong>
+          {t('sync.autosync.noRunsYet', { defaultValue: 'No playlist pipeline runs yet' })}
+        </strong>
         <span>
-          Future Auto-Sync and playlist pipeline runs will record before/after playlist snapshots
-          here.
+          {t('sync.autosync.noRunsYetDetail', {
+            defaultValue:
+              'Future Auto-Sync and playlist pipeline runs will record before/after playlist snapshots here.',
+          })}
         </span>
       </div>
     );
@@ -360,10 +411,14 @@ export function AutoSyncHistoryPanel({
     <>
       <div className="auto-sync-history-intro">
         <div>
-          <strong>Playlist pipeline run history</strong>
+          <strong>
+            {t('sync.autosync.runHistoryTitle', { defaultValue: 'Playlist pipeline run history' })}
+          </strong>
           <span>
-            Each run records what changed on the mirrored playlist before and after refresh,
-            discovery, sync, and wishlist processing.
+            {t('sync.autosync.runHistoryDetail', {
+              defaultValue:
+                'Each run records what changed on the mirrored playlist before and after refresh, discovery, sync, and wishlist processing.',
+            })}
           </span>
         </div>
         <div className="auto-sync-history-intro-controls">
@@ -392,10 +447,18 @@ export function AutoSyncHistoryPanel({
           <div className="auto-sync-history-empty">
             <strong>
               {filter === 'error'
-                ? 'No failed runs in the loaded window'
-                : 'No completed runs in the loaded window'}
+                ? t('sync.autosync.noFailedRuns', {
+                    defaultValue: 'No failed runs in the loaded window',
+                  })
+                : t('sync.autosync.noCompletedRuns', {
+                    defaultValue: 'No completed runs in the loaded window',
+                  })}
             </strong>
-            <span>Switch filters or load more history.</span>
+            <span>
+              {t('sync.autosync.switchFiltersOrLoadMore', {
+                defaultValue: 'Switch filters or load more history.',
+              })}
+            </span>
           </div>
         ) : (
           visible.map((entry, i) => (
@@ -407,7 +470,11 @@ export function AutoSyncHistoryPanel({
         {/* 1433-1438: the running total sits INSIDE the list. */}
         {total > visible.length ? (
           <div className="auto-sync-history-total">
-            Showing {visible.length} of {total} runs
+            {t('sync.autosync.showingRuns', {
+              defaultValue: 'Showing {{shown}} of {{total}} runs',
+              shown: visible.length,
+              total,
+            })}
           </div>
         ) : null}
       </div>
@@ -415,7 +482,11 @@ export function AutoSyncHistoryPanel({
       {total > history.length ? (
         <div className="auto-sync-history-load-more-row">
           <button type="button" className="auto-sync-history-load-more" onClick={onLoadMore}>
-            Load more ({history.length} of {total})
+            {t('sync.autosync.loadMoreCount', {
+              defaultValue: 'Load more ({{loaded}} of {{total}})',
+              loaded: history.length,
+              total,
+            })}
           </button>
         </div>
       ) : null}

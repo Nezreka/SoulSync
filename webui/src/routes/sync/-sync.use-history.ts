@@ -19,6 +19,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { SyncHistoryEntry, SyncHistoryProgress } from './-sync.history';
 
 import {
@@ -60,6 +62,7 @@ export interface UseSyncHistoryOptions {
 
 export function useSyncHistory(options: UseSyncHistoryOptions) {
   const { active } = options;
+  const { t } = useTranslation();
   const [entries, setEntries] = useState<SyncHistoryEntry[]>([]);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [total, setTotal] = useState(0);
@@ -104,12 +107,12 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
       if (data.stats) setStats(data.stats);
       setTotal(data.total ?? 0);
     } catch {
-      setError('Error loading sync history');
+      setError(t('sync.history.errorLoading', { defaultValue: 'Error loading sync history' }));
       setEntries([]);
     } finally {
       setLoading(false);
     }
-  }, [page, source]);
+  }, [page, source, t]);
 
   useEffect(() => {
     if (!active) return;
@@ -138,7 +141,10 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
       try {
         const data = await deleteSyncHistoryEntry(entryId);
         if (!data.success) {
-          toast('Failed to delete entry', 'error');
+          toast(
+            t('sync.history.deleteFailed', { defaultValue: 'Failed to delete entry' }),
+            'error',
+          );
           return;
         }
         // Dropped locally rather than refetched: a refetch would pull the next
@@ -146,10 +152,10 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
         setEntries((prev) => prev.filter((e) => e.id !== entryId));
         setTotal((prev) => Math.max(0, prev - 1));
       } catch {
-        toast('Failed to delete entry', 'error');
+        toast(t('sync.history.deleteFailed', { defaultValue: 'Failed to delete entry' }), 'error');
       }
     },
-    [toast],
+    [toast, t],
   );
 
   const poll = useCallback(
@@ -167,7 +173,14 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
 
             stopPolling(entryId);
             if (progress.phase === 'finished') {
-              toast(`Pushed again: ${progress.matched}/${progress.total} matched`, 'success');
+              toast(
+                t('sync.history.pushedAgain', {
+                  defaultValue: 'Pushed again: {{matched}}/{{total}} matched',
+                  matched: progress.matched,
+                  total: progress.total,
+                }),
+                'success',
+              );
             }
             const linger = progress.phase === 'finished' ? FINISHED_LINGER_MS : ENDED_LINGER_MS;
             setTimeout(() => {
@@ -189,7 +202,7 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
       }, POLL_MS);
       timers.current.set(entryId, timer);
     },
-    [stopPolling, toast],
+    [stopPolling, toast, t],
   );
 
   const resync = useCallback(
@@ -198,12 +211,18 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
       try {
         const data = await fetchSyncHistoryEntry(entryId);
         if (!data.success || !data.entry) {
-          toast('Failed to load sync data', 'error');
+          toast(
+            t('sync.history.loadDataFailed', { defaultValue: 'Failed to load sync data' }),
+            'error',
+          );
           return;
         }
         entry = data.entry;
       } catch {
-        toast('Error loading sync data', 'error');
+        toast(
+          t('sync.history.loadDataError', { defaultValue: 'Error loading sync data' }),
+          'error',
+        );
         return;
       }
 
@@ -221,7 +240,7 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
           syncPlaylistId,
           progress: {
             percent: 0,
-            step: 'Starting sync…',
+            step: t('sync.history.startingSync', { defaultValue: 'Starting sync…' }),
             matched: 0,
             failed: 0,
             total: 0,
@@ -237,7 +256,14 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
           tracks: syncHistoryResyncTracks(entry.tracks),
         });
         if (!result.success) {
-          toast(`Sync failed: ${result.error || 'Unknown error'}`, 'error');
+          toast(
+            t('sync.history.syncFailed', {
+              defaultValue: 'Sync failed: {{error}}',
+              error:
+                result.error || t('sync.history.unknownError', { defaultValue: 'Unknown error' }),
+            }),
+            'error',
+          );
           setResyncs((prev) => {
             const next = { ...prev };
             delete next[entryId];
@@ -247,7 +273,7 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
         }
         poll(entryId, syncPlaylistId);
       } catch {
-        toast('Failed to start sync', 'error');
+        toast(t('sync.history.startFailed', { defaultValue: 'Failed to start sync' }), 'error');
         setResyncs((prev) => {
           const next = { ...prev };
           delete next[entryId];
@@ -255,7 +281,7 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
         });
       }
     },
-    [poll, toast],
+    [poll, toast, t],
   );
 
   const cancel = useCallback(
@@ -272,16 +298,19 @@ export function useSyncHistory(options: UseSyncHistoryOptions) {
                 ...prev,
                 [entryId]: {
                   ...prev[entryId],
-                  progress: { ...prev[entryId].progress, step: 'Cancelling…' },
+                  progress: {
+                    ...prev[entryId].progress,
+                    step: t('sync.history.cancelling', { defaultValue: 'Cancelling…' }),
+                  },
                 },
               }
             : prev,
         );
       } catch {
-        toast('Failed to cancel sync', 'error');
+        toast(t('sync.history.cancelFailed', { defaultValue: 'Failed to cancel sync' }), 'error');
       }
     },
-    [resyncs, toast],
+    [resyncs, toast, t],
   );
 
   return {

@@ -25,6 +25,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { SourceVerticalConfig } from './-sync.sources';
 import type { DiscoveryPayload, SourcePlaylistState } from './-sync.state';
 
@@ -308,7 +310,9 @@ export function useSourceVertical(
             patch(sourceId, (s) =>
               applySyncStatus(s, {
                 status: 'error',
-                error: 'Lost connection to sync service',
+                error: i18nT('sync.vertical.lostConnection', {
+                  defaultValue: 'Lost connection to sync service',
+                }),
               }),
             );
             stopSyncPoll(sourceId);
@@ -359,13 +363,28 @@ export function useSourceVertical(
           // The beatport/LB pattern: revert to fresh on a failed start (4700, 11304).
           // and say why, or the modal just quietly goes back to Start Identifying
           patch(sourceId, (s) => ({ ...s, phase: 'fresh' }));
-          window.showToast?.(`Couldn't start identifying: ${response.error}`, 'error');
+          window.showToast?.(
+            i18nT('sync.vertical.startIdentifyingFailed', {
+              defaultValue: "Couldn't start identifying: {{message}}",
+              message: response.error,
+            }),
+            'error',
+          );
           return;
         }
       } catch (error) {
         patch(sourceId, (s) => ({ ...s, phase: 'fresh' }));
-        const message = error instanceof Error ? error.message : 'unknown error';
-        window.showToast?.(`Couldn't start identifying: ${message}`, 'error');
+        const message =
+          error instanceof Error
+            ? error.message
+            : i18nT('sync.vertical.unknownError', { defaultValue: 'unknown error' });
+        window.showToast?.(
+          i18nT('sync.vertical.startIdentifyingFailed', {
+            defaultValue: "Couldn't start identifying: {{message}}",
+            message,
+          }),
+          'error',
+        );
         return;
       }
       startDiscoveryPoll(sourceId);
@@ -452,11 +471,31 @@ export function useSourceVertical(
         }));
         // A fresh run must be announceable again.
         announced.current.delete(sourceId);
-        window.showToast?.(`Reset "${name}" to fresh state`, 'success');
+        window.showToast?.(
+          i18nT('sync.vertical.resetToast', {
+            defaultValue: 'Reset "{{name}}" to fresh state',
+            name,
+          }),
+          'success',
+        );
         return true;
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'unknown error';
-        window.showToast?.(`Error resetting ${config.ux.resetErrorNoun}: ${message}`, 'error');
+        const message =
+          err instanceof Error
+            ? err.message
+            : i18nT('sync.vertical.unknownError', { defaultValue: 'unknown error' });
+        window.showToast?.(
+          config.ux.resetErrorNoun === 'chart'
+            ? i18nT('sync.vertical.resetChartError', {
+                defaultValue: 'Error resetting chart: {{message}}',
+                message,
+              })
+            : i18nT('sync.vertical.resetPlaylistError', {
+                defaultValue: 'Error resetting playlist: {{message}}',
+                message,
+              }),
+          'error',
+        );
         return false;
       }
     },

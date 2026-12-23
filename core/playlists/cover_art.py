@@ -34,6 +34,12 @@ from utils.logging_config import get_logger
 
 logger = get_logger("playlists.cover_art")
 
+
+def _t(key: str, **params: Any) -> str:
+    from core.i18n import tr
+
+    return tr(key, **params)
+
 FREE_URL = "https://image.pollinations.ai/prompt/"
 KEYED_URL = "https://gen.pollinations.ai/image/"
 # the free tier says 45s. a second of slack so we never eat their 402
@@ -383,7 +389,7 @@ def _claim_free_slot(now: float) -> None:
         if now < _next_free_at:
             wait = int(_next_free_at - now) + 1
             raise CoverArtError(
-                f"Free images are one every 45 seconds. Try again in {wait}s.",
+                _t("sync.coverArt.freeEvery", wait=wait),
                 retry_after=wait, status=429,
             )
         _next_free_at = now + FREE_SPACING_SECONDS
@@ -425,7 +431,7 @@ def generate_image(
         resp = http_get(url, params=params, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
     except Exception as e:  # noqa: BLE001
         logger.warning("pollinations request failed: %s", e)
-        raise CoverArtError("Couldn't reach Pollinations. Try again in a bit.") from None
+        raise CoverArtError(_t("sync.coverArt.unreachable")) from None
 
     status = getattr(resp, 'status_code', 0)
     ctype = str((getattr(resp, 'headers', None) or {}).get('content-type', '')).lower()
@@ -444,7 +450,7 @@ def generate_image(
         wait = _retry_after(text, FREE_SPACING_SECONDS)
         _push_free_slot(clock(), wait)
         raise CoverArtError(
-            f"Free images are one every 45 seconds. Try again in {wait}s.",
+            _t("sync.coverArt.freeEvery", wait=wait),
             retry_after=wait, status=429,
         )
     if status == 503:
@@ -455,17 +461,17 @@ def generate_image(
             wait = max(wait, FREE_SPACING_SECONDS)
             _push_free_slot(clock(), wait)
         raise CoverArtError(
-            f"Pollinations is busy right now. Try again in {wait}s.",
+            _t("sync.coverArt.busy", wait=wait),
             retry_after=wait, status=503,
         )
     if status in (401, 403):
-        raise CoverArtError("Pollinations didn't accept the API key. Check it in Settings.", status=400)
+        raise CoverArtError(_t("sync.coverArt.badKey"), status=400)
     if status == 402:
-        raise CoverArtError("Your Pollinations key is out of pollen.", status=400)
+        raise CoverArtError(_t("sync.coverArt.outOfPollen"), status=400)
     if status == 429:
         wait = _retry_after(text, 30)
-        raise CoverArtError(f"Too many images at once. Try again in {wait}s.", retry_after=wait, status=429)
-    raise CoverArtError("Pollinations couldn't make that one. Try again.")
+        raise CoverArtError(_t("sync.coverArt.tooMany", wait=wait), retry_after=wait, status=429)
+    raise CoverArtError(_t("sync.coverArt.failed"))
 
 
 # ── preview, apply, restore ────────────────────────────────────────────────
@@ -642,8 +648,7 @@ def _storage_denied(err: OSError, base_dir: Optional[str]) -> "CoverArtError":
     if hasattr(os, "getuid"):
         who = " (SoulSync runs as %s:%s)" % (os.getuid(), os.getgid())
     return CoverArtError(
-        "SoulSync can't save covers: %s isn't writable%s. Give it the same owner "
-        "as your PUID/PGID, or restart the container to let it fix that." % (folder, who),
+        _t("sync.coverArt.storageDenied", folder=folder, who=who),
         status=500)
 
 
@@ -665,7 +670,7 @@ def set_preview_name(playlist: Dict[str, Any], show_name: bool, *,
     """put the name on the preview or take it off. no new image."""
     raw_path = raw_preview_path(playlist['id'], base_dir, mkdir=False)
     if not os.path.isfile(raw_path):
-        raise CoverArtError("That preview is gone. Generate a new one.", status=404)
+        raise CoverArtError(_t("sync.coverArt.previewGone"), status=404)
     with open(raw_path, "rb") as fh:
         raw = fh.read()
     try:
@@ -698,7 +703,7 @@ def make_preview(
         try:
             data = up._encode_cover(local_cover.render(db, playlist))
         except up.UserPlaylistError:
-            raise CoverArtError("Couldn't make a cover from the album art. Try the AI image.") from None
+            raise CoverArtError(_t("sync.coverArt.localFailed")) from None
         vibe, prompt = None, None
     else:
         vibe = collect_vibe(db, playlist)
@@ -707,7 +712,7 @@ def make_preview(
         try:
             data = up._encode_cover(raw)
         except up.UserPlaylistError:
-            raise CoverArtError("Pollinations sent back something that isn't an image. Try again.") from None
+            raise CoverArtError(_t("sync.coverArt.notImage")) from None
     try:
         _write(raw_preview_path(playlist['id'], base_dir), data)
         _render_preview(playlist, data, show_name, base_dir)
@@ -729,7 +734,7 @@ def apply_preview(db: Any, playlist: Dict[str, Any], *, base_dir: Optional[str] 
     from the source keeps it; a user playlist has no source, same as an upload."""
     src = preview_path(playlist['id'], base_dir, mkdir=False)
     if not os.path.isfile(src):
-        raise CoverArtError("That preview is gone. Generate a new one.", status=404)
+        raise CoverArtError(_t("sync.coverArt.previewGone"), status=404)
     try:
         os.replace(src, up.cover_path(playlist['id'], base_dir))
     except PermissionError as e:
