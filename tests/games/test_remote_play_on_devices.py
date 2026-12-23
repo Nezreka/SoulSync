@@ -91,3 +91,11 @@ def test_a_missing_bridge_says_so_instead_of_offering_play(tv, monkeypatch):
     lib.settings.update({"remote_play_devices": True})
     monkeypatch.setattr(BI, "status", lambda: {"installed": True, "caps": {"moonlight": True, "chiaki": False}})
     assert client.get("/api/games/remote/player").get_json()["hosts"][0]["can_play"] is False
+
+
+def test_a_size_that_is_no_number_is_said_in_words(tv):
+    client, lib, ps5, _ = tv
+    lib.settings.update({"remote_play_devices": True})
+    for name, value in (("fps", "fast"), ("height", [1080]), ("bitrate_kbps", {"a": 1})):
+        r = client.post(f"/api/games/remote/hosts/{ps5['id']}/sessions", json={name: value})
+        assert r.status_code == 400 and r.get_json()["error"] == f"{name} has to be a number."

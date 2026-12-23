@@ -6,8 +6,8 @@
  * and bulk protection of curated fields.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Button,
@@ -157,11 +157,15 @@ export function GamesMetadataPage() {
   const [applyId, setApplyId] = useState<string | null>(null);
   const [fillId, setFillId] = useState<string | null>(null);
 
+  // the saved ones once: taking the last one away put them all back
+  const remapsSeeded = useRef(false);
   useEffect(() => {
-    if (overview.data && remaps.length === 0 && overview.data.remaps.length > 0) {
-      setRemaps(overview.data.remaps);
+    if (!overview.data || remapsSeeded.current) return;
+    remapsSeeded.current = true;
+    if (overview.data.remaps.length > 0) {
+      setRemaps((now) => (now.length ? now : overview.data.remaps));
     }
-  }, [overview.data, remaps.length]);
+  }, [overview.data]);
 
   const source: MetaSource = choice === 'romm' ? 'romm' : 'gamelist';
   const body = (): MetaPreviewBody => {
@@ -195,7 +199,8 @@ export function GamesMetadataPage() {
   const discover = useMutation({ mutationFn: () => discoverGamelists(body()) });
   const preview = useMutation({
     mutationFn: async () => {
-      if (remaps.length) await saveMediaRemaps(remaps.filter((r) => r.from.trim() && r.to.trim()));
+      if (remaps.length || overview.data?.remaps.length)
+        await saveMediaRemaps(remaps.filter((r) => r.from.trim() && r.to.trim()));
       return startMetaPreview(body());
     },
     onSuccess: (job) => {
@@ -735,7 +740,6 @@ function PreviewResults({
   onApply: (jobId: string) => void;
 }) {
   const [filter, setFilter] = useState<MetaRowStatus | 'conflicts'>('matched');
-  const [limit, setLimit] = useState(50);
   const [mode, setMode] = useState<MetaMode>('fill_gaps');
   const [fields, setFields] = useState<string[]>([...IMPORT_FIELDS]);
   const [kinds, setKinds] = useState<string[]>([...MEDIA_KINDS]);
@@ -743,15 +747,28 @@ function PreviewResults({
   const [onlyEmpty, setOnlyEmpty] = useState(false);
   const [overrides, setOverrides] = useState<Set<string>>(new Set());
 
-  const rows = useQuery({
-    queryKey: ['games', 'metadata', 'rows', jobId, filter, limit],
-    queryFn: () =>
+  const pages = useInfiniteQuery({
+    queryKey: ['games', 'metadata', 'rows', jobId, filter],
+    queryFn: ({ pageParam }) =>
       fetchMetaRows(jobId, {
         status: filter === 'conflicts' ? undefined : filter,
         conflicts: filter === 'conflicts',
-        limit,
+        limit: 100,
+        offset: pageParam,
       }),
+    initialPageParam: 0,
+    getNextPageParam: (last, all) => {
+      const have = all.reduce((n, p) => n + p.rows.length, 0);
+      return last.rows.length > 0 && have < last.total ? have : undefined;
+    },
   });
+  const rows = {
+    isPending: pages.isPending,
+    data: pages.data && {
+      total: pages.data.pages[pages.data.pages.length - 1].total,
+      rows: pages.data.pages.flatMap((p) => p.rows),
+    },
+  };
   const apply = useMutation({
     mutationFn: () =>
       applyMetaPreview(jobId, {
@@ -817,7 +834,6 @@ function PreviewResults({
               title={STATUS_HELP[s]}
               onClick={() => {
                 setFilter(s);
-                setLimit(50);
               }}
             >
               {STATUS_LABELS[s]}
@@ -866,7 +882,11 @@ function PreviewResults({
           </ul>
         ) : null}
         {rows.data && rows.data.total > rows.data.rows.length ? (
-          <Button variant="ghost" onClick={() => setLimit(limit + 100)}>
+          <Button
+            variant="ghost"
+            disabled={pages.isFetchingNextPage}
+            onClick={() => void pages.fetchNextPage()}
+          >
             Show more ({(rows.data.total - rows.data.rows.length).toLocaleString()} left)
           </Button>
         ) : null}
@@ -1106,6 +1126,10 @@ function PriorityCard({ order, onSaved }: { order: MetaPriorityGroup[]; onSaved:
   const save = useMutation({
     mutationFn: (next: MetaPriorityGroup[]) => saveMetaPriority(next),
     onSuccess: onSaved,
+    onError: (err) => {
+      setList(order); // what the server still has
+      window.showToast?.(errorText(err), 'error');
+    },
   });
   const move = (i: number, delta: number) => {
     const next = [...list];
@@ -1165,6 +1189,7 @@ function MediaCard({ summary }: { summary: import('./metadata.api').MetaMediaSum
     mutationFn: verifyMedia,
     onSuccess: () =>
       void queryClient.invalidateQueries({ queryKey: ['games', 'metadata', 'overview'] }),
+    onError: (err) => window.showToast?.(errorText(err), 'error'),
   });
   return (
     <section className={styles.panel} aria-labelledby="meta-media">

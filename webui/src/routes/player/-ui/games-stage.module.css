@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   gap: calc(var(--u) * 0.85);
-  padding: calc(var(--u) * 0.85) var(--pl-gutter) calc(var(--u) * 2);
+  padding: calc(var(--u) * 0.85) 0 calc(var(--u) * 2);
   min-height: calc(100vh - calc(var(--u) * 5.5));
 }
 
@@ -87,6 +87,24 @@
   background: var(--pl-bg);
 }
 
+/* fullscreen: the picture is the screen, and the pointer goes with the controls */
+.viewportFrame:fullscreen {
+  border: 0;
+  border-radius: 0;
+}
+
+.viewportFrame:fullscreen .viewportVideo {
+  max-height: none;
+}
+
+.viewportFrame[data-pointer-hidden] {
+  cursor: none;
+}
+
+.viewportFrame[data-pointer-hidden] video {
+  cursor: none;
+}
+
 .viewportPlaceholder {
   display: flex;
   flex-direction: column;
@@ -107,6 +125,12 @@
 .viewportPlaceholder span {
   font-size: calc(var(--u) * 0.85);
   color: var(--pl-text-3);
+}
+
+.viewportPlaceholder a {
+  color: var(--accent-light-ink);
+  font-size: calc(var(--u) * 0.9);
+  font-weight: 700;
 }
 
 .overlayTopLeft {

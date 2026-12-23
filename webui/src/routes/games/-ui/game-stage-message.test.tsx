@@ -94,7 +94,7 @@ describe('the game screen without a picture says why', () => {
   });
 
   it('a stream that could not connect is told apart from a missing host', () => {
-    expect(gameStageTitle('error', null)).toBe("The stream couldn't connect");
+    expect(gameStageTitle('error', null)).toBe("The stream isn't connected");
   });
 });
 

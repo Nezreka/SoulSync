@@ -688,6 +688,7 @@ def discard(path: Any) -> None:
     p = _poolable_path(path)
     if p is None:
         return
+    _drain_deferred()
     with _lock:
         bucket = _idle.pop(p, [])
     for slot in bucket:

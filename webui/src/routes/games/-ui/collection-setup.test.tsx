@@ -336,7 +336,11 @@ describe('connect a collection where it sits (#2766 #2768 #2770 #2772 #2773 #277
     });
     api.fetchGamesCollections.mockResolvedValue({ collections: [collection({ last_job: done })] });
     api.fetchGamesJob.mockResolvedValue(done);
-    api.indexGamesCollection.mockResolvedValue(job());
+    api.indexGamesCollection.mockImplementation(() => {
+      const again = job({ job_id: 'job2' });
+      api.fetchGamesJob.mockResolvedValue(again);
+      return Promise.resolve(again);
+    });
     renderSetup();
     // the saved collection: no detection needed to come back to it
     expect(await screen.findByText(/3 folders selected · 3 consoles/)).toBeTruthy();
@@ -353,6 +357,30 @@ describe('connect a collection where it sits (#2766 #2768 #2770 #2772 #2773 #277
     expect(screen.getByText(/1 folder\(s\) left out \(1 not supported\)/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Retry 1 console that didn’t finish/ }));
     await waitFor(() => expect(api.indexGamesCollection).toHaveBeenCalledWith(7, ['dreamcast']));
+    // and it's shown running, not the old report again
+    expect(await screen.findByText('Sonic Adventure.chd')).toBeTruthy();
+  });
+
+  it('a check that comes back late stays out of the collection you opened meanwhile', async () => {
+    const other = collection({ id: 8, name: 'other', root: '/other' });
+    api.fetchGamesCollections.mockResolvedValue({ collections: [collection(), other] });
+    let answer: (v: unknown) => void = () => {};
+    api.detectGamesCollection.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderSetup();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Detect changes' }))[0]);
+    await waitFor(() => expect(api.detectGamesCollection).toHaveBeenCalledWith(7));
+    fireEvent.click(screen.getByRole('button', { name: 'All collections' }));
+    expect(await screen.findAllByRole('button', { name: 'Detect changes' })).toHaveLength(2);
+    await act(async () => {
+      answer({
+        collection: collection(),
+        available: true,
+        access: { exists: true, readable: true, writable: true, read_only: false },
+        error: null,
+        folders: FOLDERS,
+      });
+    });
+    expect(screen.getAllByRole('button', { name: 'Detect changes' })).toHaveLength(2);
   });
 
   it('detect changes flags new and gone folders; forget asks first', async () => {

@@ -12,6 +12,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <pthread.h>
 #include <time.h>
 #endif
 
@@ -25,11 +26,19 @@
  * and, with any mode:
  *   SOULSYNC_TEST_CORE_DUPE=1     every other frame is a dupe (video_cb NULL)
  *   SOULSYNC_TEST_CORE_SLOW_MS=n  each frame takes n ms (an emulator below full speed)
- *   SOULSYNC_TEST_CORE_KEYBOARD=1 takes a keyboard, and says on stderr what's typed */
+ *   SOULSYNC_TEST_CORE_KEYBOARD=1 takes a keyboard, and says on stderr what's typed
+ *   SOULSYNC_TEST_CORE_LEFT=1     the tone in the left ear only
+ *   SOULSYNC_TEST_CORE_PULLS=1    says on stderr how far L2 and R2 are pulled
+ *   SOULSYNC_TEST_CORE_STACK_KB=n the sound comes with n KB of stack left, as
+ *                                 from bsnes's chips (n up to 60)
+ * START rumbles both motors (strong 48000, weak 16000) for as long as it's held */
 enum { MODE_DEFAULT = 0, MODE_LATENCY, MODE_AV, MODE_BUSY };
 static int g_mode = MODE_DEFAULT;
 static int g_dupe = 0;
 static int g_slow_ms = 0;
+static int g_left = 0;
+static int g_pulls = 0;
+static int g_stack_kb = 0;
 static uint32_t g_rng = 0x12345678u;
 
 static retro_environment_t        g_env   = NULL;
@@ -48,6 +57,38 @@ static struct retro_rumble_interface g_rumble = { NULL };
 static uint32_t g_fb[FB_W * FB_H];
 static int16_t  g_pcm[SAMPLES_PER_FRAME * 2];
 static uint8_t  g_sram[64];
+
+/* windows rounds a stack up to 64 KB: a smaller one is that, partly used up */
+#define SMALL_STACK (64u * 1024u)
+#ifdef _WIN32
+static DWORD WINAPI sound_main(LPVOID unused) {
+#else
+static void *sound_main(void *unused) {
+#endif
+    volatile char used[SMALL_STACK - (size_t)g_stack_kb * 1024u];
+    (void)unused;
+    for (size_t i = sizeof(used); i > 0; i -= i < 4096 ? i : 4096) used[i - 1] = 1;
+    g_audio(g_pcm, SAMPLES_PER_FRAME);
+    used[0] = 0;
+    return 0;
+}
+
+static void send_sound(void) {
+    if (!g_audio) return;
+    if (g_stack_kb <= 0) { g_audio(g_pcm, SAMPLES_PER_FRAME); return; }
+    size_t bytes = SMALL_STACK;
+#ifdef _WIN32
+    HANDLE t = CreateThread(NULL, bytes, sound_main, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
+#else
+    pthread_attr_t attr;
+    pthread_t t;
+    pthread_attr_init(&attr);
+    if (pthread_attr_setstacksize(&attr, bytes) == 0 && pthread_create(&t, &attr, sound_main, NULL) == 0)
+        pthread_join(t, NULL);
+    pthread_attr_destroy(&attr);
+#endif
+}
 
 struct core_state {
     uint32_t frame;
@@ -119,6 +160,11 @@ void retro_init(void) {
         g_dupe = d && d[0] == '1';
         const char *w = getenv("SOULSYNC_TEST_CORE_SLOW_MS");
         g_slow_ms = w ? atoi(w) : 0;
+        g_left = getenv("SOULSYNC_TEST_CORE_LEFT") != NULL;
+        g_pulls = getenv("SOULSYNC_TEST_CORE_PULLS") != NULL;
+        const char *stack = getenv("SOULSYNC_TEST_CORE_STACK_KB");
+        g_stack_kb = stack ? atoi(stack) : 0;
+        if (g_stack_kb > 60) g_stack_kb = 60;
     }
     if (g_env) {
         bool dupe = true;
@@ -170,8 +216,22 @@ void retro_run(void) {
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT)) g_state.box_x += 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP))    g_state.box_y -= 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN))  g_state.box_y += 2;
-        if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START) && g_rumble.set_rumble_state) {
-            g_rumble.set_rumble_state(0, RETRO_RUMBLE_STRONG, 48000);
+        if (g_rumble.set_rumble_state) {
+            /* one motor, then the other, every frame: what most cores do */
+            int on = g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START);
+            g_rumble.set_rumble_state(0, RETRO_RUMBLE_STRONG, on ? 48000 : 0);
+            g_rumble.set_rumble_state(0, RETRO_RUMBLE_WEAK, on ? 16000 : 0);
+        }
+        if (g_pulls) {
+            static int was_l = 0, was_r = 0;
+            int l = g_input(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, RETRO_DEVICE_ID_JOYPAD_L2);
+            int r = g_input(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, RETRO_DEVICE_ID_JOYPAD_R2);
+            if (l != was_l || r != was_r) {
+                fprintf(stderr, "test pulls %d %d\n", l, r);
+                fflush(stderr);
+                was_l = l;
+                was_r = r;
+            }
         }
     }
     if (g_state.box_x < 16) g_state.box_x = 16;
@@ -223,7 +283,7 @@ void retro_run(void) {
             g_pcm[i * 2] = v;
             g_pcm[i * 2 + 1] = v;
         }
-        if (g_audio) g_audio(g_pcm, SAMPLES_PER_FRAME);
+        send_sound();
         return;
     }
 
@@ -250,12 +310,10 @@ void retro_run(void) {
     for (int i = 0; i < SAMPLES_PER_FRAME; ++i) {
         int16_t s = (int16_t)(sin(g_state.phase) * 6000.0);
         g_pcm[i * 2]     = s;
-        g_pcm[i * 2 + 1] = s;
+        g_pcm[i * 2 + 1] = g_left ? 0 : s;
         g_state.phase += step;
     }
-    if (g_audio) {
-        g_audio(g_pcm, SAMPLES_PER_FRAME);
-    }
+    send_sound();
 }
 
 size_t retro_serialize_size(void) { return sizeof(struct core_state); }

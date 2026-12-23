@@ -16,8 +16,11 @@ Settled invariants (docs/design-games.md §7 + §8):
 from __future__ import annotations
 
 import hashlib
-import shutil
+import os
+import re
+import sqlite3
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -36,6 +39,15 @@ DEFAULT_SAVES_DIR = "config/games_saves"
 
 INSURANCE_RING_SIZE = 3
 CORE_MISMATCH_TOAST = "Core updated — resumed from last in-game save"
+#: scheduled backups kept per game and profile, the newest first (one made by
+#: hand, or before a restore, is never taken away)
+SCHEDULED_BACKUPS_KEPT = 30
+
+#: where a state the player didn't put anywhere goes, past the quick-save slots
+FIRST_KEPT_SLOT = 100
+#: a cartridge's clock, in a file beside its battery save (services/emu_host)
+CLOCK_SUFFIX = ".rtc"
+_SRAM_NAME_RE = re.compile(r"^game_(\d+)\.srm$")
 
 
 @dataclass
@@ -47,10 +59,35 @@ class InsuranceEntry:
     label: str
     created_at: str
     state_id: int | None = None
+    #: the payload's size, kept once the payload itself is on disk only
+    size: int = 0
+
+
+class SaveInUseError(RuntimeError):
+    """the game is running: its host would write over a save put in now"""
+
+
+def write_whole(path: Path, data: bytes) -> None:
+    """a save written whole or not at all: a full disk or a stop halfway
+    leaves the last good one where it was"""
+    part = path.with_name(f"{path.name}.{time.time_ns()}.part")
+    try:
+        with open(part, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _clock_of(sram: Path) -> Path:
+    return sram.with_name(sram.name + CLOCK_SUFFIX)
 
 
 def _utc_now() -> str:
@@ -73,6 +110,7 @@ class GamesSaveManager:
         self._insurance_lock = threading.Lock()
         self._insurance_rings: dict[str, deque[InsuranceEntry]] = {}
         self._flush_threads: list[threading.Thread] = []
+        self._noted_all = False
 
     @property
     def saves_dir(self) -> Path:
@@ -92,20 +130,76 @@ class GamesSaveManager:
         return remap_saved_path(stored, self.saves_dir)
 
     # ── Durable SRAM ────────────────────────────────────────────────────
+    def sram_file(self, profile_id: int, game_id: int) -> Path:
+        """where a game's battery save lives: the game host reads and writes
+        this file itself"""
+        return (self.saves_dir / "sram" / f"profile_{int(profile_id)}" / f"game_{int(game_id)}.srm").resolve()
+
     def write_sram(self, profile_id: int, game_id: int, data: bytes) -> dict[str, Any]:
-        sram_dir = self.saves_dir / "sram" / f"profile_{int(profile_id)}"
-        sram_dir.mkdir(parents=True, exist_ok=True)
-        path = (sram_dir / f"game_{int(game_id)}.srm").resolve()
-        path.write_bytes(data)
-        digest = _sha256_bytes(data)
+        path = self.sram_file(profile_id, game_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_whole(path, data)
+        return self._record_sram(profile_id, game_id, path, data)
+
+    def note_sram(self, profile_id: int, game_id: int) -> dict[str, Any] | None:
+        """the record of a game's battery save, brought up to date with the
+        file the game host wrote. nothing told the database about that file:
+        backups found no saves, and the save manager said there were none"""
+        path = self.sram_file(profile_id, game_id)
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM game_saves WHERE profile_id = ? AND game_id = ?",
+                (int(profile_id), int(game_id)),
+            ).fetchone()
+        known = dict(row) if row else None
+        try:
+            st = path.stat()
+        except OSError:
+            return known
+        written = datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        if not st.st_size or (known and known["size"] == st.st_size and str(known["updated_at"]) >= written):
+            return known
+        try:
+            return self._record_sram(profile_id, game_id, path, path.read_bytes(), updated_at=written)
+        except (OSError, sqlite3.IntegrityError) as exc:  # unreadable now, or of a game since removed
+            logger.debug("battery save %s not recorded: %s", path, exc)
+            return known
+
+    def note_all_srams(self) -> int:
+        """every battery save on disk recorded; how many files there are"""
+        found = 0
+        for folder in sorted((self.saves_dir / "sram").glob("profile_*")):
+            pid = folder.name[len("profile_"):]
+            if not pid.isdigit():
+                continue
+            for file in folder.iterdir():
+                m = _SRAM_NAME_RE.match(file.name)
+                if m:
+                    found += 1
+                    self.note_sram(int(pid), int(m.group(1)))
+        self._noted_all = True
+        return found
+
+    def _note_all_once(self) -> None:
+        """the saves from before they were recorded, found once per start"""
+        if self._noted_all:
+            return
+        try:
+            self.note_all_srams()
+        except OSError as exc:
+            logger.warning("couldn't look through the battery saves: %s", exc)
+
+    def _record_sram(
+        self, profile_id: int, game_id: int, path: Path, data: bytes, *, updated_at: str | None = None
+    ) -> dict[str, Any]:
         with self.db.connect() as conn:
             conn.execute(
                 "INSERT INTO game_saves (profile_id, game_id, sram_path, size, sha256, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                "VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP)) "
                 "ON CONFLICT(profile_id, game_id) DO UPDATE SET "
                 "sram_path = excluded.sram_path, size = excluded.size, "
-                "sha256 = excluded.sha256, updated_at = CURRENT_TIMESTAMP",
-                (int(profile_id), int(game_id), str(path), len(data), digest),
+                "sha256 = excluded.sha256, updated_at = excluded.updated_at",
+                (int(profile_id), int(game_id), str(path), len(data), _sha256_bytes(data), updated_at),
             )
             row = conn.execute(
                 "SELECT * FROM game_saves WHERE profile_id = ? AND game_id = ?",
@@ -115,23 +209,14 @@ class GamesSaveManager:
         return dict(row)
 
     def read_sram(self, profile_id: int, game_id: int) -> bytes | None:
-        with self.db.connect() as conn:
-            row = conn.execute(
-                "SELECT sram_path FROM game_saves WHERE profile_id = ? AND game_id = ?",
-                (int(profile_id), int(game_id)),
-            ).fetchone()
+        row = self.note_sram(profile_id, game_id)
         if not row or not row["sram_path"]:
             return None
         path = self._on_disk(row["sram_path"])
         return path.read_bytes() if path.is_file() else None
 
     def get_sram_record(self, profile_id: int, game_id: int) -> dict[str, Any] | None:
-        with self.db.connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM game_saves WHERE profile_id = ? AND game_id = ?",
-                (int(profile_id), int(game_id)),
-            ).fetchone()
-        return dict(row) if row else None
+        return self.note_sram(profile_id, game_id)
 
     # ── Version-tagged save states & Instant Resume ─────────────────────
     def save_state(
@@ -149,11 +234,13 @@ class GamesSaveManager:
     ) -> dict[str, Any]:
         if not core_id or not core_version_hash:
             raise ValueError("save states MUST be tagged with core_id and core_version_hash")
+        if not payload:
+            raise ValueError("an empty save state is no save state")
         state_dir = self.saves_dir / "states" / f"profile_{int(profile_id)}" / f"game_{int(game_id)}"
         state_dir.mkdir(parents=True, exist_ok=True)
-        fname = f"{kind}_slot{int(slot)}_{int(datetime.now(timezone.utc).timestamp() * 1000)}.state"
+        fname = f"{kind}_slot{int(slot)}_{time.time_ns()}.state"
         path = (state_dir / fname).resolve()
-        path.write_bytes(payload)
+        write_whole(path, payload)
 
         with self.db.connect() as conn:
             if kind in ("manual", "instant_resume"):
@@ -163,13 +250,15 @@ class GamesSaveManager:
                     "WHERE profile_id = ? AND game_id = ? AND kind = ? AND slot = ?",
                     (int(profile_id), int(game_id), kind, int(slot)),
                 ).fetchall()
-                for old in old_rows:
-                    self._on_disk(old["state_path"]).unlink(missing_ok=True)
-                conn.execute(
-                    "DELETE FROM game_save_states "
-                    "WHERE profile_id = ? AND game_id = ? AND kind = ? AND slot = ?",
-                    (int(profile_id), int(game_id), kind, int(slot)),
-                )
+            else:
+                # the newest few checkpoints of a game: a GameCube one is
+                # 160 MB, and every handoff ever made kept its own
+                old_rows = conn.execute(
+                    "SELECT id, state_path FROM game_save_states "
+                    "WHERE profile_id = ? AND game_id = ? AND kind = ? ORDER BY id DESC LIMIT -1 OFFSET ?",
+                    (int(profile_id), int(game_id), kind, INSURANCE_RING_SIZE - 1),
+                ).fetchall()
+            conn.executemany("DELETE FROM game_save_states WHERE id = ?", [(old["id"],) for old in old_rows])
             cur = conn.execute(
                 "INSERT INTO game_save_states "
                 "(profile_id, game_id, session_id, kind, slot, core_id, core_version_hash, "
@@ -192,6 +281,13 @@ class GamesSaveManager:
                 "SELECT * FROM game_save_states WHERE id = ?", (state_id,)
             ).fetchone()
             conn.commit()
+        # the old files go last: until the new state is committed they're the
+        # only ones there are
+        for old in old_rows:
+            try:
+                self._on_disk(old["state_path"]).unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("couldn't remove the replaced state %s: %s", old["state_path"], exc)
         return dict(row)
 
     def load_state_checked(
@@ -276,6 +372,16 @@ class GamesSaveManager:
             current_core_version_hash=current_core_version_hash,
         )
 
+    def state_in_slot(self, profile_id: int, game_id: int, slot: int) -> int | None:
+        """the id of the quick save a slot holds, None when it's empty"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM game_save_states WHERE profile_id = ? AND game_id = ? AND kind = 'manual' "
+                "AND slot = ? ORDER BY id DESC LIMIT 1",
+                (int(profile_id), int(game_id), int(slot)),
+            ).fetchone()
+        return int(row["id"]) if row else None
+
     def list_states(
         self,
         profile_id: int,
@@ -336,11 +442,13 @@ class GamesSaveManager:
         Maintains a 3-slot ring buffer per session so back-to-back handoffs to
         different guests never overwrite earlier checkpoints.
         """
+        if not payload:
+            raise ValueError("an empty save state is no checkpoint")
         with self._insurance_lock:
             ring = self._insurance_rings.setdefault(
                 session_id, deque(maxlen=INSURANCE_RING_SIZE)
             )
-            next_slot = len(ring) % INSURANCE_RING_SIZE
+            next_slot = (ring[0].slot + 1) % INSURANCE_RING_SIZE if ring else 0
             entry = InsuranceEntry(
                 slot=next_slot,
                 core_id=core_id,
@@ -348,6 +456,7 @@ class GamesSaveManager:
                 payload=bytes(payload),
                 label=label,
                 created_at=_utc_now(),
+                size=len(payload),
             )
             ring.appendleft(entry)
 
@@ -364,7 +473,10 @@ class GamesSaveManager:
                     session_id=session_id,
                     label=label,
                 )
-                entry.state_id = int(saved["id"])
+                # on disk now: three GameCube checkpoints held half a GB of memory
+                with self._insurance_lock:
+                    entry.state_id = int(saved["id"])
+                    entry.payload = b""
             except Exception:
                 logger.exception("Async insurance flush failed for session %s", session_id)
 
@@ -377,6 +489,12 @@ class GamesSaveManager:
             _flush()
         return entry
 
+    def drop_insurance(self, session_id: str) -> None:
+        """an ended session's checkpoints out of memory (their files stay in
+        the save manager)"""
+        with self._insurance_lock:
+            self._insurance_rings.pop(session_id, None)
+
     def list_insurance(self, session_id: str) -> list[dict[str, Any]]:
         with self._insurance_lock:
             ring = list(self._insurance_rings.get(session_id, ()))
@@ -386,7 +504,7 @@ class GamesSaveManager:
                 "slot": e.slot,
                 "core_id": e.core_id,
                 "core_version_hash": e.core_version_hash,
-                "size": len(e.payload),
+                "size": e.size or len(e.payload),
                 "label": e.label,
                 "created_at": e.created_at,
                 "state_id": e.state_id,
@@ -404,9 +522,10 @@ class GamesSaveManager:
     ) -> dict[str, Any]:
         with self._insurance_lock:
             ring = list(self._insurance_rings.get(session_id, ()))
-        if index < 0 or index >= len(ring):
-            return {"loaded": False, "error": "no insurance checkpoint at that index", "payload": None}
-        entry = ring[index]
+            if index < 0 or index >= len(ring):
+                return {"loaded": False, "error": "no insurance checkpoint at that index", "payload": None}
+            entry = ring[index]
+            payload, state_id = entry.payload, entry.state_id
         if (entry.core_id, entry.core_version_hash) != (current_core_id, current_core_version_hash):
             return {
                 "loaded": False,
@@ -415,10 +534,17 @@ class GamesSaveManager:
                 "toast": CORE_MISMATCH_TOAST,
                 "payload": None,
             }
+        if not payload and state_id is not None:
+            res = self.load_state_checked(
+                state_id, current_core_id=current_core_id, current_core_version_hash=current_core_version_hash,
+            )
+            payload = res.get("payload") or b""
+        if not payload:
+            return {"loaded": False, "error": "The checkpoint's file is gone.", "payload": None}
         return {
             "loaded": True,
             "skipped_version_mismatch": False,
-            "payload": entry.payload,
+            "payload": payload,
             "label": entry.label,
             "created_at": entry.created_at,
         }
@@ -426,32 +552,62 @@ class GamesSaveManager:
     # ── Scheduled Save Backups & Save Manager ───────────────────────────
     def backup_save(self, profile_id: int, game_id: int, *, reason: str = "manual") -> dict[str, Any] | None:
         rec = self.get_sram_record(profile_id, game_id)
-        if not rec or not self._on_disk(rec["sram_path"]).is_file():
+        source = self._on_disk(rec["sram_path"]) if rec and rec["sram_path"] else None
+        if source is None or not source.is_file():
             return None
+        data = source.read_bytes()
+        digest = _sha256_bytes(data)
+        if reason == "scheduled" and (last := self.list_backups(profile_id, game_id)):
+            # nobody saved since the last one: another copy tells nothing new
+            if last[0]["sha256"] == digest and self._on_disk(last[0]["backup_path"]).is_file():
+                return None
         bdir = self.saves_dir / "backups" / f"profile_{int(profile_id)}" / f"game_{int(game_id)}"
         bdir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
         dest = (bdir / f"sram_{stamp}.srm").resolve()
-        shutil.copy2(self._on_disk(rec["sram_path"]), dest)
-        data = dest.read_bytes()
+        write_whole(dest, data)
+        clock = _clock_of(source)
+        if clock.is_file():
+            write_whole(_clock_of(dest), clock.read_bytes())
         with self.db.connect() as conn:
             cur = conn.execute(
                 "INSERT INTO game_save_backups (profile_id, game_id, backup_path, size, sha256, reason) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (int(profile_id), int(game_id), str(dest), len(data), _sha256_bytes(data), reason),
+                (int(profile_id), int(game_id), str(dest), len(data), digest, reason),
             )
             bid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM game_save_backups WHERE id = ?", (bid,)).fetchone()
+            old = conn.execute(
+                "SELECT id, backup_path FROM game_save_backups WHERE profile_id = ? AND game_id = ? "
+                "AND reason = 'scheduled' ORDER BY id DESC LIMIT -1 OFFSET ?",
+                (int(profile_id), int(game_id), SCHEDULED_BACKUPS_KEPT),
+            ).fetchall()
+            conn.executemany("DELETE FROM game_save_backups WHERE id = ?", [(o["id"],) for o in old])
             conn.commit()
+        for o in old:
+            gone = self._on_disk(o["backup_path"])
+            for file in (gone, _clock_of(gone)):
+                try:
+                    file.unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.warning("couldn't remove the old backup %s: %s", file, exc)
         return dict(row)
 
     def backup_all_saves(self, *, reason: str = "scheduled") -> dict[str, Any]:
+        """a copy of every battery save that changed since its last one"""
+        try:
+            self.note_all_srams()
+        except OSError as exc:
+            logger.warning("couldn't look through the battery saves: %s", exc)
         with self.db.connect() as conn:
             rows = conn.execute("SELECT profile_id, game_id FROM game_saves").fetchall()
         backed = 0
         for row in rows:
-            if self.backup_save(int(row["profile_id"]), int(row["game_id"]), reason=reason):
-                backed += 1
+            try:
+                if self.backup_save(int(row["profile_id"]), int(row["game_id"]), reason=reason):
+                    backed += 1
+            except OSError as exc:  # one unreadable save never costs the others their copy
+                logger.warning("game %s of profile %s not backed up: %s", row["game_id"], row["profile_id"], exc)
         return {"backed_up": backed}
 
     def list_backups(self, profile_id: int, game_id: int) -> list[dict[str, Any]]:
@@ -474,11 +630,49 @@ class GamesSaveManager:
         path = self._on_disk(row["backup_path"])
         if not path.is_file():
             raise ValueError("backup file missing on disk")
-        return self.write_sram(int(row["profile_id"]), int(row["game_id"]), path.read_bytes())
+        pid, gid = int(row["profile_id"]), int(row["game_id"])
+        with self.db.connect() as conn:
+            playing = conn.execute(
+                "SELECT 1 FROM game_sessions WHERE host_profile_id = ? AND game_id = ? "
+                "AND state IN ('playing', 'paused')", (pid, gid),
+            ).fetchone()
+        if playing:
+            raise SaveInUseError("This game is running. End it first, then restore the backup.")
+        data = path.read_bytes()
+        now = self.read_sram(pid, gid)
+        if now is not None and now != data:
+            # the save being replaced is kept too: a restore can be undone
+            self.backup_save(pid, gid, reason="before restore")
+        clock = _clock_of(path)
+        if clock.is_file():
+            target = _clock_of(self.sram_file(pid, gid))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            write_whole(target, clock.read_bytes())
+        restored = self.write_sram(pid, gid, data)
+        self._set_resume_aside(pid, gid)
+        return restored
+
+    def _set_resume_aside(self, profile_id: int, game_id: int) -> None:
+        """Instant Resume brings the battery it was made with: the next start
+        would load it, and the save just restored was overwritten a moment
+        later. it's kept as a save state of its own, and the game starts from
+        the restored save"""
+        with self.db.connect() as conn:
+            free = conn.execute(
+                "SELECT MAX(slot) + 1 FROM game_save_states WHERE profile_id = ? AND game_id = ? AND kind = 'manual'",
+                (profile_id, game_id),
+            ).fetchone()[0]
+            conn.execute(
+                "UPDATE game_save_states SET kind = 'manual', slot = ?, label = 'Before the restore' "
+                "WHERE profile_id = ? AND game_id = ? AND kind = 'instant_resume'",
+                (max(int(free or 0), FIRST_KEPT_SLOT), profile_id, game_id),
+            )
+            conn.commit()
 
     def last_played_at(self, profile_id: int) -> str | None:
         """the newest save or save state of this profile (the player home
         moves Continue playing up when it's recent), None when it has none"""
+        self._note_all_once()
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT MAX(t) FROM ("
@@ -490,6 +684,7 @@ class GamesSaveManager:
 
     def continue_playing_games(self, profile_id: int, *, limit: int = 12) -> list[dict[str, Any]]:
         """Games with server-side saves or parked/resume states for Continue Playing shelf."""
+        self._note_all_once()
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT g.id AS game_id, COALESCE(g.disc_set, g.name) AS game_name, s.code AS system, "

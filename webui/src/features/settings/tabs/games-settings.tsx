@@ -935,6 +935,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
   const [remotePlayQuality, setRemotePlayQuality] = useState<'auto' | 'standard' | 'high' | 'max'>(
     'auto',
   );
+  const [remotePlayFps, setRemotePlayFps] = useState('60');
   const [highQuality, setHighQuality] = useState(false);
   const [enhanced, setEnhanced] = useState(true);
   const [intro, setIntro] = useState(true);
@@ -949,6 +950,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
       setRunAhead(play.default_run_ahead_tier1 ?? true);
       setStreamRes(String(play.stream_resolution ?? 1080));
       setRemotePlayQuality(play.remote_play_quality ?? 'auto');
+      setRemotePlayFps(String(play.remote_play_fps ?? 60));
       setHighQuality(play.high_quality_stream ?? false);
       setEnhanced(play.enhanced_graphics ?? true);
       setIntro(play.console_intro ?? true);
@@ -960,6 +962,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
     play?.default_run_ahead_tier1,
     play?.stream_resolution,
     play?.remote_play_quality,
+    play?.remote_play_fps,
     play?.high_quality_stream,
     play?.enhanced_graphics,
     play?.console_intro,
@@ -1085,6 +1088,23 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
+          label="PC streaming frame rate"
+          htmlFor="games-remote-play-fps"
+          help="The most frames a second a gaming PC sends. A screen that shows fewer gets fewer, and a PlayStation always sends 60. Above 60 the PC and the network both have more to do."
+          field
+        >
+          <Select
+            id="games-remote-play-fps"
+            value={remotePlayFps}
+            onChange={(e) => setRemotePlayFps(e.target.value)}
+            options={[
+              { value: '60', label: '60 frames a second (recommended)' },
+              { value: '90', label: 'Up to 90' },
+              { value: '120', label: 'Up to 120 (fast screen, wired PC)' },
+            ]}
+          />
+        </Row>
+        <Row
           label="Enhanced 3D graphics"
           htmlFor="games-enhanced"
           help="3D games (PlayStation, N64, PS2, Dreamcast, GameCube, PSP) draw sharper than the console did, matched to the stream quality, and PlayStation polygons stop wobbling. Off draws them at the console's own resolution."
@@ -1122,6 +1142,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
               default_run_ahead_tier1: runAhead,
               stream_resolution: Number(streamRes) || 1080,
               remote_play_quality: remotePlayQuality,
+              remote_play_fps: Number(remotePlayFps) || 60,
               high_quality_stream: highQuality,
               enhanced_graphics: enhanced,
               console_intro: intro,

@@ -5,6 +5,7 @@ import type { GamesMetadata } from './-games.types';
 import {
   completenessPct,
   formatBytes,
+  initialsFor,
   ownedLabel,
   ownedState,
   parseGenres,
@@ -105,6 +106,18 @@ describe('formatBytes', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1536)).toBe('1.5 KB');
     expect(formatBytes(4 * 1024 * 1024)).toBe('4.0 MB');
+  });
+});
+
+describe('initialsFor', () => {
+  it('takes them from the title, not from what a DAT adds to it', () => {
+    expect(initialsFor('Super Mario World (USA)')).toBe('SM');
+    expect(initialsFor('BioShock (World) (En,Fr,De,Es,It)')).toBe('BI');
+    expect(initialsFor('BioShock 2 (USA, Europe)')).toBe('B2');
+    expect(initialsFor('Castlevania - Aria of Sorrow (USA)')).toBe('CA');
+    expect(initialsFor('!Clik! (World) (Proto 1)')).toBe('CL');
+    expect(initialsFor('(untitled)')).toBe('(U');
+    expect(initialsFor('')).toBe('?');
   });
 });
 

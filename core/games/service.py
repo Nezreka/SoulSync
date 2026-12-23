@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from core.games import dat as dat_module
@@ -104,6 +106,7 @@ class GamesLibrary:
         self._file_candidate_cache: dict[str, dict] = {}
         self._download_meta_attempted: set[int] = set()
         self._auto_enrich_queued: set[int] = set()
+        self._art_looked_for: dict[int, float] = {}
 
     # ── credentials / setup ─────────────────────────────────────────────
     @property
@@ -290,7 +293,7 @@ class GamesLibrary:
         self, query: str, system: str | None = None, *, limit: int = 24
     ) -> dict:
         """Live IGDB catalog search cross-referenced against the local DAT catalog."""
-        from core.games.igdb import PLATFORM_IDS
+        from core.games.igdb import PLATFORM_IDS, plain_error
 
         igdb = self.enrichment.igdb_client
         if not igdb.enabled:
@@ -307,7 +310,7 @@ class GamesLibrary:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("IGDB live search failed for %r: %s", query, exc)
-            return {"results": [], "configured": True, "error": str(exc)}
+            return {"results": [], "configured": True, "error": plain_error(exc)}
 
         return {
             "results": self._hydrate_igdb_hits(raw_hits, preferred_system=system),
@@ -317,7 +320,7 @@ class GamesLibrary:
 
     def browse_console(self, system: str, *, limit: int = 24) -> dict:
         """Top-rated classic titles for one console via IGDB, merged with local DAT status."""
-        from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS
+        from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS, plain_error
 
         raw = (system or "").strip().lower()
         alias_to_igdb = {
@@ -339,7 +342,7 @@ class GamesLibrary:
                 "system_label": code.upper(),
                 "results": [],
                 "configured": self.enrichment.igdb_client.enabled,
-                "error": f"unsupported console: {code}",
+                "error": "IGDB doesn't list this console",
             }
         igdb = self.enrichment.igdb_client
         if not igdb.enabled:
@@ -359,7 +362,7 @@ class GamesLibrary:
                 "system_label": PLATFORM_LABELS.get(code, code.upper()),
                 "results": [],
                 "configured": True,
-                "error": str(exc),
+                "error": plain_error(exc),
             }
         return {
             "system": code,
@@ -371,7 +374,7 @@ class GamesLibrary:
 
     def console_hub(self, system: str, *, limit: int = 36) -> dict | None:
         """Best-in-class console hub payload for ``/games/<system>``."""
-        from core.games.bios import check_system_bios
+        from core.games.bios import page_bios
         from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS
         from core.games.systems import get_system_spec
 
@@ -676,7 +679,7 @@ class GamesLibrary:
         if not cores and canonical != spec_code:
             cores = self.cores.list_cores(system=canonical)
 
-        bios = check_system_bios(spec_code, self.settings.bios_folder)
+        bios = page_bios(spec_code, self.settings.bios_folder)
 
         return {
             "console": {
@@ -1077,8 +1080,10 @@ class GamesLibrary:
                     clean_ref, limit=limit
                 )
             except Exception as exc:
+                from core.games.igdb import plain_error
+
                 logger.warning("IGDB company lookup failed for %r: %s", clean_ref, exc)
-                igdb_error = str(exc)
+                igdb_error = plain_error(exc)
 
         company_name = (igdb_data or {}).get("name") or clean_ref
         name_low = company_name.casefold()
@@ -1533,11 +1538,14 @@ class GamesLibrary:
             if dl.get("boxart_path") or dl.get("cover_url"):
                 continue
             gid = dl.get("game_id")
+            if gid and time.monotonic() - self._art_looked_for.get(int(gid), -1e9) < 600:
+                continue  # the page asks every few seconds, and nothing's new
             gname = str(dl.get("game_name") or "").strip()
             syscode = str(dl.get("system_code") or "").strip().lower()
             if not gid or not gname or not syscode:
                 continue
             base = clean_game_title(gname).casefold()
+            self._art_looked_for[int(gid)] = time.monotonic()
             # 1. Check sibling catalog/wishlist row in the same system.
             with self.db.connect() as conn:
                 siblings = conn.execute(
@@ -1782,8 +1790,8 @@ class GamesLibrary:
     def cancel_download(self, download_id: int) -> dict | None:
         return self.acquisition.cancel_download(download_id)
 
-    def poll_downloads(self) -> dict:
-        return self.acquisition.poll_active_downloads()
+    def poll_downloads(self, *, verify_apart: bool = False) -> dict:
+        return self.acquisition.poll_active_downloads(verify_apart=verify_apart)
 
     def sweep_seeding(self) -> dict:
         return self.acquisition.sweep_seeding()
@@ -1886,9 +1894,10 @@ class GamesLibrary:
         """
         systems = []
         totals = {"games": 0, "owned_games": 0, "partial_games": 0, "roms": 0}
+        every = self.db.all_system_stats()
         for system in self.db.list_systems():
             counts = self.db.catalog_counts(system["id"])
-            stats = self.db.system_stats(system["id"])
+            stats = every.get(system["id"]) or {"games": 0, "owned_games": 0, "partial_games": 0}
             games = stats["games"]
             if games == 0 and stats["owned_games"] == 0 and counts["roms"] == 0:
                 # Skip systems that exist only to anchor wishlist-only IGDB stubs.
@@ -1953,8 +1962,8 @@ class GamesLibrary:
         # filed as .z64 was Owned in the library and missing here
         from database.games_database import (
             _DISCS_TOTAL_SQL,
+            _IS_OWNED_SQL,
             _ONE_ROW_PER_SET,
-            _OWNED_SQL,
             _ROMS_OWNED_SQL,
             _ROMS_TOTAL_SQL,
         )
@@ -1975,10 +1984,11 @@ class GamesLibrary:
                 f"{_ROMS_TOTAL_SQL} AS roms_total, "
                 f"{_ROMS_OWNED_SQL} AS roms_owned, "
                 f"{_DISCS_TOTAL_SQL} AS disc_count, "
-                "(SELECT MAX(o.imported_at) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
-                " JOIN game_owned_files o ON o.rom_id = r.id WHERE gs.id = g.id OR "
-                " (g.disc_set IS NOT NULL AND gs.system_id = g.system_id AND gs.disc_set = g.disc_set)"
-                ") AS imported_at, "
+                "(CASE WHEN g.disc_set IS NULL THEN (SELECT MAX(o.imported_at) FROM game_roms r "
+                " JOIN game_owned_files o ON o.rom_id = r.id WHERE r.game_id = g.id) "
+                "ELSE (SELECT MAX(o.imported_at) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
+                " JOIN game_owned_files o ON o.rom_id = r.id "
+                " WHERE gs.system_id = g.system_id AND gs.disc_set = g.disc_set) END) AS imported_at, "
                 "(SELECT a.local_path FROM game_art a "
                 " WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) AS boxart_path, "
                 "(SELECT a.local_path FROM game_art a "
@@ -2001,9 +2011,7 @@ class GamesLibrary:
                 "JOIN game_systems s ON s.id = g.system_id "
                 "LEFT JOIN game_metadata m ON m.game_id = g.id "
                 f"WHERE {_ONE_ROW_PER_SET} "
-                "AND EXISTS (SELECT 1 FROM game_roms r JOIN game_owned_files o ON o.rom_id = r.id "
-                " WHERE r.game_id = g.id) "
-                f"AND {_OWNED_SQL} = 1 "
+                f"AND {_IS_OWNED_SQL} "
                 "ORDER BY imported_at DESC, name COLLATE NOCASE ASC",
                 (pid, pid, pid, pid),
             )
@@ -2128,8 +2136,10 @@ class GamesLibrary:
         owned: bool | None = None,
         page: int = 1,
         per_page: int = 48,
+        allowed: Callable[[str | None], bool] | None = None,
     ) -> dict:
         """One page of the library grid, with boxart paths resolved.
+        ``allowed`` says which age ratings may be seen (a profile's cap).
 
         Same row shape as search_catalog, paged: ``items`` plus the
         total match count and page math the grid renders from.
@@ -2141,13 +2151,15 @@ class GamesLibrary:
                 return {"items": [], "total": 0, "page": page, "per_page": per_page, "pages": 0}
         page = max(1, int(page))
         per_page = max(1, min(200, int(per_page)))
-        total = self.db.count_search_games(query, system_id=system_id, owned=owned)
+        ages = None if allowed is None else [a for a in self.db.age_ratings() if allowed(a)]
+        total = self.db.count_search_games(query, system_id=system_id, owned=owned, age_ratings=ages)
         items = self.db.search_games(
             query,
             system_id=system_id,
             limit=per_page,
             offset=(page - 1) * per_page,
             owned=owned,
+            age_ratings=ages,
         )
         wish_map = self.db.wishlist_map_for_games([item["id"] for item in items])
         to_enrich: list[int] = []
@@ -2395,7 +2407,7 @@ class GamesLibrary:
         """
         import json as _json
 
-        from core.games.bios import check_system_bios
+        from core.games.bios import page_bios
         from core.games.igdb import PLATFORM_LABELS
         from core.games.systems import get_system_spec
 
@@ -2414,7 +2426,7 @@ class GamesLibrary:
             cores = self.cores.list_cores(system=spec_code)
             if not cores and resolved_sys != spec_code:
                 cores = self.cores.list_cores(system=resolved_sys)
-            bios = check_system_bios(spec_code, self.settings.bios_folder)
+            bios = page_bios(spec_code, self.settings.bios_folder)
             override = self.cores.get_game_override(gid) if gid is not None else None
             return {
                 "cores": cores,
@@ -2527,9 +2539,9 @@ class GamesLibrary:
                 # filed without a checksum check (an .rvz, no DolphinTool to read it)
                 "unchecked": any(
                     bool(f.get("unchecked"))
-                    for d in ([{"id": catalog_detail["id"]}] + list(catalog_detail.get("discs") or []))
-                    if d.get("id") is not None
-                    for f in self.db.owned_files_for_game(int(d["id"]))
+                    for gid in {int(catalog_detail["id"]),
+                                *(int(d["game_id"]) for d in catalog_detail.get("discs") or [])}
+                    for f in self.db.owned_files_for_game(gid)
                 ),
                 "wishlisted": bool(catalog_detail.get("wishlisted")),
                 "wishlist_id": catalog_detail.get("wishlist_id"),
@@ -2674,7 +2686,9 @@ class GamesLibrary:
         if move and Path(library_root).resolve().is_relative_to(source):
             raise ValueError("Choose separate library and import folders.")
         report = import_folder(self.db, source, library_root, canonical_system,
-                               exclusions=self.settings.scan_exclusions, move=move)
+                               exclusions=self.settings.scan_exclusions, move=move,
+                               template=self.settings.organization_template,
+                               colon_replacement=self.settings.colon_replacement)
         self._enrich_new_imports(report)
 
         def skipped_entry(result: ScanResult) -> dict:
@@ -2961,21 +2975,23 @@ class GamesLibrary:
                 for game in parsed.games
             ]
             game_count, rom_count = self.db.sync_system_catalog(system_id, games)
-            try:
-                self.watchlist.scan_and_wishlist(system_code=code)
-            except Exception:  # noqa: BLE001
-                logger.debug("Post-DAT watchlist scan skipped for %s", code)
-            logger.info(
-                "Auto-synced DAT for %s (%s): %d games, %d roms",
-                code, dat_path.name, game_count, rom_count,
-            )
-            return {
-                "system": code,
-                "synced": True,
-                "already_ingested": False,
-                "games": game_count,
-                "roms": rom_count,
-            }
+        logger.info(
+            "Auto-synced DAT for %s (%s): %d games, %d roms",
+            code, dat_path.name, game_count, rom_count,
+        )
+        # after the lock: a scan searches and downloads, minutes in which no
+        # other console's list could come in
+        try:
+            self.watchlist.scan_and_wishlist(system_code=code)
+        except Exception:  # noqa: BLE001
+            logger.warning("watchlist scan after the %s catalog failed", code, exc_info=True)
+        return {
+            "system": code,
+            "synced": True,
+            "already_ingested": False,
+            "games": game_count,
+            "roms": rom_count,
+        }
 
     def sync_dats(self, *, system: str | None = None, force: bool = False) -> dict:
         """Sync one system's DAT or all supported retro systems."""

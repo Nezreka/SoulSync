@@ -126,12 +126,27 @@ class RemoteBridgeSession:
     # the bridge's last log lines, for a session that never showed a picture
     log_tail: deque[str] = field(default_factory=lambda: deque(maxlen=200), repr=False)
     _stats_at: float = field(default=0.0, repr=False)
+    # when its bridge was first seen gone (it stays a while, to say why)
+    _gone_at: float | None = field(default=None, repr=False)
+    # the bridge's last numbers for the player's own stream display
+    stream: dict[str, Any] = field(default_factory=dict, repr=False)
     _answers: queue.Queue[str | None] = field(default_factory=queue.Queue, repr=False)
     _reader: threading.Thread | None = field(default=None, repr=False)
     _identity: dict[str, str] | None = field(default=None, repr=False)
     _https_port: int = ML.DEFAULT_HTTPS_PORT
     _pinned_cert_sha256: str | None = field(default=None, repr=False)
     _server_cert_pem: str | None = field(default=None, repr=False)
+
+    @property
+    def running(self) -> bool:
+        return self.native_bridge and self.proc is not None and self.proc.poll() is None
+
+    @property
+    def why_not(self) -> str:
+        """why there's nothing to play, for a session that isn't running"""
+        if self.native_bridge and self.proc is not None:  # it was, and its bridge is gone
+            return self.quit_reason or "The stream ended."
+        return self.unavailable_reason or NO_BRIDGE_REASON
 
     def start_reader(self) -> None:
         if self.proc is None or self.proc.stdout is None:
@@ -181,12 +196,8 @@ class RemoteBridgeSession:
     def send_rpc(self, cmd: str, timeout: float = 10.0, *, wait_turn: bool = True, **payload: Any) -> dict[str, Any]:
         """one command, its one answer line. wait_turn=False gives up at once
         (busy: True) when another command is waiting on its answer"""
-        if not self.native_bridge or self.proc is None or self.proc.stdin is None or self.proc.poll() is not None:
-            return {
-                "ok": False,
-                "simulated": True,
-                "error": self.unavailable_reason or NO_BRIDGE_REASON,
-            }
+        if not self.running or self.proc is None or self.proc.stdin is None:
+            return {"ok": False, "simulated": True, "error": self.why_not}
         msg = json.dumps({"cmd": cmd, **payload}) + "\n"
         if not self._rpc_lock.acquire(blocking=wait_turn):
             return {"ok": False, "busy": True, "error": "Remote bridge is busy."}
@@ -240,7 +251,7 @@ class RemoteBridgeSession:
         """the bridge's connected state and quit reason for a status poll: asked
         at most every few seconds, never behind another command (a poll answers
         with what it last heard rather than wait)"""
-        if not self.native_bridge or self.proc is None or self.proc.poll() is not None:
+        if not self.running:
             return None
         now = time.monotonic()
         if now - self._stats_at < self.STATS_EVERY_S:
@@ -248,17 +259,46 @@ class RemoteBridgeSession:
         self._stats_at = now
         res = self.send_rpc("stats", timeout=0.5, wait_turn=False)
         if isinstance(res, dict) and res.get("ok"):
-            if "upstream_connected" in res:
-                self.upstream_connected = bool(res["upstream_connected"])
-            q_reason = str(res.get("quit_reason") or "").strip()
-            q_detail = str(res.get("quit_reason_detail") or "").strip()
-            q_code = str(res.get("quit_reason_code") or "").strip()
-            if q_reason:
-                self.quit_reason = f"{q_reason} ({q_detail})" if (q_detail and q_detail not in q_reason) else q_reason
-            if q_code:
-                self.quit_reason_code = q_code
+            self.note_quit(res)
+            self._note_stream(res, now)
             return res
         return None
+
+    def note_quit(self, res: dict[str, Any]) -> bool:
+        """whether the PC or console has gone, and why, from the bridge's stats"""
+        if "upstream_connected" in res:
+            self.upstream_connected = bool(res["upstream_connected"])
+        q_reason = str(res.get("quit_reason") or "").strip()
+        q_detail = str(res.get("quit_reason_detail") or "").strip()
+        q_code = str(res.get("quit_reason_code") or "").strip()
+        if q_reason:
+            self.quit_reason = f"{q_reason} ({q_detail})" if (q_detail and q_detail not in q_reason) else q_reason
+        if q_code:
+            self.quit_reason_code = q_code
+        return bool(q_reason) and self.upstream_connected is False
+
+    _bytes_at: tuple[float, int] | None = field(default=None, repr=False)
+
+    def _note_stream(self, res: dict[str, Any], now: float) -> None:
+        """the half of the way the player's own numbers don't show: from the PC
+        or console to here"""
+        def num(key: str) -> float | None:
+            v = res.get(key)
+            return round(float(v), 1) if isinstance(v, (int, float)) and v > 0 else None
+
+        sent = res.get("video_bytes")
+        kbps = None
+        if isinstance(sent, int):
+            if self._bytes_at is not None and now > self._bytes_at[0] and sent >= self._bytes_at[1]:
+                kbps = round((sent - self._bytes_at[1]) * 8 / 1000 / (now - self._bytes_at[0]))
+            self._bytes_at = (now, sent)
+        self.stream = {
+            "video_codec": res.get("video_codec"),
+            "upstream_rtt_ms": num("upstream_rtt_ms"),
+            "host_latency_ms": num("host_latency_ms"),
+            "upstream_frames_lost": res.get("upstream_frames_lost"),
+            "sent_kbps": kbps,
+        }
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -273,8 +313,8 @@ class RemoteBridgeSession:
             "height": self.height,
             "fps": self.fps,
             "bitrate_kbps": self.bitrate_kbps,
-            "native_bridge": self.native_bridge,
-            "unavailable_reason": self.unavailable_reason,
+            "native_bridge": self.running,
+            "unavailable_reason": None if self.running else self.why_not,
             # Remote PC/PS5 streams are admin-driven only: viewers may watch,
             # never take handoff control or join co-op.
             "can_request_control": False,
@@ -283,6 +323,8 @@ class RemoteBridgeSession:
         }
         if self.upstream_connected is not None:
             out["upstream_connected"] = self.upstream_connected
+        if self.stream:
+            out["stream"] = self.stream
         if self.quit_reason:
             out["quit_reason"] = self.quit_reason
         if self.quit_reason_code:
@@ -295,8 +337,7 @@ _managers: weakref.WeakSet[RemoteHostManager] = weakref.WeakSet()
 
 def streaming_session_count() -> int:
     """remote play streams running now (background work steps aside for them)"""
-    return sum(1 for m in list(_managers) for s in list(m._sessions.values())
-               if s.native_bridge and s.proc is not None and s.proc.poll() is None)
+    return sum(1 for m in list(_managers) for s in list(m._sessions.values()) if s.running)
 
 
 class RemoteHostManager:
@@ -307,6 +348,9 @@ class RemoteHostManager:
         self.settings = settings
         self._lock = threading.Lock()
         self._sessions: dict[str, RemoteBridgeSession] = {}
+        # one start at a time for each console or PC: two at once (a double
+        # press, two screens) both took it, and one was left running unseen
+        self._starting: dict[str, threading.Lock] = {}
         # what each host last said of itself, and a PC's app list and art
         self._states: dict[str, tuple[float, dict[str, str]]] = {}
         self._apps: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -503,8 +547,7 @@ class RemoteHostManager:
     def playing(self, host_id: str) -> RemoteBridgeSession | None:
         """the stream running on it now, if any"""
         with self._lock:
-            return next((s for s in self._sessions.values() if s.host_id == str(host_id)
-                         and s.native_bridge and s.proc is not None and s.proc.poll() is None), None)
+            return next((s for s in self._sessions.values() if s.host_id == str(host_id) and s.running), None)
 
     STATE_TTL_S = 8.0
 
@@ -894,18 +937,29 @@ class RemoteHostManager:
             "--fps", str(fps),
             "--bitrate-kbps", str(bitrate_kbps),
         ]
+        # the stream's keys, the pairing and the console's passcode: on the
+        # command line, any program or user of this machine could read them
+        secrets: dict[str, Any] = {}
+        by_stdin = bool(caps.get("secrets_stdin"))
+        if by_stdin:
+            argv.append("--secrets-stdin")
+
+        def secret(name: str, value: Any) -> None:
+            if by_stdin:
+                secrets[name] = value
+            else:
+                argv.extend([f"--{name.replace('_', '-')}", str(value)])
+
         if kind == "moonlight":
-            argv.extend([
-                "--rikey", rikey,
-                "--rikeyid", str(rikeyid),
-                "--packet-size", str(int(packet_size)),
-            ])
+            secret("rikey", rikey)
+            secret("rikeyid", int(rikeyid))
+            argv.extend(["--packet-size", str(int(packet_size))])
             if app_version:
                 argv.extend(["--app-version", app_version])
             if gfe_version:
                 argv.extend(["--gfe-version", gfe_version])
             if rtsp_url:
-                argv.extend(["--rtsp-url", rtsp_url])
+                secret("rtsp_url", rtsp_url)
             if server_codec_support:
                 argv.extend(["--server-codec-support", str(int(server_codec_support))])
             if is_remote:
@@ -913,11 +967,12 @@ class RemoteHostManager:
             if prefer_hevc and caps.get("hevc"):
                 argv.append("--prefer-hevc")
         else:
-            argv.extend(["--rp-key", rp_key, "--regist-key", regist_key])
+            secret("rp_key", rp_key)
+            secret("regist_key", regist_key)
             if psn_account_id:
-                argv.extend(["--psn-account-id", psn_account_id])
+                secret("psn_account_id", psn_account_id)
             if login_pin:
-                argv.extend(["--login-pin", login_pin])
+                secret("login_pin", login_pin)
             if not is_ps5:
                 argv.append("--ps4")
             if prefer_hevc and is_ps5 and caps.get("hevc"):
@@ -930,12 +985,22 @@ class RemoteHostManager:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                # a game's name in its log that isn't in the machine's own code
+                # page ended the reading, and an unread log stalls the bridge
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             _ahead_of_the_library(getattr(proc, "pid", None))
-            return proc, None
         except OSError as exc:
             return None, f"Failed to launch remote bridge: {exc}"
+        if by_stdin and proc.stdin is not None:
+            # a bridge that's already gone says why itself, in its first line
+            with contextlib.suppress(OSError, ValueError):
+                proc.stdin.write(json.dumps(secrets) + "\n")
+                proc.stdin.flush()
+        return proc, None
 
     # a tv app that was closed or crashed never says goodbye: its session is
     # ended once nobody has been connected this long (a phone in the
@@ -967,6 +1032,13 @@ class RemoteHostManager:
         person's that was still running makes way, and the console gets the
         time it needs to notice before "already in use" is believed. someone
         else's only makes way when take_over says so (HostInUse otherwise)"""
+        with self._lock:
+            turn = self._starting.setdefault(str(host_id), threading.Lock())
+        with turn:
+            return self._start_in_turn(host_id, host_profile_id=host_profile_id, take_over=take_over, **options)
+
+    def _start_in_turn(self, host_id: str, *, host_profile_id: int, take_over: bool,
+                       **options: Any) -> dict[str, Any]:
         other = self.playing(host_id)
         took = False
         if other is not None and int(other.host_profile_id) != int(host_profile_id):
@@ -993,10 +1065,18 @@ class RemoteHostManager:
         while True:
             time.sleep(self.ABANDONED_EVERY_S)
             sess = self.get_session(session_id)
-            if sess is None or sess.proc is None or sess.proc.poll() is not None:
+            if sess is None or not sess.running:
                 return
             res = sess.send_rpc("stats", timeout=2.0, wait_turn=False)
             now = time.monotonic()
+            if isinstance(res, dict) and res.get("ok") and sess.note_quit(res):
+                # the PC or console ended it (it slept, it was turned off): its
+                # bridge has nothing left to pass on. kept as "playing", nobody
+                # else could start it. the reason stays for the page to show
+                logger.info("remote play %s: ended by the other side: %s", session_id, sess.quit_reason)
+                sess.unavailable_reason = sess.quit_reason
+                sess.stop()
+                return
             # no answer (busy with another command) says nothing either way
             if not isinstance(res, dict) or not res.get("ok") or res.get("webrtc_connected"):
                 last = now
@@ -1054,7 +1134,13 @@ class RemoteHostManager:
         else:
             out_h = max(480, min(2160, out_h))
         out_w = (out_h * 16 // 9) & ~1
-        out_fps = 60 if int(fps or 60) >= 45 else 30
+        want_fps = int(fps or 60)
+        out_fps = 60 if want_fps >= 45 else 30
+        if kind == "moonlight" and want_fps > 60:
+            # what the screen can show, as far as the settings let a PC go. a
+            # 144 Hz one gets 120: a frame for each of its own would tear
+            most = min(want_fps, int(self.settings.remote_play_fps))
+            out_fps = max((v for v in (60, 90, 120) if v <= most), default=60)
 
         remote_cap: int | None = None
         if not client_is_lan:
@@ -1066,7 +1152,7 @@ class RemoteHostManager:
             prefer_hevc and caps.get("hevc") and (kind != "chiaki" or is_ps5)
         )
         if bitrate_kbps is not None:
-            out_br = int(bitrate_kbps)
+            out_br = max(1000, min(150_000, int(bitrate_kbps)))
             if not client_is_lan and remote_cap is not None and remote_cap > 0:
                 out_br = min(out_br, remote_cap)
         else:
@@ -1078,6 +1164,7 @@ class RemoteHostManager:
                 prefer_hevc=effective_hevc,
                 remote_cap_kbps=remote_cap,
                 base_kbps=self._stream_base_kbps(out_h),
+                fps=out_fps,
             )
         packet_size = 1392 if client_is_lan else 1024
 
@@ -1251,15 +1338,34 @@ class RemoteHostManager:
                 sess.unavailable_reason = "The remote bridge's answer didn't make sense."
                 sess.stop()
 
+        self._forget_gone()
         with self._lock:
             self._sessions[sid] = sess
         if sess.native_bridge and sess.proc is not None:
             self._watch(sid)
         return sess.public()
 
-    def list_sessions(self) -> list[dict[str, Any]]:
+    # a stream that ended by itself (the PC slept, the console was turned off)
+    # is remembered this long: whoever was playing is told why
+    GONE_S = 600.0
+
+    def _forget_gone(self) -> None:
+        now = time.monotonic()
         with self._lock:
-            return [s.public() for s in self._sessions.values()]
+            for sid, s in list(self._sessions.items()):
+                if s.running:
+                    continue
+                if s._gone_at is None:
+                    s._gone_at = now
+                elif now - s._gone_at > self.GONE_S:
+                    del self._sessions[sid]
+
+    def list_sessions(self) -> list[dict[str, Any]]:
+        """the streams running now. one that failed to start or ended by itself
+        stayed in here for good, a stream nobody could watch"""
+        self._forget_gone()
+        with self._lock:
+            return [s.public() for s in self._sessions.values() if s.running]
 
     def get_session(self, session_id: str) -> RemoteBridgeSession | None:
         with self._lock:
@@ -1271,9 +1377,8 @@ class RemoteHostManager:
             raise ValueError("Remote session not found.")
         return {
             "session_id": session_id,
-            "native_host": sess.native_bridge,
-            **({"unavailable_reason": sess.unavailable_reason or NO_BRIDGE_REASON, "reason": "no_bridge"}
-               if not sess.native_bridge else {}),
+            "native_host": sess.running,
+            **({} if sess.running else {"unavailable_reason": sess.why_not, "reason": "no_bridge"}),
             "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
             "webrtc": {
                 "signaling_mode": "p2p_connect_ssync",

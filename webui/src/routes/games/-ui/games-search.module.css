@@ -826,7 +826,7 @@
   }
 
   .systemSelect {
-    flex: 1;
+    flex: 1 1 150px;
     min-width: 0;
     height: 38px;
   }

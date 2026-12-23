@@ -18,12 +18,12 @@ import type { CSSProperties } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { Badge } from '@/components/primitives';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type { GamesFileSearchCandidate } from '../-games.types';
@@ -40,6 +40,7 @@ import {
 } from '../-games.api';
 import { formatBytes, initialsFor, ownedLabel } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
+import { CoverImg } from './cover-img';
 import styles from './game-get-modal.module.css';
 
 export interface GameGetTarget {
@@ -123,7 +124,10 @@ export function GameGetModal({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [downloadMode, setDownloadMode] = useState(false);
+  const [picking, setDownloadMode] = useState(false);
+  // who has to ask for a game doesn't pick its release: the server says no
+  const picksReleases = usePermMode('games') === 'download';
+  const downloadMode = picking && picksReleases;
   const [regionPref, setRegionPref] = useState('');
   const [upgradePolicy, setUpgradePolicy] = useState('verified_and_chd');
   const [sourceStates, setSourceStates] = useState<Record<string, SourceSearchState>>({});
@@ -153,6 +157,16 @@ export function GameGetModal({
     setGrabbingRef(null);
     setGrabbedRefs(new Set());
     setAutoAllBusy(false);
+  }, [target]);
+
+  // a search can take a minute. what it finds is for the game it was asked for:
+  // it showed up under the next one opened, and Auto downloaded after a close
+  const openFor = useRef<GameGetTarget | null>(null);
+  useEffect(() => {
+    openFor.current = target;
+    return () => {
+      openFor.current = null;
+    };
   }, [target]);
 
   const setupQuery = useQuery({
@@ -271,7 +285,7 @@ export function GameGetModal({
           genres: target.genres ?? null,
         });
         if (res.outcome === 'grabbed') {
-          setGrabbedRefs((prev) => new Set(prev).add(cand.ref_key));
+          if (openFor.current === target) setGrabbedRefs((prev) => new Set(prev).add(cand.ref_key));
           invalidateGames();
           window.showToast?.(`Sent "${cand.release_title}" to Games Downloads`, 'success');
           return true;
@@ -282,7 +296,7 @@ export function GameGetModal({
         window.showToast?.(err instanceof Error ? err.message : 'Grab failed', 'error');
         return false;
       } finally {
-        setGrabbingRef(null);
+        if (openFor.current === target) setGrabbingRef(null);
       }
     },
     [invalidateGames, sysCode, target],
@@ -303,6 +317,7 @@ export function GameGetModal({
           sources: [source],
           game_id: target.catalogGameId ?? null,
         });
+        if (openFor.current !== target) return [];
         const list = res.candidates ?? [];
         const errs = res.errors ?? [];
         setSourceStates((prev) => ({
@@ -323,6 +338,7 @@ export function GameGetModal({
         }
         return list;
       } catch (err) {
+        if (openFor.current !== target) return [];
         const msg = err instanceof Error ? err.message : 'Search failed';
         setSourceStates((prev) => ({
           ...prev,
@@ -343,6 +359,7 @@ export function GameGetModal({
       // every accepted release by global server rank + Download Hierarchy priority,
       // highlight the winning card, and grab the single best release.
       const results = await Promise.all(orderedSources.map((src) => searchSource(src, false)));
+      if (openFor.current !== target) return;
       let winner: GamesFileSearchCandidate | null = null;
       let winnerRank = -Infinity;
       results.forEach((list, srcIdx) => {
@@ -368,7 +385,7 @@ export function GameGetModal({
       window.showToast?.(`Auto-picked best release: ${picked.release_title}`, 'info');
       await grabCandidate(picked);
     } finally {
-      setAutoAllBusy(false);
+      if (openFor.current === target) setAutoAllBusy(false);
     }
   }, [grabCandidate, orderedSources, searchSource, target]);
 
@@ -400,11 +417,12 @@ export function GameGetModal({
         </Dialog.Close>
 
         <div className={styles.posterWrap}>
-          {coverUrl ? (
-            <img src={coverUrl} alt="" className={styles.posterImg} />
-          ) : (
-            <span className={styles.posterFallback}>{initialsFor(target.title)}</span>
-          )}
+          <CoverImg
+            src={coverUrl}
+            alt=""
+            className={styles.posterImg}
+            fallback={<span className={styles.posterFallback}>{initialsFor(target.title)}</span>}
+          />
         </div>
 
         <div className={styles.heroContent}>
@@ -893,9 +911,11 @@ export function GameGetModal({
               <Button variant="ghost">Details →</Button>
             </Link>
           ) : null}
-          <Button variant="secondary" onClick={() => setDownloadMode(true)}>
-            ⤓ Choose release
-          </Button>
+          {picksReleases ? (
+            <Button variant="secondary" onClick={() => setDownloadMode(true)}>
+              ⤓ Choose release
+            </Button>
+          ) : null}
           <Button
             variant="primary"
             disabled={wishlistMut.isPending}

@@ -24,7 +24,7 @@ jobs:
 
   webui:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
 
     defaults:
       run:
@@ -68,8 +68,39 @@ jobs:
             exit 1
           }
 
+  # the page tests in three parts, side by side. one after the other they took
+  # 22 to 34 minutes, by how fast a machine github hands out
+  webui-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+
+    defaults:
+      run:
+        working-directory: webui
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build webui
+        run: npm run build
+
       - name: Run tests
-        run: npm test
+        run: npm test -- --shard=${{ matrix.part }}/3
 
   # cold first loads of the main pages against a local server
   # (tests/perf). it checks the shape of the load, not stopwatch times, so it

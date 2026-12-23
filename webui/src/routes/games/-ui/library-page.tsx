@@ -8,7 +8,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { PageFrame, PageHeader, PagePills } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
@@ -83,14 +83,20 @@ export function GamesLibraryPage() {
     queryKey: ['games', 'library', { system, owned, page }],
     queryFn: () => fetchGamesLibrary({ system: system || undefined, owned, page, perPage: 48 }),
   });
+  const [term, setTerm] = useState(q.trim());
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(q.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [q]);
   const search = useQuery({
-    queryKey: ['games', 'search', q, system],
-    queryFn: () => searchGamesCatalog(q, system || undefined),
-    enabled: searching,
+    queryKey: ['games', 'search', 'catalog', term, system],
+    queryFn: () => searchGamesCatalog(term, system || undefined),
+    enabled: searching && term.length > 0,
   });
 
   const items = searching ? (search.data?.results ?? []) : (library.data?.items ?? []);
-  const pending = searching ? search.isPending : library.isPending;
+  const pending = searching ? search.isPending || term !== q.trim() : library.isPending;
+  const failed = searching ? search.error : library.error;
 
   return (
     <PageFrame>
@@ -159,6 +165,10 @@ export function GamesLibraryPage() {
               <Skeleton key={i} style={{ height: 230, borderRadius: 10 }} />
             ))}
           </div>
+        ) : failed && items.length === 0 ? (
+          <p className={styles.empty} role="alert">
+            {failed instanceof Error ? failed.message : 'The library could not be read.'}
+          </p>
         ) : items.length === 0 ? (
           <p className={styles.empty}>
             {searching

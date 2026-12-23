@@ -121,6 +121,7 @@ export function fallbackPermissions(opts: {
       'tv.get': get,
       'books.get': gets,
       'podcasts.get': gets,
+      'games.get': gets,
       'account.connect': true,
       'requests.see_all': opts.isAdmin,
       'requests.moderate': opts.isAdmin,

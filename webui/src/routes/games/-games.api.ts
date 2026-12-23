@@ -50,6 +50,10 @@ import type {
   GamesWishlistResponse,
 } from './-games.types';
 
+// downloads and folder reads the server answers when they're done, not in the
+// client's usual 10 seconds: it said "failed" while the server carried on
+const LONG = 180_000;
+
 export function fetchGamesSetup(): Promise<GamesSetup> {
   return readJson<GamesSetup>(apiClient.get('games/setup'));
 }
@@ -158,7 +162,12 @@ export function wishlistGameTitle(body: {
   requested?: boolean;
   already?: boolean;
 }> {
-  return readJson(apiClient.post('games/title/wishlist', { json: body }));
+  return readJson(
+    apiClient.post('games/title/wishlist', {
+      json: body,
+      timeout: body.search_now ? 60_000 : 20_000,
+    }),
+  );
 }
 
 /** what a Get did, in words: wishlisted (and grabbed), watched, or asked
@@ -343,15 +352,6 @@ export async function enrichGame(gameId: number): Promise<GamesEnrichOutcome> {
   return readJson<GamesEnrichOutcome>(apiClient.post(`games/enrich/${gameId}`, { json: {} }));
 }
 
-export async function enrichGamesCatalog(system?: string): Promise<{
-  attempted: number;
-  enriched: number;
-  no_match: number;
-  failed: number;
-}> {
-  return readJson(apiClient.post('games/enrich', { json: system ? { system } : {} }));
-}
-
 export interface GamesWorkerState {
   service: 'igdb' | 'screenscraper';
   enabled: boolean;
@@ -436,17 +436,13 @@ export async function searchGamesWishlistItem(wishlistId: number): Promise<{
   );
 }
 
-export async function searchAllGamesWishlist(system?: string): Promise<{
-  checked: number;
-  grabbed: number;
-  not_found: number;
-  fulfilled: number;
-  skipped: number;
-}> {
+/** Every monitored wish, one after the other. The server does it by itself. */
+export async function searchAllGamesWishlist(
+  system?: string,
+): Promise<{ started: boolean; busy?: boolean; paused?: string | null }> {
   return readJson(
     apiClient.post('games/wishlist/search-all', {
-      json: system ? { system } : {},
-      timeout: 120_000,
+      json: { background: true, ...(system ? { system } : {}) },
     }),
   );
 }
@@ -653,7 +649,7 @@ export async function scanGamesWatchlist(): Promise<{
   matches_found: number;
   wishlisted_new: number;
 }> {
-  return readJson(apiClient.post('games/watchlist/scan', { json: {} }));
+  return readJson(apiClient.post('games/watchlist/scan', { json: {}, timeout: LONG }));
 }
 
 export async function scanSingleGamesWatch(watchId: number): Promise<{
@@ -661,7 +657,8 @@ export async function scanSingleGamesWatch(watchId: number): Promise<{
   matches_found: number;
   wishlisted_new: number;
 }> {
-  return readJson(apiClient.post(`games/watchlist/${watchId}/scan`, { json: {} }));
+  // it asks IGDB, page after page for a big studio
+  return readJson(apiClient.post(`games/watchlist/${watchId}/scan`, { json: {}, timeout: 60_000 }));
 }
 
 export function fetchGamesWatchlistConfig(): Promise<GamesWatchGlobalConfig> {
@@ -681,7 +678,35 @@ export async function resetGamesWatchlistDefaults(): Promise<{
   return readJson(apiClient.post('games/watchlist/config/reset', { json: {} }));
 }
 
-export function fetchGamesAudit(verify = false): Promise<{
+export interface GamesFileProblem {
+  game_id: number;
+  game_name: string;
+  system: string;
+  rom_name: string;
+}
+
+export interface GamesFileCheck {
+  status: 'idle' | 'running' | 'done' | 'stopped' | 'failed';
+  done?: number;
+  total?: number | null;
+  error?: string | null;
+  result?: {
+    healthy: boolean;
+    hash_drift: GamesFileProblem[];
+    hash_drift_count: number;
+    missing_on_disk: GamesFileProblem[];
+    missing_on_disk_count: number;
+    unreadable: GamesFileProblem[];
+    unreadable_count: number;
+  } | null;
+}
+
+/** Reading every file again: hours for a big library, so the server does it by itself. */
+export function gamesFileCheck(method: 'get' | 'post' | 'delete'): Promise<GamesFileCheck> {
+  return readJson(apiClient(`games/tools/file-check`, { method }));
+}
+
+export function fetchGamesAudit(): Promise<{
   systems: Array<{
     code: string;
     name: string;
@@ -690,11 +715,8 @@ export function fetchGamesAudit(verify = false): Promise<{
     partial_games: number;
     missing_games: number;
   }>;
-  hash_drift: Array<{ game_name: string; rom_name: string; system: string }>;
-  missing_on_disk: Array<{ game_name: string; rom_name: string; system: string }>;
-  healthy: boolean;
 }> {
-  return readJson(apiClient.get(verify ? 'games/tools/audit?verify=1' : 'games/tools/audit'));
+  return readJson(apiClient.get('games/tools/audit', { timeout: 60_000 }));
 }
 
 export function fetchGames1G1R(system: string): Promise<{
@@ -729,7 +751,7 @@ export async function migrateGamesFrontend(body: {
   folders_scanned: number;
   counts: { imported: number; already_present: number; skipped: number; failed: number };
 }> {
-  return readJson(apiClient.post('games/tools/migrate', { json: body }));
+  return readJson(apiClient.post('games/tools/migrate', { json: body, timeout: LONG }));
 }
 
 export function fetchGamesChdmanStatus(): Promise<GamesChdmanStatus> {
@@ -750,7 +772,10 @@ export function fetchGamesCores(): Promise<{ cores: GamesCoreItem[] }> {
 
 export async function installGamesCore(coreId: string): Promise<{ core: GamesCoreItem }> {
   return readJson(
-    apiClient.post(`games/cores/${encodeURIComponent(coreId)}/install`, { json: {} }),
+    apiClient.post(`games/cores/${encodeURIComponent(coreId)}/install`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
@@ -935,52 +960,79 @@ export function isRemoteGameSession(sessionId: string): boolean {
   return sessionId.startsWith('remote-');
 }
 
-export function fetchGameSession(sessionId: string): Promise<{
+type GameSessionAnswer = {
   current_profile_id?: number;
   session: GamesSession;
   quick_actions: Array<{ id: string; label: string }>;
-}> {
-  if (isRemoteGameSession(sessionId)) {
-    return readJson<{ session: RemotePlaySession }>(
-      apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
-    ).then(({ session: r }) => ({
-      session: {
-        id: r.session_id,
-        game_id: 0,
-        game_title: r.app_title || r.host_name,
-        system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
-        core_id: r.kind,
-        state: 'playing',
-        handoff_state: 'host_driving',
-        handoff_epoch: 1,
-        host_profile_id: r.host_profile_id,
-        driver_profile_id: r.host_profile_id,
-        active_disc_index: 0,
-        disc_count: 1,
-        run_ahead_active: 0,
-        slots: {},
-        viewers: [],
-        viewer_count: 0,
-        max_players: 1,
-        coop_available: false,
-        telemetry: {},
-        hls_url: '',
-        insurance_checkpoints: [],
-        // the console's own reason the stream ended (a PS5 asking for its
-        // passcode, remote play in use), shown instead of "no video"
-        remote_quit_reason: r.upstream_connected
-          ? null
-          : (r.quit_reason ?? r.unavailable_reason ?? null),
-      } as unknown as GamesSession,
-      quick_actions: [],
-    }));
-  }
-  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
+};
+
+/** a PC's or a PlayStation's stream, as the play and watch pages know a game */
+function remoteAsGame(r: RemotePlaySession): GameSessionAnswer {
+  return {
+    session: {
+      id: r.session_id,
+      game_id: 0,
+      game_name: r.app_title || r.host_name,
+      system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
+      core_id: r.kind,
+      state: 'playing',
+      handoff_state: 'host_driving',
+      handoff_epoch: 1,
+      host_profile_id: r.host_profile_id,
+      driver_profile_id: r.host_profile_id,
+      active_disc_index: 0,
+      disc_count: 1,
+      run_ahead_active: 0,
+      slots: {},
+      viewers: [],
+      viewer_count: 0,
+      max_players: 1,
+      coop_available: false,
+      telemetry: {},
+      hls_url: '',
+      insurance_checkpoints: [],
+      // the console's own reason the stream ended (a PS5 asking for its
+      // passcode, remote play in use), shown instead of "no video"
+      remote_quit_reason: r.upstream_connected
+        ? null
+        : (r.quit_reason ?? r.unavailable_reason ?? null),
+      remote_stream: r.stream ?? null,
+    } as unknown as GamesSession,
+    quick_actions: [],
+  };
+}
+
+export async function fetchGameSession(sessionId: string): Promise<GameSessionAnswer> {
+  if (!isRemoteGameSession(sessionId))
+    return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
+  const { session } = await readJson<{ session: RemotePlaySession }>(
+    apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
+  );
+  return remoteAsGame(session);
+}
+
+/** the session somebody watches. a PC's or a PlayStation's own page is for
+ *  whoever plays it: a watcher asks the list, where what they may watch is */
+export async function fetchWatchedSession(sessionId: string): Promise<GameSessionAnswer> {
+  if (!isRemoteGameSession(sessionId)) return fetchGameSession(sessionId);
+  const { sessions } = await readJson<{ sessions: RemotePlaySession[] }>(
+    apiClient.get('games/remote/sessions'),
+  );
+  const session = sessions.find((s) => s.session_id === sessionId);
+  if (!session) throw new Error('This stream has ended.');
+  return remoteAsGame(session);
 }
 
 export async function pauseGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/pause`, { json: {} }),
+  );
+}
+
+/** a paused game plays on, from where it stood */
+export async function resumeGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/resume`, { json: {} }),
   );
 }
 
@@ -1254,6 +1306,8 @@ export interface GameWebRtcAnswer {
   reason?: GameHostUnavailable;
   /** the server saw only addresses this device can't reach (Docker's bridge network, #2852) */
   network_hint?: string;
+  /** the newest input packet the host reads (2: how far a trigger is pulled) */
+  input_version?: number;
 }
 
 export async function sendGameWebRtcOffer(
@@ -1332,6 +1386,11 @@ export interface GameHostStats {
   keyframes_sent?: number | null;
   keyframe_kb?: number | null;
   intra_refresh?: boolean | null;
+  /** how far from its time a frame starts, and the worst of them lately */
+  frame_late_ms?: number | null;
+  frame_late_max_ms?: number | null;
+  /** why the game's own save isn't on the server's disk (none when it is) */
+  save_error?: string | null;
   /** gaps the host left in the sound so it never fell behind the picture */
   audio_gaps?: number | null;
 }
@@ -1376,6 +1435,7 @@ export async function postGameTelemetry(
     input_latency_p90_ms?: number;
     audio_buffer_ms?: number;
     video_buffer_ms?: number;
+    audio_concealed_pct?: number;
   },
 ): Promise<{ telemetry: Record<string, unknown> & { host?: GameHostStats } }> {
   // a remote play stream has no game host of ours to report on

@@ -77,6 +77,7 @@ class ScanResult:
     # a .cue whose every track verified as one game (core.games.cue_sheets):
     # those track results, in the sheet's order
     sheet_tracks: list | None = None
+    sheet_text: str | None = None
 
 
 def _classify_unmatched(db: GamesDatabase, system_id: int, entry_name: str) -> tuple[str, str]:

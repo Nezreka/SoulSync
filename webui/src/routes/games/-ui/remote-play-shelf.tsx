@@ -26,6 +26,7 @@ import { HostPhoto } from '@/features/settings/tabs/remote-host-photo';
 
 import { CONSOLE_BRAND_RGB } from './console-logos';
 import styles from './remote-play-shelf.module.css';
+import { screenRate } from './screen-rate';
 
 const AccessDialog = lazy(() => import('@/features/settings/tabs/remote-access-dialog'));
 
@@ -300,7 +301,10 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
     setError(null);
     setLaunchingId(host.id);
     try {
+      // a PC sends as many frames as this screen shows (as far as Settings allows)
+      const fps = host.kind === 'moonlight' ? await screenRate() : undefined;
       const res = await startRemoteSession(host.id, {
+        fps,
         app_id: app?.id,
         app_title: app?.title,
         wake: true,

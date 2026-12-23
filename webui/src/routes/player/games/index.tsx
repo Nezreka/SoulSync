@@ -374,12 +374,10 @@ function PlayerGamesPage() {
         />
       </div>
 
-      {catalogQ.isLoading ? (
-        <div className={k.skeleton} style={{ height: '48vh', margin: '0 var(--pl-gutter)' }} />
-      ) : null}
+      {catalogQ.isLoading ? <div className={k.skeleton} style={{ height: '48vh' }} /> : null}
 
       {catalogQ.isError ? (
-        <div style={{ padding: '0 var(--pl-gutter)' }}>
+        <div>
           {/* the server says why: games off for this profile (403), not set up (409) */}
           {catalogErrorStatus(catalogQ.error) === 403 ? (
             <Empty title="Games are off for this profile">
@@ -397,7 +395,7 @@ function PlayerGamesPage() {
       ) : null}
 
       {data && !data.ready && games.length === 0 ? (
-        <div style={{ padding: '0 var(--pl-gutter)' }}>
+        <div>
           <Empty title="Games setup isn’t finished yet">
             {sections.isAdmin ? (
               <>
@@ -418,7 +416,7 @@ function PlayerGamesPage() {
       ) : null}
 
       {data && data.ready && games.length === 0 ? (
-        <div style={{ padding: '0 var(--pl-gutter)' }}>
+        <div>
           <Empty title="No verified games in your library yet">
             {sections.isAdmin ? (
               <>
@@ -821,7 +819,7 @@ function PlayerGamesPage() {
           </div>
 
           {filteredGames.length === 0 ? (
-            <div style={{ padding: '0 var(--pl-gutter)' }}>
+            <div>
               <Empty title="No games match these filters">
                 Try clearing a console, genre, or quick filter.
               </Empty>

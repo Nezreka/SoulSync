@@ -21,8 +21,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +40,9 @@ from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
 
 logger = get_logger("games_tools")
+
+# what a file that's there and can't be read raises (a bad disk, a broken zip)
+_UNREADABLE = (OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error)
 
 _REV_NUM_RE = re.compile(r"Rev\s*(\d+|[A-Z])", re.IGNORECASE)
 
@@ -63,10 +69,27 @@ def _region_rank(region: str | None, preference_order: list[str]) -> int:
     return len(preference_order)
 
 
+def _hash_on_disk(path: Path, filed: dict[str, Any]):
+    """the hashes of the rom itself: one indexed inside a zip is that member (the
+    zip's own hash is never the rom's, and every one of them read as damaged).
+    None for a 7z's, which would be unpacked whole for each"""
+    member = filed.get("archive_member")
+    if not member:
+        with path.open("rb") as fh:
+            return hash_stream(fh)
+    if not zipfile.is_zipfile(path):
+        return None
+    with zipfile.ZipFile(path) as archive, archive.open(member) as fh:
+        return hash_stream(fh)
+
+
 def audit_library(
-    db: GamesDatabase, *, system: str | None = None, verify_hashes: bool = False
+    db: GamesDatabase, *, system: str | None = None, verify_hashes: bool = False,
+    progress: Callable[[int, int], None] | None = None, should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """Per-system missing-from-set audit and optional on-disk hash-drift check."""
+    """Per-system missing-from-set audit and optional on-disk hash-drift check
+    (which reads every file: ``progress(done, total)`` in games, and
+    ``should_stop()`` ends it early)."""
     systems = db.list_systems()
     if system:
         systems = [s for s in systems if s["code"] == system]
@@ -74,15 +97,25 @@ def audit_library(
     report_systems: list[dict[str, Any]] = []
     hash_drift: list[dict[str, Any]] = []
     missing_on_disk: list[dict[str, Any]] = []
+    unreadable: list[dict[str, Any]] = []
 
-    for sys_row in systems:
-        games = db.list_games(sys_row["id"])
+    catalogs = [(s, db.list_games(s["id"])) for s in systems]
+    total = sum(1 for _, games in catalogs for g in games if g["roms_owned"] > 0) if verify_hashes else 0
+    done = 0
+    stopped = False
+    for sys_row, games in catalogs:
         owned = [g for g in games if g["owned"]]
         partial = [g for g in games if not g["owned"] and g["roms_owned"] > 0]
         missing = [g for g in games if g["roms_owned"] == 0]
 
         if verify_hashes:
             for g in (*owned, *partial):
+                if stopped or (should_stop is not None and should_stop()):
+                    stopped = True
+                    break
+                if progress is not None:
+                    progress(done, total)
+                done += 1
                 for filed in db.owned_files_for_game(g["id"]):
                     p = Path(filed["path"])
                     if not p.is_file():
@@ -94,8 +127,16 @@ def audit_library(
                         })
                         continue
                     if filed.get("sha1"):
-                        with p.open("rb") as fh:
-                            actual = hash_stream(fh)
+                        try:
+                            actual = _hash_on_disk(p, filed)
+                        except (*_UNREADABLE, KeyError) as exc:
+                            logger.warning("library check: %s can't be read: %s", p, exc)
+                            unreadable.append({"game_id": g["id"], "game_name": g["name"],
+                                               "system": sys_row["code"], "rom_name": filed["rom_name"],
+                                               "error": str(exc)})
+                            continue
+                        if actual is None:
+                            continue
                         if actual.sha1.lower() != str(filed["sha1"]).lower():
                             hash_drift.append({
                                 "game_id": g["id"],
@@ -119,11 +160,14 @@ def audit_library(
             ],
         })
 
+    if progress is not None and verify_hashes:
+        progress(done, total)
     return {
         "systems": report_systems,
         "hash_drift": hash_drift,
         "missing_on_disk": missing_on_disk,
-        "healthy": not hash_drift and not missing_on_disk,
+        "unreadable": unreadable,
+        "healthy": not hash_drift and not missing_on_disk and not unreadable,
     }
 
 
@@ -577,7 +621,8 @@ def migrate_frontend_library(
     manifest_resolved = manifest.resolve()
     imported_count = already_count = skipped_count = failed_count = 0
     for folder in sorted(folders):
-        rep = import_folder(db, folder, library_root, system)
+        rep = import_folder(db, folder, library_root, system, exclusions=settings.scan_exclusions,
+                            template=settings.organization_template, colon_replacement=settings.colon_replacement)
         imported_count += len(rep.imported)
         already_count += len(rep.already_present)
         skipped_items = [

@@ -25,7 +25,7 @@ from core.games.sessions import (
     HANDOFF_PREFLIGHT_LOCKED,
     SessionPermissionError,
 )
-from tests.games.conftest import rom_bytes_for
+from tests.games.conftest import CORE_MAGIC, rom_bytes_for
 
 
 class _FakeHttp:
@@ -39,7 +39,7 @@ class _FakeHttp:
 def _zip_core(name: str, data: bytes) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(name, data)
+        zf.writestr(name, CORE_MAGIC + data)
     return buf.getvalue()
 
 

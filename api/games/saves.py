@@ -118,6 +118,8 @@ def register_routes(bp):
     @bp.route("/saves/backups/<int:backup_id>/restore", methods=["POST"])
     @signed_in
     def games_save_backup_restore(backup_id: int):
+        from core.games.saves import SaveInUseError
+
         from . import get_games_library, setup_gate
 
         lib = get_games_library()
@@ -127,6 +129,8 @@ def register_routes(bp):
         try:
             # your own backups only (an admin may restore anyone's)
             sram = lib.saves.restore_backup(backup_id, profile_id=_owner_scope())
+        except SaveInUseError as exc:
+            return jsonify({"error": str(exc), "code": "save_in_use"}), 409
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify({"sram": _public_sram(sram)})

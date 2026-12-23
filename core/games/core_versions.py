@@ -190,6 +190,10 @@ def remove(manager: GamesCoreManager, spec: CoreSpec, version_hash: str) -> None
 
 
 def remove_all(manager: GamesCoreManager, core_id: str) -> None:
+    """every version. not under somebody's running game: on Linux the file
+    went, and its next start or save state had no core to go with"""
+    if any(_playing(manager, row["version_hash"]) for row in rows(manager, core_id)):
+        raise CoreInUse("Someone is playing on this emulator right now.")
     for row in rows(manager, core_id):
         _delete_files(row)
     with manager.db.connect() as conn:
