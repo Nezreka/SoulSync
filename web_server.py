@@ -2830,7 +2830,8 @@ def _register_automation_handlers():
         run_duplicate_cleaner=_run_duplicate_cleaner,
         run_repair_job_now=(
             lambda job_id, scope=None, respect_enabled=False, then_fix_safe=False: repair_worker.run_job_now(
-                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe)
+                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe,
+                scheduled=True)
             if repair_worker else None
         ),
         bulk_fix_repair_findings=(

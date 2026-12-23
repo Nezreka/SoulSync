@@ -337,6 +337,40 @@ def _wishlist_duplicate_key(spotify_data, allow_duplicates: bool):
         return None
 
 
+def _fold_name(value):
+    return value.lower() if isinstance(value, str) else ''
+
+
+def _wishlist_twin(cursor, track_data, profile_id: int):
+    """the queued row remove_wishlist_duplicates would keep in place of this
+    track (same name, first artist and album name) under another row key:
+    the same song queued from another source, or the same track queued on
+    another album of the same name (a compilation's volumes, an edition).
+    The row this payload would refresh in place is no twin. None when there
+    is none"""
+    key = _wishlist_duplicate_key(json.dumps(track_data), True)
+    if key is None:
+        return None
+    # python's lower, as the sweep's: sqlite's only folds ascii letters
+    cursor.connection.create_function('wl_fold', 1, _fold_name, deterministic=True)
+    rows = cursor.execute(
+        "SELECT id, spotify_track_id, spotify_data FROM wishlist_tracks "
+        "WHERE profile_id = ? AND wl_fold(json_extract(spotify_data, '$.name')) = ? "
+        "ORDER BY date_added ASC",
+        (profile_id, key[0])).fetchall()
+    from core.wishlist.soundcloud_exact import is_exact_id
+    from core.wishlist.identity import wishlist_key_from_payload
+    own = wishlist_key_from_payload(track_data, allow_duplicates=True) \
+        or str((track_data or {}).get('id') or '')
+    for row in rows:
+        stored = str(row['spotify_track_id'] or '')
+        if is_exact_id(stored) or stored == own:
+            continue
+        if _wishlist_duplicate_key(row['spotify_data'], True) == key:
+            return row
+    return None
+
+
 def _row_value(row, column: str, default=None):
     """Read a column off a sqlite3.Row that may not have it.
 
@@ -19892,6 +19926,29 @@ class MusicDatabase:
         except Exception as e:
             logger.error(f"Error clearing wishlist: {e}")
             return False
+
+    def queued_wishlist_twin(self, track_data: Dict[str, Any], profile_id: int = 1):
+        """The queued row the cycle's duplicate sweep (remove_wishlist_duplicates)
+        would keep in place of ``track_data``: same song, first artist and album
+        name under another track id. None when there is none, when duplicates
+        are off (the add itself refuses those) or for an exact SoundCloud id.
+
+        A caller that asks for the same track every run checks this first: a
+        row added next to its twin is deleted by the next sweep and asked for
+        again by the next run, every hour."""
+        try:
+            from core.settings import config_manager
+            from core.wishlist.soundcloud_exact import is_exact_id
+            if not config_manager.get('wishlist.allow_duplicate_tracks', True):
+                return None
+            if not isinstance(track_data, dict) or is_exact_id(str(track_data.get('id') or '')):
+                return None
+            with self._get_connection() as conn:
+                twin = _wishlist_twin(conn.cursor(), track_data, profile_id)
+                return dict(twin) if twin is not None else None
+        except Exception as e:  # noqa: BLE001 - unknown: the add goes ahead as before
+            logger.debug("Wishlist twin check skipped: %s", e)
+            return None
 
     def remove_wishlist_duplicates(self, profile_id: int = 1) -> int:
         """Remove duplicate tracks from wishlist.
