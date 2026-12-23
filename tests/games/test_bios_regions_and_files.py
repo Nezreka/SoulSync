@@ -155,3 +155,35 @@ def test_every_listed_hash_leads_to_one_slot_and_regions_to_their_own() -> None:
         assert tuple(files) == names
         for name, f in files.items():
             assert bios._MD5_INDEX[f.md5] == (system, name)
+
+def test_a_page_does_not_walk_the_folder_every_time(psx, tmp_path: Path, monkeypatch) -> None:
+    root = folder(tmp_path)
+    monkeypatch.setattr(bios, "_PAGE_ANSWERS", {})
+    walks = []
+    real = bios._scan_bios_root
+    monkeypatch.setattr(bios, "_scan_bios_root", lambda r: walks.append(1) or real(r))
+    first = bios.page_bios("psx", root)
+    assert first["ready"] is False
+    first["files"].clear()  # a page changing its answer changes nobody else's
+    (root / "scph5501.bin").write_bytes(USA)
+    assert bios.page_bios("psx", root)["files"] and len(walks) == 1
+    # starting a game always looks for itself
+    assert bios.check_system_bios("psx", root)["ready"] is True
+    # and once the BIOS page has looked, the others do too
+    bios.full_bios_checklist(settings(root))
+    assert bios.page_bios("psx", root)["ready"] is True
+
+
+def test_the_walk_asks_the_folder_and_not_every_file(psx, tmp_path: Path, monkeypatch) -> None:
+    root = folder(tmp_path, scph5501=USA)
+    (root / "PSX" / "scph5500.bin").write_bytes(JPN)
+    (root / "@eaDir").mkdir()
+    (root / "@eaDir" / "scph5501.bin").write_bytes(USA)
+    bios._scan_bios_root(root)  # read once
+    asked = []
+    for name in ("stat", "is_dir", "is_file"):
+        real = getattr(Path, name)
+        monkeypatch.setattr(Path, name, lambda self, *a, _r=real, **k: asked.append(self) or _r(self, *a, **k))
+    entries = bios._scan_bios_root(root)
+    assert {e.rel_path for e in entries} == {"PSX/scph5501.bin", "PSX/scph5500.bin"}
+    assert all(p == root for p in asked), asked

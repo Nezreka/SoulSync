@@ -15,6 +15,16 @@ from utils.logging_config import get_logger
 logger = get_logger("games_api.remote")
 
 
+def _number(body: dict, name: str) -> int | None:
+    """a whole number of a request's body; None when it isn't sent"""
+    if not body.get(name):
+        return None
+    try:
+        return int(body[name])
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} has to be a number.") from None
+
+
 def _central_admin() -> bool | None:
     from flask import g, has_request_context
 
@@ -393,9 +403,9 @@ def register_routes(bp):
                 take_over=bool(body.get("take_over")) and _is_admin(),
                 app_id=str(body["app_id"]) if body.get("app_id") is not None else None,
                 app_title=str(body.get("app_title") or ""),
-                height=int(body["height"]) if body.get("height") else None,
-                fps=int(body.get("fps") or 60),
-                bitrate_kbps=int(body["bitrate_kbps"]) if body.get("bitrate_kbps") else None,
+                height=_number(body, "height"),
+                fps=_number(body, "fps") or 60,
+                bitrate_kbps=_number(body, "bitrate_kbps"),
                 wake=bool(body.get("wake", False)),
                 client_is_lan=client_is_lan,
                 prefer_hevc=bool(body.get("prefer_hevc", False)),

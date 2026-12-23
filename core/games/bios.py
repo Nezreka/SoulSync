@@ -26,12 +26,14 @@ Provide-nothing posture (Settled Rule #3):
 
 from __future__ import annotations
 
+import copy
 import filecmp
 import hashlib
 import io
 import os
 import shutil
 import stat
+import time
 import uuid
 import zipfile
 import zlib
@@ -515,22 +517,25 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
         if depth > 4:
             return
         try:
-            children = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+            # a listing says what each entry is: asking a share again about
+            # every file made three more round trips each
+            with os.scandir(folder) as listing:
+                found = sorted(listing, key=lambda e: e.name.lower())
         except OSError:
             return
-        for child in children:
-            if child.name.startswith(".") or _is_excluded_name(child.name):
+        for item in found:
+            if item.name.startswith(".") or _is_excluded_name(item.name):
                 # Synology @SynoEAStream, macOS ._ files (#2744)
                 continue
-            if child.is_dir():
-                if child.name.lower() in _NAS_DIRS:
-                    continue
-                _walk(child, depth + 1)
-                continue
-            if not child.is_file():
-                continue
+            child = folder / item.name
             try:
-                st = child.stat()
+                if item.is_dir():
+                    if item.name.lower() not in _NAS_DIRS:
+                        _walk(child, depth + 1)
+                    continue
+                if not item.is_file():
+                    continue
+                st = item.stat()
             except OSError:
                 continue
             size = st.st_size
@@ -781,6 +786,24 @@ def _evaluate_system_from_entries(
     )
 
 
+# what the console and title pages were last told: (system, folder) -> (when, answer).
+# the folder is often on a share, and one that's away can take many seconds to say so
+_PAGE_ANSWERS: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+PAGE_ANSWER_S = 30.0
+
+
+def page_bios(system_code: str, bios_root: str | Path | None) -> dict[str, Any]:
+    """``check_system_bios`` for a page: at most half a minute old. Starting a
+    game and the BIOS page itself always look for themselves."""
+    key = (str(system_code or "").strip().lower(), str(bios_root or ""))
+    held = _PAGE_ANSWERS.get(key)
+    if held is None or time.monotonic() - held[0] > PAGE_ANSWER_S:
+        answer = check_system_bios(system_code, bios_root)
+        held = (time.monotonic(), answer)
+        _PAGE_ANSWERS[key] = held
+    return copy.deepcopy(held[1])
+
+
 def check_system_bios(
     system_code: str,
     bios_root: str | Path | None,
@@ -841,6 +864,7 @@ def _check_system(
 
 def full_bios_checklist(settings: GamesSettings) -> dict[str, Any]:
     """Checklist across all supported systems + folder reachability + unrecognized diagnostics."""
+    _PAGE_ANSWERS.clear()  # somebody is looking at the BIOS files: the pages look again too
     bios_root = settings.bios_folder
     reachable = bool(bios_root and Path(bios_root).is_dir())
 

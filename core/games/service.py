@@ -374,7 +374,7 @@ class GamesLibrary:
 
     def console_hub(self, system: str, *, limit: int = 36) -> dict | None:
         """Best-in-class console hub payload for ``/games/<system>``."""
-        from core.games.bios import check_system_bios
+        from core.games.bios import page_bios
         from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS
         from core.games.systems import get_system_spec
 
@@ -679,7 +679,7 @@ class GamesLibrary:
         if not cores and canonical != spec_code:
             cores = self.cores.list_cores(system=canonical)
 
-        bios = check_system_bios(spec_code, self.settings.bios_folder)
+        bios = page_bios(spec_code, self.settings.bios_folder)
 
         return {
             "console": {
@@ -2407,7 +2407,7 @@ class GamesLibrary:
         """
         import json as _json
 
-        from core.games.bios import check_system_bios
+        from core.games.bios import page_bios
         from core.games.igdb import PLATFORM_LABELS
         from core.games.systems import get_system_spec
 
@@ -2426,7 +2426,7 @@ class GamesLibrary:
             cores = self.cores.list_cores(system=spec_code)
             if not cores and resolved_sys != spec_code:
                 cores = self.cores.list_cores(system=resolved_sys)
-            bios = check_system_bios(spec_code, self.settings.bios_folder)
+            bios = page_bios(spec_code, self.settings.bios_folder)
             override = self.cores.get_game_override(gid) if gid is not None else None
             return {
                 "cores": cores,
