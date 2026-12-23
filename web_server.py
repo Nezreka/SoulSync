@@ -28,6 +28,10 @@ from core.idle_executor import IdleThreadPool
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
+# a temp file in a write-protected folder fails instead of trying two billion
+# names (utils/windows_tempfile.py). before anything writes one
+from utils.windows_tempfile import install as _cap_tempfile_tries
+_cap_tempfile_tries()
 from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay, swap_in_staged as _swap_in_ytdlp
 _swap_in_ytdlp()
 _activate_ytdlp_overlay()

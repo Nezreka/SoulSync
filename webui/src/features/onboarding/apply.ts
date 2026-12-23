@@ -265,7 +265,12 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
 
   // folders
   const keys = folderRows(d.purposes);
-  const checks = await checkPaths(Object.fromEntries(keys.map((k) => [k, d.folders[k]])));
+  // the folder step said missing ones get created. nothing else would until the
+  // first download, and without a media server the library is one of them: the
+  // dashboard called SoulSync disconnected from itself
+  const checks = await checkPaths(Object.fromEntries(keys.map((k) => [k, d.folders[k]])), {
+    create: !fx.preview,
+  });
   const problems = keys.filter((k) => checks[k]?.state === 'problem');
   put({
     id: 'folders',

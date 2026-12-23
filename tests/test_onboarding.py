@@ -101,6 +101,49 @@ def test_a_folder_inside_another_row_is_noted(tmp_path):
     assert deep["c"]["inside"] == "b"
 
 
+def test_a_check_makes_nothing_unless_asked(tmp_path):
+    want = {"library": str(tmp_path / "music" / "library"), "download": str(tmp_path / "down")}
+    assert {r["state"] for r in paths.check_paths(want, docker=False).values()} == {"create"}
+    assert list(tmp_path.iterdir()) == []
+    made = paths.check_paths(want, docker=False, create=True)
+    assert {r["state"] for r in made.values()} == {"ok"}
+    assert (tmp_path / "music" / "library").is_dir() and (tmp_path / "down").is_dir()
+    assert made["library"]["free_bytes"]
+    # and there is nothing left to make
+    assert {r["state"] for r in paths.check_paths(want, docker=False, create=True).values()} == {"ok"}
+
+
+def test_a_folder_with_a_problem_is_not_made(tmp_path):
+    same = str(tmp_path / "one")
+    results = paths.check_paths({"download": same, "library": same, "empty": ""}, docker=False, create=True)
+    assert results["library"]["state"] == "problem" and results["empty"]["state"] == "problem"
+    # nowhere to make it: nothing tries
+    made = []
+    denied = paths.check_paths({"x": str(tmp_path / "shut")}, docker=False, create=True,
+                               writable=lambda p: made.append(p) or False)
+    assert denied["x"]["state"] == "problem"
+    assert not (tmp_path / "shut").exists()
+
+
+def test_a_folder_that_cannot_be_made_says_so(tmp_path, monkeypatch):
+    def refuse(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(paths.os, "makedirs", refuse)
+    result = paths.check_paths({"x": str(tmp_path / "shut")}, docker=False, create=True)["x"]
+    assert result["state"] == "problem"
+    assert result["message"] == "SoulSync couldn't create this folder: Permission denied"
+
+
+def test_a_made_folder_keeps_its_notes(tmp_path):
+    want = {"download": str(tmp_path / "d"), "library": str(tmp_path / "d" / "lib")}
+    made = paths.check_paths(want, docker=False, create=True)
+    assert made["library"]["state"] == "ok" and made["library"]["inside"] == "download"
+    if os.name == "nt":
+        return      # a windows path is refused in docker before anything else
+    lost = paths.check_paths({"x": str(tmp_path / "loose")}, docker=True, mounts=["/"], create=True)["x"]
+    assert lost["state"] == "ok" and lost["unmapped"] is True
+
+
 def test_docker_folder_on_no_mapped_volume_is_noted(tmp_path):
     mounts = ["/", str(tmp_path / "mapped")]
     results = paths.check_paths({"lost": str(tmp_path / "loose"),
@@ -405,6 +448,16 @@ def test_api_check_paths(monkeypatch, tmp_path):
     client, _ = _client(monkeypatch)
     reply = client.post("/api/onboarding/check-paths", json={"paths": {"download": str(tmp_path)}})
     assert reply.get_json()["results"]["download"]["state"] == "ok"
+
+    new = tmp_path / "new"
+    ask = {"paths": {"library": str(new)}}
+    assert client.post("/api/onboarding/check-paths", json=ask).get_json()["results"]["library"]["state"] == "create"
+    # only a plain true makes a folder
+    client.post("/api/onboarding/check-paths", json={**ask, "create": "no"})
+    assert not new.exists()
+    reply = client.post("/api/onboarding/check-paths", json={**ask, "create": True})
+    assert reply.get_json()["results"]["library"]["state"] == "ok"
+    assert new.is_dir()
 
 
 def test_api_checklist_ticks_and_dismisses(monkeypatch):

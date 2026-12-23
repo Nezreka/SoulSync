@@ -169,7 +169,8 @@ export function serverState(
   frame: { media_server?: { connected?: boolean; type?: string | null } | null } | null,
   tested: TestResult | undefined,
 ): { tone: Tone; text: string } {
-  if (server === 'soulsync') return { tone: 'ok', text: 'Standalone: no media server' };
+  // (shown after the name, "Standalone: ...")
+  if (server === 'soulsync') return { tone: 'ok', text: 'no media server' };
   if (tested) return { tone: tested.tone, text: tested.text };
   const polled = frame?.media_server;
   if (polled && polled.type === server)

@@ -49,6 +49,22 @@ def test_fresh_install_still_initializes_defaults(tmp_path, monkeypatch):
     assert stored and json.loads(stored)          # defaults landed in the row
 
 
+def test_a_new_install_has_picked_no_download_source(tmp_path, monkeypatch):
+    """a stored mode says somebody set SoulSync up. the default one was written
+    here, so an install without a config.json never saw the setup guide"""
+    m = _manager(tmp_path, monkeypatch)
+    assert m.get('download_source.mode') is None
+    assert 'mode' not in json.loads(_raw_row(tmp_path))['download_source']
+    # the rest of the section is there, and a restart changes nothing about it
+    assert m.get('download_source.stream_source') == 'youtube'
+    again = _manager(tmp_path, monkeypatch)
+    assert again.get('download_source.mode') is None
+    # the list of defaults still names it: what reads that shows the real one
+    assert m._get_default_config()['download_source']['mode'] == 'soulseek'
+    m.set('download_source.mode', 'hybrid')
+    assert _manager(tmp_path, monkeypatch).get('download_source.mode') == 'hybrid'
+
+
 def test_unreadable_row_is_never_overwritten(tmp_path, monkeypatch):
     # A real config exists...
     first = _manager(tmp_path, monkeypatch)

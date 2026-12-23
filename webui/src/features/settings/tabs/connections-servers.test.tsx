@@ -131,7 +131,7 @@ describe('the pick-one row', () => {
     expect(serverState('plex', frame, { tone: 'bad', text: 'timed out', at: 1 }).text).toBe(
       'timed out',
     );
-    expect(serverState('soulsync', null, undefined).text).toBe('Standalone: no media server');
+    expect(serverState('soulsync', null, undefined).text).toBe('no media server');
   });
 
   it('View configuration opens the server being looked at; Test server is in the card', async () => {
