@@ -1492,6 +1492,7 @@ export async function selectProfile(
   profileId: number,
   secret?: { pin?: string; password?: string },
 ): Promise<SelectResult> {
+  await window.finishRemovals?.();
   const res = await apiClient.post('profiles/select', {
     json: {
       profile_id: profileId,

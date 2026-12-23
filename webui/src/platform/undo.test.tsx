@@ -73,6 +73,32 @@ describe('removeWithUndo', () => {
     expect(screen.getByText('a b')).toBeTruthy();
   });
 
+  it('a profile switch waits until it is sent, but not for ever', async () => {
+    let answer = () => {};
+    remove(() => new Promise<void>((resolve) => (answer = resolve)));
+    let switched = false;
+    const leaving = window.finishRemovals!().then(() => (switched = true));
+    await act(async () => Promise.resolve());
+    expect(switched).toBe(false);
+    await act(async () => {
+      answer();
+      await leaving;
+    });
+    expect(switched).toBe(true);
+
+    vi.useFakeTimers();
+    try {
+      remove(() => new Promise<void>((resolve) => (answer = resolve)));
+      const stuck = vi.fn();
+      void finishRemovals().then(stuck);
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(stuck).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      await act(async () => answer());
+    }
+  });
+
   it('is sent right away when no toast could be shown', () => {
     toast.mockReturnValue(false);
     const commit = vi.fn(async () => undefined);

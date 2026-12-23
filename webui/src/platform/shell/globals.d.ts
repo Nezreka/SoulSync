@@ -42,6 +42,8 @@ declare global {
         onClose?: () => void;
       },
     ) => void;
+    /** src/platform/undo.ts: send what still waits on its Undo, before the profile changes */
+    finishRemovals?: () => Promise<void>;
     /** index.html: the signed-in profile the server rendered in, null when it knows none (#2156) */
     SOULSYNC_BOOT_PROFILE?: SoulSyncNavProfile | null;
     /** the sides off for the whole server when the page was served (#2783) */

@@ -21,6 +21,10 @@ const NONE: ReadonlySet<string> = new Set();
 let hidden: Record<string, ReadonlySet<string>> = {};
 const listeners = new Set<() => void>();
 const waiting = new Set<() => void>();
+const sending = new Set<Promise<void>>();
+
+/** a switch of profile waits this long for the removals before it, ms */
+const SEND_WAIT_MS = 4000;
 
 function setHidden(scope: string, ids: readonly string[], hide: boolean): void {
   const next = new Set(hidden[scope] ?? NONE);
@@ -61,7 +65,7 @@ export function removeWithUndo({ scope, ids, message, commit }: UndoableRemoval)
     if (settled) return;
     settled = true;
     waiting.delete(finish);
-    void (async () => {
+    const sent = (async () => {
       try {
         await commit();
       } catch (error) {
@@ -73,6 +77,8 @@ export function removeWithUndo({ scope, ids, message, commit }: UndoableRemoval)
         setHidden(scope, ids, false);
       }
     })();
+    sending.add(sent);
+    void sent.finally(() => sending.delete(sent));
   };
   const undo = () => {
     if (settled) return;
@@ -94,9 +100,22 @@ export function removeWithUndo({ scope, ids, message, commit }: UndoableRemoval)
   if (shown !== true) finish();
 }
 
-/** the page is going: what was removed is removed */
-export function finishRemovals(): void {
+/** the page is going: what was removed is removed. resolves once the requests
+ *  are answered, or after a few seconds: nobody waits on a slow server.
+ *
+ *  switching profile and signing out wait for it first (static/init.js, the
+ *  player's profile menu). the request is answered for whoever is signed in
+ *  when it arrives, so a late one would come off the next person's list */
+export async function finishRemovals(): Promise<void> {
   for (const finish of [...waiting]) finish();
+  if (sending.size === 0) return;
+  await Promise.race([
+    Promise.all([...sending]),
+    new Promise((resolve) => setTimeout(resolve, SEND_WAIT_MS)),
+  ]);
 }
 
-if (typeof window !== 'undefined') window.addEventListener('pagehide', finishRemovals);
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => void finishRemovals());
+  window.finishRemovals = finishRemovals;
+}
