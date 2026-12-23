@@ -92,6 +92,19 @@ def _track(conn, album_id, title, credits, *, number=1, album_artist_tag=None, o
     return track_id
 
 
+def _findings_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS repair_findings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT, finding_type TEXT, severity TEXT,
+            entity_type TEXT, entity_id TEXT, file_path TEXT,
+            title TEXT, description TEXT, details_json TEXT,
+            status TEXT DEFAULT 'pending', user_action TEXT,
+            resolved_at TIMESTAMP, updated_at TIMESTAMP
+        )
+    """)
+
+
 # --- filing a download --------------------------------------------------------
 
 def test_a_dj_mix_track_files_under_the_mix_not_its_performer(lib2_enabled, imported_conn):
@@ -861,16 +874,7 @@ def test_repair_worker_rehomes_after_tag_snapshot_and_retires_stale_retag_findin
     imported_conn.execute(
         "UPDATE lib2_track_files SET tags_json=?, updated_at='2030-01-02 00:00:00'"
         " WHERE track_id=?", (json.dumps({"albumartist": "Various Artists"}), trk))
-    imported_conn.execute("""
-        CREATE TABLE IF NOT EXISTS repair_findings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_id TEXT, finding_type TEXT, severity TEXT,
-            entity_type TEXT, entity_id TEXT, file_path TEXT,
-            title TEXT, description TEXT, details_json TEXT,
-            status TEXT DEFAULT 'pending', user_action TEXT,
-            resolved_at TIMESTAMP, updated_at TIMESTAMP
-        )
-    """)
+    _findings_table(imported_conn)
     finding_id = imported_conn.execute(
         "INSERT INTO repair_findings(job_id, finding_type, severity, entity_type, entity_id,"
         " file_path, title, description, status)"
@@ -898,3 +902,245 @@ def test_repair_worker_rehomes_after_tag_snapshot_and_retires_stale_retag_findin
     monkeypatch.setattr(R, "rehome_track_lead_releases", lambda *a, **k: calls.append(1) or {})
     assert worker._maybe_rehome_releases(force=True) == {}
     assert calls == []
+
+
+# --- the repair next to everything else that runs ------------------------------
+
+def _unread_split(conn, host, performer, title):
+    """a release filed under its performer whose file nobody read yet; the
+    folder names the host, so the repair asks the file"""
+    album = _album(conn, performer, title)
+    track = _track(conn, album, "Cut", [(performer, "primary")], owned=False)
+    file_id = conn.execute(
+        "INSERT INTO lib2_track_files(track_id, path, is_primary, tags_json) VALUES(?,?,1,'{}')",
+        (track, f"/music/{host}/{title}/01 Cut.flac")).lastrowid
+    return album, track, file_id
+
+
+def _filed(conn, album_id):
+    return conn.execute(
+        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id=?", (album_id,)).fetchone()[0]
+
+
+def _files_say(monkeypatch, artist, seen=None, before=None):
+    """every file read names ``artist`` as its album artist, stored like the
+    real snapshot fetcher stores it"""
+    from core.library2 import release_artist_repair as R
+    real = R.rehome_track_lead_releases
+
+    def fetch(conn, file_id, path):
+        if before is not None:
+            before()
+        if seen is not None:
+            seen.append(path)
+        conn.execute("UPDATE lib2_track_files SET tags_json=?, updated_at=CURRENT_TIMESTAMP"
+                     " WHERE id=?", (json.dumps({"albumartist": artist}), file_id))
+        return True
+    monkeypatch.setattr(R, "rehome_track_lead_releases",
+                        lambda conn, **kw: real(conn, **{"fetch_snapshot": fetch, **kw}))
+    return fetch
+
+
+def test_reading_files_leaves_the_database_to_everyone_else(legacy_db, imported_conn, monkeypatch):
+    """a pass may read thousands of files. the first snapshot it stored held
+    the write lock until the last file was read, and every download, scan and
+    page waited behind it"""
+    from core.library2 import bootstrap
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    _artist(imported_conn, "16BL")
+    rampa = _artist(imported_conn, "Rampa")
+    albums = [_unread_split(imported_conn, "16BL", rampa, f"Mix {n}")[0] for n in range(3)]
+    imported_conn.commit()
+    others = []
+
+    def someone_else_writes():
+        other = legacy_db._get_connection()
+        try:
+            other.execute("PRAGMA busy_timeout=200")
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+            others.append("wrote")
+        finally:
+            other.close()
+    _files_say(monkeypatch, "16BL", before=someone_else_writes)
+
+    stats = bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert others == ["wrote"] * 3 and stats["file_reads"] == 3
+    assert {_filed(imported_conn, a) for a in albums} == {"16BL"}
+
+
+def test_a_pass_cut_short_leaves_the_rest_for_the_next(legacy_db, imported_conn, monkeypatch):
+    """stopped between two files: what it read stays read, and neither the
+    version's mark nor the newest-change mark moves, or the rest would never
+    be looked at again"""
+    from core.library2 import bootstrap
+    from core.library2.release_artist_repair import PASS_VERSION
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    _artist(imported_conn, "16BL")
+    rampa = _artist(imported_conn, "Rampa")
+    albums = [_unread_split(imported_conn, "16BL", rampa, f"Mix {n}")[0] for n in range(3)]
+    imported_conn.commit()
+    seen = []
+    _files_say(monkeypatch, "16BL", seen)
+
+    stats = bootstrap._rehome_track_lead_releases(
+        legacy_db, imported_conn, should_stop=lambda: len(seen) >= 2)
+    assert stats["stopped"] and len(seen) == 2
+    marks = {r[0] for r in imported_conn.execute("SELECT name FROM lib2_upgrade_repairs")}
+    assert not marks & {f"track_lead_releases_rehomed_v{PASS_VERSION}", bootstrap._REHOME_SEEN}
+
+    stats = bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert len(seen) == 3 and not stats.get("stopped")       # the third file, no file twice
+    assert {_filed(imported_conn, a) for a in albums} == {"16BL"}
+
+
+def test_a_pass_cut_short_between_two_releases_follows_up_what_it_moved(legacy_db, imported_conn,
+                                                                       monkeypatch):
+    from core.library2 import bootstrap
+    from core.library2.various_artists_guard import take_findings_followups
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    _artist(imported_conn, "16BL")
+    rampa = _artist(imported_conn, "Rampa")
+    albums = []
+    for n in range(3):
+        album = _album(imported_conn, rampa, f"Mix {n}")
+        _track(imported_conn, album, "Cut", [(rampa, "primary")], album_artist_tag="16BL")
+        albums.append(album)
+    imported_conn.commit()
+
+    def moved():
+        return sum(_filed(imported_conn, a) == "16BL" for a in albums)
+    stats = bootstrap._rehome_track_lead_releases(
+        legacy_db, imported_conn, should_stop=lambda: moved() >= 1)
+    assert stats["stopped"] and stats["albums_moved"] == 1 and moved() == 1
+    assert len(take_findings_followups(imported_conn)["library_retag"]) == 1
+    assert bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 2
+
+
+@pytest.fixture
+def idle_worker(legacy_db, imported_conn, monkeypatch):
+    """a switched-on worker past its first two minutes, and a release its next
+    idle pass will move"""
+    from core.library2 import bootstrap
+    from core.repair_worker import RepairWorker
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    _artist(imported_conn, "16BL")
+    rampa = _artist(imported_conn, "Rampa")
+    album = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
+    _track(imported_conn, album, "Tell Me Are We", [(rampa, "primary")], album_artist_tag="16BL")
+    imported_conn.commit()
+    worker = RepairWorker(legacy_db)
+    worker.enabled = True
+    worker._rehome_next = 0.0
+    worker.moved = lambda: _filed(imported_conn, album) == "16BL"
+    return worker
+
+
+def test_the_idle_pass_waits_out_the_rush_of_a_start(idle_worker):
+    """the start's own passes run in the first minutes, this repair with them"""
+    del idle_worker._rehome_next
+    assert idle_worker._maybe_rehome_releases() is None
+    assert not idle_worker.moved()
+    idle_worker._rehome_next = 0.0
+    assert idle_worker._maybe_rehome_releases()["albums_moved"] == 1
+
+
+def test_a_switched_off_worker_repairs_nothing_on_its_own(idle_worker):
+    idle_worker.enabled = False
+    assert idle_worker._maybe_rehome_releases() is None
+    assert not idle_worker.moved()
+    # a job someone started by hand still ends with it
+    assert idle_worker._maybe_rehome_releases(force=True)["albums_moved"] == 1
+
+
+def test_the_idle_pass_gives_way_to_a_queued_job(idle_worker):
+    idle_worker._force_run_queue.append("dead_file_cleaner")
+    assert idle_worker._maybe_rehome_releases() == {"stopped": True}
+    assert not idle_worker.moved()
+    idle_worker._force_run_queue.clear()
+    idle_worker._rehome_next = 0.0
+    assert idle_worker._maybe_rehome_releases()["albums_moved"] == 1
+
+
+def test_after_a_job_the_pass_runs_to_its_end(idle_worker):
+    """that job's safe fixes are applied next: another queued job is no reason
+    to leave them the findings this settles"""
+    idle_worker._force_run_queue.append("dead_file_cleaner")
+    assert idle_worker._maybe_rehome_releases(force=True)["albums_moved"] == 1
+
+
+def test_no_pass_beside_the_starts_own(idle_worker):
+    from core.library2.migration_gate import migration_activity
+    with migration_activity():
+        assert idle_worker._maybe_rehome_releases(force=True) is None
+        assert not idle_worker.moved()
+    assert idle_worker._maybe_rehome_releases(force=True)["albums_moved"] == 1
+
+
+def test_two_lanes_never_repair_at_the_same_time(idle_worker):
+    """a job ending on the side lane asks for a pass while the worker's own
+    may be at it: the idle one skips its turn"""
+    from core import repair_worker
+    with repair_worker._REHOME_TURN:
+        assert idle_worker._maybe_rehome_releases() is None
+    assert not idle_worker.moved()
+    idle_worker._rehome_next = 0.0
+    assert idle_worker._maybe_rehome_releases()["albums_moved"] == 1
+    assert not repair_worker._REHOME_TURN.locked()
+
+
+def test_a_change_that_lands_during_a_pass_is_read_by_the_next(idle_worker, imported_conn,
+                                                              legacy_db, monkeypatch):
+    from core.library2 import release_artist_repair as R
+    real = R.rehome_track_lead_releases
+    rampa = imported_conn.execute("SELECT id FROM lib2_artists WHERE name='Rampa'").fetchone()[0]
+    late = []
+
+    def while_it_runs(conn, **kw):
+        stats = real(conn, **kw)
+        if not late:
+            late.append(_album(imported_conn, rampa, "Another Mix"))
+            track = _track(imported_conn, late[0], "Cut", [(rampa, "primary")],
+                           album_artist_tag="16BL")
+            imported_conn.execute("UPDATE lib2_track_files SET updated_at='2031-01-01 00:00:00'"
+                                  " WHERE track_id=?", (track,))
+            imported_conn.commit()
+        return stats
+    monkeypatch.setattr(R, "rehome_track_lead_releases", while_it_runs)
+
+    assert idle_worker._maybe_rehome_releases(force=True)["albums_moved"] == 1
+    assert _filed(imported_conn, late[0]) == "Rampa"
+    assert idle_worker._maybe_rehome_releases(force=True)["albums_moved"] == 1
+    assert _filed(imported_conn, late[0]) == "16BL"
+    assert idle_worker._maybe_rehome_releases(force=True) == {}
+
+
+def test_only_findings_about_the_album_artist_are_settled(imported_conn):
+    """a wrong title is still wrong after the move. closed with the rest, it
+    stayed unreported for a week"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    _findings_table(imported_conn)
+    _artist(imported_conn, "16BL")
+    rampa = _artist(imported_conn, "Rampa")
+    album = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
+    tracks = [_track(imported_conn, album, name, [(rampa, "primary")], number=n,
+                     album_artist_tag="16BL")
+              for n, name in enumerate(("One", "Two", "Three"), 1)]
+
+    def finding(track, diff):
+        return imported_conn.execute(
+            "INSERT INTO repair_findings(job_id, finding_type, severity, status, entity_type,"
+            " entity_id, title, details_json) VALUES('library_retag','library_retag','info',"
+            "'pending','track',?,'Tags out of date',?)",
+            (f"lib2:{track}", json.dumps({"diff": diff}))).lastrowid
+    artist_row = {"field": "Album Artist", "file_key": "album_artist", "changed": True}
+    title_row = {"field": "Title", "file_key": "title", "changed": True}
+    wrong_artist = finding(tracks[0], [title_row, artist_row])
+    wrong_title = finding(tracks[1], [title_row, {**artist_row, "changed": False}])
+    elsewhere = finding(987654, [artist_row])
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert stats["albums_moved"] == 1 and stats["retag_findings_retired"] == 1
+    status = dict(imported_conn.execute("SELECT id, status FROM repair_findings").fetchall())
+    assert status == {wrong_artist: "resolved", wrong_title: "pending", elsewhere: "pending"}

@@ -29,7 +29,9 @@ repair worker takes when it is idle). The start runs one full pass per
 ``PASS_VERSION`` and after that only the albums whose files changed since the
 last pass: the snapshots it reads keep arriving, and a release the old
 filing split after a pass is found the next time, without reading every
-file's snapshot on every start. Re-tag and
+file's snapshot on every start. While the server runs, the repair worker does
+the same between its jobs (``_maybe_rehome_releases``), so a snapshot that
+arrives later doesn't wait for a restart. Re-tag and
 the tag check never keep a file's value over the catalogue's for it.
 """
 
@@ -66,6 +68,7 @@ def _locked(conn: Any, album_id: int) -> bool:
     keeps it where it is filed, as the repair always did"""
     from core.library2 import locks
     return bool(locks.scopes_for("album", album_id, conn=conn))
+
 
 def _leads_a_track(conn: Any, album_id: int, group: List[int],
                    artist_name: str = "") -> bool:
@@ -195,10 +198,27 @@ def _shared_release_titles(conn: Any) -> set:
     return {key for key, artists in owners.items() if len(artists) > 1}
 
 
+def _about_the_album_artist(details_json: Any) -> bool:
+    """the finding would change the file's album artist. one that doesn't say
+    what it would change counts as one that does"""
+    try:
+        diff = json.loads(details_json).get("diff")
+    except (AttributeError, TypeError, ValueError):
+        return True
+    if not isinstance(diff, list):
+        return True
+    return any(isinstance(row, dict) and row.get("file_key") == "album_artist"
+               and row.get("changed", True) for row in diff)
+
+
 def _retire_stale_retag_findings(conn: Any, track_ids: Iterable[int]) -> int:
-    """Close pending Library Re-tag findings for tracks whose release just
-    moved to its real album artist. The follow-up Re-tag pass re-evaluates
-    those files against the corrected catalogue."""
+    """Close the pending Library Re-tag findings that would write the old
+    album artist into the files of a release that just moved. The follow-up
+    Re-tag pass re-evaluates those files against the corrected catalogue.
+
+    A finding about other tags only (a title, a year) stays open for that
+    pass to refresh or close: closed here, the same difference would stay
+    unreported for a week (the worker's recurrence grace)."""
     ids = sorted({int(t) for t in track_ids})
     if not ids:
         return 0
@@ -210,13 +230,18 @@ def _retire_stale_retag_findings(conn: Any, track_ids: Iterable[int]) -> int:
     for start in range(0, len(ids), 400):
         batch = [f"lib2:{t}" for t in ids[start:start + 400]]
         marks = ",".join("?" for _ in batch)
-        cur = conn.execute(
+        stale = [(row[0],) for row in conn.execute(
+            "SELECT id, details_json FROM repair_findings"
+            " WHERE status='pending' AND finding_type='library_retag'"
+            f"  AND entity_type='track' AND entity_id IN ({marks})", batch).fetchall()
+            if _about_the_album_artist(row[1])]
+        if not stale:
+            continue
+        cur = conn.executemany(
             "UPDATE repair_findings"
             "   SET status='resolved', user_action='obsolete',"
             "       resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP"
-            " WHERE status='pending' AND finding_type='library_retag'"
-            f"  AND entity_type='track' AND entity_id IN ({marks})",
-            batch)
+            " WHERE id=? AND status='pending'", stale)
         retired += max(int(cur.rowcount or 0), 0)
     return retired
 
@@ -225,6 +250,7 @@ def plan_rehomes(
     conn: Any, *, album_ids: Optional[Iterable[int]] = None,
     fetch_snapshot: Optional[Callable[[Any, int, str], Any]] = None,
     max_file_reads: int = MAX_FILE_READS, stats: Optional[Dict[str, int]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> List[Dict[str, Any]]:
     """every release filed under a track's lead (#2142) or under its whole
     credit line (#2240), with the artist it belongs to. reads the catalogue:
@@ -233,7 +259,8 @@ def plan_rehomes(
     fetcher, stored for every later reader) when its folder names someone
     else, its release title is shared across multiple artists, or the album is
     a compilation under a single artist; without one it waits for its
-    snapshot. writes nothing else.
+    snapshot. writes nothing else. ``should_stop`` ends it early with no
+    proposal and ``stats["stopped"]`` set; the snapshots it fetched stay.
 
     each proposal: album (the row), album_id, title, artist_id, artist_name,
     target (the name its files give), reason ('track_lead' or
@@ -247,12 +274,20 @@ def plan_rehomes(
 
     stats = stats if stats is not None else {}
     stats.setdefault("file_reads", 0)
+
+    def stopped(step: int = 0) -> bool:
+        # asked now and then in the loops over the whole library
+        if should_stop is None or step % 500 or not should_stop():
+            return False
+        stats["stopped"] = True
+        return True
+
     scope, params = _scope_sql(album_ids)
     said: Dict[int, set] = defaultdict(set)
     unread: Dict[int, tuple] = {}
     folder_matched_unread: Dict[int, tuple] = {}
     albums: Dict[int, Any] = {}
-    for row in conn.execute(
+    for step, row in enumerate(conn.execute(
             f"""SELECT al.id, al.title, al.album_type, al.spotify_id, al.primary_artist_id,
                        ar.name AS artist_name, ar.aliases, f.id AS file_id, f.path,
                        TRIM(COALESCE(f.tags_json, '')) IN ('', '{{}}') AS blank,
@@ -264,7 +299,9 @@ def plan_rehomes(
                   JOIN lib2_albums al ON al.id = t.album_id
                   JOIN lib2_artists ar ON ar.id = al.primary_artist_id
                  WHERE f.path IS NOT NULL AND TRIM(f.path) <> ''
-                   AND COALESCE(f.file_state, 'active') = 'active'{scope}""", params):
+                   AND COALESCE(f.file_state, 'active') = 'active'{scope}""", params)):
+        if stopped(step):
+            return []
         album_id = int(row["id"])
         albums.setdefault(album_id, row)
         tagged = album_artist_value(row["tagged"])
@@ -296,6 +333,8 @@ def plan_rehomes(
         for album_id, (file_id, path) in unread.items():
             if said.get(album_id) or stats["file_reads"] >= max_file_reads:
                 continue
+            if stopped():
+                return []
             stats["file_reads"] += 1
             try:
                 fetch_snapshot(conn, file_id, path)
@@ -307,7 +346,9 @@ def plan_rehomes(
                 said[album_id].add(tagged)
 
     proposals: List[Dict[str, Any]] = []
-    for album_id, album in albums.items():
+    for step, (album_id, album) in enumerate(albums.items()):
+        if stopped(step):
+            return []
         artist_name = str(album["artist_name"] or "")
         names = said.get(album_id) or set()
         proposal = None
@@ -470,6 +511,7 @@ def rehome_track_lead_releases(
     conn: Any, *, fetch_snapshot: Optional[Callable[[Any, int, str], Any]] = fetch_tag_snapshot,
     max_file_reads: int = MAX_FILE_READS, album_ids: Optional[Iterable[int]] = None,
     on_moved: Optional[Callable[[List[int]], Any]] = None, commit_each: bool = False,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """put releases filed under a track's lead (or their whole credit line)
     back under the artist their files name. a locked album stays, and the
@@ -477,16 +519,29 @@ def rehome_track_lead_releases(
     counts, the moved tracks (``track_ids``, for the projection jobs) and the
     albums a lock kept (``held``). ``on_moved`` hears each release's tracks,
     in the same savepoint as its move. does not commit, unless
-    ``commit_each``: then each release is its own transaction, so hundreds of
-    them don't hold the write lock from the first to the last and a stop
-    keeps the ones already done."""
+    ``commit_each``: then each snapshot it fetches and each release is its own
+    transaction, so thousands of file reads or hundreds of moves don't hold
+    the write lock from the first to the last and a stop keeps what is already
+    done. ``should_stop`` ends it between two files or two releases, and
+    ``stopped`` in the answer says that it did."""
     stats: Dict[str, Any] = {"albums_checked": 0, "albums_moved": 0, "albums_merged": 0,
                              "albums_held": 0, "file_reads": 0}
-    proposals = plan_rehomes(conn, album_ids=album_ids, fetch_snapshot=fetch_snapshot,
-                             max_file_reads=max_file_reads, stats=stats)
+
+    def fetch_and_commit(conn: Any, file_id: int, path: str) -> Any:
+        try:
+            return fetch_snapshot(conn, file_id, path)
+        finally:
+            conn.commit()
+
+    fetch = fetch_and_commit if commit_each and fetch_snapshot is not None else fetch_snapshot
+    proposals = plan_rehomes(conn, album_ids=album_ids, fetch_snapshot=fetch,
+                             max_file_reads=max_file_reads, stats=stats, should_stop=should_stop)
     moved: List[int] = []
     held: List[int] = []
     for proposal in proposals:
+        if should_stop is not None and should_stop():
+            stats["stopped"] = True
+            break
         stats["albums_checked"] += 1
         if proposal["locked"]:
             from core.library2 import locks

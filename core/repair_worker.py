@@ -1032,8 +1032,9 @@ def _findings_put_back():
         pass
 
 
-#: sentinel distinguishing "never checked" from a NULL MAX(updated_at)
-_UNSET_REHOME_MARK = object()
+#: one release repair at a time: a job ending on the side lane asks for one
+#: while the worker's own idle pass may be at it
+_REHOME_TURN = threading.Lock()
 
 
 class RepairWorker:
@@ -2472,12 +2473,33 @@ class RepairWorker:
         (from Library Re-tag, tag precache, scans, or downloads) otherwise
         waited until a restart while Re-tag filed findings to overwrite the
         real album artist. Skips with a single read when ``lib2_track_files``
-        has not advanced. Never raises."""
+        has not advanced.
+
+        On its own (once a minute) it runs only while the worker is on and
+        gives way the moment a job is queued, like ``_maybe_fill_tags``. With
+        ``force``, right after a job, it runs to its end: that job's safe
+        fixes are applied next and must not see the findings it settles. It
+        never runs beside the start's own passes. Never raises."""
         now = time.monotonic()
-        if not force and now < getattr(self, '_rehome_next', 0.0):
+        if getattr(self, '_rehome_next', None) is None:
+            # not in the rush of a start: the start's pass goes first
+            self._rehome_next = now + 120
+        if not force and now < self._rehome_next:
             return None
         self._rehome_next = now + 60
-        if self._held or self.db is None:
+        if self._held or self.db is None or not (force or self.enabled):
+            return None
+        from core.library2.migration_gate import local_migration_active
+
+        def stop() -> bool:
+            if self._stop_event.is_set() or self._held or local_migration_active():
+                return True
+            if force:
+                return False
+            with self._force_run_lock:
+                return bool(self._force_run_queue) or not self.enabled
+
+        if not _REHOME_TURN.acquire(blocking=force):
             return None
         try:
             from core.library2.bootstrap import (
@@ -2485,7 +2507,7 @@ class RepairWorker:
             )
             from core.library2.release_artist_repair import PASS_VERSION
             from core.library2.schema import _done_once
-            if get_state(self.db).get('status') != 'done':
+            if local_migration_active() or get_state(self.db).get('status') != 'done':
                 return None
             conn = self.db._get_connection()
             try:
@@ -2494,20 +2516,18 @@ class RepairWorker:
                 ).fetchone():
                     return None
                 mark = conn.execute("SELECT MAX(updated_at) FROM lib2_track_files").fetchone()[0]
-                last_mark = getattr(self, '_rehome_last_mark', _UNSET_REHOME_MARK)
-                full = f"track_lead_releases_rehomed_v{PASS_VERSION}"
-                if last_mark is _UNSET_REHOME_MARK and _done_once(conn.cursor(), full):
-                    row = conn.execute(
+                if mark is None:
+                    return {}  # no files yet
+                if _done_once(conn.cursor(), f"track_lead_releases_rehomed_v{PASS_VERSION}"):
+                    # the mark every pass leaves behind, the start's too: the
+                    # newest change when it began, so one that landed while it
+                    # ran is read by the next
+                    seen = conn.execute(
                         "SELECT applied_at FROM lib2_upgrade_repairs WHERE name=?",
                         (_REHOME_SEEN,)).fetchone()
-                    if row is not None and row[0] == mark:
-                        self._rehome_last_mark = mark
+                    if seen is not None and seen[0] == mark:
                         return {}
-                elif last_mark is not _UNSET_REHOME_MARK and mark == last_mark:
-                    return {}
-                stats = _rehome_track_lead_releases(self.db, conn)
-                self._rehome_last_mark = conn.execute(
-                    "SELECT MAX(updated_at) FROM lib2_track_files").fetchone()[0]
+                stats = _rehome_track_lead_releases(self.db, conn, should_stop=stop)
                 if stats.get('albums_moved') or stats.get('albums_merged'):
                     # Drain the queued Re-tag / Reorganize follow-ups on this
                     # tick rather than waiting a full minute.
@@ -2519,6 +2539,8 @@ class RepairWorker:
         except Exception as exc:  # noqa: BLE001 - the next tick tries again
             logger.warning("Incremental release artist repair failed: %s", exc)
             return None
+        finally:
+            _REHOME_TURN.release()
 
     def _maybe_queue_findings_followups(self) -> int:
         """Files a library repair changed the catalogue under (#2229), handed
