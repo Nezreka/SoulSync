@@ -517,7 +517,7 @@ def _for_you_keys(db, pid=1):
 def test_the_mixes_stay_when_discovers_copy_runs_out(mdb, page, monkeypatch):
     web, dr = page
     warmed = []
-    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid: warmed.append(pid))
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid, lang: warmed.append(pid))
     assert web.get("/api/discover/for-you").status_code == 200
     everything = ["moment", "on-repeat", "best-7", "era-1990-trip-hop"]
     assert _for_you_keys(mdb) == everything
@@ -532,10 +532,11 @@ def test_the_mixes_stay_when_discovers_copy_runs_out(mdb, page, monkeypatch):
     assert _for_you_keys(mdb) == everything[1:] and warmed == [2, 1]
 
 
-@pytest.mark.parametrize("reader", ["en", "de"])
+@pytest.mark.parametrize("reader", ["en", "ru"])
 def test_after_a_restart_the_kept_answer_is_shown(mdb, page, monkeypatch, reader):
     from core.discovery.warm_refresh import refresh
-    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid: pytest.fail("there is an answer"))
+    warmed = []
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid, lang: warmed.append(lang))
     web, dr = page
     with refresh():
         assert web.get("/api/discover/for-you").status_code == 200
@@ -543,6 +544,33 @@ def test_after_a_restart_the_kept_answer_is_shown(mdb, page, monkeypatch, reader
     with web.application.test_request_context("/api/player/discover"):
         g.soulsync_lang = reader
         assert "best-7" in _for_you_keys(mdb)
+    # the warmer's answer is in english. another reader sees it until theirs is made
+    assert warmed == ([] if reader == "en" else [reader])
+
+
+def test_every_reader_gets_the_mixes_in_their_own_language(mdb, page, monkeypatch):
+    """the shelf that's kept, the one made in the background and the single mix
+    somebody opened: none of them reaches a reader of the other language"""
+    import threading
+    song = [{"title": "Geyser", "artist": "Mitski"}]
+    monkeypatch.setattr("core.personalized.for_you.build_for_you", lambda db, pid: {"mixes": [
+        {"key": "on_repeat", "name": "On Repeat", "subtitle": "", "tracks": song, "i18n": {"kind": "onRepeat"}}]})
+    web, _dr = page
+
+    def names(lang):
+        with web.application.test_request_context("/api/player/discover"):
+            g.soulsync_lang = lang
+            return {c["key"]: c["name"] for c in D._for_you_shelf(mdb, 1)}
+
+    for lang in ("en", "ru"):
+        assert names(lang) == {}
+        for t in threading.enumerate():
+            if t.name == "for-you-warm-1":
+                t.join(10)
+    assert (names("en"), names("ru")) == ({"on-repeat": "On Repeat"}, {"on-repeat": "На повторе"})
+
+    D._keep_for_you(mdb, 1, "best-7", D._for_you_card("best-7", "Лучшее: Mitski", "", song), "ru")
+    assert (names("en").get("best-7"), names("ru").get("best-7")) == (None, "Лучшее: Mitski")
 
 
 def test_the_background_makes_the_whole_shelf(mdb, page, monkeypatch):
@@ -558,8 +586,8 @@ def test_the_background_makes_the_whole_shelf(mdb, page, monkeypatch):
 
 
 def test_nobodys_blend_outlives_their_answer(mdb, page, monkeypatch):
-    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid: None)
-    D._keep_shelf(mdb, 1, D._mix_cards({"mixes": [
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid, lang: None)
+    D._keep_shelf(mdb, 1, "en", D._mix_cards({"mixes": [
         {"key": "blend_2", "name": "You + Sam", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}]}))
     assert _for_you_keys(mdb) == ["blend-2"]
     D.forget_for_you()
@@ -577,7 +605,7 @@ def test_a_blend_made_while_somebody_stops_sharing_is_dropped(mdb, page, monkeyp
         return {"mixes": [{"key": "blend_2", "name": "You + Sam", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}]}
 
     monkeypatch.setattr("core.personalized.for_you.build_for_you", build)
-    D._warm_for_you_bg(mdb, 1)
+    D._warm_for_you_bg(mdb, 1, "en")
     warmer = next(t for t in threading.enumerate() if t.name == "for-you-warm-1")
     assert started.wait(10)
     if stopped:

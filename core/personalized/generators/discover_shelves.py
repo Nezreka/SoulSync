@@ -166,7 +166,7 @@ def generate_sound(deps: Any, variant: str, config: PlaylistConfig) -> List[Trac
     from core.personalized.sound_mixes import one
     # by its group, not off this week's shelf: a synced one keeps renewing
     # after the shelf has moved on
-    card = one(_database(deps), _profile_id(deps), variant)
+    card = one(_database(deps), _profile_id(deps), variant, localize=False)
     if not card:
         return []
     _sound_names[variant] = card['name']
@@ -176,7 +176,7 @@ def generate_sound(deps: Any, variant: str, config: PlaylistConfig) -> List[Trac
 def sound_variants(deps: Any) -> List[str]:
     try:
         from core.personalized.sound_mixes import get_or_build
-        cards = get_or_build(_database(deps), _profile_id(deps)).get('mixes') or []
+        cards = get_or_build(_database(deps), _profile_id(deps), localize=False).get('mixes') or []
     except Exception:  # noqa: BLE001 - the picker must still render
         return []
     for c in cards:

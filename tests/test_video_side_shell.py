@@ -14,9 +14,11 @@ import re
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
+from tests.source_i18n import render as render_template
 from tests.support.settings_page import index_with_settings_page
-# the Settings page is React (SETTINGS_PORT.md step V4c): read in its place
-_INDEX = index_with_settings_page()
+# the Settings page is React (SETTINGS_PORT.md step V4c): read in its place;
+# rendered the way the server renders it, so {{ t('…') }} reads as English
+_INDEX = render_template(index_with_settings_page())
 _JS = (_ROOT / "webui" / "static" / "video" / "video-side.js").read_text(encoding="utf-8")
 _INIT_JS = (_ROOT / "webui" / "static" / "init.js").read_text(encoding="utf-8")
 _DASH_DIR = _ROOT / "webui" / "src" / "routes" / "dashboard" / "-video"

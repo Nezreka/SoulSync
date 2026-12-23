@@ -419,6 +419,7 @@ export interface MixModalProps {
 
 /** the mix's ⋯: whether what you play from it shapes your recommendations */
 function MixMore({ mix }: { mix: DiscoverMix }) {
+  const { t } = useTranslation();
   const taste = useLeftOut({ kind: 'mix', name: mix.title, key: mix.key });
   if (!taste.offered) return null;
   return (
@@ -427,7 +428,9 @@ function MixMore({ mix }: { mix: DiscoverMix }) {
         {
           key: 'left-out',
           label: taste.label,
-          title: 'What you play from it still counts in your history, stats and scrobbles',
+          title: t('discover.mixModal.leftOutHint', {
+            defaultValue: 'What you play from it still counts in your history, stats and scrobbles',
+          }),
           onSelect: () => void taste.toggle(),
         },
       ]}
@@ -436,8 +439,11 @@ function MixMore({ mix }: { mix: DiscoverMix }) {
           type="button"
           {...props}
           className="btn btn--sm btn--secondary"
-          aria-label={`More for ${mix.title}`}
-          title="More"
+          aria-label={t('discover.mixModal.moreFor', {
+            defaultValue: 'More for {{title}}',
+            title: mix.title,
+          })}
+          title={t('discover.mixModal.more', { defaultValue: 'More' })}
           disabled={taste.busy}
         >
           ⋯

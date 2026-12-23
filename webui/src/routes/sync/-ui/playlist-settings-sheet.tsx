@@ -19,7 +19,7 @@ import {
   rotationSummary,
   type RotationPreview,
 } from '../-sync.rotation';
-import { KEEP_OUT, useLeftOut } from '../../../features/left-out/left-out';
+import { useLeftOut } from '../../../features/left-out/left-out';
 import {
   fetchPlaylistWishlistCount,
   isUserPlaylist,
@@ -85,7 +85,7 @@ function TasteRow({
   return (
     <div className={styles.row}>
       <div className={styles.rowText}>
-        <div className={styles.rowTitle}>{KEEP_OUT}</div>
+        <div className={styles.rowTitle}>{taste.label}</div>
         <div className={styles.rowDesc}>
           Songs you play from here still count in your history, stats and scrobbles. They don&apos;t
           shape your mixes, radio or recommendations
@@ -94,7 +94,7 @@ function TasteRow({
       <label className={styles.switch}>
         <input
           type="checkbox"
-          aria-label={KEEP_OUT}
+          aria-label={taste.label}
           checked={taste.out || silent}
           disabled={taste.busy || silent}
           onChange={() => void taste.toggle()}

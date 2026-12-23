@@ -25,7 +25,7 @@ from utils.logging_config import get_logger
 logger = get_logger("personalized.sound_mixes")
 
 CURATED_KEY = "sound_mixes_v1"
-VERSION = 1
+VERSION = 2                  # v2: cards carry cue/reason_lead so names can be localized
 SHELF = 18                   # mixes on the shelf
 YOURS = 6                    # of them, picked by what you've been playing
 PER_STYLE = 3                # mixes of one style at most
@@ -177,6 +177,14 @@ class Drawer:
         return flow(picked, idx) if len(picked) >= MIN_TRACKS else []
 
 
+def _title_tail(group: Dict[str, Any]) -> str:
+    """the style part of a group's English title: 'Heavy House & Disco' -> 'House & Disco'"""
+    cue, title = str(group.get("cue") or ""), str(group.get("title") or "")
+    if cue and title.startswith(cue):
+        return title[len(cue):].strip().lstrip(",").strip()
+    return ""
+
+
 def card(group: Dict[str, Any], rows: Sequence[Dict[str, Any]], plays: Optional[Dict[int, int]] = None) -> Dict[str, Any]:
     facts = [f"{group['bpm']} bpm" if group.get("bpm") else "",
              f"mostly {group['decade']}s" if group.get("decade") else ""]
@@ -185,7 +193,10 @@ def card(group: Dict[str, Any], rows: Sequence[Dict[str, Any]], plays: Optional[
     return {
         "key": f"sound_{group['id']}", "name": group["title"], "subtitle": _names(rows),
         "about": " · ".join(f for f in facts if f), "styles": group.get("styles") or [],
+        "cue": group.get("cue") or None,
+        "style_title": (_title_tail(group) or None) if (group.get("styles") or []) else None,
         "reason": f"Because you play {' and '.join(lead)}" if group.get("yours") and lead else None,
+        "reason_lead": lead if group.get("yours") and lead else None,
         "yours": bool(group.get("yours")), "songs_in_group": group.get("size") or 0,
         "tracks": [mix_track(r) for r in rows],
     }
@@ -237,7 +248,7 @@ def generate(database, profile_id: int = 1, *, groups: Optional[List[Dict[str, A
     return out
 
 
-def one(database, profile_id: int, group_id: str) -> Optional[Dict[str, Any]]:
+def one(database, profile_id: int, group_id: str, *, localize: bool = True) -> Optional[Dict[str, Any]]:
     """one group's mix for this week, on the shelf or not: a synced playlist of
     it keeps renewing after the shelf has moved on"""
     from core.analysis.sound_groups import get_groups
@@ -249,10 +260,14 @@ def one(database, profile_id: int, group_id: str) -> Optional[Dict[str, Any]]:
     with database._get_connection() as conn:
         d.load(conn, (group.get("songs") or [])[:DRAW_FROM])
     rows = d.draw(group, week_of(now.date()), sonic_index(database))
-    return card(group, rows) if rows else None
+    if not rows:
+        return None
+    made = card(group, rows)
+    return localized([made])[0] if localize else made
 
 
-def get_or_build(database, profile_id: int = 1, *, force: bool = False) -> Dict[str, Any]:
+def get_or_build(database, profile_id: int = 1, *, force: bool = False,
+                 localize: bool = True) -> Dict[str, Any]:
     """{"mixes", "building", "analysed", "needed", "week"}"""
     from core.analysis.sound_groups import get_groups
     from core.discovery.blocked import BlockedArtists
@@ -273,14 +288,63 @@ def get_or_build(database, profile_id: int = 1, *, force: bool = False) -> Dict[
             logger.debug("stored sound mixes unreadable: %s", exc)
             kept = None
         if isinstance(kept, dict) and all(kept.get(k) == v for k, v in stamp.items()):
-            return {"mixes": kept.get("mixes") or [], "generated_at": kept.get("generated_at"), **answer}
+            kept_mixes = kept.get("mixes") or []
+            return {"mixes": localized(kept_mixes) if localize else kept_mixes,
+                    "generated_at": kept.get("generated_at"), **answer}
     mixes = generate(database, profile_id, groups=state["groups"], now=now)
     made = datetime.now(timezone.utc).isoformat()
     try:
         database.save_curated_playlist(CURATED_KEY, {**stamp, "mixes": mixes, "generated_at": made}, profile_id)
     except Exception as exc:  # noqa: BLE001 - serving it matters more than storing it
         logger.warning("sound mixes save failed: %s", exc)
-    return {"mixes": mixes, "generated_at": made, **answer}
+    return {"mixes": localized(mixes) if localize else mixes, "generated_at": made, **answer}
 
 
-__all__ = ["CURATED_KEY", "choose", "closeness", "generate", "get_or_build", "one", "week_of"]
+def localized(mixes: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """the shelf in the request's language, on the way out.
+
+    the mixes are kept in English (the names come from the sound groups, the
+    reason and the facts are built here), so the stored copy is never
+    rewritten — every reader gets the words of its own language.
+    """
+    from core.i18n import tr
+
+    out: List[Dict[str, Any]] = []
+    for mix in mixes or []:
+        if not isinstance(mix, dict):
+            continue
+        item = dict(mix)
+        cue = str(item.get("cue") or "")
+        if cue:
+            key = "discover.sounds.cue." + cue.lower().replace("-", "_").replace(" ", "_")
+            word = tr(key)
+            if word != key and word != cue:
+                styles = item.get("styles") or []
+                base = item.get("style_title") or (styles[0] if styles else tr("discover.sounds.mixedStyles"))
+                if base and not base.startswith("discover.sounds."):
+                    item["name"] = tr("discover.sounds.title", cue=word, style=base)
+        subtitle = item.get("subtitle") or ""
+        if subtitle.endswith(" and more"):
+            item["subtitle"] = tr("discover.sounds.namesAndMore",
+                                   names=subtitle[: -len(" and more")])
+        lead = item.get("reason_lead")
+        if lead:
+            joined = tr("discover.sounds.conjunction")
+            item["reason"] = tr("discover.sounds.reasonPlayed",
+                                 names=f" {joined} ".join(str(n) for n in lead))
+        about = item.get("about") or ""
+        if about:
+            facts = []
+            for token in about.split(" · "):
+                if token.endswith(" bpm") and token[:-4].replace(".", "", 1).isdigit():
+                    facts.append(tr("discover.sounds.aboutBpm", bpm=token[:-4]))
+                elif token.startswith("mostly ") and token.endswith("s") and token[7:-1].isdigit():
+                    facts.append(tr("discover.sounds.aboutDecade", decade=token[7:-1]))
+                elif token:
+                    facts.append(token)
+            item["about"] = " · ".join(facts)
+        out.append(item)
+    return out
+
+
+__all__ = ["CURATED_KEY", "choose", "closeness", "generate", "get_or_build", "localized", "one", "week_of"]

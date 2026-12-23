@@ -304,6 +304,7 @@
     },
     "blockedGenres": {
       "block": "Block",
+      "blockGenre": "Block {{genre}}",
       "blockedGenres": "Blocked genres",
       "blockedToast": "{{genre}} won't be recommended",
       "changeFailed": "Couldn't change it. Try again in a moment.",
@@ -493,6 +494,49 @@
       "subtitle": "Your music, and what it leads to",
       "tileName": "Flow"
     },
+    "forYou": {
+      "bestOfName": "Best of {{artist}}",
+      "bestOfSubtitle": "Their biggest songs, and the ones you play most",
+      "blendName": "{{me}} + {{them}}",
+      "blendSubtitle": "A blend of what you and {{them}} play",
+      "conjunction": "and",
+      "day": {
+        "friday": "Friday",
+        "monday": "Monday",
+        "saturday": "Saturday",
+        "sunday": "Sunday",
+        "thursday": "Thursday",
+        "tuesday": "Tuesday",
+        "wednesday": "Wednesday"
+      },
+      "eraName": "{{years}} {{genre}}",
+      "eraSubtitle": "More of where {{names}} came from",
+      "eraSubtitleEmpty": "What you have of it",
+      "eraYears": "{{short}}s",
+      "holidayName": "Holiday",
+      "holidaySubtitle": "The holiday music in your library",
+      "momentDay": "{{day}} {{period}}",
+      "momentKind": "{{kind}} {{period}}",
+      "momentSubtitle": "What you play on {{when}}s: {{names}} and more",
+      "neverPlayedName": "Never Played",
+      "neverPlayedSubtitle": "Songs you own by artists you love, and haven't heard once",
+      "onRepeatName": "On Repeat",
+      "onRepeatSubtitle": "What you can't stop playing right now",
+      "period": {
+        "afternoon": "afternoon",
+        "evening": "evening",
+        "morning": "morning",
+        "night": "night"
+      },
+      "rediscoverName": "Rediscover",
+      "rediscoverSubtitle": "Old favourites you haven't played in over a year",
+      "repeatRewindName": "Repeat Rewind",
+      "repeatRewindSubtitle": "Your old favourites, gone quiet lately",
+      "someone": "Someone",
+      "weekday": "Weekday",
+      "weekend": "Weekend",
+      "you": "You"
+    },
     "genreDive": {
       "albums": "Albums",
       "artistsIn": "Artists in {{genre}}",
@@ -671,6 +715,26 @@
       "zoneNewMissing": "New & Missing",
       "zoneTools": "Explore & Build"
     },
+    "leftOut": {
+      "backToast": "{{name}} shapes your recommendations again",
+      "empty": "Everything you play counts",
+      "hint": "Plays of these stay in your history, stats and scrobbles. They don't shape your mixes, radio or recommendations. Add one from the menu of a song, an artist, a playlist or a mix.",
+      "keepOutLabel": "Don't learn my taste from this",
+      "kindArtist": "Artist",
+      "kindMix": "Mix",
+      "kindPlaylist": "Playlist",
+      "kindSong": "Song",
+      "letInLabel": "Learn my taste from this again",
+      "loadFailed": "Couldn't load this list",
+      "loading": "Loading...",
+      "putBack": "Learn my taste from {{name}} again",
+      "saveFailed": "Couldn't save that. Try again in a moment.",
+      "title": "Your taste isn't learned from",
+      "toastNoPlays": "{{name}} won't shape your recommendations",
+      "toastPlays_one": "{{name}} won't shape your recommendations. Its {{count}} play stays in your history",
+      "toastPlays_other": "{{name}} won't shape your recommendations. Its {{count}} plays stay in your history",
+      "trackBy": "{{name}} by {{artist}}"
+    },
     "listenbrainz": {
       "byCreator": "by {{creator}}",
       "groupDailyJams": "Daily Jams",
@@ -704,8 +768,11 @@
       "colTime": "Time",
       "colTitle": "Title",
       "eyebrow": "Mix",
+      "leftOutHint": "What you play from it still counts in your history, stats and scrobbles",
       "loadFailed": "Failed to load tracks",
       "loadingTracks": "Loading tracks…",
+      "more": "More",
+      "moreFor": "More for {{title}}",
       "playTrack": "Play {{name}}",
       "selectAll": "Select all",
       "selectTrack": "Select {{name}}",
@@ -732,6 +799,9 @@
       "fromArtistsMatched": "From artists matched to your listening",
       "hiddenGems": "Hidden Gems",
       "loadingReleaseRadar": "Loading release radar...",
+      "metaHoursMinutes": "{{hours}} hr {{minutes}} min",
+      "metaHoursOnly": "{{hours}} hr",
+      "metaMinutesOnly": "{{minutes}} min",
       "metaTrackCount": "{{count}} tracks",
       "metaTrackCount_one": "{{count}} track",
       "newReleasesFromArtists": "New releases from artists you follow",
@@ -748,6 +818,28 @@
       "theArchives": "The Archives",
       "weeklyDig": "A weekly dig through artists across your library",
       "yourListeningMix": "Your Listening Mix"
+    },
+    "moods": {
+      "chill": {
+        "name": "Chill",
+        "subtitle": "Downtempo, lo-fi and chillout"
+      },
+      "energy": {
+        "name": "Energy",
+        "subtitle": "High tempo, loud and fast"
+      },
+      "feel_good": {
+        "name": "Feel Good",
+        "subtitle": "Funk, disco and good moods"
+      },
+      "focus": {
+        "name": "Focus",
+        "subtitle": "Instrumental, ambient and piano"
+      },
+      "late_night": {
+        "name": "Late Night",
+        "subtitle": "Dark, moody and after hours"
+      }
     },
     "nav": {
       "customize": "Customize",
@@ -803,6 +895,8 @@
       "repeatRewind": "Repeat Rewind",
       "runDownloadFirst": "Run Download first — sync needs its discovery results",
       "selectTrackFirst": "Select at least one track first",
+      "soundsSubtitle": "Songs that belong together, picked by how they sound. A new set every week.",
+      "soundsTitle": "Sounds of your library",
       "spotlightLabel": "Spotlight",
       "stationFallback": "Station",
       "stationSyncComplete": "{{name}} sync complete!",
@@ -953,6 +1047,7 @@
       "broadenedYears": "years",
       "buildIt": "Build it",
       "buildTitle": "Build a mix",
+      "buildingThisMix": "Building this mix now",
       "built": "Built {{name}}",
       "cancel": "Cancel",
       "close": "Close",
@@ -1131,6 +1226,50 @@
     "sinCharts": {
       "subtitle": "What the SoulSync network is collecting this week. Open one to sync or download it — nothing downloads until you do.",
       "title": "SoulSync charts"
+    },
+    "sounds": {
+      "aboutBpm": "{{bpm}} bpm",
+      "aboutDecade": "mostly {{decade}}s",
+      "conjunction": "and",
+      "cue": {
+        "airy": "Airy",
+        "bass_heavy": "Bass-heavy",
+        "big": "Big",
+        "bouncy": "Bouncy",
+        "bright": "Bright",
+        "deep": "Deep",
+        "dramatic": "Dramatic",
+        "dreamy": "Dreamy",
+        "drifting": "Drifting",
+        "driving": "Driving",
+        "fast": "Fast",
+        "gentle": "Gentle",
+        "gritty": "Gritty",
+        "hard_hitting": "Hard-hitting",
+        "heavy": "Heavy",
+        "hushed": "Hushed",
+        "laid_back": "Laid-back",
+        "late_night": "Late-night",
+        "light": "Light",
+        "loud": "Loud",
+        "mellow": "Mellow",
+        "moody": "Moody",
+        "punchy": "Punchy",
+        "quiet": "Quiet",
+        "raw": "Raw",
+        "slow": "Slow",
+        "slow_burning": "Slow-burning",
+        "smooth": "Smooth",
+        "steady": "Steady",
+        "stripped_back": "Stripped-back",
+        "sunny": "Sunny",
+        "upbeat": "Upbeat",
+        "warm": "Warm"
+      },
+      "mixedStyles": "Mixed Styles",
+      "namesAndMore": "{{names}} and more",
+      "reasonPlayed": "Because you play {{names}}",
+      "title": "{{cue}} {{style}}"
     },
     "sourcesModals": {
       "albumsDescription": "Choose which connected services contribute albums to this section.",

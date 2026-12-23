@@ -69,6 +69,9 @@ function loadSwitchSide(): (side: string) => void {
     extractVar('MUSIC_SUBTITLE', SIDE),
     extractVar('VIDEO_SUBTITLE', SIDE),
     extractVar('GAMES_SUBTITLE', SIDE),
+    // i18n.js puts this on the page. here it knows one line in another language
+    `var __t = (key, fallback) => (key === 'nav.side.taglineGames' ? 'Ретро-игры' : fallback);`,
+    extractFunction('sideSubtitle', SIDE),
     extractFunction('persistSide', SIDE),
     extractFunction('applySide', SIDE),
     // the games branch never reaches these; they exist so the lifted
@@ -135,6 +138,8 @@ describe('the games toggle cannot strand the shell on the wrong side', () => {
   it('an unrestricted profile lands on games, with the chrome in agreement', () => {
     clickGamesToggle(UNRESTRICTED);
     expect(landedOn).toBe('/games');
+    // the line under the name, in the reader's language
+    expect(document.querySelector('.app-subtitle')!.textContent).toBe('Ретро-игры');
     expect(document.body.getAttribute('data-side')).toBe('games');
     expect(localStorage.getItem('soulsync_side')).toBe('games');
   });
