@@ -68,7 +68,7 @@ def test_tools_audit_1g1r_duplicates_chd_and_migration(
     assert audit_ok["systems"][0]["missing_games"] == 2
 
     # Tamper with filed ROM on disk -> audit detects hash drift!
-    filed = next(lib_dir.glob("*.sfc"))
+    filed = next(lib_dir.rglob("*.sfc"))
     filed.write_bytes(b"tampered bytes")
     audit_drift = library.audit_library(system="snes", verify_hashes=True)
     assert audit_drift["healthy"] is False

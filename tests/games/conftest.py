@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from core.games.cores import host_platform_key
 from core.games.service import GamesLibrary
 
 
@@ -29,6 +30,10 @@ SYNTHETIC_GAMES = [
     ("Beta Saga (Europe) (Rev 1)", "Beta Saga (Europe) (Rev 1).sfc", 2, 32768),
     ("Gamma Kart (Japan)", "Gamma Kart (Japan).sfc", 3, 131072),
 ]
+
+
+# how a library for this computer starts: a core that doesn't isn't installed
+CORE_MAGIC = {".dll": b"MZ", ".so": b"\x7fELF"}.get(host_platform_key()[2], b"\xcf\xfa\xed\xfe")
 
 
 def rom_bytes_for(game_name: str) -> bytes:

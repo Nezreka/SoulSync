@@ -19,14 +19,14 @@ import pytest
 
 from core.games.service import GamesLibrary
 from core.games.sessions import ConcurrencyLimitError
-from tests.games.conftest import rom_bytes_for
+from tests.games.conftest import CORE_MAGIC, rom_bytes_for
 
 
 class _FakeCoreHttp:
     def get(self, url: str, timeout: int = 60):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("bsnes_libretro.so", b"BSNES-CORE")
+            zf.writestr("bsnes_libretro.so", CORE_MAGIC + b"BSNES-CORE")
         return SimpleNamespace(content=buf.getvalue(), raise_for_status=lambda: None)
 
 

@@ -112,35 +112,14 @@ def register_routes(bp):
         cap = current_games_rating_cap()
         req_page = max(1, _int_arg("page", 1))
         per_page = max(1, min(200, _int_arg("per_page", 48)))
-        if cap is None:
-            page = library.library_page(
-                query=(request.args.get("q") or "").strip(),
-                system=request.args.get("system") or None,
-                owned=_owned_arg(),
-                page=req_page,
-                per_page=per_page,
-            )
-        else:
-            all_page = library.library_page(
-                query=(request.args.get("q") or "").strip(),
-                system=request.args.get("system") or None,
-                owned=_owned_arg(),
-                page=1,
-                per_page=200,
-            )
-            allowed_items = [
-                it for it in all_page["items"] if game_rating_allowed(it.get("age_rating"), cap)
-            ]
-            total = len(allowed_items)
-            pages = (total + per_page - 1) // per_page if total else 0
-            start = (req_page - 1) * per_page
-            page = {
-                "items": allowed_items[start : start + per_page],
-                "total": total,
-                "page": req_page,
-                "per_page": per_page,
-                "pages": pages,
-            }
+        page = library.library_page(
+            query=(request.args.get("q") or "").strip(),
+            system=request.args.get("system") or None,
+            owned=_owned_arg(),
+            page=req_page,
+            per_page=per_page,
+            allowed=None if cap is None else lambda age: game_rating_allowed(age, cap),
+        )
         for item in page["items"]:
             item["boxart_url"] = art_url(item.pop("boxart_path", None)) or item.get("cover_url")
         return jsonify(page)

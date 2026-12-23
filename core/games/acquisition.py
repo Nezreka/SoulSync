@@ -679,18 +679,25 @@ class GamesAcquisition:
             if system_id is None:
                 return []
         rows = self.db.list_wishlist(system_id=system_id, status=status, monitored=monitored)
-        return [self._decorate_wishlist_item(row) for row in rows]
+        facts = self.db.wishlist_facts()
+        facts["regions"] = self.settings.region_preference_list
+        return [self._decorate_wishlist_item(row, facts) for row in rows]
 
-    def _decorate_wishlist_item(self, item: dict) -> dict:
+    def _decorate_wishlist_item(self, item: dict, facts: dict | None = None) -> dict:
+        """``facts`` (GamesDatabase.wishlist_facts) when it's a whole list: one
+        row's own questions, asked 300 times over, took the page seconds"""
         item = dict(item)
+        gid = int(item["game_id"])
+        if facts is None:
+            facts = {**self.db.wishlist_facts(), "regions": self.settings.region_preference_list}
+        # nothing filed and nothing loose: there's nothing to upgrade
         item["upgrade_reason"] = self.upgrade_reason_for_game(
-            item["game_id"], upgrade_policy=item.get("upgrade_policy", "verified_and_chd")
-        )
-        item["effective_regions"] = self.effective_region_preferences(item)
-        item["active_download"] = any(self.db.has_active_download_for_game(int(d["id"]))
-                                      for d in self.db.disc_set_games(item["game_id"]))
-        boxart = self.db.art_for(item["game_id"], "boxart")
-        item["boxart_path"] = boxart["local_path"] if boxart else None
+            gid, upgrade_policy=item.get("upgrade_policy", "verified_and_chd")
+        ) if item.get("owned") or gid in facts["loose"] else None
+        item["effective_regions"] = parse_region_list(item.get("region_preference")) or list(facts["regions"])
+        item["active_download"] = bool(facts["active"]) and any(
+            int(d["id"]) in facts["active"] for d in self.db.disc_set_games(gid))
+        item["boxart_path"] = facts["boxart"].get(gid)
         return item
 
     # ── Search & Grab ───────────────────────────────────────────────────

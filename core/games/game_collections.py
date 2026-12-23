@@ -184,6 +184,7 @@ def catalog_readiness(library, systems: list[str]) -> list[dict]:
     by_code = {s["code"]: s for s in db.list_systems()}
     out, seen = [], set()
     now = time.time()
+    stats = db.all_system_stats()
     for raw in systems:
         spec = get_system_spec(str(raw))
         code = spec.code if spec else str(raw)
@@ -205,7 +206,7 @@ def catalog_readiness(library, systems: list[str]) -> list[dict]:
             "system": code,
             "name": spec.name,
             "state": "outdated" if old else "ready",
-            "titles": db.system_stats(row["id"])["games"],
+            "titles": stats.get(row["id"], {}).get("games", 0),
             "synced_at": synced,
         })
     return out

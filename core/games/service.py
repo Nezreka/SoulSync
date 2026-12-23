@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from core.games import dat as dat_module
@@ -104,6 +106,7 @@ class GamesLibrary:
         self._file_candidate_cache: dict[str, dict] = {}
         self._download_meta_attempted: set[int] = set()
         self._auto_enrich_queued: set[int] = set()
+        self._art_looked_for: dict[int, float] = {}
 
     # ── credentials / setup ─────────────────────────────────────────────
     @property
@@ -1533,11 +1536,14 @@ class GamesLibrary:
             if dl.get("boxart_path") or dl.get("cover_url"):
                 continue
             gid = dl.get("game_id")
+            if gid and time.monotonic() - self._art_looked_for.get(int(gid), -1e9) < 600:
+                continue  # the page asks every few seconds, and nothing's new
             gname = str(dl.get("game_name") or "").strip()
             syscode = str(dl.get("system_code") or "").strip().lower()
             if not gid or not gname or not syscode:
                 continue
             base = clean_game_title(gname).casefold()
+            self._art_looked_for[int(gid)] = time.monotonic()
             # 1. Check sibling catalog/wishlist row in the same system.
             with self.db.connect() as conn:
                 siblings = conn.execute(
@@ -1886,9 +1892,10 @@ class GamesLibrary:
         """
         systems = []
         totals = {"games": 0, "owned_games": 0, "partial_games": 0, "roms": 0}
+        every = self.db.all_system_stats()
         for system in self.db.list_systems():
             counts = self.db.catalog_counts(system["id"])
-            stats = self.db.system_stats(system["id"])
+            stats = every.get(system["id"]) or {"games": 0, "owned_games": 0, "partial_games": 0}
             games = stats["games"]
             if games == 0 and stats["owned_games"] == 0 and counts["roms"] == 0:
                 # Skip systems that exist only to anchor wishlist-only IGDB stubs.
@@ -1953,8 +1960,8 @@ class GamesLibrary:
         # filed as .z64 was Owned in the library and missing here
         from database.games_database import (
             _DISCS_TOTAL_SQL,
+            _IS_OWNED_SQL,
             _ONE_ROW_PER_SET,
-            _OWNED_SQL,
             _ROMS_OWNED_SQL,
             _ROMS_TOTAL_SQL,
         )
@@ -1975,10 +1982,11 @@ class GamesLibrary:
                 f"{_ROMS_TOTAL_SQL} AS roms_total, "
                 f"{_ROMS_OWNED_SQL} AS roms_owned, "
                 f"{_DISCS_TOTAL_SQL} AS disc_count, "
-                "(SELECT MAX(o.imported_at) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
-                " JOIN game_owned_files o ON o.rom_id = r.id WHERE gs.id = g.id OR "
-                " (g.disc_set IS NOT NULL AND gs.system_id = g.system_id AND gs.disc_set = g.disc_set)"
-                ") AS imported_at, "
+                "(CASE WHEN g.disc_set IS NULL THEN (SELECT MAX(o.imported_at) FROM game_roms r "
+                " JOIN game_owned_files o ON o.rom_id = r.id WHERE r.game_id = g.id) "
+                "ELSE (SELECT MAX(o.imported_at) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
+                " JOIN game_owned_files o ON o.rom_id = r.id "
+                " WHERE gs.system_id = g.system_id AND gs.disc_set = g.disc_set) END) AS imported_at, "
                 "(SELECT a.local_path FROM game_art a "
                 " WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) AS boxart_path, "
                 "(SELECT a.local_path FROM game_art a "
@@ -2001,9 +2009,7 @@ class GamesLibrary:
                 "JOIN game_systems s ON s.id = g.system_id "
                 "LEFT JOIN game_metadata m ON m.game_id = g.id "
                 f"WHERE {_ONE_ROW_PER_SET} "
-                "AND EXISTS (SELECT 1 FROM game_roms r JOIN game_owned_files o ON o.rom_id = r.id "
-                " WHERE r.game_id = g.id) "
-                f"AND {_OWNED_SQL} = 1 "
+                f"AND {_IS_OWNED_SQL} "
                 "ORDER BY imported_at DESC, name COLLATE NOCASE ASC",
                 (pid, pid, pid, pid),
             )
@@ -2128,8 +2134,10 @@ class GamesLibrary:
         owned: bool | None = None,
         page: int = 1,
         per_page: int = 48,
+        allowed: Callable[[str | None], bool] | None = None,
     ) -> dict:
         """One page of the library grid, with boxart paths resolved.
+        ``allowed`` says which age ratings may be seen (a profile's cap).
 
         Same row shape as search_catalog, paged: ``items`` plus the
         total match count and page math the grid renders from.
@@ -2141,13 +2149,15 @@ class GamesLibrary:
                 return {"items": [], "total": 0, "page": page, "per_page": per_page, "pages": 0}
         page = max(1, int(page))
         per_page = max(1, min(200, int(per_page)))
-        total = self.db.count_search_games(query, system_id=system_id, owned=owned)
+        ages = None if allowed is None else [a for a in self.db.age_ratings() if allowed(a)]
+        total = self.db.count_search_games(query, system_id=system_id, owned=owned, age_ratings=ages)
         items = self.db.search_games(
             query,
             system_id=system_id,
             limit=per_page,
             offset=(page - 1) * per_page,
             owned=owned,
+            age_ratings=ages,
         )
         wish_map = self.db.wishlist_map_for_games([item["id"] for item in items])
         to_enrich: list[int] = []
@@ -2527,9 +2537,9 @@ class GamesLibrary:
                 # filed without a checksum check (an .rvz, no DolphinTool to read it)
                 "unchecked": any(
                     bool(f.get("unchecked"))
-                    for d in ([{"id": catalog_detail["id"]}] + list(catalog_detail.get("discs") or []))
-                    if d.get("id") is not None
-                    for f in self.db.owned_files_for_game(int(d["id"]))
+                    for gid in {int(catalog_detail["id"]),
+                                *(int(d["game_id"]) for d in catalog_detail.get("discs") or [])}
+                    for f in self.db.owned_files_for_game(gid)
                 ),
                 "wishlisted": bool(catalog_detail.get("wishlisted")),
                 "wishlist_id": catalog_detail.get("wishlist_id"),
@@ -2963,21 +2973,23 @@ class GamesLibrary:
                 for game in parsed.games
             ]
             game_count, rom_count = self.db.sync_system_catalog(system_id, games)
-            try:
-                self.watchlist.scan_and_wishlist(system_code=code)
-            except Exception:  # noqa: BLE001
-                logger.debug("Post-DAT watchlist scan skipped for %s", code)
-            logger.info(
-                "Auto-synced DAT for %s (%s): %d games, %d roms",
-                code, dat_path.name, game_count, rom_count,
-            )
-            return {
-                "system": code,
-                "synced": True,
-                "already_ingested": False,
-                "games": game_count,
-                "roms": rom_count,
-            }
+        logger.info(
+            "Auto-synced DAT for %s (%s): %d games, %d roms",
+            code, dat_path.name, game_count, rom_count,
+        )
+        # after the lock: a scan searches and downloads, minutes in which no
+        # other console's list could come in
+        try:
+            self.watchlist.scan_and_wishlist(system_code=code)
+        except Exception:  # noqa: BLE001
+            logger.warning("watchlist scan after the %s catalog failed", code, exc_info=True)
+        return {
+            "system": code,
+            "synced": True,
+            "already_ingested": False,
+            "games": game_count,
+            "roms": rom_count,
+        }
 
     def sync_dats(self, *, system: str | None = None, force: bool = False) -> dict:
         """Sync one system's DAT or all supported retro systems."""
