@@ -2674,7 +2674,9 @@ class GamesLibrary:
         if move and Path(library_root).resolve().is_relative_to(source):
             raise ValueError("Choose separate library and import folders.")
         report = import_folder(self.db, source, library_root, canonical_system,
-                               exclusions=self.settings.scan_exclusions, move=move)
+                               exclusions=self.settings.scan_exclusions, move=move,
+                               template=self.settings.organization_template,
+                               colon_replacement=self.settings.colon_replacement)
         self._enrich_new_imports(report)
 
         def skipped_entry(result: ScanResult) -> dict:

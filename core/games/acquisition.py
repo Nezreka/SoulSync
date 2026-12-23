@@ -38,7 +38,10 @@ import requests
 
 from core.downloads import seed_rules
 from core.games import acq_guard as guard
-from core.games.hashing import KEPT_CONTAINERS, hash_download_candidate, read_chd_header
+from core.games.cue_sheets import STATUS_SHEET, place
+from core.games.cue_sheets import attach as attach_sheets
+from core.games.hashing import KEPT_CONTAINERS, hash_download_candidate, keep_7z_open, read_chd_header
+from core.games.importer import ImportReport, file_sheet
 from core.games import events as game_events
 from core.games import stall
 from core.games.organization import file_verified_rom
@@ -1211,7 +1214,8 @@ class GamesAcquisition:
         with _VERIFYING_LOCK:
             _VERIFYING_HERE.add(int(download_id))
         try:
-            return self._verify_and_file_download(download_id, downloaded_path)
+            with keep_7z_open():
+                return self._verify_and_file_download(download_id, downloaded_path)
         except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
             # the download itself is broken. this came back every 3 seconds:
             # the poll ran into the same bad zip for good
@@ -1396,6 +1400,7 @@ class GamesAcquisition:
                     )
                 )
 
+        attach_sheets(scan_results, STATUS_VERIFIED)  # a .cue or .gdi goes with its tracks
         matched = [
             r for r in scan_results
             if r.status == STATUS_VERIFIED and r.game_id == game_id
@@ -1559,6 +1564,7 @@ class GamesAcquisition:
         filed_entries: list[dict[str, Any]] = []
         unchecked = any(r.unchecked for r in matched)
         filed_chds: dict[tuple[int | None, Path], tuple[Path, bool]] = {}
+        filed_at: dict[tuple, Path] = {}
         for res in matched:
             chd_key = (res.game_id, res.path) if res.container_format in KEPT_CONTAINERS else None
             same_copy = None if dl.get("is_upgrade") else self._owned_identical(res)
@@ -1594,6 +1600,7 @@ class GamesAcquisition:
                 if chd_key is not None:
                     filed_chds[chd_key] = (dest, already)
 
+            filed_at[place(res)] = Path(dest)
             filed_entries.append({
                 "game_id": res.game_id,
                 "rom_id": res.rom_id,
@@ -1618,6 +1625,14 @@ class GamesAcquisition:
                     "already_present": already,
                 }),
             )
+
+        # the sheet that says how the tracks make a disc: without it only track 1 loads
+        sheets = ImportReport()
+        for sheet in scan_results:
+            if sheet.status == STATUS_SHEET and sheet.game_id == game_id:
+                file_sheet(sheet, filed_at, sheets, set())
+        for line in (*sheets.warnings, *(why for _, why in sheets.failed)):
+            logger.warning("games download %s: %s", download_id, line)
 
         # Clean up superseded ISO files ONLY after verified CHD is safely filed.
         new_paths = {Path(e["dest_path"]).resolve() for e in filed_entries}

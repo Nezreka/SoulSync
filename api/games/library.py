@@ -39,6 +39,18 @@ _catalog_builds = SingleFlight("games-player-catalog")
 _CATALOG_WAIT_SECONDS = 20.0
 
 
+def _may_pick_releases():
+    """a refusal, or None. searching the indexers and sending a release to the
+    download client is getting a game, so games.get answers here too: it was
+    asked for by Get and by nothing else, and anyone signed in could download"""
+    from api.helpers import media_asks_first, media_download_error
+
+    if media_asks_first("games.get"):
+        return jsonify({"error": "Ask for this game with Get. Picking a release yourself needs "
+                                 "permission to download games.", "code": "asks_first"}), 403
+    return media_download_error("games.get")
+
+
 def _int_arg(name: str, default: int) -> int:
     try:
         return int(request.args.get(name, default))
@@ -294,6 +306,9 @@ def register_routes(bp):
         body, error = json_object_body()
         if error is not None:
             return error
+        refused = _may_pick_releases()
+        if refused is not None:
+            return refused
         q = (body.get("query") or body.get("q") or "").strip()
         if not q:
             return jsonify({"error": "query is required"}), 400
@@ -418,6 +433,9 @@ def register_routes(bp):
         body, error = json_object_body()
         if error is not None:
             return error
+        refused = _may_pick_releases()
+        if refused is not None:
+            return refused
         ref_key = (body.get("ref_key") or "").strip()
         if not ref_key:
             return jsonify({"error": "ref_key is required"}), 400
