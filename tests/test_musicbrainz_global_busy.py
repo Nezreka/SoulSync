@@ -5,6 +5,9 @@ held 2s, then 4s, for each of them."""
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 import requests
 
@@ -31,7 +34,10 @@ def ask(monkeypatch):
     """run one request against these answers: (caller's sleeps, shared holds)"""
     sleeps, holds = [], []
     monkeypatch.setattr(mb, "_wait_for_musicbrainz_slot", lambda *_a: None)
-    monkeypatch.setattr(mb.time, "sleep", sleeps.append)
+    # it's everybody's time module: a worker another test left running sleeps too
+    me, real_sleep = threading.get_ident(), time.sleep
+    monkeypatch.setattr(mb.time, "sleep",
+                        lambda s: sleeps.append(s) if threading.get_ident() == me else real_sleep(s))
     monkeypatch.setattr(mb, "_record_musicbrainz_result",
                         lambda *_a, retry_delay=0, **_k: holds.append(retry_delay) if retry_delay else None)
 

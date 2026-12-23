@@ -632,6 +632,53 @@ def _fill_track_length(conn, track_id: int, file_path: str) -> None:
         logger.debug("track length fill failed (%s): %s", file_path, exc)
 
 
+def _slot(row: Any) -> tuple:
+    return (row["disc_number"] if row["disc_number"] is not None else 1, row["track_number"])
+
+
+def _closest_first(rows: list, title: str, track_number: Optional[int],
+                   disc_number: Optional[int]) -> list:
+    """rows that could be the song: the title as written first, then the one
+    in the song's own place, then as stored"""
+    written = normalize_name(title)
+    place = (disc_number if disc_number is not None else 1, track_number)
+    return sorted(rows, key=lambda row: (normalize_name(row["title"]) != written,
+                                         track_number is None or _slot(row) != place))
+
+
+def _other_guest_versions(conn, album_id: int, rows: list, title: str, *,
+                          track_number: Optional[int], disc_number: Optional[int],
+                          namespace: Optional[str], provider_id: Optional[str]) -> set:
+    """ids of the rows that are the album's OTHER version of this song: "To
+    the Wilder" when "To the Wilder feat. Elle Fanning" comes in (#2950).
+
+    A row is only that when something says so: the album's tracklist names
+    both, or the two sit in different places and are different entries at the
+    same provider, or (no tracklist to ask) in different places with the row
+    already holding a file."""
+    from core.library2.guest_versions import _tracklists, album_has_both, differ_by_guest
+    found = set()
+    for row in rows:
+        if not differ_by_guest(row["title"], title):
+            continue
+        if album_has_both(conn, album_id, row["title"], title):
+            found.add(row["id"])
+            continue
+        if track_number is None or row["track_number"] is None or \
+                _slot(row) == (disc_number if disc_number is not None else 1, track_number):
+            continue
+        held = (row["spotify_id"] if namespace == "spotify"
+                else _row_external_ids(row["external_ids"]).get(namespace) if namespace else None)
+        if provider_id and held and str(held) != str(provider_id):
+            found.add(row["id"])
+        elif not _tracklists(conn, album_id) and conn.execute(
+                "SELECT 1 FROM lib2_track_files WHERE track_id=? "
+                "AND COALESCE(file_state,'active') NOT IN ('deleted','missing_confirmed') LIMIT 1",
+                (row["id"],)).fetchone():
+            found.add(row["id"])
+    return found
+
+
 def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
                           track_number: Optional[int],
                           spotify_track_id: Optional[str] = None,
@@ -658,13 +705,18 @@ def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
         for row in rows:
             if row["spotify_id"] == provider_id:
                 return row["id"]
-    for row in rows:
-        # dedup_title_key (§39) drops feat.-annotations so a finished
-        # download's title matches a fileless wanted-row that spells the
-        # credit differently — without it, a bare exact-title match misses
-        # this (the most common real-world case) and creates a duplicate
-        # track row whose wanted-row keeps re-downloading forever (G4).
-        if dedup_title_key(row["title"]) == key:
+    # dedup_title_key (§39) drops feat.-annotations so a finished
+    # download's title matches a fileless wanted-row that spells the
+    # credit differently — without it, a bare exact-title match misses
+    # this (the most common real-world case) and creates a duplicate
+    # track row whose wanted-row keeps re-downloading forever (G4).
+    # an album can hold the song twice though, once with a guest: that one
+    # is its own track (#2949, #2950)
+    same_song = [row for row in rows if dedup_title_key(row["title"]) == key]
+    others = _other_guest_versions(conn, album_id, same_song, title, track_number=track_number,
+                                   disc_number=disc_number, namespace=namespace, provider_id=provider_id)
+    for row in _closest_first(same_song, title, track_number, disc_number):
+        if row["id"] not in others:
             if namespace == "spotify" and provider_id and not row["spotify_id"]:
                 conn.execute(
                     "UPDATE lib2_tracks SET spotify_id=?, updated_at=CURRENT_TIMESTAMP "
@@ -685,7 +737,7 @@ def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
         wanted_disc = disc_number if disc_number is not None else 1
         for row in rows:
             row_disc = row["disc_number"] if row["disc_number"] is not None else 1
-            if row["track_number"] != track_number or row_disc != wanted_disc:
+            if row["track_number"] != track_number or row_disc != wanted_disc or row["id"] in others:
                 continue
             if versions_differ(row["title"] or "", title or ""):
                 continue
