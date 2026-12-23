@@ -9,7 +9,7 @@
  * watchlist never downloads; downloaded tracks live in Download Origins.
  */
 
-import { getLanguage, t as i18nT } from '@/i18n';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 import { escapeHtml } from './html';
 
@@ -175,23 +175,12 @@ function _wlhRenderEvents(events: WlhEvent[]): string {
   );
 }
 
-function _wlhLocale(): string {
-  const language = getLanguage();
-  const tag = language && language !== 'en' ? language : 'en-US';
-  try {
-    new Intl.DateTimeFormat(tag);
-    return tag;
-  } catch {
-    return 'en-US';
-  }
-}
-
 function _wlhFormatDate(ts: string | undefined): string {
   if (!ts) return i18nT('sync.origins.unknownTime', { defaultValue: 'Unknown time' });
   try {
     const d = new Date(ts);
     if (isNaN(d.getTime())) return ts;
-    return d.toLocaleString(_wlhLocale(), {
+    return d.toLocaleString(dateLocale(), {
       month: 'short',
       day: 'numeric',
       hour: 'numeric',

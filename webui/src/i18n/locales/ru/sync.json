@@ -793,7 +793,6 @@
       "tabScheduledRuns": "Запуски по расписанию",
       "tabSyncsYouRan": "Запущенные вами синхронизации",
       "unknown": "Неизвестно",
-      "unknownArtist": "Неизвестный артист",
       "unknownError": "Неизвестная ошибка",
       "unknownTrack": "Неизвестный трек"
     },
@@ -1593,8 +1592,6 @@
       "titleTidal": "🎵 Распознавание плейлиста Tidal",
       "titleYoutube": "🎵 Распознавание плейлиста YouTube",
       "titleYtmusic": "🎵 Распознавание плейлиста YouTube Music",
-      "unknownArtist": "Неизвестный артист",
-      "unknownTrack": "Неизвестный трек",
       "wordLastfmRadio": "Радио Last.fm",
       "wordMirrored": "зеркалировано"
     },
@@ -1661,9 +1658,6 @@
       "title": "Источники загрузки",
       "unknownTime": "Неизвестное время",
       "unknownTitle": "Неизвестно"
-    },
-    "page": {
-      "variousArtists": "Разные исполнители"
     },
     "pipeline": {
       "complete": "Автосинхронизация для {{name}} завершена",

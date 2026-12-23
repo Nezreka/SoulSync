@@ -9,7 +9,7 @@ import {
   humanizeType as autoSyncHumanizeType,
   parseServerTime as autoSyncParseUTC,
 } from '@/features/automations/format';
-import { getLanguage, t as i18nT } from '@/i18n';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 import { isLiveBeatportRef } from './-beatport.lists';
 
@@ -1683,14 +1683,7 @@ export function autoSyncFormatDateTime(value: string | undefined): string {
   if (!value) return '';
   const ts = autoSyncParseUTC(value);
   if (!Number.isFinite(ts)) return value;
-  const language = getLanguage();
-  const locale = language && language !== 'en' ? language : 'en-US';
-  try {
-    new Intl.DateTimeFormat(locale);
-  } catch {
-    return new Date(ts).toLocaleString('en-US');
-  }
-  return new Date(ts).toLocaleString(locale);
+  return new Date(ts).toLocaleString(dateLocale());
 }
 
 /** 1876-1882. */

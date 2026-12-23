@@ -8,7 +8,7 @@
  * track on it will call addToUserPlaylist, not just the playlists page.
  */
 
-import { getLanguage, t as i18nT } from '@/i18n';
+import { dateLocale, getLanguage, t as i18nT } from '@/i18n';
 
 export const USER_PLAYLIST_SOURCE = 'soulsync';
 
@@ -149,9 +149,9 @@ export function json(method: string, body: unknown): RequestInit {
 }
 
 // made once per language: a new one for each of a few thousand rows is most of
-// drawing them. the app language picks the month names; English stays US style
+// drawing them
 let dayFormat: Intl.DateTimeFormat | null = null;
-let dayLocale = '';
+let dayLanguage = '';
 
 /** the day a song joined its playlist ("Dec 12, 2026"), stored in utc. nothing
  *  for one from before SoulSync kept it. */
@@ -165,23 +165,15 @@ export function addedLabel(addedAt: string | null | undefined): string {
 
 function dayFormatter(): Intl.DateTimeFormat {
   const language = getLanguage();
-  if (dayFormat && dayLocale === language) return dayFormat;
-  const tag = language === 'en' ? 'en-US' : language;
-  const options: Intl.DateTimeFormatOptions = {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  };
-  let format = new Intl.DateTimeFormat('en-US', options);
-  try {
-    // an unknown language tag throws and keeps the US English fallback
-    format = new Intl.DateTimeFormat(tag, options);
-  } catch {
-    // keep the fallback
+  if (!dayFormat || dayLanguage !== language) {
+    dayFormat = new Intl.DateTimeFormat(dateLocale(language), {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    dayLanguage = language;
   }
-  dayFormat = format;
-  dayLocale = language;
-  return format;
+  return dayFormat;
 }
 
 /** the fixed source id of a profile's Liked Songs (core/playlists/user_playlists). */

@@ -8,13 +8,12 @@
  * and shows the rest, so this never renders blank.
  */
 
-import { t as i18nT } from '@/i18n';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 import type { Explanation } from './-discover.explanation';
 import type { RecentAlbum } from './-discover.recent-releases';
 
 import { explanationLine } from './-discover.explanation';
-import { dateLocale } from './-discover.locale';
 
 export type InboxKind = 'new_release' | 'upcoming' | 'saved_rec' | 'concert' | 'artist_news';
 export type InboxView = 'new' | 'saved';

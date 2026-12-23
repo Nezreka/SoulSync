@@ -28,6 +28,7 @@ import type { MirroredMatch, ServerPlaylist } from '../-sync.server';
 import type { SyncTabId } from '../-sync.shell';
 
 import { recordServerLink } from '../-sync.api';
+import { syncHistoryDownloadArtist } from '../-sync.history';
 import { metadataSourceLabel } from '../-sync.modal-core';
 import { locateMirrorOnServer } from '../-sync.server';
 import { normalizeSyncTab } from '../-sync.shell';
@@ -254,10 +255,7 @@ export function SyncPage() {
           images: entry.thumb_url ? [{ url: entry.thumb_url }] : [],
           total_tracks: entry.total_tracks,
         },
-        entry.artist_context ?? {
-          id: 'resync_artist',
-          name: t('sync.page.variousArtists', { defaultValue: 'Various Artists' }),
-        },
+        syncHistoryDownloadArtist(entry.artist_context),
         false,
         entry.sync_type === 'album' ? 'artist_album' : 'playlist',
       );

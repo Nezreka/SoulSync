@@ -741,7 +741,6 @@
       "tabScheduledRuns": "Scheduled runs",
       "tabSyncsYouRan": "Syncs you ran",
       "unknown": "Unknown",
-      "unknownArtist": "Unknown Artist",
       "unknownError": "Unknown error",
       "unknownTrack": "Unknown track"
     },
@@ -1459,8 +1458,6 @@
       "titleTidal": "🎵 Tidal Playlist Identification",
       "titleYoutube": "🎵 YouTube Playlist Identification",
       "titleYtmusic": "🎵 YouTube Music Playlist Identification",
-      "unknownArtist": "Unknown Artist",
-      "unknownTrack": "Unknown Track",
       "wordLastfmRadio": "Last.fm Radio",
       "wordMirrored": "mirrored"
     },
@@ -1517,9 +1514,6 @@
       "title": "Download Origins",
       "unknownTime": "Unknown time",
       "unknownTitle": "Unknown"
-    },
-    "page": {
-      "variousArtists": "Various Artists"
     },
     "pipeline": {
       "complete": "Auto-Sync complete for {{name}}",

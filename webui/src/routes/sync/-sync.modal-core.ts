@@ -310,12 +310,10 @@ export function buildDownloadTracks(results: RawDiscoveryResult[]): unknown[] {
             };
       const resTrack: Record<string, unknown> = {
         id: (result as { spotify_id?: string }).spotify_id || 'unknown',
-        name:
-          result.spotify_track ||
-          i18nT('sync.modalCore.unknownTrack', { defaultValue: 'Unknown Track' }),
-        artists: result.spotify_artist
-          ? [result.spotify_artist]
-          : [i18nT('sync.modalCore.unknownArtist', { defaultValue: 'Unknown Artist' })],
+        // English in every language: this goes to the server, which reads these
+        // two names as "not known" and any other as a real one
+        name: result.spotify_track || 'Unknown Track',
+        artists: result.spotify_artist ? [result.spotify_artist] : ['Unknown Artist'],
         album: albumObject,
         duration_ms: (result as { duration_ms?: number }).duration_ms ?? 0,
       };

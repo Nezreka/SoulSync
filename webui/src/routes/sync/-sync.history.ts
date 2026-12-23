@@ -288,9 +288,8 @@ export function syncHistoryResyncTracks(
         a && typeof a === 'object' ? asText((a as Record<string, unknown>).name) : asText(a),
       );
     } else {
-      artists = [
-        asText(t.artists, i18nT('sync.history.unknownArtist', { defaultValue: 'Unknown Artist' })),
-      ];
+      // English in every language: the server reads this name as "nobody named"
+      artists = [asText(t.artists, 'Unknown Artist')];
     }
     const album =
       t.album && typeof t.album === 'object'
@@ -305,6 +304,14 @@ export function syncHistoryResyncTracks(
       popularity: Number(t.popularity ?? 0) || 0,
     };
   });
+}
+
+/** Who a list is downloaded under when its run kept no artist. The files are
+ *  put in that artist's folder, so it is the same name in every language. */
+export function syncHistoryDownloadArtist(
+  context: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  return context ?? { id: 'resync_artist', name: 'Various Artists' };
 }
 
 export interface SyncHistoryProgress {

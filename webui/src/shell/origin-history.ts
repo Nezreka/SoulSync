@@ -12,7 +12,7 @@
  * its own follow-up.
  */
 
-import { getLanguage, t as i18nT } from '@/i18n';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 import { escapeHtml, toast } from './html';
 
@@ -374,24 +374,13 @@ export async function removeSelectedOriginEntries(singleId?: number): Promise<vo
   }
 }
 
-function _uiLocale(): string {
-  const language = getLanguage();
-  const tag = language && language !== 'en' ? language : 'en-US';
-  try {
-    new Intl.DateTimeFormat(tag);
-    return tag;
-  } catch {
-    return 'en-US';
-  }
-}
-
 function _originFormatTime(ts: string | undefined): string {
   if (!ts) return '';
   try {
     // SQLite CURRENT_TIMESTAMP is UTC without a zone marker.
     const d = new Date(String(ts).includes('T') ? ts : ts.replace(' ', 'T') + 'Z');
     if (isNaN(d.getTime())) return ts;
-    return d.toLocaleString(_uiLocale(), {
+    return d.toLocaleString(dateLocale(), {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
