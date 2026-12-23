@@ -2238,6 +2238,7 @@ export function FindingsSurface({
           onReopenGroup={(group, info) => void reopenGroup(group, info)}
           onSetAutoFix={(findingType, on) => void switchAutoFix(findingType, on)}
           busy={Boolean(bulkRun?.running)}
+          loading={!groupsLoaded}
         >
           {findingList}
         </FindingsInbox>

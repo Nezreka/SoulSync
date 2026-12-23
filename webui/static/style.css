@@ -52476,6 +52476,7 @@ body.max-performance #page-particles-canvas {
     line-height: 1.5;
 }
 
+.playlist-placeholder a,
 .library-status-message a,
 .library-status-message span.link {
     color: var(--accent-light-ink);
@@ -52484,6 +52485,7 @@ body.max-performance #page-particles-canvas {
     font-weight: 600;
 }
 
+.playlist-placeholder a:hover,
 .library-status-message a:hover,
 .library-status-message span.link:hover {
     text-decoration: underline;
@@ -70162,7 +70164,7 @@ body.src-modal-open { overflow: hidden; }
     text-align: left;
 }
 #tools-page .repair-empty-title { font-size: 17px; font-weight: 600; color: var(--text-1); }
-#tools-page .repair-empty-text { font-size: 14px; color: var(--text-3); }
+#tools-page .repair-empty-text { font-size: 14px; color: var(--text-3); margin: 0; }
 
 /* shared buttons */
 #tools-page .repair-inbox-btn,

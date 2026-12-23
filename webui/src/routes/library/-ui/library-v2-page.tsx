@@ -424,6 +424,11 @@ export function clampPercent(value: number | null | undefined): number {
 }
 
 /** `duration` travels in milliseconds (`lib2_tracks.duration`) end to end. */
+/** "1 match", "7,561 artists", and "10,000+ songs" where the count was cut short. */
+function counted(count: number, one: string, many: string, capped = false): string {
+  return `${count.toLocaleString()}${capped ? '+' : ''} ${count === 1 && !capped ? one : many}`;
+}
+
 function formatDuration(ms: number | null | undefined): string {
   if (ms == null || ms <= 0) return '—';
   const totalSeconds = Math.round(ms / 1000);
@@ -5744,7 +5749,9 @@ function ArtistIndexView() {
           <h1 className={styles.title}>Library</h1>
           <p className={styles.subtitle}>
             {pagination
-              ? `${pagination.total_count} ${hasActiveArtistFilters ? 'matches' : 'artists'}`
+              ? hasActiveArtistFilters
+                ? counted(pagination.total_count, 'match', 'matches')
+                : counted(pagination.total_count, 'artist', 'artists')
               : 'Browse your complete music collection'}
           </p>
         </div>
@@ -6019,7 +6026,9 @@ function AlbumIndexView() {
           <h1 className={styles.title}>Library</h1>
           <p className={styles.subtitle}>
             {pagination
-              ? `${pagination.total_count} ${filtered ? 'matches' : 'albums'}`
+              ? filtered
+                ? counted(pagination.total_count, 'match', 'matches')
+                : counted(pagination.total_count, 'album', 'albums')
               : 'Albums across all artists'}
           </p>
         </div>
@@ -6450,9 +6459,9 @@ function SongIndexView() {
           <h1 className={styles.title}>Library</h1>
           <p className={styles.subtitle}>
             {pagination
-              ? `${pagination.total_count.toLocaleString()}${pagination.total_capped ? '+' : ''} ${
-                  filtered ? 'matches' : 'songs'
-                }`
+              ? filtered
+                ? counted(pagination.total_count, 'match', 'matches', pagination.total_capped)
+                : counted(pagination.total_count, 'song', 'songs', pagination.total_capped)
               : 'Songs across all artists'}
           </p>
         </div>
@@ -11474,7 +11483,8 @@ const RESPONSIVE_COLUMN_MIN_WIDTHS: Record<string, number> = {
   play: 48,
   disc: 62,
   artists: 96,
-  duration: 82,
+  // "DURATION" with its sort arrow
+  duration: 100,
   bpm: 58,
   // The complete configured provider set still fits in at most two compact
   // rows. Unlike the other text columns Match must never be squeezed below

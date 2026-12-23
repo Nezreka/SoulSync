@@ -294,3 +294,30 @@ describe('two tabs on two sides', () => {
     expect(side()).toBe('games');
   });
 });
+
+describe('a button on the video side that opens a place in Settings', () => {
+  const go = (detail: unknown) =>
+    document.dispatchEvent(new CustomEvent('soulsync:video-navigate', { detail }));
+
+  it('opens that place, on the video side', () => {
+    open('/video-library', 'video');
+    router.navigateToPage.mockClear();
+    // Discover without a TMDB key
+    go({ page: 'video-settings', at: { tab: 'connections', view: 'services', open: 'tmdb' } });
+    expect(router.navigateToPage).toHaveBeenCalledTimes(1);
+    expect(router.navigateToPage).toHaveBeenCalledWith('settings', {
+      query: { media: 'video', tab: 'connections', view: 'services', open: 'tmdb' },
+      replace: false,
+    });
+  });
+
+  it('opens Settings itself without one', () => {
+    open('/video-library', 'video');
+    router.navigateToPage.mockClear();
+    go({ page: 'video-settings' });
+    expect(router.navigateToPage).toHaveBeenCalledWith('settings', {
+      query: { media: 'video' },
+      replace: false,
+    });
+  });
+});

@@ -6145,6 +6145,14 @@ def setup_complete_endpoint():
         _sides.changed()
     return jsonify({"success": True})
 
+def _tested_service_name(service) -> str:
+    """how the app writes a service it tested, for the activity line"""
+    from core.api_call_tracker import SERVICE_LABELS
+    if _media_specs.is_known(service):
+        return _media_specs.display_name(service)
+    return SERVICE_LABELS.get(service) or str(service or 'Service').replace('_', ' ').title()
+
+
 @app.route('/api/test-connection', methods=['POST'])
 @admin_only
 def test_connection_endpoint():
@@ -6193,7 +6201,8 @@ def test_connection_endpoint():
     if success:
         add_activity_item("", "Connection Test", message, "Now")
     else:
-        add_activity_item("", "Connection Test", f"{service.title()} connection failed", "Now")
+        # "Failed" in the title is what makes it a problem in the notifications
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
     return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
 
@@ -6432,7 +6441,7 @@ def test_dashboard_connection_endpoint():
     if success:
         add_activity_item("", "Dashboard Test", message, "Now")
     else:
-        add_activity_item("", "Dashboard Test", f"{service.title()} service check failed", "Now")
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
     return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
 
@@ -19940,7 +19949,8 @@ def get_server_playlists():
         base = media_server_engine.client(active_server)
         if not base or not base.is_connected():
             logger.warning(f"[ServerPlaylists] Server '{active_server}' not connected")
-            return jsonify({"success": False, "error": f"{active_server} not connected"}), 400
+            return jsonify({"success": False, "not_connected": True,
+                            "error": f"{_media_specs.display_name(active_server)} isn't connected."}), 400
 
         from core.sync.server_playlist_access import admin_split, visible_playlists
         scope = _server_playlist_scope(active_server)

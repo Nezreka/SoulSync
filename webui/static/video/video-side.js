@@ -643,17 +643,22 @@
     // (SETTINGS_PORT.md step V4c): the same hand-off as automations. The page
     // tells the video sections it was shown, as showPage did for the shared
     // vanilla page.
-    function gotoUnifiedSettings(mode) {
+    // at: a place in Settings ({ tab, view, open }), without it the page itself
+    function gotoUnifiedSettings(mode, at) {
         _backStack = [];
         setActiveNav('video-settings');
         document.body.setAttribute('data-video-page', 'video-settings');
         var replace = mode === 'replace' || mode === 'restore';
         var here = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
         if (mode === 'restore' && here === '/settings') return;
+        var query = { media: 'video' };
+        if (at && typeof at === 'object') {
+            query.tab = at.tab; query.view = at.view; query.open = at.open;
+        }
         try {
             var wsr = window.SoulSyncWebRouter;
             if (wsr && typeof wsr.navigateToPage === 'function') {
-                wsr.navigateToPage('settings', { query: { media: 'video' }, replace: replace });
+                wsr.navigateToPage('settings', { query: query, replace: replace });
                 return;
             }
         } catch (e) { /* fall through to a real redirect */ }
@@ -839,7 +844,7 @@
         if (pageId === 'video-calendar') { gotoUnifiedCalendar(mode); return; }
         if (pageId === 'video-dashboard') { gotoUnifiedDashboard(mode); return; }
         if (pageId === 'video-automations') { gotoUnifiedAutomations(mode); return; }
-        if (pageId === 'video-settings') { gotoUnifiedSettings(mode); return; }
+        if (pageId === 'video-settings') { gotoUnifiedSettings(mode, job); return; }
         if (pageId === 'video-chat') { gotoUnifiedChat(mode); return; }
         setActiveNav(pageId);
         showPage(pageId);
@@ -1020,8 +1025,9 @@
         // button in the download modal / a detail page's live-progress chip).
         document.addEventListener('soulsync:video-navigate', function (e) {
             var pageId = e && e.detail && (e.detail.page || e.detail);
-            var job = e && e.detail && typeof e.detail === 'object' ? e.detail.job : null;
-            if (typeof pageId === 'string') navigate(pageId, undefined, job || undefined);
+            var d = e && e.detail && typeof e.detail === 'object' ? e.detail : {};
+            // a job on Tools, or a place in Settings
+            if (typeof pageId === 'string') navigate(pageId, undefined, d.job || d.at || undefined);
         });
 
         // the studio launchers: any [data-video-overlay-studio] /

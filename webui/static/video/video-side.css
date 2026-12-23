@@ -4087,6 +4087,8 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vdsc-empty-ic { font-size: 54px; margin-bottom: 18px; opacity: 0.8; }
 .vdsc-empty-title { font-size: 1.4rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 10px; }
 .vdsc-empty-sub { font-size: 0.95rem; color: var(--fg-a60); max-width: 460px; margin: 0 auto; line-height: 1.6; }
+.vdsc-empty-go { margin-top: 20px; }
+.vdsc-empty-go.hidden { display: none; }
 
 /* ── Phone ──────────────────────────────────────────────────────────────── */
 @media (max-width: 860px) {
@@ -5256,13 +5258,6 @@ img.vdh-poster--none { font-size: 0; }
     transition: all var(--dur-fast) ease; }
 .vdh-more:hover { color: var(--text-1); background: var(--elev-a10); }
 @media (max-width: 620px) { .vdh-detail { grid-template-columns: 1fr; padding-left: 16px; } }
-.tools-page--video .tool-card-controls select {
-    flex: 1 1 140px;          /* two selects share the top row, each ≥140px */
-    min-width: 0;
-}
-.tools-page--video .tool-card-controls button {
-    flex: 1 1 100%;           /* action button takes its own full-width row */
-}
 
 /* ── Global (music) search must NEVER appear on the video side ──
    The bottom-of-page global search bar, its results dropdown, and its aura

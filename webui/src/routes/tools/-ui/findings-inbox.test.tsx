@@ -47,6 +47,36 @@ describe('findings inbox under a severity filter', () => {
   });
 });
 
+// "All Clear. Your library is looking good." stood next to "Open 34,005" until
+// the list arrived
+describe('findings inbox with nothing in it', () => {
+  const empty = (loading?: boolean) =>
+    render(
+      <FindingsInbox
+        groups={[]}
+        typeInfo={() => undefined}
+        status="pending"
+        openType=""
+        onToggleOpen={vi.fn()}
+        onFixGroup={vi.fn()}
+        onDismissGroup={vi.fn()}
+        onReopenGroup={vi.fn()}
+        busy={false}
+        loading={loading}
+      />,
+    );
+
+  it('says it is loading while it is', () => {
+    const { container } = empty(true);
+    expect(container.textContent).toBe('Loading findings…');
+  });
+
+  it('is all clear once it has looked', () => {
+    const { container } = empty(false);
+    expect(container.textContent).toContain('All Clear');
+  });
+});
+
 // the inbox sorts types by what fixing them would do, and opening one shows
 // that type alone with a way back
 describe('findings inbox sections', () => {
