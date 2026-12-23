@@ -42,6 +42,7 @@ DEFAULT_SAVES_DIR = "config/games_saves"
 
 INSURANCE_RING_SIZE = 3
 CORE_MISMATCH_TOAST = "Core updated — resumed from last in-game save"
+GONE_TOAST = "The file with where you left off is gone, so the game started from its own save."
 #: scheduled backups kept per game and profile, the newest first (one made by
 #: hand, or before a restore, is never taken away)
 SCHEDULED_BACKUPS_KEPT = 30
@@ -445,7 +446,8 @@ class GamesSaveManager:
             return {
                 "loaded": False,
                 "fallback": "sram",
-                "error": "state file missing on disk",
+                "error": "This save state's file is gone.",
+                "toast": GONE_TOAST,
                 "payload": None,
             }
         return {

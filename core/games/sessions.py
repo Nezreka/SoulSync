@@ -849,8 +849,10 @@ class GamesSessionManager:
             elif res.get("skipped_version_mismatch"):
                 resume_toast = res.get("toast")
                 resumed_from = "sram_after_core_update"
-            elif self.saves.read_sram(host_profile_id, game_id) is not None:
-                resumed_from = "sram"
+            else:
+                resume_toast = res.get("toast")  # its file is gone
+                if self.saves.read_sram(host_profile_id, game_id) is not None:
+                    resumed_from = "sram"
 
         slots = {
             "1": {

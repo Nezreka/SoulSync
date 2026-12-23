@@ -280,6 +280,23 @@ def test_a_save_that_cant_be_made_ready_says_why_and_holds_no_slot(ps2_core, mon
     assert ps2_core.library.sessions.start_session(ps2_core.game)["session"]["state"] == "playing"
 
 
+def test_a_resume_whose_file_is_gone_says_so(two_games):  # noqa: F811
+    """the game started from the beginning and nobody said why"""
+    library, alpha, _ = two_games
+    session = library.sessions.start_session(alpha)["session"]
+    library.sessions.end_session(session["id"])
+    library.saves.save_state(
+        profile_id=1, game_id=alpha, core_id=session["core_id"], core_version_hash=session["core_version_hash"],
+        payload=b"where i was", kind="instant_resume")
+    for state in library.saves.list_states(1, alpha):
+        Path(state["state_path"]).unlink()
+    again = library.sessions.start_session(alpha)
+    assert again["resumed_from"] == "cold_boot" and again["toast"] == saves_mod.GONE_TOAST
+    # and a game that was never left says nothing
+    library.sessions.end_session(again["session"]["id"])
+    assert library.sessions.start_session(two_games[2])["toast"] is None
+
+
 # ── the cores that name their save after the game ─────────────────────────
 
 def test_a_ds_save_is_found_after_a_rename_and_backed_up(two_games):  # noqa: F811
