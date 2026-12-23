@@ -204,7 +204,7 @@ def test_console_disk_has_one_writer_and_empty_state_exits(two_games, monkeypatc
         "serialization_verified": False, "override": None,
     })
     monkeypatch.setattr(manager, "_allow_native_host", True)
-    monkeypatch.setattr(emu_host, "host_has_vulkan", lambda: False)
+    monkeypatch.setattr(emu_host, "host_vulkan_cached", lambda: False)
     with pytest.raises(ValueError, match="Vulkan"):
         manager.start_session(alpha)
     monkeypatch.setattr(manager, "_allow_native_host", False)

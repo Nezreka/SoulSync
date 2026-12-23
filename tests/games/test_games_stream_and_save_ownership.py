@@ -90,6 +90,14 @@ def test_save_states_and_backups_are_their_owners(tmp_path, monkeypatch):
     assert client.delete(f"/api/games/saves/states/{st['id']}").status_code == 200
 
 
+def _running(lib, sid: str) -> None:
+    """the control stand-in behind a session's row"""
+    from core.games.emu_host import EmuHostHandle
+
+    lib.sessions._hosts[sid] = EmuHostHandle(
+        session_id=sid, system_code="snes", core_id="bsnes", core_path="", rom_launch_path="")
+
+
 def test_a_session_loads_only_its_own_players_state_of_its_game(tmp_path, monkeypatch):
     client, lib, games, who = _app(tmp_path, monkeypatch)
     names = list(games)
@@ -102,6 +110,10 @@ def test_a_session_loads_only_its_own_players_state_of_its_game(tmp_path, monkey
     for st in (theirs, other_game):
         res = client.post("/api/games/sessions/s3/load-state", json={"state_id": st["id"]}).get_json()
         assert res["loaded"] is False and res["error"] == "save state not found"
+    # a game that isn't running loads nothing, and says so
+    res = client.post("/api/games/sessions/s3/load-state", json={"state_id": mine["id"]}).get_json()
+    assert res["loaded"] is False and "running" in res["error"]
+    _running(lib, "s3")
     assert client.post("/api/games/sessions/s3/load-state", json={"state_id": mine["id"]}).get_json()["loaded"] is True
 
 
@@ -112,7 +124,35 @@ def test_saving_a_state_is_for_the_host_or_driver(tmp_path, monkeypatch):
     res = client.post("/api/games/sessions/s4/save-state", json={"slot": 1})
     assert res.status_code == 403 and res.get_json()["code"] == "not_your_session"
     who["profile"] = 7
+    # with nothing running there's nothing to save (it wrote five bytes as a state)
+    res = client.post("/api/games/sessions/s4/save-state", json={"slot": 1})
+    assert res.status_code == 409 and res.get_json()["code"] == "not_running"
+    assert lib.saves.list_states(7, games["Kirby Super Star (USA)"]) == []
+    _running(lib, "s4")
+    assert client.post("/api/games/sessions/s4/save-state", json={"slot": "one"}).status_code == 400
     assert client.post("/api/games/sessions/s4/save-state", json={"slot": 1}).status_code == 201
+
+
+def test_a_paused_game_is_resumed_by_whoever_may_pause_it(tmp_path, monkeypatch):
+    client, lib, games, who = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "s5", host=7)
+    who["profile"] = 7
+    assert client.post("/api/games/sessions/s5/resume", json={}).get_json()["code"] == "not_running"
+    _running(lib, "s5")
+    assert client.post("/api/games/sessions/s5/pause", json={}).get_json()["session"]["state"] == "paused"
+    who["profile"] = 9
+    assert client.post("/api/games/sessions/s5/resume", json={}).status_code == 403
+    who["profile"] = 7
+    assert client.post("/api/games/sessions/s5/resume", json={}).get_json()["session"]["state"] == "playing"
+    assert client.post("/api/games/sessions/nope/resume", json={}).status_code == 404
+
+
+def test_input_with_words_for_numbers_is_refused(tmp_path, monkeypatch):
+    client, lib, games, who = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "s6", host=7)
+    who["profile"] = 7
+    for body in ({"axes": ["left"]}, {"seq": None}, {"slot": "two"}, {"axes": 5}):
+        assert client.post("/api/games/sessions/s6/input", json=body).status_code == 400, body
 
 
 def test_games_off_closes_the_whole_side_but_watching(tmp_path, monkeypatch):

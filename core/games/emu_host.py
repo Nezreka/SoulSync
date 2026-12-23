@@ -166,6 +166,11 @@ class EmuHostHandle:
         return self.native_proc is not None and self.native_proc.poll() is None
 
     @property
+    def has_stopped(self) -> bool:
+        """there was a real host behind this session and it's gone"""
+        return self.native_proc is not None and self.native_proc.poll() is not None
+
+    @property
     def core_hz(self) -> float:
         return SYSTEM_NATIVE_HZ.get(self.system_code, 60.0)
 
@@ -269,6 +274,10 @@ class EmuHostHandle:
                 logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
         finally:
             self._rpc_lock.release()
+        if self.native_proc is not None:
+            # never "ok" for a host that's gone: a disc said to be swapped, a
+            # state said to be loaded, in a game that isn't running
+            return {"ok": False, "stopped": True, "error": self.unavailable_reason or "The game host stopped."}
         return {"ok": True, "simulated": True}
 
     def native_stats(self) -> dict[str, Any]:
@@ -322,13 +331,15 @@ class EmuHostHandle:
             return {"ok": True, "simulated": True}
         return self.send_rpc("webrtc_ice", candidate=candidate, mid=mid)
 
-    def pause(self) -> None:
-        self.paused = True
-        self.send_rpc("pause")
+    def pause(self) -> bool:
+        ok = bool(self.send_rpc("pause").get("ok"))
+        self.paused = self.paused or ok
+        return ok
 
-    def resume(self) -> None:
-        self.paused = False
-        self.send_rpc("resume")
+    def resume(self) -> bool:
+        ok = bool(self.send_rpc("resume").get("ok"))
+        self.paused = self.paused and not ok
+        return ok
 
     def save_sram(self) -> dict[str, Any]:
         return self.send_rpc("save_sram")
@@ -428,6 +439,8 @@ class EmuHostHandle:
             # no state from a real host: nothing, never placeholder bytes
             # that would replace the last real Instant Resume
             return b""
+        if self.native_proc is not None:
+            return b""  # the same for a host that has stopped
         self._state_counter += 1
         return json.dumps({
             "session_id": self.session_id,
@@ -452,7 +465,7 @@ class EmuHostHandle:
                 return False
             finally:
                 path.unlink(missing_ok=True)
-        return True
+        return self.native_proc is None
 
     def _state_file(self, what: str) -> Path | None:
         """a file in the session's own folder to pass a state through"""
@@ -460,9 +473,15 @@ class EmuHostHandle:
             return None
         return self.hls_dir / f"state_{what}_{time.monotonic_ns()}.bin"
 
-    def swap_disc(self, disc_index: int) -> None:
-        self.active_disc_index = max(0, int(disc_index))
-        self.send_rpc("swap_disc", disc_index=self.active_disc_index)
+    def swap_disc(self, disc_index: int) -> bool:
+        """False: the core didn't take the disc, and the old one is still in"""
+        disc = max(0, int(disc_index))
+        res = self.send_rpc("swap_disc", disc_index=disc)
+        if res.get("ok"):
+            self.active_disc_index = disc
+        else:
+            logger.warning("emu-host for %s: disc %d not swapped in: %s", self.session_id[:8], disc + 1, res.get("error"))
+        return bool(res.get("ok"))
 
     def hls_playlist_m3u8(self, timeout: float = 5.0) -> str | None:
         """Wait for the muxer's first complete segment without inventing sequence numbers."""

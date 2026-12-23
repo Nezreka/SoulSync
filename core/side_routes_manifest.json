@@ -3221,6 +3221,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_session_resume",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/sessions/<session_id>/resume",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_session_return_control",
    "marks": {
     "_soulsync_access": [

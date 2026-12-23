@@ -226,8 +226,14 @@ def test_a_host_that_dies_mid_game_is_noticed(fake_host, tmp_path):
     h = _spawn(tmp_path, _core(tmp_path, "ok_core.so"))
     h.native_proc.kill()
     h.native_proc.wait(timeout=5)
-    assert h.send_rpc("stats").get("simulated") is True
+    got = h.send_rpc("stats")
+    assert got["ok"] is False and got["error"].startswith("The game host stopped")
     assert h.unavailable_reason.startswith("The game host stopped")
+    # nothing of a game that isn't running is said to have worked
+    assert h.capture_state_bytes() == b""
+    assert h.load_state_bytes(b"state") is False
+    assert h.swap_disc(1) is False and h.active_disc_index == 0
+    assert h.resume() is False
 
 
 def test_the_windows_build_is_found_beside_its_dlls(tmp_path, monkeypatch):
