@@ -407,10 +407,10 @@ describe('testConnection', () => {
     expect(saved().genius).toEqual({ access_token: 'g' });
     expect(shell.showToast).toHaveBeenCalledWith('⚠ slow but ok', 'warning', undefined);
     await waitFor(() => expect(sent('/api/navidrome/music-folders')).toHaveLength(2));
-    answers['/api/test-connection'] = { success: false, error: 'nope' };
+    answers['/api/test-connection'] = { success: false, error: 'nope', name: 'Last.fm' };
     await act(() => testConnection('lastfm', store));
     expect(shell.showToast).toHaveBeenCalledWith(
-      'lastfm connection failed: nope',
+      'Last.fm connection failed: nope',
       'error',
       'gs-connecting',
     );

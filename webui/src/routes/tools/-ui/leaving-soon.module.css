@@ -217,6 +217,11 @@
   color: var(--text-2);
 }
 
+/* on its own line the 200px would be its height */
+.dialog > .field {
+  flex: none;
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;

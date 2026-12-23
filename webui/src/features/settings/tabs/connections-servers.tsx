@@ -118,22 +118,26 @@ export async function testConnection(service: string, store: SettingsStore = set
     w.landPendingSettingsSave?.();
     if (w._settingsAutosaveOff !== true && store.hasPending()) await store.flush();
     w.showLoadingOverlay?.(`Testing ${service} connection...`);
-    const result = await json<{ success?: boolean; message?: string; error?: string }>(
-      '/api/test-connection',
-      post({ service }),
-    );
+    const result = await json<{
+      success?: boolean;
+      message?: string;
+      error?: string;
+      name?: string;
+    }>('/api/test-connection', post({ service }));
+    // "server" and "lastfm" are what the code calls them
+    const name = result.name || service;
     if (result.success) {
       const warned = String(result.message || '')
         .trim()
         .startsWith('⚠');
-      toast(result.message || `${service} connection successful`, warned ? 'warning' : 'success');
+      toast(result.message || `${name} connection successful`, warned ? 'warning' : 'success');
       testResults.set(service, {
         tone: warned ? 'warn' : 'ok',
         text: String(result.message || 'Connected').replace(/^⚠\s*/, ''),
       });
       for (const reload of reloads) reload(service);
     } else {
-      toast(`${service} connection failed: ${result.error}`, 'error', 'gs-connecting');
+      toast(`${name} connection failed: ${result.error}`, 'error', 'gs-connecting');
       testResults.set(service, { tone: 'bad', text: result.error || 'Connection failed' });
     }
   } catch (error) {

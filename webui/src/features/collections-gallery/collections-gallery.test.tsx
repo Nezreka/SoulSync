@@ -117,6 +117,16 @@ it('starts whole when there are few, groups when asked, and remembers it', async
   await waitFor(() => expect(names()).toEqual(['A24']));
 });
 
+it("shows the name's first letters when its poster can't be loaded", async () => {
+  rows = [make(1, 'A24', 'Studios', { display_poster: '/api/video/poster/1' })];
+  const { container } = render(<CollectionsGallery studio={studio} />);
+  await screen.findByText('A24');
+  expect(screen.queryByText('A2')).toBeNull();
+  fireEvent.error(container.querySelector('img')!);
+  expect(screen.getByText('A2')).toBeTruthy();
+  expect(container.querySelector('img')).toBeNull();
+});
+
 it('a click opens it, and with one ticked it ticks. shift takes the range', async () => {
   await open();
   fireEvent.click(screen.getByText('A24'));

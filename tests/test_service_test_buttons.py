@@ -272,6 +272,7 @@ def test_a_failed_test_is_a_problem_not_information(monkeypatch, route):
         said.clear()
         got = client.post(route, json={"service": service}).get_json()
         assert got["success"] is False and got["error"] == "refused"
+        assert got["name"] == name
         assert [(a[1], a[2]) for a in said] == [("Connection Test Failed", name)]
     toast = (ROOT / "webui" / "static" / "core.js").read_text(encoding="utf-8")
     rule = toast[toast.index("function handleDashboardToast"):]

@@ -1756,6 +1756,10 @@ button.statusWarn:disabled {
   gap: 10px;
 }
 
+.emptyState .importWrap {
+  margin-top: 16px;
+}
+
 .automaticSearchWrap {
   position: relative;
   display: inline-flex;

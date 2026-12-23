@@ -6204,7 +6204,8 @@ def test_connection_endpoint():
         # "Failed" in the title is what makes it a problem in the notifications
         add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 
 @app.route('/api/settings/config-status', methods=['GET'])
@@ -6443,7 +6444,8 @@ def test_dashboard_connection_endpoint():
     else:
         add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 @app.route('/api/detect-media-server', methods=['POST'])
 @admin_only

@@ -8101,8 +8101,21 @@ a.vd-rt:hover { transform: translateY(-1px); border-color: var(--line-a35); }
     padding: 0 var(--vdp-gutter) 44px var(--vdp-gutter);
     align-items: end;
 }
-.vd-page .vd-copy { max-width: 620px; display: flex; flex-direction: column; align-items: flex-start; }
+.vd-page .vd-copy { position: relative; max-width: 620px; display: flex; flex-direction: column; align-items: flex-start; }
 .vd-page .vd-copy > * { margin: 0; }
+/* the words bring their own shade. the scrim above is as wide and as tall as
+   the picture, not as the text: on a bright one the ends of the lines were
+   lost, and on a phone the tagline, the year and the genres */
+.vd-page .vd-copy::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -90px -220px -120px -100vw;
+    pointer-events: none;
+    background: linear-gradient(90deg, rgba(var(--vdp-deep-rgb), 0.58) calc(100% - 260px), rgba(var(--vdp-deep-rgb), 0));
+    -webkit-mask-image: linear-gradient(180deg, transparent, black 130px);
+    mask-image: linear-gradient(180deg, transparent, black 130px);
+}
 
 .vd-page .vd-cover {
     border-radius: 12px;

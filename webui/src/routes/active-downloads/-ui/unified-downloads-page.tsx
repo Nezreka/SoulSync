@@ -11,6 +11,7 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useSideOff } from '@/platform/features';
 import { fetchGamesDownloads } from '@/routes/games/-games.api';
 
 import type { DownloadsMedia, DownloadsMediaState } from './dl-header';
@@ -31,6 +32,9 @@ export const OTHER_SIDE_POLL_MS = 10_000;
 export function UnifiedDownloadsPage() {
   const { media } = Route.useSearch();
   const navigate = useNavigate();
+  // a side that is off for the whole server (#2783) isn't asked for its count
+  const videoOff = useSideOff('video');
+  const gamesOff = useSideOff('games');
   const [active, setActive] = useState<Record<DownloadsMedia, number | null>>(() => ({
     music:
       typeof window.__soulsyncMusicActiveDownloads === 'number'
@@ -64,7 +68,7 @@ export function UnifiedDownloadsPage() {
 
   // video: nothing pushes it, so count it gently while it's the hidden side
   useEffect(() => {
-    if (media === 'video') return undefined;
+    if (media === 'video' || videoOff) return undefined;
     let alive = true;
     const count = async () => {
       if (document.hidden) return;
@@ -83,11 +87,11 @@ export function UnifiedDownloadsPage() {
       alive = false;
       clearInterval(timer);
     };
-  }, [media, reportActive]);
+  }, [media, videoOff, reportActive]);
 
   // games: gently count active games downloads when hidden (409 setup-incomplete is quiet)
   useEffect(() => {
-    if (media === 'games') return undefined;
+    if (media === 'games' || gamesOff) return undefined;
     let alive = true;
     const count = async () => {
       if (document.hidden) return;
@@ -107,7 +111,7 @@ export function UnifiedDownloadsPage() {
       alive = false;
       clearInterval(timer);
     };
-  }, [media, reportActive]);
+  }, [media, gamesOff, reportActive]);
 
   const value = useMemo<DownloadsMediaState>(
     () => ({ media, setMedia, active, reportActive }),
