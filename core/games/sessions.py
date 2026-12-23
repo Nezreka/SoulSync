@@ -37,7 +37,7 @@ from typing import Any
 from core.games.bios import stage_verified_bios
 from core.games.clients import normalize_client_kind, require_play_capable
 from core.games.cores import GamesCoreManager
-from core.games.emu_host import NO_HOST_REASON, EmuHostHandle, reason_code, spawn_emu_host
+from core.games.emu_host import EmuHostHandle, reason_code, spawn_emu_host
 from core.games.organization import clean_game_title, maybe_write_multidisc_m3u, sanitize_component
 from core.games.saves import GamesSaveManager
 from core.games.settings import GamesSettings
@@ -72,6 +72,11 @@ ANALOG_RECLAIM_HOLD_MS = 120
 # Resume state saved), and the liveness pass runs this often while any runs
 IDLE_PARK_SECONDS = 180
 REAP_EVERY_SECONDS = 30.0
+# a viewer who hasn't asked for the picture in this long has gone (a tab
+# closed, a TV switched off): the watch stream isn't encoded for nobody
+WATCH_GONE_SECONDS = 90.0
+# a request already on its way when a viewer left doesn't bring them back
+WATCH_LEFT_SECONDS = 10.0
 
 IDLE_WARNING_SECONDS = 45.0
 IDLE_RETURN_SECONDS = 60.0
@@ -123,6 +128,24 @@ class ConcurrencyLimitError(RuntimeError):
 
 class SessionPermissionError(PermissionError):
     """Raised when a profile lacks permission for watch / handoff / co-op / play."""
+
+
+class SessionNotRunningError(RuntimeError):
+    """the game this session was playing has no host any more"""
+
+
+def _encoder_share(host: dict[str, Any]) -> float | None:
+    """how much of its time the video chip spends on this stream: what a frame
+    takes to encode, times the frames sent. 0 when the CPU does it"""
+    name = str(host.get("encoder") or "").lower()
+    if not name:
+        return None
+    if name.startswith(("libx26", "none", "cpu")):
+        return 0.0
+    took, fps = host.get("encode_ms"), host.get("sent_fps")
+    if took is None or fps is None:
+        return None
+    return round(min(100.0, max(0.0, float(took) - float(host.get("scale_ms") or 0.0)) * float(fps) / 10.0), 1)
 
 
 def _utc_now() -> str:
@@ -218,6 +241,10 @@ class GamesSessionManager:
         # joins it instead of racing it to a second emulator
         self._start_lock = threading.RLock()
         self._watch_lock = threading.Lock()
+        # (session, profile) -> when it last asked for the picture, and
+        # whether it's watching (False once it left)
+        self._watch_seen: dict[tuple[str, int], tuple[float, bool]] = {}
+        self._processes: dict[str, Any] = {}  # psutil's handle on each host
         self._controller_lock = threading.RLock()
         self._monitoring_players: set[str] = set()
         _MANAGERS.add(self)
@@ -398,6 +425,30 @@ class GamesSessionManager:
         return 1
 
     # ── Liveness: what's really running ────────────────────────────────
+    def _forget(self, session_id: str) -> None:
+        """everything kept in memory for a session that's over"""
+        with self._lock:
+            self._hosts.pop(session_id, None)
+        for kept in (self._stats_samples, self._last_host_stats, self._stats_logged,
+                     self._slow_reported, self._processes):
+            kept.pop(session_id, None)
+        with self._watch_lock:
+            for key in [k for k in self._watch_seen if k[0] == session_id]:
+                self._watch_seen.pop(key, None)
+        self.saves.drop_insurance(session_id)
+
+    def _note_sram(self, session_id: str) -> None:
+        """the battery save the host wrote, into the save manager's records"""
+        try:
+            with self.db.connect() as conn:
+                row = conn.execute(
+                    "SELECT host_profile_id, game_id FROM game_sessions WHERE id = ?", (session_id,)
+                ).fetchone()
+            if row is not None:
+                self.saves.note_sram(int(row["host_profile_id"]), int(row["game_id"]))
+        except Exception:  # noqa: BLE001 - the save itself is on disk either way
+            logger.warning("game session %s: its battery save wasn't recorded", session_id[:8], exc_info=True)
+
     def _end_orphans(self) -> list[str]:
         """sessions marked playing or paused with no host behind them (the
         server restarted, or the host is gone) aren't running: they end, so
@@ -417,6 +468,7 @@ class GamesSessionManager:
             if orphans:
                 conn.commit()
         for sid in orphans:
+            self._forget(sid)
             logger.info("game session %s had no host behind it (server restart?): ended", sid[:8])
         return orphans
 
@@ -428,10 +480,11 @@ class GamesSessionManager:
         with self._lock:
             hosts = dict(self._hosts)
         for sid, host in hosts.items():
-            if host.native_proc is not None and not host.is_native:
-                # the host process stopped under the session: nothing to save from it
-                with self._lock:
-                    self._hosts.pop(sid, None)
+            if host.has_stopped:
+                # the host process stopped under the session: what it saved
+                # while it ran is on disk, and there's nothing more to take
+                self._note_sram(sid)
+                self._forget(sid)
                 with self.db.connect() as conn:
                     conn.execute(
                         "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP "
@@ -439,9 +492,11 @@ class GamesSessionManager:
                         (sid,),
                     )
                     conn.commit()
-                logger.warning("game session %s: its host stopped (%s)", sid[:8], host.unavailable_reason)
+                logger.warning("game session %s: its host stopped (%s)", sid[:8], host.why_unavailable())
                 out["died"].append(sid)
                 continue
+            self._note_sram(sid)
+            self._drop_gone_watchers(sid)
             if host.is_native and host.send_rpc("stats").get("webrtc_connected"):
                 # someone's watching the stream: alive, whatever the tab's timers do
                 with self.db.connect() as conn:
@@ -551,14 +606,22 @@ class GamesSessionManager:
         already has running returns that session (a double click, a page that
         mounted twice, or a second tab), instead of a second emulator taking
         the other concurrent-session slot."""
+        self._unpack_first(int(game_id), int(host_profile_id))
         with self._start_lock:
             self._end_orphans()
             running = self._live_session_for(int(game_id), int(host_profile_id))
             if running is not None:
                 host = self.get_host(running)
-                logger.info("game %s already running for profile %s: joining session %s",
-                            game_id, host_profile_id, running[:8])
-                return self._start_answer(running, host, resumed_from="running", toast=None)
+                try:
+                    if host is not None and host.paused:
+                        self.resume_session(running)
+                    logger.info("game %s already running for profile %s: joining session %s",
+                                game_id, host_profile_id, running[:8])
+                    return self._start_answer(running, host, resumed_from="running", toast=None)
+                except SessionNotRunningError as exc:
+                    # its host is stuck: it goes, and the game starts from its last save
+                    logger.warning("game session %s couldn't go on (%s): starting the game again", running[:8], exc)
+                    self.end_session(running)
             return self._start_new_session(
                 game_id,
                 host_profile_id=host_profile_id,
@@ -566,19 +629,29 @@ class GamesSessionManager:
                 instant_resume=instant_resume,
             )
 
+    def _unpack_first(self, game_id: int, profile_id: int) -> None:
+        """A game that sits in a zip or 7z is unpacked before its turn to start:
+        gigabytes of disc would keep everybody else's game waiting."""
+        if not self.get_permissions(profile_id)["can_play"]:
+            return  # the start itself says so
+        if any(r.get("archive_member") for r in self.db.owned_files_for_set(game_id)):
+            from core.games.organization import launch_files_by_disc
+
+            launch_files_by_disc(self.db, game_id, cache_dir=self.saves.saves_dir.parent / "external_cache")
+
     def _live_session_for(self, game_id: int, profile_id: int) -> str | None:
-        """this profile's running session of this game, with its host up"""
+        """this profile's session of this game with its host up, paused or
+        not: a second emulator on the same battery save would leave whichever
+        stopped last with the only copy"""
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT id FROM game_sessions WHERE game_id = ? AND host_profile_id = ? "
-                "AND state = 'playing' ORDER BY started_at DESC",
+                "AND state IN ('playing', 'paused') ORDER BY state = 'playing' DESC, started_at DESC",
                 (game_id, profile_id),
             ).fetchall()
         for r in rows:
             host = self.get_host(r["id"])
-            if host is None:
-                continue
-            if host.native_proc is not None and not host.is_native:
+            if host is None or host.has_stopped:
                 continue  # its host died: the liveness pass ends it
             return r["id"]
         return None
@@ -675,10 +748,10 @@ class GamesSessionManager:
         import os
 
         from core.games.core_options import declared_options, overrides_for, still_offered
-        from core.games.emu_host import host_has_vulkan
+        from core.games.emu_host import host_vulkan_cached
 
         trial = core_id == "lrps2" and os.getenv("SOULSYNC_LRPS2_VULKAN") == "1"
-        vulkan = self._allow_native_host and (trial or system_code in {"ps3", "xbox", "xbox360"}) and host_has_vulkan()
+        vulkan = self._allow_native_host and (trial or system_code in {"ps3", "xbox", "xbox360"}) and host_vulkan_cached()
         if self._allow_native_host and core_id == "xenia_edge" and not vulkan:
             raise ValueError("Xbox 360 requires an updated Vulkan game host and a Vulkan 1.1 GPU driver.")
 
@@ -764,11 +837,7 @@ class GamesSessionManager:
                 "connected_at": _utc_now(),
             }
         }
-        cpu_est = 12.0 if spec.tier == "tier1" else 42.0
-        if host.effective_run_ahead > 0:
-            cpu_est += 6.0 * host.effective_run_ahead
         init_bitrate_kbps = int(target_bitrate_kbps)
-        init_gpu_pct = 8.0 if host.is_native else 0.0
 
         with self._lock:
             self._hosts[session_id] = host
@@ -794,8 +863,8 @@ class GamesSessionManager:
                     int(host_profile_id),
                     disc_count,
                     host.effective_run_ahead,
-                    cpu_est,
-                    init_gpu_pct,
+                    0.0,  # both measured once it runs (host_stats)
+                    0.0,
                     init_bitrate_kbps,
                     json.dumps(slots),
                     json.dumps({"rtt_ms": 0.0, "decode_ms": 4.0, "jitter_ms": 0.5, "packet_loss_pct": 0.0}),
@@ -819,8 +888,8 @@ class GamesSessionManager:
             "native_host": bool(host and host.is_native),
             # why not, in words and as a code the play page titles (#black
             # screen with "binary not present" while the host was there)
-            **({"unavailable_reason": host.unavailable_reason or NO_HOST_REASON,
-                "reason": reason_code(host.unavailable_reason)}
+            **({"unavailable_reason": host.why_unavailable(),
+                "reason": reason_code(host.why_unavailable())}
                if host is not None and not host.is_native else {}),
             "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
             "encode": host.encode_config() if host else None,
@@ -1000,12 +1069,33 @@ class GamesSessionManager:
             "boxart_path": boxart["local_path"] if boxart else None,
         }
 
+    def resume_session(self, session_id: str) -> dict[str, Any]:
+        """a paused game goes on from where it stopped"""
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        host = self.get_host(session_id)
+        if host is None or host.has_stopped or sess["state"] not in ("playing", "paused"):
+            raise SessionNotRunningError("This game isn't running any more. Start it again to go on.")
+        if not host.resume():
+            raise SessionNotRunningError("The game host isn't answering.")
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET state = 'playing', last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (session_id,),
+            )
+            conn.commit()
+        return self.get_session(session_id) or {}
+
     def pause_or_park(self, session_id: str, *, park: bool = False) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
         host = self.get_host(session_id)
         if host is not None:
+            # stopped first: a big console's state takes seconds to write, and
+            # the game used to run on under it
+            host.pause()
             # Snapshot Instant Resume state on pause/park (§6).
             payload = host.capture_state_bytes()
             # a host that couldn't save (hung, or the core refused) keeps the
@@ -1025,11 +1115,11 @@ class GamesSessionManager:
             if park and not payload:
                 return self.end_session(session_id)
             host.save_sram()
-            host.pause()
             if park:
                 host.stop()
-                with self._lock:
-                    self._hosts.pop(session_id, None)
+            self._note_sram(session_id)
+            if park:
+                self._forget(session_id)
 
         new_state = "parked" if park else "paused"
         new_handoff = HANDOFF_PARKED if park else sess["handoff_state"]
@@ -1047,7 +1137,9 @@ class GamesSessionManager:
         if sess is None:
             raise ValueError("session not found")
         host = self.get_host(session_id)
+        payload = b""
         if host is not None:
+            host.pause()
             payload = host.capture_state_bytes()
             # a host that couldn't save (hung, or the core refused) keeps the
             # last real Instant Resume instead of writing an empty one
@@ -1064,8 +1156,8 @@ class GamesSessionManager:
                     label="Session End Resume",
                 )
             host.stop()
-            with self._lock:
-                self._hosts.pop(session_id, None)
+            self._note_sram(session_id)
+            self._forget(session_id)
         if save_sram is not None:
             self.saves.write_sram(int(sess["host_profile_id"]), int(sess["game_id"]), save_sram)
 
@@ -1088,8 +1180,8 @@ class GamesSessionManager:
         if disc_index < 0 or disc_index >= int(sess["disc_count"]):
             raise ValueError(f"disc_index {disc_index} out of range (0..{int(sess['disc_count']) - 1})")
         host = self.get_host(session_id)
-        if host is not None:
-            host.swap_disc(disc_index)
+        if host is not None and not host.swap_disc(disc_index):
+            raise ValueError(f"The game didn't take disc {disc_index + 1}. The disc before it is still in.")
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE game_sessions SET active_disc_index = ?, last_activity_at = CURRENT_TIMESTAMP "
@@ -1226,18 +1318,20 @@ class GamesSessionManager:
             return {"accepted": False, "reason": reason, "latency": latency, "session": reverted}
 
         # §8 Invariants #4 & #5: RAM-buffered insurance snapshot into 3-slot ring buffer.
+        # a core that keeps no states hands over without one
         host = self.get_host(session_id)
-        snapshot_bytes = host.capture_state_bytes() if host else b"state"
-        self.saves.snapshot_insurance_ram(
-            session_id=session_id,
-            profile_id=int(sess["host_profile_id"]),
-            game_id=int(sess["game_id"]),
-            core_id=sess["core_id"],
-            core_version_hash=sess["core_version_hash"],
-            payload=snapshot_bytes,
-            label=f"Before handoff to profile {guest_profile_id}",
-            async_flush=True,
-        )
+        snapshot_bytes = host.capture_state_bytes() if host else b""
+        if snapshot_bytes:
+            self.saves.snapshot_insurance_ram(
+                session_id=session_id,
+                profile_id=int(sess["host_profile_id"]),
+                game_id=int(sess["game_id"]),
+                core_id=sess["core_id"],
+                core_version_hash=sess["core_version_hash"],
+                payload=snapshot_bytes,
+                label="Before the handoff",
+                async_flush=True,
+            )
 
         # §8 Invariants #1 & #3: increment handoff_epoch + inject zero-input frame.
         updated = self._transition_handoff(
@@ -1250,7 +1344,7 @@ class GamesSessionManager:
         self.post_chat(
             session_id,
             guest_profile_id,
-            f"Control passed to profile {guest_profile_id} (insurance snapshot saved)",
+            "has the controller now",  # after their name, like everything they say
             kind="system",
         )
         return {"accepted": True, "latency": latency, "session": updated}
@@ -1357,11 +1451,18 @@ class GamesSessionManager:
             current_core_id=sess["core_id"],
             current_core_version_hash=sess["core_version_hash"],
         )
-        if res.get("loaded") and res.get("payload"):
+        return self.load_into_host(session_id, res)
+
+    def load_into_host(self, session_id: str, res: dict[str, Any]) -> dict[str, Any]:
+        """a checked state (saves.load_state_checked) into the running game;
+        the answer says loaded only when the core took it"""
+        if res.get("loaded"):
             host = self.get_host(session_id)
-            if host is not None:
-                host.load_state_bytes(res["payload"])
-        return {k: v for k, v in res.items() if k != "payload"}
+            if host is None or host.has_stopped:
+                res = {"loaded": False, "error": "This game isn't running."}
+            elif not host.load_state_bytes(res.get("payload") or b""):
+                res = {"loaded": False, "error": "The game couldn't load this state, and went on as it was."}
+        return {k: v for k, v in res.items() if k not in ("payload", "state")}
 
     # ── Co-op Slots P2–P4 (§8) ──────────────────────────────────────────
     def _monitor_players(self, sid: str, host: EmuHostHandle) -> None:
@@ -1537,6 +1638,36 @@ class GamesSessionManager:
     def leave_watcher(self, session_id: str, *, profile_id: int) -> dict[str, Any]:
         return self._update_watcher(session_id, profile_id, None)
 
+    def watcher_seen(self, session_id: str, profile_id: int, *, hls: bool = False) -> None:
+        """a viewer asked for the picture: they're still there. one who was
+        dropped while their TV slept, or whose profile left on another screen,
+        is counted again (hls: the stream only runs while someone counts)"""
+        key = (session_id, int(profile_id))
+        now = time.monotonic()
+        with self._watch_lock:
+            at, there = self._watch_seen.get(key, (0.0, False))
+            if there or not hls:
+                self._watch_seen[key] = (now, there)
+                return
+        if at and now - at < WATCH_LEFT_SECONDS:
+            return
+        try:
+            self._update_watcher(session_id, profile_id, {
+                "profile_id": int(profile_id), "client_kind": "tv", "joined_at": _utc_now(), "transport": "hls",
+            })
+        except ValueError:
+            logger.debug("viewer of a session that's gone: %s", session_id[:8])
+
+    def _drop_gone_watchers(self, session_id: str) -> None:
+        now = time.monotonic()
+        with self._watch_lock:
+            gone = [pid for (sid, pid), (at, there) in self._watch_seen.items()
+                    if sid == session_id and there and now - at > WATCH_GONE_SECONDS]
+        for pid in gone:
+            logger.info("game session %s: viewer %s hasn't asked for the picture in a while, dropped",
+                        session_id[:8], pid)
+            self._update_watcher(session_id, pid, None)
+
     def _update_watcher(self, session_id: str, profile_id: int, entry: dict | None) -> dict:
         # Keep concurrent joins from losing a viewer or disabling another viewer's muxer.
         with self._watch_lock:
@@ -1551,6 +1682,8 @@ class GamesSessionManager:
                 conn.execute("UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
                              (json.dumps(viewers), session_id))
                 conn.commit()
+            now = time.monotonic()
+            self._watch_seen[(session_id, int(profile_id))] = (now, entry is not None)
             host = self.get_host(session_id)
             if host is not None:
                 host.set_watchers(sum(v.get("transport") != "webrtc" for v in viewers))
@@ -1598,6 +1731,7 @@ class GamesSessionManager:
             return None
         now = time.monotonic()
         prev = self._stats_samples.get(session_id)
+        cpu_pct = self._cpu_share(session_id, host)
         self._stats_samples[session_id] = (now, int(st.get("frames_emulated") or 0),
                                            int(st.get("frames_encoded") or 0))
         rate = st.get("rate") if isinstance(st.get("rate"), dict) else {}
@@ -1610,6 +1744,7 @@ class GamesSessionManager:
         out = {
             "emu_fps": emu_fps,
             "sent_fps": sent_fps,
+            "cpu_pct": cpu_pct,
             "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
             "frame_ms": st.get("frame_ms"),
             "readback_ms": st.get("readback_ms"),
@@ -1618,6 +1753,11 @@ class GamesSessionManager:
             "emu_to_send_ms": st.get("emu_to_send_ms"),
             "frame_budget_ms": st.get("frame_budget_ms"),
             "frames_skipped": st.get("frames_skipped"),
+            # how far from its time a frame starts, and the worst lately
+            "frame_late_ms": st.get("frame_late_ms"),
+            "frame_late_max_ms": st.get("frame_late_max_ms"),
+            # why the last battery save isn't on disk ("" when it is)
+            "save_error": st.get("save_error") or None,
             "video_codec": st.get("video_codec"),
             "encoder": st.get("encoder"),
             "renderer": st.get("renderer"),
@@ -1647,6 +1787,23 @@ class GamesSessionManager:
         }
         self._last_host_stats[session_id] = (now, out)
         return out
+
+    def _cpu_share(self, session_id: str, host: EmuHostHandle) -> float | None:
+        """how much of the whole machine's processor this game's host uses,
+        since the last time it was asked (None the first time)"""
+        try:
+            import os
+
+            import psutil
+
+            proc = self._processes.get(session_id)
+            if proc is None:
+                proc = self._processes[session_id] = psutil.Process(host.native_proc.pid)
+                proc.cpu_percent(None)
+                return None
+            return round(proc.cpu_percent(None) / max(1, os.cpu_count() or 1), 1)
+        except Exception:  # noqa: BLE001 - it ended between frames, or psutil isn't there
+            return None
 
     HOST_STATS_FRESH_S = 4.0
 
@@ -1732,31 +1889,20 @@ class GamesSessionManager:
                 )
         live_bitrate = None
         live_gpu_pct = None
+        live_cpu_pct = None
         if host is not None:
             if isinstance(host.get("bitrate_kbps"), (int, float)) and host["bitrate_kbps"] > 0:
                 live_bitrate = int(host["bitrate_kbps"])
-            enc_name = str(host.get("encoder") or "").lower()
-            if enc_name:
-                live_gpu_pct = 0.0 if enc_name in ("libx264", "none", "cpu") else 8.0
+            live_gpu_pct = _encoder_share(host)
+            live_cpu_pct = host.get("cpu_pct")
         with self.db.connect() as conn:
-            if live_bitrate is not None and live_gpu_pct is not None:
-                conn.execute(
-                    "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = ?, "
-                    "gpu_encode_pct = ?, last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (json.dumps(merged), live_bitrate, live_gpu_pct, session_id),
-                )
-            elif live_bitrate is not None:
-                conn.execute(
-                    "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = ?, "
-                    "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (json.dumps(merged), live_bitrate, session_id),
-                )
-            else:
-                conn.execute(
-                    "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "
-                    "WHERE id = ?",
-                    (json.dumps(merged), session_id),
-                )
+            # what wasn't measured this time stays as it was
+            conn.execute(
+                "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = COALESCE(?, bitrate_kbps), "
+                "gpu_encode_pct = COALESCE(?, gpu_encode_pct), cpu_cost_pct = COALESCE(?, cpu_cost_pct), "
+                "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (json.dumps(merged), live_bitrate, live_gpu_pct, live_cpu_pct, session_id),
+            )
             conn.commit()
         return merged
 

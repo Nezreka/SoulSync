@@ -18,48 +18,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sanity-check:
-    runs-on: ubuntu-latest
-    # A wedged run must fail visibly, not sit on the runner for the 6h default.
-    timeout-minutes: 150  # the suite runs ~80 min, library2 alone ~35; 90 cancelled runs mid-suite
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-
-      - name: Install dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
-
-      # the tagging tests build their audio files with ffmpeg; without it 895
-      # of them skipped quietly and ci passed on 47
-      - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-
-      - name: Lint with ruff
-        run: python -m ruff check --output-format=github .
-
-      - name: Build app
-        run: python -m compileall api core database services scripts web_server.py wsgi.py beatport_unified_scraper.py
-
-      # Chunked on purpose: one pytest process over the whole suite leaks
-      # background workers and a shared asyncio loop between files, and a single
-      # wedged file then takes the rest of the run with it. See the header of
-      # the script.
-      - name: Run tests
-        env:
-          PYTHONPATH: ${{ github.workspace }}
-        run: ./scripts/run_tests_chunked.sh
+  # ruff, compile, and the python suite in four parts side by side
+  python:
+    uses: ./.github/workflows/python-tests.yml
 
   webui:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
 
     defaults:
       run:
@@ -103,8 +68,39 @@ jobs:
             exit 1
           }
 
+  # the page tests in three parts, side by side. one after the other they took
+  # 22 to 34 minutes, by how fast a machine github hands out
+  webui-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+
+    defaults:
+      run:
+        working-directory: webui
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build webui
+        run: npm run build
+
       - name: Run tests
-        run: npm test
+        run: npm test -- --shard=${{ matrix.part }}/3
 
   # cold first loads of the main pages against a local server
   # (tests/perf). it checks the shape of the load, not stopwatch times, so it

@@ -24,6 +24,7 @@ import {
   restoreGameBackup,
   wishlistGameTitle,
 } from '@/routes/games/-games.api';
+import { stateName } from '@/routes/games/-games.format';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 
 import { remoteImage } from '../-lib/images';
@@ -476,11 +477,7 @@ function PlayerGameDetailPage() {
                   {(saves?.states ?? []).map((st) => (
                     <div key={st.id} className={g.saveRow}>
                       <div className={g.saveMeta}>
-                        <b>
-                          {st.kind === 'instant_resume'
-                            ? 'Instant Resume'
-                            : st.label || `Save State Slot ${st.slot}`}
-                        </b>
+                        <b>{stateName(st)}</b>
                         <span>
                           {formatStamp(st.created_at)} · {formatBytes(st.size)} · {st.core_id}{' '}
                           {st.compatible ? '· Compatible' : '· Older core version'}

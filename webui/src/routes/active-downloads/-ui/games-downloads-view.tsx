@@ -1297,9 +1297,11 @@ export function GamesDownloadsView() {
       window.showToast?.(
         moved
           ? 'Trying another release.'
-          : res.outcome === 'failed'
-            ? 'No other release left. The game is back on the wishlist, waiting for a new one.'
-            : res.reason || 'No remaining sources to retry.',
+          : res.outcome === 'checking_again'
+            ? 'The file is still there: checking it again.'
+            : res.outcome === 'failed'
+              ? 'No other release left. The game is back on the wishlist, waiting for a new one.'
+              : res.reason || 'No remaining sources to retry.',
         moved ? 'success' : 'info',
       );
     },

@@ -1,0 +1,270 @@
+/**
+ * The player's connection (use-games-webrtc.ts): a lost one is made again by
+ * itself, one the server closed isn't fought over, and the input says how far
+ * a trigger is pulled only to a host that reads it.
+ */
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { useGamesWebRtc } from './use-games-webrtc';
+
+const api = vi.hoisted(() => ({ config: vi.fn(), offer: vi.fn(), telemetry: vi.fn() }));
+vi.mock('../-games.api', () => ({
+  fetchGameWebRtcConfig: api.config,
+  sendGameWebRtcOffer: api.offer,
+  sendGameWebRtcIce: async () => ({ ok: true }),
+  postGameTelemetry: api.telemetry,
+  isRemoteGameSession: (id: string) => id.startsWith('remote-'),
+}));
+
+class Channel {
+  readyState = 'open';
+  onclose?: () => void;
+  onmessage?: (e: { data: string }) => void;
+  sent: ArrayBuffer[] = [];
+  send(d: ArrayBuffer | string) {
+    if (typeof d !== 'string') this.sent.push(d);
+  }
+  close() {}
+}
+class Peer {
+  static all: Peer[] = [];
+  channel = new Channel();
+  iceConnectionState = 'new';
+  closed = false;
+  ontrack?: (e: object) => void;
+  local?: { sdp: string };
+  private heard: Record<string, () => void> = {};
+  constructor() {
+    Peer.all.push(this);
+  }
+  addTransceiver = () => ({ receiver: {} });
+  addEventListener(name: string, fn: () => void) {
+    this.heard[name] = fn;
+  }
+  createDataChannel = () => this.channel;
+  createOffer = async () => ({ type: 'offer', sdp: 'a=rtpmap:111 opus/48000/2\r\n' });
+  setLocalDescription = async (d: { sdp: string }) => void (this.local = d);
+  setRemoteDescription = async () => {};
+  getStats = async () => new Map();
+  close() {
+    this.closed = true;
+  }
+  ice(state: string) {
+    this.iceConnectionState = state;
+    this.heard.iceconnectionstatechange?.();
+  }
+  /** a picture arrives and is shown */
+  show() {
+    this.ice('connected');
+    this.ontrack?.({ receiver: {}, track: { kind: 'video' } });
+    shown.splice(0).forEach((fn) => fn(0, {}));
+  }
+}
+const shown: Array<(now: number, meta: object) => void> = [];
+
+function Page({ id = 'one' }: { id?: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const s = useGamesWebRtc({
+    sessionId: id,
+    handoffEpoch: 1,
+    videoRef,
+    takeSeat: async () => 2,
+  });
+  return (
+    <>
+      <video ref={videoRef} />
+      <output>{`${s.streamState}|${s.statusMessage ?? ''}`}</output>
+      {s.retry ? <button onClick={s.retry.run}>{s.retry.label}</button> : null}
+    </>
+  );
+}
+const says = () => screen.getByRole('status').textContent;
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const last = () => Peer.all.at(-1)!;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  Peer.all = [];
+  shown.length = 0;
+  api.config.mockResolvedValue({
+    native_host: true,
+    ice_servers: [],
+    webrtc: { data_channel: { label: 'input' } },
+  });
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: 2 });
+  api.telemetry.mockResolvedValue({ telemetry: {} });
+  vi.stubGlobal('RTCPeerConnection', Peer);
+  vi.stubGlobal(
+    'MediaStream',
+    class {
+      private tracks: object[] = [];
+      addTrack = (t: object) => void this.tracks.push(t);
+      getVideoTracks = () => this.tracks;
+    },
+  );
+  Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+    configurable: true,
+    writable: true,
+    value: null,
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  Object.assign(HTMLVideoElement.prototype, {
+    requestVideoFrameCallback: (fn: (now: number, meta: object) => void) => shown.push(fn),
+    cancelVideoFrameCallback: () => {},
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+async function playing(id?: string) {
+  render(<Page id={id} />);
+  await pass(1);
+  act(() => last().show());
+  expect(says()).toBe('live|');
+}
+
+it('makes a lost connection again by itself, with the last picture up', async () => {
+  await playing();
+  const video = document.querySelector('video')!;
+  const picture = video.srcObject;
+  expect(last().local?.sdp).toContain('stereo=1');
+  act(() => last().ice('disconnected'));
+  await pass(1000);
+  expect(says()).toBe('live|'); // it may still come back
+  await pass(1600);
+  expect(says()).toBe('reconnecting|');
+  expect(video.srcObject).toBe(picture);
+  await pass(1);
+  expect(Peer.all).toHaveLength(2);
+  expect(Peer.all[0].closed).toBe(true);
+  act(() => last().show());
+  expect(says()).toBe('live|');
+  // and what the old one still says changes nothing
+  act(() => Peer.all[0].ice('failed'));
+  await pass(20_000);
+  expect(says()).toBe('live|');
+  expect(Peer.all).toHaveLength(2);
+});
+
+it('leaves one that comes back alone', async () => {
+  await playing();
+  act(() => last().ice('disconnected'));
+  await pass(1500);
+  act(() => last().ice('connected'));
+  await pass(20_000);
+  expect(says()).toBe('live|');
+  expect(Peer.all).toHaveLength(1);
+});
+
+it('keeps trying while the server is away, stops in the end, and tries again when asked', async () => {
+  await playing();
+  api.config.mockRejectedValue(new TypeError('Failed to fetch'));
+  act(() => last().ice('failed'));
+  await pass(60_000);
+  expect(says()).toBe('reconnecting|');
+  await pass(60_000);
+  expect(says()).toBe("error|The connection was lost and didn't come back.");
+  const tries = api.config.mock.calls.length;
+  await pass(60_000);
+  expect(api.config.mock.calls.length).toBe(tries);
+  api.config.mockResolvedValue({
+    native_host: true,
+    ice_servers: [],
+    webrtc: { data_channel: { label: 'input' } },
+  });
+  act(() => screen.getByRole('button', { name: 'Try again' }).click());
+  await pass(1);
+  act(() => last().show());
+  expect(says()).toBe('live|');
+});
+
+it('goes at once when the network is back', async () => {
+  await playing();
+  api.config.mockRejectedValue(new TypeError('Failed to fetch'));
+  act(() => last().ice('failed'));
+  await pass(12_000); // waiting for the next try
+  const tries = api.config.mock.calls.length;
+  act(() => void window.dispatchEvent(new Event('online')));
+  await pass(1);
+  expect(api.config.mock.calls.length).toBe(tries + 1);
+});
+
+it("believes a server that says the game is over, or someone else's", async () => {
+  await playing();
+  api.config.mockRejectedValue(
+    Object.assign(new Error('Game session not found.'), { response: { status: 404 } }),
+  );
+  act(() => last().ice('failed'));
+  await pass(5);
+  expect(says()).toBe('error|Game session not found.');
+  await pass(60_000);
+  expect(api.config).toHaveBeenCalledTimes(2);
+});
+
+it("doesn't fight another screen for the game", async () => {
+  await playing();
+  act(() => last().channel.onclose?.());
+  await pass(5000);
+  expect(says()).toMatch(/^error\|This stream was closed/);
+  await pass(60_000);
+  expect(Peer.all).toHaveLength(1);
+  act(() => screen.getByRole('button', { name: 'Try again' }).click());
+  await pass(1);
+  expect(Peer.all).toHaveLength(2);
+});
+
+it.each([
+  ['one', 2, 0x02, 26],
+  ['one', undefined, 0x01, 24], // a host from before
+  ['remote-1', undefined, 0x02, 26],
+])('%s with a host that says %s gets packet %i', async (id, version, kind, size) => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: version });
+  await playing(id);
+  await pass(100);
+  const packet = last().channel.sent.at(-1)!;
+  expect([new Uint8Array(packet)[1], packet.byteLength]).toEqual([kind, size]);
+});
+
+it.each([
+  ['a bridge that knows players', 2, [1, 2]],
+  ['one from before', undefined, [1]], // it took them all for the first, and they fought
+])('two controllers on a PC stream, %s', async (_name, version, slots) => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: version });
+  const pad = (index: number) => ({
+    index,
+    id: `pad ${index}`,
+    connected: true,
+    mapping: 'standard',
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+  });
+  const pads = [pad(0), pad(1)];
+  vi.stubGlobal('navigator', { ...navigator, userAgent: '', getGamepads: () => pads });
+  await playing('remote-1');
+  for (const p of pads) {
+    p.buttons[0] = { pressed: true, value: 1 };
+    await pass(100);
+  }
+  await pass(200);
+  const sent = last().channel.sent as ArrayBuffer[];
+  expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort()).toEqual(slots);
+});
+
+it("gives the game its keys, and leaves the browser's alone", async () => {
+  await playing();
+  const press = (init: KeyboardEventInit) => {
+    const e = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  expect(press({ code: 'ArrowDown' })).toBe(true); // it scrolled the page
+  expect(press({ code: 'KeyW', ctrlKey: true })).toBe(false);
+  expect(press({ code: 'F5' })).toBe(false);
+});

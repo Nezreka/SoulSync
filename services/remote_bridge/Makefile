@@ -36,15 +36,24 @@ endif
 
 TARGET := soulsync-remote-bridge$(EXE)
 
-.PHONY: all clean info
+UNIT_TEST := tests/bridge_core_test$(EXE)
+
+.PHONY: all clean info test
 
 all: $(TARGET)
 
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_WEBRTC=$(HAS_WEBRTC) HAS_MOONLIGHT=$(HAS_MOONLIGHT) HAS_CHIAKI=$(HAS_CHIAKI) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp
+$(TARGET): src/main.cpp src/bridge_core.hpp src/opus_red.hpp
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
 
+# the parts that need no streaming library
+test: $(UNIT_TEST)
+	./$(UNIT_TEST)
+
+$(UNIT_TEST): tests/bridge_core_test.cpp src/bridge_core.hpp src/opus_red.hpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ tests/bridge_core_test.cpp -lpthread
+
 clean:
-	rm -f $(TARGET)
+	rm -f $(TARGET) $(UNIT_TEST)

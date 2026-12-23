@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   takeGameControl,
   fetchGameChat,
-  fetchGameSession,
+  fetchWatchedSession,
   joinGameCoop,
   openGameHelp,
   postGameChat,
@@ -66,7 +66,7 @@ function PlayerGameWatchPage() {
 
   const sessionQ = useQuery({
     queryKey: ['games', 'session', sessionId],
-    queryFn: () => fetchGameSession(sessionId),
+    queryFn: () => fetchWatchedSession(sessionId),
     refetchInterval: 3500,
   });
 
@@ -272,6 +272,7 @@ function PlayerGameWatchPage() {
             videoRef={videoRef}
             videoClass={st.viewportVideo}
             placeholderClass={st.viewportPlaceholder}
+            buttonClass={k.btn}
           />
 
           <div className={st.overlayTopLeft}>

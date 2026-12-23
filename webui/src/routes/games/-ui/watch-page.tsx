@@ -16,7 +16,7 @@ import { GameStream } from '@/routes/games/-ui/game-stream';
 
 import {
   fetchGameChat,
-  fetchGameSession,
+  fetchWatchedSession,
   joinGameCoop,
   openGameHelp,
   takeGameControl,
@@ -38,7 +38,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
 
   const sessionQuery = useQuery({
     queryKey: ['games', 'session', sessionId],
-    queryFn: () => fetchGameSession(sessionId),
+    queryFn: () => fetchWatchedSession(sessionId),
     refetchInterval: 4000,
   });
   const chatQuery = useQuery({
@@ -157,6 +157,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
             videoRef={videoRef}
             videoClass={styles.viewportVideo}
             placeholderClass={styles.viewportPlaceholder}
+            buttonClass={styles.button}
           />
         </div>
         <aside className={styles.sidePanel}>

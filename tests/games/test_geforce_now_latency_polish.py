@@ -32,7 +32,7 @@ def test_content_aware_stream_bitrate_ceilings(tmp_path, monkeypatch):
         s.update({"enhanced_graphics": True})
         assert s.stream_bitrate_for("snes") == RETRO_2D_BITRATE_KBPS[res]
         assert s.stream_bitrate_for("ps2") == ENHANCED_3D_BITRATE_KBPS[res]
-        assert s.stream_bitrate_for("dreamcast") == ENHANCED_3D_BITRATE_KBPS[res]
+        assert s.stream_bitrate_for("dc") == ENHANCED_3D_BITRATE_KBPS[res]
 
         # Wired LAN max quality raises 3D to 16/35/55 Mbps while keeping 2D retro compact.
         s.update({"high_quality_stream": True})

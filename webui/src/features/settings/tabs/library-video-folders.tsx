@@ -16,7 +16,15 @@
  * drew every card again and dropped it, settings-bic AUDIT 32).
  */
 
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { nav } from '../nav';
 import {
@@ -327,14 +335,39 @@ interface Indexer {
   protocol: string;
 }
 
-/** the Prowlarr indexers, asked for the first time a library's box opens */
-let indexers: Indexer[] | null = null;
+/** the Prowlarr indexers, asked for the first time a library's box opens.
+ *  one lookup for every card: a card drawn again while the answer was on its
+ *  way missed it, and said Loading… for good */
+interface IndexerLookup {
+  state: 'idle' | 'loading' | 'done' | 'failed';
+  list: Indexer[];
+}
+const NOT_ASKED: IndexerLookup = { state: 'idle', list: [] };
+let lookup = NOT_ASKED;
 const indexerListeners = new Set<() => void>();
+function setLookup(next: IndexerLookup) {
+  lookup = next;
+  for (const l of indexerListeners) l();
+}
+function subscribeIndexers(listener: () => void) {
+  indexerListeners.add(listener);
+  return () => {
+    indexerListeners.delete(listener);
+  };
+}
+/** for tests: ask Prowlarr again */
+export function resetLibraryIndexers() {
+  setLookup(NOT_ASKED);
+}
 function loadIndexers() {
-  if (indexers !== null) return;
-  indexers = [];
+  // one that failed is asked again the next time a box opens
+  if (lookup.state === 'loading' || lookup.state === 'done') return;
+  setLookup({ state: 'loading', list: [] });
   fetch('/api/prowlarr/indexers', { headers: { Accept: 'application/json' } })
-    .then((r) => (r.ok ? r.json() : null))
+    .then((r) => {
+      if (!r.ok) throw new Error(`indexers: ${r.status}`);
+      return r.json();
+    })
     .then(
       (
         d: {
@@ -342,17 +375,17 @@ function loadIndexers() {
           indexers?: Array<{ id: number; name?: string; protocol?: string }>;
         } | null,
       ) => {
-        indexers = ((d && d.success && d.indexers) || []).map((i) => ({
-          id: Number(i.id),
-          name: i.name || `Indexer ${i.id}`,
-          protocol: i.protocol || '',
-        }));
-        for (const l of indexerListeners) l();
+        setLookup({
+          state: 'done',
+          list: ((d && d.success && d.indexers) || []).map((i) => ({
+            id: Number(i.id),
+            name: i.name || `Indexer ${i.id}`,
+            protocol: i.protocol || '',
+          })),
+        });
       },
     )
-    .catch(() => {
-      indexers = [];
-    });
+    .catch(() => setLookup({ state: 'failed', list: [] }));
 }
 
 const terms = (list?: string[]) => (list || []).join(', ');
@@ -412,14 +445,7 @@ function LibraryRow({
   // line): it keeps what is typed here, as the others keep theirs
   const [path, setPath] = useState(lib.path || '');
   const [kind, setKind] = useState(lib.kind || 'movie');
-  const [, setIndexersVersion] = useState(0);
-  useEffect(() => {
-    const l = () => setIndexersVersion((n) => n + 1);
-    indexerListeners.add(l);
-    return () => {
-      indexerListeners.delete(l);
-    };
-  }, []);
+  const indexers = useSyncExternalStore(subscribeIndexers, () => lookup);
   const idxIds = options.indexer_ids || [];
 
   const state =
@@ -710,14 +736,18 @@ function LibraryRow({
         >
           <summary>Indexers: {idxIds.length ? `${idxIds.length} picked` : 'every one'}</summary>
           <div className="video-library-idx-list">
-            {indexers === null || (indexers.length === 0 && !indexersLoaded()) ? (
+            {indexers.state === 'idle' || indexers.state === 'loading' ? (
               <em className="video-library-hint">Loading…</em>
-            ) : !indexers.length ? (
+            ) : indexers.state === 'failed' ? (
+              <em className="video-library-hint">
+                Couldn't load the indexers. Close and open this to try again.
+              </em>
+            ) : !indexers.list.length ? (
               <em className="video-library-hint">
                 No Prowlarr indexers (Downloads, Sources, Indexers).
               </em>
             ) : (
-              indexers.map((i) => (
+              indexers.list.map((i) => (
                 <label key={i.id} className={s.libCheck}>
                   <input
                     type="checkbox"
@@ -943,18 +973,6 @@ export function LibraryNaming({
     </details>
   );
 }
-
-/** the list came back (an empty one included) */
-let indexersDone = false;
-/** for tests: ask Prowlarr again */
-export function resetLibraryIndexers() {
-  indexers = null;
-  indexersDone = false;
-}
-indexerListeners.add(() => {
-  indexersDone = true;
-});
-const indexersLoaded = () => indexersDone;
 
 function VideoLibraries({ loads }: { loads: number }) {
   const [list, setList] = useState<Library[] | null>(null);

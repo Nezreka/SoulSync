@@ -24,8 +24,10 @@ export default mergeConfig(
       restoreMocks: true,
       // full-route tests (watchlist, stats, podcasts, import) mount the whole
       // page plus its queries and run past the 5s default on a loaded box or
-      // the 4-core ci runner. they pass fine with room, they're just slow.
-      testTimeout: 15000,
+      // the 4-core ci runner. they pass fine with room, they're just slow: on
+      // a slow runner dozens take 10 to 20 s, and 15 s turned a run red with
+      // nothing broken. the limit is there to end a test that hangs.
+      testTimeout: 60000,
       // A runaway test (see route-guard.test.ts for the redirect loop that
       // once ground two workers for hours and wedged CI) must die as a visible
       // OOM naming its file, not sit at node's huge default ceiling spinning

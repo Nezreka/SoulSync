@@ -22,6 +22,34 @@ def _track_in_scope(track: dict, allowed) -> bool:
                if track.get(key))
 
 
+def _close_settled(db, tracks: list) -> None:
+    """A file a scoped run found in place has nothing left to move, but an
+    open finding from before still names the old target: applied, it moved the
+    file out of the right folder (a release the library had under the wrong
+    artist, #2142). A library-wide run closes them album by album
+    (``mark_album_placed``)."""
+    open_plans = {t.get("track_id") for t in tracks
+                  if not (t.get("matched") and t.get("file_exists") and t.get("unchanged"))
+                  or t.get("collision")}
+    settled = [f"lib2:{track_id}" for track_id in
+               {t.get("track_id") for t in tracks} - open_plans if track_id]
+    if not settled:
+        return
+    conn = db._get_connection()
+    try:
+        conn.execute(
+            "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
+            "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+            "WHERE job_id = 'library_reorganize' AND finding_type = 'path_mismatch' "
+            "AND status = 'pending' AND entity_type = 'track' "
+            f"AND entity_id IN ({','.join('?' for _ in settled)})", settled)
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
+        logger.debug("[Library Reorganize] closing settled findings failed: %s", exc)
+    finally:
+        conn.close()
+
+
 def _preview_every_library(context, album_id: int) -> dict:
     """The album's plan in every library that holds its files, each into its
     own root (what the queued reorganize itself does). Planned once into the
@@ -233,6 +261,7 @@ class LibraryReorganizeJob(RepairJob):
             # since the queue moves whole albums (review 5 R5-I-5)
             partial = False
             if not library_wide:
+                _close_settled(context.db, tracks)
                 in_scope = [t for t in mismatched if _track_in_scope(t, allowed)]
                 partial = len(in_scope) < len(mismatched)
                 mismatched = in_scope

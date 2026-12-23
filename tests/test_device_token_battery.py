@@ -327,6 +327,7 @@ OPTED_IN = {
     "games_api.games_session_start": A.PLAYBACK,
     "games_api.games_session_get": A.PLAYBACK,
     "games_api.games_session_pause": A.PLAYBACK,
+    "games_api.games_session_resume": A.PLAYBACK,  # behind the same check as pause
     "games_api.games_session_park": A.PLAYBACK,
     "games_api.games_session_end": A.PLAYBACK,
     "games_api.games_session_swap_disc": A.PLAYBACK,

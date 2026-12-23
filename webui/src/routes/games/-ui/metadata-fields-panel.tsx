@@ -9,13 +9,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Button, Switch, TextArea, TextInput } from '@/components/form/form';
-import { Badge, Skeleton } from '@/components/primitives';
+import { Badge, Notice, Skeleton } from '@/components/primitives';
 
 import styles from './metadata-fields-panel.module.css';
 import {
   FIELD_LABELS,
   fetchGameFields,
   fieldText,
+  lockGameFields,
   type MetaFieldState,
   saveGameField,
   SOURCE_LABELS,
@@ -36,16 +37,27 @@ export function MetadataFieldsPanel({ gameId }: { gameId: number }) {
       window.showToast?.(err instanceof Error ? err.message : 'Couldn’t save.', 'error'),
   });
 
+  // one request for all of them: 17 at once came back in any order, and each
+  // answer put the switches where they were when it was made
+  const lockAll = useMutation({
+    mutationFn: (locked: boolean) => lockGameFields({ game_ids: [gameId], fields: 'all', locked }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: ['games', 'title'] });
+    },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'Couldn’t save.', 'error'),
+  });
+
   if (query.isPending) return <Skeleton className={styles.skeleton} />;
-  if (!query.data) return null;
+  if (!query.data)
+    return (
+      <Notice tone="danger">
+        {query.error instanceof Error ? query.error.message : 'The fields could not be read.'}
+      </Notice>
+    );
   const fields = query.data.fields.filter((f) => f.kind === 'field');
   const art = query.data.fields.filter((f) => f.kind === 'art');
-  const lockAll = (locked: boolean) => {
-    for (const f of query.data.fields) {
-      if (f.locked !== locked && (f.value != null || locked))
-        save.mutate({ field: f.field, lock: locked });
-    }
-  };
 
   return (
     <div className={styles.panel}>
@@ -54,10 +66,20 @@ export function MetadataFieldsPanel({ gameId }: { gameId: number }) {
         re-indexing and online refreshes; editing it here is the only way to change it.
       </p>
       <div className={styles.bulk}>
-        <Button size="sm" variant="secondary" onClick={() => lockAll(true)}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={lockAll.isPending}
+          onClick={() => lockAll.mutate(true)}
+        >
           Lock everything
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => lockAll(false)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={lockAll.isPending}
+          onClick={() => lockAll.mutate(false)}
+        >
           Unlock everything
         </Button>
       </div>
@@ -67,7 +89,7 @@ export function MetadataFieldsPanel({ gameId }: { gameId: number }) {
             key={f.field}
             state={f}
             busy={save.isPending}
-            onSave={(value) => save.mutate({ field: f.field, value })}
+            onSave={(value) => save.mutateAsync({ field: f.field, value })}
             onLock={(lock) => save.mutate({ field: f.field, lock })}
           />
         ))}
@@ -142,7 +164,7 @@ function FieldRow({
 }: {
   state: MetaFieldState;
   busy: boolean;
-  onSave: (value: string) => void;
+  onSave: (value: string) => Promise<unknown>;
   onLock: (lock: boolean) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -158,8 +180,11 @@ function FieldRow({
           className={styles.edit}
           onSubmit={(e) => {
             e.preventDefault();
-            onSave(draft);
-            setEditing(false);
+            // closed once it's saved: a save that failed took what you typed with it
+            onSave(draft).then(
+              () => setEditing(false),
+              () => {},
+            );
           }}
         >
           {long ? (

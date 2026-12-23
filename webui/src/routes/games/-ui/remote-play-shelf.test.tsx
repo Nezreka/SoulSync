@@ -115,6 +115,7 @@ describe('RemotePlayShelf', () => {
     fireEvent.click(within(games).getByRole('button', { name: 'Desktop' }));
     await waitFor(() =>
       expect(startSpy).toHaveBeenCalledWith('pc-1', {
+        fps: expect.any(Number), // what this screen shows
         app_id: '102',
         app_title: 'Desktop',
         wake: true,

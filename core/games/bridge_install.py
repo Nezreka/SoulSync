@@ -29,6 +29,8 @@ from typing import Any, Callable
 BRIDGE_DIR = Path(__file__).resolve().parents[2] / "services" / "remote_bridge"
 SOURCE_FILES = (
     "src/main.cpp",
+    "src/bridge_core.hpp",
+    "src/opus_red.hpp",
     "Makefile",
     "build-windows.ps1",
 )
@@ -114,7 +116,11 @@ def probe_caps(binary: Path | None = None) -> dict[str, Any]:
     exe = binary or resolve_bridge_binary()
     if exe is None:
         return {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
+    # by the file, not its name alone: an update puts a new build in its place
     key = str(exe)
+    with contextlib.suppress(OSError):
+        st = exe.stat()
+        key = f"{exe}|{st.st_mtime_ns}|{st.st_size}"
     if _caps_cache and _caps_cache[0] == key:
         return dict(_caps_cache[1])
     with contextlib.suppress(Exception):
@@ -122,8 +128,11 @@ def probe_caps(binary: Path | None = None) -> dict[str, Any]:
             [str(exe), "--caps"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5.0,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode == 0 and proc.stdout.strip():
             data = json.loads(proc.stdout.strip().splitlines()[-1])
@@ -134,6 +143,9 @@ def probe_caps(binary: Path | None = None) -> dict[str, Any]:
                     "moonlight": bool(caps.get("moonlight")),
                     "chiaki": bool(caps.get("chiaki")),
                     "hevc": bool(caps.get("hevc")),
+                    # it takes the keys over stdin, and more controllers than one
+                    "secrets_stdin": bool(caps.get("secrets_stdin")),
+                    "pads": int(caps.get("pads") or 1),
                 }
                 _caps_cache = (key, out)
                 return dict(out)

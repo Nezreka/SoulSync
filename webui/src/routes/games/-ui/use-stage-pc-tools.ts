@@ -1,7 +1,8 @@
 /**
  * Stage helper hook for PC / Steam (Moonlight / Sunshine / Apollo) remote play:
  *  - Absolute desktop mouse tracking + clicks + wheel directly on the video
- *  - Opt-in Pointer Lock ("Mouse lock") for relative FPS camera movement
+ *  - Opt-in Pointer Lock ("Mouse lock") for relative FPS camera movement, the
+ *    mouse's own (no pointer acceleration) and read as it moves, not once a frame
  *  - Keyboard passthrough (Win32 VK codes + modifiers) with stuck-key release on
  *    blur, tab hide, toggle-off, or unmount (preserving F9 for the Telemetry HUD).
  */
@@ -10,7 +11,6 @@ import {
   type MouseEvent,
   type PointerEvent,
   type RefObject,
-  type WheelEvent,
   useCallback,
   useEffect,
   useRef,
@@ -18,6 +18,7 @@ import {
 } from 'react';
 
 import {
+  MouseMoves,
   type PcKeyPayload,
   type PcMousePayload,
   buildPcModifiers,
@@ -27,7 +28,7 @@ import {
   wheelDeltaToHighResScroll,
 } from './pc-mouse-keyboard';
 
-const ABS_MOVE_THROTTLE_MS = 8;
+const MOVE_EVERY_MS = 4;
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -69,7 +70,9 @@ export function useStagePcTools({
 
   const heldKeysRef = useRef<Map<number, number>>(new Map());
   const heldButtonsRef = useRef<Set<number>>(new Set());
-  const lastAbsMoveMsRef = useRef(0);
+  const movesRef = useRef<MouseMoves | null>(null);
+  movesRef.current ??= new MouseMoves((msg) => sendMouseRef.current(msg), MOVE_EVERY_MS);
+  useEffect(() => () => movesRef.current?.stop(), []);
 
   const releaseAllKeys = useCallback(() => {
     if (heldKeysRef.current.size === 0) return;
@@ -172,28 +175,32 @@ export function useStagePcTools({
     if (document.pointerLockElement === el) {
       document.exitPointerLock?.();
     } else {
+      const ask = (options?: { unadjustedMovement: boolean }) =>
+        Promise.resolve(
+          (el.requestPointerLock as ((o?: object) => Promise<void> | void) | undefined)?.call(
+            el,
+            options,
+          ),
+        );
+      // the PC has its own pointer acceleration: this one's on top of it made
+      // aiming drift. a browser that can't leave it out locks the usual way
       try {
-        void Promise.resolve(el.requestPointerLock?.()).catch(() => {});
+        void ask({ unadjustedMovement: true })
+          .catch(() => ask())
+          .catch(() => {});
       } catch {
         // Ignore if browser rejects pointer lock outside a user gesture.
       }
     }
   }, [videoRef]);
 
-  const onVideoPointerMove = (e: PointerEvent<HTMLVideoElement>) => {
-    if (!isPcRemote) return;
-    const el = e.currentTarget;
+  const moved = (e: globalThis.PointerEvent, el: HTMLVideoElement) => {
+    const moves = movesRef.current;
+    if (!moves) return;
     if (document.pointerLockElement === el) {
-      const dx = Math.round(e.movementX || 0);
-      const dy = Math.round(e.movementY || 0);
-      if (dx !== 0 || dy !== 0) {
-        sendMouseRef.current({ type: 'mouse_move', dx, dy });
-      }
+      moves.by(e.movementX || 0, e.movementY || 0);
       return;
     }
-    const now = performance.now();
-    if (now - lastAbsMoveMsRef.current < ABS_MOVE_THROTTLE_MS) return;
-    lastAbsMoveMsRef.current = now;
     const pos = mapPointerToVideoPos(
       e.clientX,
       e.clientY,
@@ -201,8 +208,46 @@ export function useStagePcTools({
       el.videoWidth,
       el.videoHeight,
     );
-    sendMouseRef.current({ type: 'mouse_pos', ...pos });
+    moves.to({ type: 'mouse_pos', ...pos });
   };
+  // each move as the mouse makes it (Chrome, over https): up to a frame sooner
+  // than pointermove, which says the same again once the first of them came
+  const rawMovesRef = useRef(false);
+  const movedRef = useRef(moved);
+  movedRef.current = moved;
+
+  const onVideoPointerMove = (e: PointerEvent<HTMLVideoElement>) => {
+    if (!isPcRemote || rawMovesRef.current) return;
+    movedRef.current(e.nativeEvent, e.currentTarget);
+  };
+
+  // listened to by hand: React's wheel can't keep the page from scrolling
+  // under the game, and it has no name for the raw moves. looked at after every
+  // render, since the video may come after this hook's first one
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the element is what's watched
+  useEffect(() => {
+    if (videoEl !== videoRef.current) setVideoEl(videoRef.current);
+  });
+  useEffect(() => {
+    if (!isPcRemote || !videoEl) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const dy = wheelDeltaToHighResScroll(e.deltaY, e.deltaMode, true);
+      const dx = wheelDeltaToHighResScroll(e.deltaX, e.deltaMode, false);
+      if (dx !== 0 || dy !== 0) sendMouseRef.current({ type: 'mouse_wheel', dx, dy });
+    };
+    const onRaw = (e: Event) => {
+      rawMovesRef.current = true;
+      movedRef.current(e as globalThis.PointerEvent, videoEl);
+    };
+    videoEl.addEventListener('wheel', onWheel, { passive: false });
+    videoEl.addEventListener('pointerrawupdate', onRaw);
+    return () => {
+      videoEl.removeEventListener('wheel', onWheel);
+      videoEl.removeEventListener('pointerrawupdate', onRaw);
+    };
+  }, [isPcRemote, videoEl]);
 
   const onVideoPointerDown = (e: PointerEvent<HTMLVideoElement>) => {
     if (!isPcRemote) return;
@@ -211,15 +256,15 @@ export function useStagePcTools({
     e.preventDefault();
     const el = e.currentTarget;
     if (document.pointerLockElement !== el) {
-      const pos = mapPointerToVideoPos(
-        e.clientX,
-        e.clientY,
-        el.getBoundingClientRect(),
-        el.videoWidth,
-        el.videoHeight,
-      );
-      sendMouseRef.current({ type: 'mouse_pos', ...pos });
+      // let go of outside the picture, it's still let go of here
+      try {
+        el.setPointerCapture?.(e.pointerId);
+      } catch {
+        // a pointer that's already gone
+      }
+      movedRef.current(e.nativeEvent, el);
     }
+    movesRef.current?.flush();
     heldButtonsRef.current.add(btn);
     onInputPressRef.current?.();
     sendMouseRef.current({ type: 'mouse_btn', button: btn, down: true });
@@ -230,18 +275,9 @@ export function useStagePcTools({
     const btn = domButtonToMoonlight(e.button);
     if (btn === null) return;
     e.preventDefault();
-    heldButtonsRef.current.delete(btn);
+    if (!heldButtonsRef.current.delete(btn)) return; // already said (the window lost focus)
+    movesRef.current?.flush();
     sendMouseRef.current({ type: 'mouse_btn', button: btn, down: false });
-  };
-
-  const onVideoWheel = (e: WheelEvent<HTMLVideoElement>) => {
-    if (!isPcRemote) return;
-    e.preventDefault();
-    const dy = wheelDeltaToHighResScroll(e.deltaY, e.deltaMode, true);
-    const dx = wheelDeltaToHighResScroll(e.deltaX, e.deltaMode, false);
-    if (dx !== 0 || dy !== 0) {
-      sendMouseRef.current({ type: 'mouse_wheel', dx, dy });
-    }
   };
 
   const onVideoContextMenu = (e: MouseEvent<HTMLVideoElement>) => {
@@ -254,7 +290,7 @@ export function useStagePcTools({
         onPointerMove: onVideoPointerMove,
         onPointerDown: onVideoPointerDown,
         onPointerUp: onVideoPointerUp,
-        onWheel: onVideoWheel,
+        onPointerCancel: releaseAllButtons,
         onContextMenu: onVideoContextMenu,
       }
     : {};

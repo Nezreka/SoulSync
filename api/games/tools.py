@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import jsonify, request
 
 from core.permissions import signed_in
-from core.profile_context import admin_only
+from core.profile_context import admin_only, is_admin_request
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.tools")
@@ -22,7 +22,29 @@ def register_routes(bp):
         if gate is not None:
             return gate
         verify = (request.args.get("verify") or "").strip().lower() in ("1", "true", "yes")
+        if verify and not is_admin_request():
+            # it reads every game on the disk, hours of it
+            return jsonify({"error": "Only an admin can check every file."}), 403
         return jsonify(lib.audit_library(system=request.args.get("system") or None, verify_hashes=verify))
+
+    @bp.route("/tools/file-check", methods=["GET", "POST", "DELETE"])
+    @admin_only
+    def games_tools_file_check():
+        """reading every file again: POST starts it, GET says how far it is,
+        DELETE stops it"""
+        from core.games import file_check
+
+        from . import get_games_library, setup_gate
+
+        if request.method == "GET":
+            return jsonify(file_check.state())
+        if request.method == "DELETE":
+            return jsonify(file_check.stop())
+        lib = get_games_library()
+        gate = setup_gate(lib)
+        if gate is not None:
+            return gate
+        return jsonify(file_check.start(lib.db, request.args.get("system") or None)), 202
 
     @bp.route("/tools/1g1r", methods=["GET"])
     @signed_in

@@ -79,6 +79,7 @@ KEY_STREAM_ADVERTISE_ADDRESS = "stream_advertise_address"
 KEY_HIGH_QUALITY_STREAM = "high_quality_stream"
 KEY_STREAM_RESOLUTION = "stream_resolution"
 KEY_REMOTE_PLAY_QUALITY = "remote_play_quality"
+KEY_REMOTE_PLAY_FPS = "remote_play_fps"
 KEY_ENHANCED_GRAPHICS = "enhanced_graphics"
 KEY_CONSOLE_INTRO = "console_intro"
 KEY_REMOTE_PLAY_DEVICES = "remote_play_devices"
@@ -99,6 +100,10 @@ REMOTE_PLAY_QUALITY_KBPS = {
     "max": 50000,
 }
 DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS = 10000
+# the most frames a second a PC is asked for (a PlayStation gives 60): a
+# screen that shows fewer is sent fewer
+DEFAULT_REMOTE_PLAY_FPS = 60
+VALID_REMOTE_PLAY_FPS = (60, 90, 120)
 
 
 def resolve_remote_play_bitrate_kbps(
@@ -108,11 +113,14 @@ def resolve_remote_play_bitrate_kbps(
     prefer_hevc: bool,
     remote_cap_kbps: int | None = None,
     base_kbps: int | None = None,
+    fps: int = 60,
 ) -> int:
     """Resolve target bitrate (kbps) for PS5/PS4/PC Remote Play.
 
     - Auto picks High (30 Mbps) on LAN when HEVC is negotiated, else Standard (15 Mbps).
     - Standard / High / Max pick 15 / 30 / 50 Mbps on LAN.
+    - Above 60 fps each is worth more (120 fps: half again): twice the pictures,
+      each closer to the last.
     - Remote (WAN) sessions NEVER exceed the configured remote cap (or 10 Mbps default).
     """
     mode = str(quality or DEFAULT_REMOTE_PLAY_QUALITY).strip().lower()
@@ -126,6 +134,8 @@ def resolve_remote_play_bitrate_kbps(
             kbps = max(kbps, int(base_kbps))
     else:
         kbps = REMOTE_PLAY_QUALITY_KBPS[mode]
+    if fps > 60:
+        kbps = int(kbps * (1 + min(fps, 120) / 60) / 2)
     if not client_is_lan:
         cap = int(remote_cap_kbps) if (remote_cap_kbps is not None and int(remote_cap_kbps) > 0) else DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS
         kbps = min(kbps, cap)
@@ -136,7 +146,7 @@ def resolve_remote_play_bitrate_kbps(
 # - 3D native / enhanced scale up smoothly; HIGH_STREAM_KBPS is the explicit
 #   wired-LAN max quality ceiling for 3D games.
 SYSTEMS_3D = frozenset({
-    "ps1", "n64", "saturn", "dreamcast", "ps2", "gc", "wii",
+    "psx", "n64", "saturn", "dc", "ps2", "gc", "wii",
     "psp", "3ds", "ps3", "xbox", "xbox360",
 })
 RETRO_2D_BITRATE_KBPS = {720: 6000, 1080: 10000, 1440: 14000}
@@ -227,6 +237,7 @@ _API_FIELDS = {
     "stream_advertise_address": KEY_STREAM_ADVERTISE_ADDRESS,
     "stream_resolution": KEY_STREAM_RESOLUTION,
     "remote_play_quality": KEY_REMOTE_PLAY_QUALITY,
+    "remote_play_fps": KEY_REMOTE_PLAY_FPS,
     "high_quality_stream": KEY_HIGH_QUALITY_STREAM,
     "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
     "console_intro": KEY_CONSOLE_INTRO,
@@ -388,6 +399,12 @@ class GamesSettings:
         return raw if raw in VALID_REMOTE_PLAY_QUALITIES else DEFAULT_REMOTE_PLAY_QUALITY
 
     @property
+    def remote_play_fps(self) -> int:
+        raw = (self._get(KEY_REMOTE_PLAY_FPS) or "").strip()
+        value = int(raw) if raw.isdigit() else DEFAULT_REMOTE_PLAY_FPS
+        return value if value in VALID_REMOTE_PLAY_FPS else DEFAULT_REMOTE_PLAY_FPS
+
+    @property
     def stream_bitrate_kbps(self) -> int:
         rates = HIGH_STREAM_KBPS if self.high_quality_stream else STREAM_BITRATE_KBPS
         return rates[self.stream_resolution]
@@ -481,6 +498,7 @@ class GamesSettings:
             "default_run_ahead_tier1": self.default_run_ahead_tier1,
             "stream_resolution": self.stream_resolution,
             "remote_play_quality": self.remote_play_quality,
+            "remote_play_fps": self.remote_play_fps,
             "high_quality_stream": self.high_quality_stream,
             "enhanced_graphics": self.enhanced_graphics,
             "console_intro": self.console_intro,
@@ -760,6 +778,9 @@ def _normalize_setting_value(field: str, raw) -> str:
     if field == "remote_play_quality":
         val = str(raw or "").strip().lower()
         return val if val in VALID_REMOTE_PLAY_QUALITIES else DEFAULT_REMOTE_PLAY_QUALITY
+    if field == "remote_play_fps":
+        val = str(raw or "").strip()
+        return val if val in {str(v) for v in VALID_REMOTE_PLAY_FPS} else str(DEFAULT_REMOTE_PLAY_FPS)
     if field == "max_concurrent_sessions":
         try:
             return str(max(1, min(16, int(float(raw or DEFAULT_MAX_CONCURRENT_SESSIONS)))))
