@@ -101,6 +101,35 @@ def test_a_healed_release_stays_healed(imported_conn, credited, tag):
     assert plan_rehomes(imported_conn, album_ids=[album]) == []
 
 
+@pytest.mark.parametrize("filed", ["Various Artists", "Varios Artistas"])
+def test_a_release_the_files_guess_put_under_various_artists_comes_back(imported_conn, filed):
+    """Various Artists is no artist: it has no song that could prove whose
+    release the row holds. the songs' own artists do"""
+    nobody = _artist(imported_conn, filed)
+    singer = _artist(imported_conn, "Singer A")
+    album, _t = _row(imported_conn, nobody, SCORE, 900, "Neon", [(singer, "primary")], SCORE_TRACKS,
+                     tag="Various Artists")
+    _says(imported_conn, album, SCORE, "The Composer")
+    assert rehome_track_lead_releases(imported_conn, fetch_snapshot=None)["albums_moved"] == 1
+    assert _owner(imported_conn, album) == "The Composer"
+    assert plan_rehomes(imported_conn, album_ids=[album]) == []
+
+
+@pytest.mark.parametrize("song,tracklist", [
+    ("Neon", [("Neon", ["Reel Karaoke Crew"]), ("Chase", ["Reel Karaoke Crew"])]),   # covers
+    ("Neon", [("Chase", ["Singer A"])]),                                             # not that song
+])
+def test_a_strangers_release_takes_nothing_from_various_artists(imported_conn, song, tracklist):
+    """the same title, an id a search left, and none of the row's songs as its
+    own artist sings it"""
+    nobody = _artist(imported_conn, "Various Artists")
+    singer = _artist(imported_conn, "Singer A")
+    album, _t = _row(imported_conn, nobody, SCORE, 900, song, [(singer, "primary")], tracklist)
+    _says(imported_conn, album, SCORE, "Reel Karaoke Crew")
+    assert rehome_track_lead_releases(imported_conn, fetch_snapshot=None)["albums_moved"] == 0
+    assert _owner(imported_conn, album) == "Various Artists"
+
+
 def test_no_guess_while_the_provider_was_not_asked(imported_conn):
     """the tags name an artist, but the release's own source can say: it is
     asked first, and nothing moves until it was"""

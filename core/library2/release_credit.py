@@ -12,7 +12,8 @@ The answer counts for an album row only when it is about that row's release:
   id on a row),
 - the release is one of the artist the row is filed under: the answer names
   them, or the release's own tracklist credits a song the row holds to them
-  ("Memories" by a cover act proves nothing about Maroon 5's).
+  ("Memories" by a cover act proves nothing about Maroon 5's). Under Various
+  Artists, who are no artist, the song's own artist takes that place.
 
 Stored as the ``release_credit`` snapshot of the album next to its
 ``tracklist`` one: the release's title and its credited artists, in order. An
@@ -164,15 +165,26 @@ def leads_every_track(release: HeldRelease, name: str, aliases: Iterable[str] = 
 def _holds_their_song(conn: Any, album_id: int, release: HeldRelease, name: str,
                       aliases: Iterable[str]) -> bool:
     """the release credits a song the album holds (on disk, else at all) to
-    the artist it is filed under"""
+    the artist it is filed under. Various Artists sing nothing: there it is
+    the song's own artist that has to agree"""
+    from core.imports.compilation import is_various_artists_name
+    from core.library2.artist_merges import _alias_names
     from core.library2.importer import dedup_title_key
-    rows = conn.execute(
-        "SELECT t.title, EXISTS(SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
-        "  AND COALESCE(f.file_state,'active')='active') FROM lib2_tracks t WHERE t.album_id=?",
-        (int(album_id),)).fetchall()
-    held = {dedup_title_key(r[0]) for r in rows if r[1]} or {dedup_title_key(r[0]) for r in rows}
-    return any(dedup_title_key(t.get("title")) in held
-               and credited_to(name, aliases, t.get("artists") or ()) for t in release.tracks)
+    songs = [(dedup_title_key(r["title"]), r["on_disk"], (r["singer"] or r["track_artist"] or "",
+                                                          _alias_names(r["aliases"])))
+             for r in conn.execute(
+        "SELECT t.title, t.track_artist, ar.name AS singer, ar.aliases,"
+        " EXISTS(SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
+        "  AND COALESCE(f.file_state,'active')='active') AS on_disk FROM lib2_tracks t"
+        " LEFT JOIN lib2_track_artists ta ON ta.track_id=t.id AND ta.role='primary'"
+        " LEFT JOIN lib2_artists ar ON ar.id=ta.artist_id WHERE t.album_id=?", (int(album_id),))]
+    held = [song for song in songs if song[1]] or songs
+    if not is_various_artists_name(name):
+        held = [(title, on_disk, (name, aliases)) for title, on_disk, _singer in held]
+    listed: Dict[str, List[str]] = {}
+    for track in release.tracks:
+        listed.setdefault(dedup_title_key(track.get("title")), []).extend(track.get("artists") or ())
+    return any(who and credited_to(who, known_as, listed.get(title, ())) for title, _d, (who, known_as) in held)
 
 
 def credited_artists(conn: Any, album: Any, release: HeldRelease, answer: Dict[str, Any],
